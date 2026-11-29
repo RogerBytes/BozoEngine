@@ -190,6 +190,15 @@ must outlive the host and the port resets that state itself. This does not run t
 body or supply any device responses. `library_bindings` tests two independent sources, a retained compiled
 consumer, reset, repeat start and invalid bindings.
 
+A binding that sleeps (a blocking import called with `ra` set to an admitted return address, `Env::call` returning
+false) returns at once; the host goes on at that address when the task wakes, so binding the return addresses too lets
+a whole module run natively while keeping its compiled frames (Onimusha's sound drivers do this, and a save state taken
+while one sleeps resumes in either build). `CompiledLibraries::useWorkFreeClock()` (opt in before execution) keeps the
+IOP clock to its own events (deadlines, timers, the EE's time) instead of also adding the work compiled code does, so a
+native rewrite of a compiled routine meets the same times as the routine and a timer handler's work no longer delays its
+next period. `BOZO_IRX_CALLS=<file>` writes every import call (the IOP cycle, library, ordinal, a0-a3, the caller, then
+the result): two runs of the same modules, compiled or rewritten, give the same file.
+
 The native library host supports FIFO/priority `thsemap` creation/deletion, signal/iSignal, wait and poll using per-host
 counts and cooperative task wait queues. SDK descriptor fields are attr/option/initial/max; attributes beyond 0/1
 and invalid counts reject explicitly. Unknown/poll-empty/overflow/delete-wakeup results use SDK errors
