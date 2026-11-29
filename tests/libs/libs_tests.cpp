@@ -89,6 +89,29 @@ namespace
                                        std::memcmp(m.libs.mpeg.es.data(), payload, sizeof(payload)) == 0, 1);
     }
 
+    // sceSifGetOtherData(record, IOP source, EE destination, bytes, mode): the IOP host's bytes copied to the EE at once,
+    // the record filled (src, dest, size); 0.
+    void sifGetOtherData()
+    {
+        Machine m;
+        std::vector<uint8_t> iop(0x1000);
+        for (size_t i = 0; i < iop.size(); ++i)
+            iop[i] = static_cast<uint8_t>(i * 7 + 3);
+        m.libs.sif.receive = [&](uint32_t address, uint8_t *out, uint32_t bytes) {
+            if (address < 0xd0000 || address + bytes > 0xd0000 + iop.size())
+                return false;
+            std::memcpy(out, iop.data() + (address - 0xd0000), bytes);
+            return true;
+        };
+        eq("GetOtherData returns 0", m.call("sceSifGetOtherData", {0x100000, 0xd0100, 0x200000, 0x40, 0}), 0);
+        eq("GetOtherData copies the IOP bytes", std::memcmp(m.rt->memory.ram() + 0x200000, iop.data() + 0x100, 0x40), 0);
+        uint32_t record[3];
+        std::memcpy(record, m.rt->memory.ram() + 0x100000, sizeof record);
+        eq("record src", record[0], 0xd0100);
+        eq("record dest", record[1], 0x200000);
+        eq("record size", record[2], 0x40);
+    }
+
     void memoryCard()
     {
         Machine m;
@@ -908,6 +931,7 @@ int main()
     nativeCardDirectories();
     liveScriptInput();
     linearPssDemux();
+    sifGetOtherData();
     {
         Machine m;
         m.ctx.fu[12] = std::bit_cast<uint32_t>(2.25f);
