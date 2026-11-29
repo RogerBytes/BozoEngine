@@ -299,7 +299,9 @@ namespace bozo::ee
         int32_t removeHandler(bool dmac, uint32_t cause, int32_t id);
         // EnableIntc / DisableIntc / EnableDmac / DisableDmac (returns 0, as every call in the logs).
         int32_t causeEnable(bool dmac, uint32_t cause, bool on);
-        void queue(const QueuedHandler &h);
+        // A handler queued to run on the next thread chosen, or (thread != 0) only on that thread: a library calling
+        // back on its caller's thread as the SDK does (libmpeg's callbacks with MpegOptions::callbacksOnCaller).
+        void queue(const QueuedHandler &h, int32_t thread = 0);
         // A handler queued at each vblank's start, after the vblank's INTC handlers (pc 0: none).
         void setVblankHandler(const QueuedHandler &h) { vblankHandler_ = h; }
         void fieldRate(uint32_t numerator, uint32_t denominator);
@@ -318,7 +320,9 @@ namespace bozo::ee
         void setRunning(int32_t id);
         uint64_t picks() const { return picks_; } // how many times the running thread changed
         bool handlerQueued() const { return !queued_.empty(); }
-        // The next queued handler, stacked on thread `on` (its depth grows by one). Returns its frame.
+        // A queued handler that may run on `thread` (0: no thread, a handler's own): one for any thread or for it.
+        bool handlerQueuedFor(int32_t thread) const;
+        // The next queued handler that may run on thread `on`, stacked on it (its depth grows by one). Returns its frame.
         Frame &stackHandler(Thread &on);
         // A frame for a handler stacked by a library call on the running thread (INVOKE inside a call).
         Frame &stackOn(Thread &on, const QueuedHandler &h);
@@ -410,6 +414,7 @@ namespace bozo::ee
         // At boot the vblank (INTC 2, 3) and every DMA channel are enabled (calllog: the first irq records).
         uint32_t intcMask_ = (1u << 2) | (1u << 3), dmacMask_ = 0x3FFu, intcPending_ = 0, dmacPending_ = 0;
         std::deque<QueuedHandler> queued_;
+        std::map<uint64_t, int32_t> handlerThreads_; // a queued handler's thread, by its sequence (none: any thread)
         uint64_t sequence_ = 0;
 
         uint32_t vblankCount_ = 0;

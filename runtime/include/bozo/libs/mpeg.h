@@ -87,6 +87,12 @@ namespace bozo::libs
         // a time, the callbacks queued as the call ends and their results unused (a refused sound packet is lost, and
         // with an odd-sized one the sound after it is read a byte off).
         bool sdkDemux = false;
+        // The callbacks on the caller's thread, as the SDK makes them: the stream callbacks on the thread in
+        // sceMpegDemuxPss / sceMpegDemuxPssRing (the call goes on after each, from where it was), Nodata on the thread
+        // in sceMpegGetPicture (called again until a picture is there, the SDK's loop). Off: each is a handler queued
+        // for whichever thread runs next, and the caller waits. A game whose callbacks take a lock its other threads
+        // hold (Steambot Chronicles' IPU input ring, Sony's sample player) needs it.
+        bool callbacksOnCaller = false;
     };
 
     // One sceMpeg (TMB plays one movie at a time).
@@ -148,6 +154,10 @@ namespace bozo::libs
         std::vector<uint8_t> held;
         int64_t heldPts = -1;
         bool refused = false; // the callback refused its packet: the call ends
+        // MpegOptions::callbacksOnCaller: a demux call stopped for its callback, made again once it has run (the bytes
+        // the call was given).
+        bool demuxResuming = false;
+        uint32_t demuxBytes = 0;
         // The thread waiting in sceMpegGetPicture for data (0: none).
         int32_t waiting = 0;
 

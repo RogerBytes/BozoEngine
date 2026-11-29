@@ -488,6 +488,12 @@ namespace bozo::libs
         void demux(Libraries &l, Guest &g)
         {
             MpegState &s = state(l);
+            if (s.demuxResuming) // the same call again after its callback (MpegOptions::callbacksOnCaller)
+            {
+                s.demuxResuming = false;
+                demuxOn(l, g, s.demuxBytes);
+                return;
+            }
             const uint32_t data = g.arg(1), bytes = g.arg(2);
             s.ring = g.arg(3);
             s.ringSize = s.ring ? g.arg(4) : 0;
@@ -530,7 +536,10 @@ namespace bozo::libs
             for (const MpegState::DueCallback &c : s.callbacksDue)
             {
                 const uint32_t entry = c.entry;
-                l.queueHandler(c.handler, Resume{kResumeMpegRelease, {entry}});
+                if (l.mpegOptions.callbacksOnCaller)
+                    l.queueHandlerOn(c.handler, l.dispatcher()->kernel().running(), Resume{kResumeMpegRelease, {entry}});
+                else
+                    l.queueHandler(c.handler, Resume{kResumeMpegRelease, {entry}});
             }
             s.callbacksDue.clear();
             g.ret(static_cast<int32_t>(taken));
@@ -552,6 +561,15 @@ namespace bozo::libs
                     const MpegState::DueCallback c = s.callbacksDue.front();
                     s.callbacksDue.clear();
                     const int32_t thread = l.dispatcher()->kernel().running();
+                    if (l.mpegOptions.callbacksOnCaller)
+                    {
+                        // On this thread, as the SDK calls it; the call is made again after it and goes on from here.
+                        l.queueHandlerOn(c.handler, thread, Resume{kResumeMpegDemuxCallbackEnd, {0u, c.entry}});
+                        s.demuxResuming = true;
+                        s.demuxBytes = bytes;
+                        l.restartCall();
+                        return;
+                    }
                     l.queueHandler(c.handler, Resume{kResumeMpegDemuxCallbackEnd, {static_cast<uint32_t>(thread), c.entry}});
                     l.waitFor(ee::kWaitMpeg, 2, s.mp, 0, Resume{kResumeMpegDemuxNext, {bytes}});
                     return;
@@ -680,6 +698,15 @@ namespace bozo::libs
                 // input. a[2] flags (0 keeps the reference's behaviour): 1 the entry is the work area (nothing to
                 // release), 2 the SDK's callback (its 0 ends the input).
                 const uint32_t flags = (reference ? 0u : 1u) | (sdk ? 2u : 0u);
+                if (l.mpegOptions.callbacksOnCaller)
+                {
+                    // On this thread, as the SDK's sceMpegGetPicture calls it while no picture is decodable; the call
+                    // is made again after it (and calls it again, until a picture is there).
+                    l.queueHandlerOn(h, thread, Resume{kResumeMpegNodataEnd, {0u, entry, flags}});
+                    l.io.ipuDemand = true;
+                    l.restartCall();
+                    return;
+                }
                 l.queueHandler(h, Resume{kResumeMpegNodataEnd, {static_cast<uint32_t>(thread), entry, flags}});
                 l.io.ipuDemand = true; // the IPU's input was taken (libraries.md section 11)
                 s.waiting = thread;
@@ -719,7 +746,7 @@ namespace bozo::libs
             MpegState &s = state(l);
             if ((r.a[2] & 2u) && g.context()->r[2].uw[0] == 0)
                 s.inputEnded = true;
-            if (s.waiting == thread)
+            if (thread && s.waiting == thread)
             {
                 s.waiting = 0;
                 l.dispatcher()->kernel().wake(thread, 0, true, ee::kWaitMpeg);
@@ -750,7 +777,8 @@ namespace bozo::libs
                 s.refused = true;
             }
             s.held.clear();
-            l.dispatcher()->kernel().wake(static_cast<int32_t>(r.a[0]), 0, true, ee::kWaitMpeg);
+            if (r.a[0]) // the thread waiting for it (with callbacksOnCaller none: the call is made again)
+                l.dispatcher()->kernel().wake(static_cast<int32_t>(r.a[0]), 0, true, ee::kWaitMpeg);
             break;
         }
         case kResumeMpegDemuxNext:

@@ -604,10 +604,12 @@ namespace bozo::ee
         return 0; // calllog: EnableIntc/Dmac and DisableIntc/Dmac return 0 in every TMB record
     }
 
-    void Kernel::queue(const QueuedHandler &h)
+    void Kernel::queue(const QueuedHandler &h, int32_t thread)
     {
         QueuedHandler q = h;
         q.sequence = ++sequence_; // counted from 1
+        if (thread)
+            handlerThreads_[q.sequence] = thread;
         emit(kOpQueue,
              {q.kind, q.pc, q.a[0], q.a[1], q.a[2], q.a[3], q.gp, q.sp, q.ra, q.completion ? 1u : 0u,
               static_cast<uint32_t>(q.sequence), static_cast<uint32_t>(q.tag)},
@@ -714,11 +716,35 @@ namespace bozo::ee
         return *on.frames.back();
     }
 
+    bool Kernel::handlerQueuedFor(int32_t thread) const
+    {
+        if (handlerThreads_.empty())
+            return !queued_.empty();
+        for (const QueuedHandler &h : queued_)
+        {
+            const auto it = handlerThreads_.find(h.sequence);
+            if (it == handlerThreads_.end() || it->second == thread)
+                return true;
+        }
+        return false;
+    }
+
     Frame &Kernel::stackHandler(Thread &on)
     {
-        const QueuedHandler h = queued_.front();
+        auto at = queued_.begin();
+        if (!handlerThreads_.empty())
+            for (; at != queued_.end(); ++at)
+            {
+                const auto it = handlerThreads_.find(at->sequence);
+                if (it == handlerThreads_.end() || it->second == on.id)
+                    break;
+            }
+        if (at == queued_.end())
+            throw std::runtime_error("no queued handler may run on this thread");
+        const QueuedHandler h = *at;
         Frame &frame = stackOn(on, h);
-        queued_.pop_front();
+        handlerThreads_.erase(h.sequence);
+        queued_.erase(at);
         return frame;
     }
 
@@ -1081,6 +1107,15 @@ namespace bozo::ee
                 deadlines_[key] = std::move(d);
             }
         }
+        // Added after the format above: a state saved before it has no thread-bound handlers.
+        if (!a.loading() || a.sectionLeft())
+        {
+            a.begin("handlerThreads");
+            state::fields(a, handlerThreads_);
+            a.end();
+        }
+        else
+            handlerThreads_.clear();
         a.end();
     }
 }

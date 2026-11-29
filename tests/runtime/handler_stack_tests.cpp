@@ -125,7 +125,22 @@ int main() {
         check(recorded.stackHandler(*recorded.thread(1)).sp==kHandlerStackTop);
         auto &other=recorded.pseudoThread(); recorded.queue(h);
         check(recorded.stackHandler(other).sp==kHandlerStackTop-kHandlerStackBytes);
-        std::puts("owned handler stack bounds/nesting/idle/explicit/rejection/replay tests passed");
+        // A handler queued for one thread runs only there (a library calling back on its caller's thread); one for
+        // any thread behind it still goes to the others, and no thread is offered the bound one.
+        {
+            Kernel t; t.boot(0x100000,0x90000);
+            QueuedHandler bound; bound.pc=0x310000;
+            QueuedHandler any; any.pc=0x320000;
+            t.queue(bound, 5);
+            check(t.handlerQueued() && t.handlerQueuedFor(5) && !t.handlerQueuedFor(1) && !t.handlerQueuedFor(0));
+            rejects([&] { t.stackHandler(*t.thread(1)); });
+            t.queue(any);
+            check(t.handlerQueuedFor(1) && t.handlerQueuedFor(0));
+            check(t.stackHandler(*t.thread(1)).pc==0x320000); // the bound one stays queued, in front
+            check(t.handlerQueued() && !t.handlerQueuedFor(1) && t.handlerQueuedFor(5));
+            t.endHandler(*t.thread(1));
+        }
+        std::puts("owned handler stack bounds/nesting/idle/explicit/rejection/replay/thread-bound tests passed");
         return 0;
     } catch(const std::exception &e) { std::fprintf(stderr,"%s\n",e.what()); return 1; }
 }

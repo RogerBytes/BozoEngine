@@ -226,6 +226,18 @@ namespace bozo::libs
         void waitVblank(uint64_t token, int32_t fixedResult, const Resume &then);
         void waitFor(uint32_t reason, uint32_t object, uint64_t token, int32_t fixedResult, const Resume &then);
         void queueHandler(const ee::QueuedHandler &h, const Resume &end);
+        // A handler that runs on `thread` only (a library calling back on its caller's thread, as the SDK does).
+        void queueHandlerOn(const ee::QueuedHandler &h, int32_t thread, const Resume &end);
+        // The running library call is made again once the handlers queued for its thread have run (the host stops the
+        // thread at the call's own address instead of returning): an SDK function that calls back and goes on, such
+        // as sceMpegDemuxPssRing around a stream callback. The function keeps its own progress across the calls.
+        void restartCall() { restartCall_ = true; }
+        bool takeRestartCall()
+        {
+            const bool r = restartCall_;
+            restartCall_ = false;
+            return r;
+        }
         // A port's continuation kinds (from kPortResumeKinds) and native deadline kinds (from kPortDeadlineKinds).
         void addResumeKind(uint32_t kind, ResumeFunction f);
         using DeadlineFunction = void (*)(Libraries &, const std::array<uint32_t, 3> &args, uint64_t due);
@@ -314,6 +326,7 @@ namespace bozo::libs
             Resume resume; // kind kResumeNone with `run` set: not saveable
         };
         Pending pending(const Resume &r);
+        bool restartCall_ = false;
         std::map<int32_t, Pending> continuations_;
         std::map<uint64_t, Pending> handlerEnds_;
         std::map<uint32_t, ResumeFunction> resumeKinds_;

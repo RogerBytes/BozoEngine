@@ -220,6 +220,14 @@ namespace bozo::libs
             m.entriesInUse = 0;
         else
             fields(a, m.entriesInUse);
+        // A state written before MpegOptions::callbacksOnCaller ends here: no demux call is being made again.
+        if (a.loading() && a.sectionLeft() == 0)
+        {
+            m.demuxResuming = false;
+            m.demuxBytes = 0;
+        }
+        else
+            fields(a, m.demuxResuming, m.demuxBytes);
         a.end();
 
         a.begin("sif");
