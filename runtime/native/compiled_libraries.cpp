@@ -115,6 +115,14 @@ namespace bozo::native::irx
         uint64_t discRequestSerial = 0;
         std::set<uint64_t> discRequests; // Actual host read/copy invocations only.
         uint32_t discError = 0, discCallback = 0, discCallbackGp = 0;
+        // cdvdman's stream (sceCdStInit/StStart/StRead/StSeek/StStat/StStop): on the console cdvdman hands these to
+        // CDVDSTM, which reads ahead into the ring given to sceCdStInit; natively each read is a synchronous copy from
+        // the disc image at the stream's position. The ring is never short.
+        struct CdStream
+        {
+            uint32_t bufferSectors = 0, banks = 0, buffer = 0, position = 0;
+            bool running = false;
+        } cdStream;
         struct FrameListener { Interrupt callback;int32_t priority;uint64_t order; };
         std::map<uint32_t,FrameListener> frameListeners;
         std::deque<std::vector<std::pair<uint32_t,uint64_t>>> completedFrames;
@@ -1841,6 +1849,31 @@ namespace bozo::native::irx
                 const auto old=discCallback;discCallback=a0;discCallbackGp=a0?gpAt(a0):0;
                 ret(old);return;
             }
+            // The stream (ps2sdk cdvdman.h: 56 sceCdStInit(bufmax, bankmax, buffer), 57 sceCdStRead(sectors, buffer,
+            // mode, *error), 58 sceCdStSeek(lbn), 59 sceCdStStart(lbn, mode), 60 sceCdStStat(), 61 sceCdStStop()).
+            if(n==56){cdStream=CdStream{a0,a1,a2,0,false};ret(1);return;}
+            if(n==58){cdStream.position=a0;ret(1);return;}
+            if(n==59){cdStream.position=a0;cdStream.running=true;ret(1);return;}
+            if(n==61){cdStream.running=false;ret(1);return;}
+            if(n==60){ret(cdStream.running?cdStream.bufferSectors:0);return;}
+            if(n==57)
+            {
+                if(a3)write(a3,0);
+                if(!cdStream.running || !a0){ret(0);return;}
+                if(a0>memory.size()/libs::kSectorBytes)
+                    throw std::runtime_error("native disc stream read count outside buffer bounds");
+                auto &disc=libraries.cd.disc;std::string error;
+                if((!disc.isOpen() && !disc.open(libraries.cd.imagePath,error)) || cdStream.position>=disc.sectors())
+                {if(a3)write(a3,0x30);ret(0);return;}
+                const uint32_t sectors=uint32_t(std::min<uint64_t>(a0,disc.sectors()-cdStream.position));
+                const uint32_t bytes=sectors*libs::kSectorBytes;
+                const auto destination=physical(a1,bytes);
+                std::vector<uint8_t> data(bytes);
+                if(!disc.read(cdStream.position,sectors,data.data())){if(a3)write(a3,0x30);ret(0);return;}
+                std::copy(data.begin(),data.end(),memory.begin()+destination);
+                cdStream.position+=sectors;
+                ret(sectors);return;
+            }
             if(n==6)
             {
                 if(!a1 || a1>memory.size()/libs::kSectorBytes)
@@ -2264,6 +2297,16 @@ namespace bozo::native::irx
         }
         p.mixer.serialize(a, p.memory.data(), p.memory.size());
         p.libsd.serialize(a);
+        // Added after the format above: a state saved before it has no "cdstream" section (the stream stopped).
+        if (!a.loading() || a.sectionLeft())
+        {
+            a.begin("cdstream");
+            fields(a, p.cdStream.bufferSectors, p.cdStream.banks, p.cdStream.buffer, p.cdStream.position,
+                   p.cdStream.running);
+            a.end();
+        }
+        else
+            p.cdStream = Impl::CdStream{};
         a.end();
     }
 }
