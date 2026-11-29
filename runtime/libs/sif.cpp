@@ -319,6 +319,32 @@ namespace bozo::libs
             l.dispatcher()->kernel().irq(true, 5);
         }
         void dmaStat(Libraries &, Guest &g) { g.ret(-1); }
+
+        // sceSifGetOtherData(receive data, IOP source, EE destination, bytes, mode): IOP memory to the EE. The SDK sends
+        // a SIF command and the IOP's sifcmd sends the bytes back by SIF DMA (mode 0 waits for them); natively they are
+        // read from the IOP host's memory at once (SifState::receive) and the call returns 0. The receive data record
+        // (src, dest, size) is filled as the SDK's is.
+        void getOtherData(Libraries &l, Guest &g)
+        {
+            const uint32_t record = g.arg(0), source = g.arg(1), dest = g.arg(2);
+            const int32_t bytes = static_cast<int32_t>(g.arg(3));
+            if (!l.sif.receive)
+                throw std::runtime_error("native sceSifGetOtherData: no IOP memory provider (SifState::receive)");
+            if (bytes > 0)
+            {
+                std::vector<uint8_t> data(static_cast<size_t>(bytes));
+                if (!l.sif.receive(source, data.data(), static_cast<uint32_t>(bytes)))
+                    throw std::runtime_error("native sceSifGetOtherData: IOP source outside the provider's memory");
+                g.write(dest, data.data(), static_cast<uint32_t>(bytes));
+            }
+            if (record)
+            {
+                g.write32(record, source);
+                g.write32(record + 4, dest);
+                g.write32(record + 8, static_cast<uint32_t>(bytes));
+            }
+            g.ret(0);
+        }
     }
 
     void addSif(std::vector<Function> &out)
@@ -357,5 +383,6 @@ namespace bozo::libs
         out.push_back({"sceSifSyncIop", kSif, syncIop});
         out.push_back({"sceSifSetDma", kSif, setDma});
         out.push_back({"sceSifDmaStat", kSif, dmaStat});
+        out.push_back({"sceSifGetOtherData", kSif, getOtherData});
     }
 }

@@ -57,6 +57,9 @@ namespace bozo::libs
         using EeRpcHandler = std::function<void(uint32_t, std::span<const uint8_t>, std::span<uint8_t>)>;
         std::map<uint32_t, EeRpcHandler> eeServers;
         std::function<void(uint32_t, const uint8_t *, uint32_t)> transfer;
+        // IOP memory read back to the EE (sceSifGetOtherData): the bytes at an IOP address, false when the address is
+        // not IOP memory the provider holds.
+        std::function<bool(uint32_t, uint8_t *, uint32_t)> receive;
         std::function<int32_t(const std::string &)> moduleLoader;
         // Takes the place of moduleLoader when set: also given sceSifLoadModule's arguments, split at their NULs.
         std::function<int32_t(const std::string &, const std::vector<std::string> &)> moduleLoaderWithArguments;
