@@ -323,6 +323,14 @@ namespace bozo::libs
             handlerEnds_[k.sequence()] = pending(end);
     }
 
+    void Libraries::queueHandlerOn(const ee::QueuedHandler &h, int32_t thread, const Resume &end)
+    {
+        ee::Kernel &k = d_->kernel();
+        k.queue(h, thread);
+        if (end.kind != kResumeNone)
+            handlerEnds_[k.sequence()] = pending(end);
+    }
+
     const Function *Libraries::find(const std::string &name) const
     {
         std::string n = name;

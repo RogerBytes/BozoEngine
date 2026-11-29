@@ -265,6 +265,18 @@ namespace bozo::host
             d_->setNow(ctx, d_->now(ctx) + g.cycles);
         if (f.frameBoundary)
             endFrame(ctx);
+        // The call is made again after its thread's handlers (Libraries::restartCall): the thread stops at the call.
+        if (libs_.takeRestartCall())
+        {
+            if (insideDepth_)
+                d_->leave(ctx, target);
+            else
+            {
+                d_->markOutcallEnd(ctx);
+                d_->stop(ctx, target);
+            }
+            return;
+        }
         const bool blocked = d_->kernel().running() != selfId;
         if (insideDepth_)
         {

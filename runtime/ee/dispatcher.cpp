@@ -307,7 +307,7 @@ namespace bozo::ee
         if (current_ && current_->depth() == 0 && cycle >= sliceStart_ + kTimeSlice && kernel_.sliceContender())
             return true;
         // A queued handler or a thread switch waits while a handler runs (it starts when the handler has returned).
-        return current_ && current_->depth() == 0 && (kernel_.handlerQueued() || kernel_.reschedulePending());
+        return current_ && current_->depth() == 0 && (kernel_.handlerQueuedFor(current_->id) || kernel_.reschedulePending());
     }
 
     void Dispatcher::updateLimit(R5900Context *ctx)
@@ -320,7 +320,7 @@ namespace bozo::ee
             return;
         }
         if (traceCheckpoints || timerPending_ ||
-            (current_ && current_->depth() == 0 && (kernel_.handlerQueued() || kernel_.reschedulePending())) ||
+            (current_ && current_->depth() == 0 && (kernel_.handlerQueuedFor(current_->id) || kernel_.reschedulePending())) ||
             (pinned && host_.eventPinnedSoon(*this)))
             ctx->cycleLimit = 0;
         else
@@ -596,7 +596,7 @@ namespace bozo::ee
         {
             kernel_.setOrigin(kOriginEvents);
             takeEvents(ctx->cycles);
-            if ((current_->depth() == 0 && kernel_.handlerQueued()) || kernel_.best() != current_->id)
+            if ((current_->depth() == 0 && kernel_.handlerQueuedFor(current_->id)) || kernel_.best() != current_->id)
             {
                 if (ctx->inPlace != 2)
                     stop(ctx, ctx->pc);
@@ -672,7 +672,7 @@ namespace bozo::ee
                     continue;
                 }
             }
-            if (kernel_.handlerQueued())
+            if (kernel_.handlerQueuedFor(t ? t->id : 0))
             {
                 Thread *on = t ? t : &kernel_.pseudoThread();
                 kernel_.setRunning(on->id);
