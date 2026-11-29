@@ -319,10 +319,21 @@ void main()
 in vec2 vUv;
 in vec4 vCol;
 uniform sampler2D uTex;
+uniform int uBox;    // 0: the texel; n: the average of n x n taps across the window pixel's footprint
+uniform vec2 uFoot;  // that footprint, in the texture's coordinates
 out vec4 fragColor;
 void main()
 {
-    fragColor = texture(uTex, vUv) * vCol;
+    if (uBox <= 0)
+    {
+        fragColor = texture(uTex, vUv) * vCol;
+        return;
+    }
+    vec4 sum = vec4(0.0);
+    for (int j = 0; j < uBox; ++j)
+        for (int i = 0; i < uBox; ++i)
+            sum += texture(uTex, vUv + ((vec2(i, j) + 0.5) / float(uBox) - 0.5) * uFoot);
+    fragColor = sum / float(uBox * uBox) * vCol;
 }
 )";
 
@@ -423,7 +434,10 @@ void main()
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
         gl::GLuint flatShader = 0;
-        gl::GLint locViewport = -1, locFlatTex = -1;
+        gl::GLint locViewport = -1, locFlatTex = -1, locFlatBox = -1, locFlatFoot = -1;
+        // The flat shader's box filter for the next flushFlat (0: none): n x n taps over a footprint of foot (u, v).
+        int flatBox = 0;
+        float flatFoot[2] = {0.0f, 0.0f};
         // Material::depthFromTexture's program and its uniforms.
         gl::GLuint depthImageShader = 0;
         struct
@@ -959,6 +973,8 @@ void main()
             locLodBias = g.GetUniformLocation(shader, "uLodBias");
             locViewport = g.GetUniformLocation(flatShader, "uViewport");
             locFlatTex = g.GetUniformLocation(flatShader, "uTex");
+            locFlatBox = g.GetUniformLocation(flatShader, "uBox");
+            locFlatFoot = g.GetUniformLocation(flatShader, "uFoot");
             g.GenVertexArrays(1, &vao);
             g.GenVertexArrays(1, &flatVao);
             g.GenBuffers(1, &flatVbo);
@@ -1092,6 +1108,8 @@ void main()
             g.UseProgram(flatShader);
             g.Uniform2f(locViewport, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight));
             g.Uniform1i(locFlatTex, 0);
+            g.Uniform1i(locFlatBox, flatBox);
+            g.Uniform2f(locFlatFoot, flatFoot[0], flatFoot[1]);
             g.ActiveTexture(gl::kTexture0);
             g.BindTexture(gl::kTexture2D, textureId);
             setFlatBlend(blend);
@@ -1748,7 +1766,8 @@ void main()
         if (!gpu.target(w, h))
             return false;
         gpu.multisample(antiAliasing());
-        // Filtered to the window when the render scale makes it another size, as it is (point) otherwise.
+        // Filtered to the window when the render scale makes it another size (over 1 also averaged: the present's box
+        // filter), as it is (point) otherwise.
         if (const bool filtered = scale != 1.0f; filtered != gpu.targetFiltered)
         {
             g.BindTexture(gl::kTexture2D, gpu.colour);
@@ -2276,9 +2295,19 @@ void main()
         }
         if (backdrop)
             drawOverlay(*backdrop, x, y, width, height);
-        // The target's rows are bottom-up: its top (v = 1) at the rectangle's top.
+        // The target's rows are bottom-up: its top (v = 1) at the rectangle's top. Over a render scale of 1, each window
+        // pixel the average of the target's pixels under it (ceil(scale) x ceil(scale) bilinear taps across it: at a whole
+        // scale, the scale x scale texels exactly); bilinear alone reads 2 x 2 (at 3, the middle texel of each 3 x 3: the
+        // picture of scale 1).
+        if (scale > 1.0f && width > 0.0f && height > 0.0f)
+        {
+            gpu.flatBox = std::min(8, static_cast<int>(std::ceil(scale - 1e-3f)));
+            gpu.flatFoot[0] = 1.0f / width;
+            gpu.flatFoot[1] = 1.0f / height;
+        }
         gpu.rectangle(gpu.colour, under || !m_presentsAlone ? FlatBlend::Premultiplied : FlatBlend::Replace, x, y, width, height, 0.0f, 1.0f,
                       1.0f, 0.0f, viewport[2], viewport[3]);
+        gpu.flatBox = 0;
         // Over it, the port's 2D.
         if (overlay)
             drawOverlay(*overlay, x, y, width, height);
