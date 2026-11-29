@@ -39,6 +39,25 @@ Ports can also statically compile disc libraries into native C++ and bind their 
 `tools/branding/make_logo.py` makes The Bozos' logos for any port: `python make_logo.py port <name> "<TITLE>"
 "<SUBTITLE>" [fire]` (`--help`).
 
+## Releases
+
+A port builds on a released version, not on a commit. Each release `vX.Y.Z` on
+[GitHub](https://github.com/TheBozos/BozoEngine/releases) carries `BozoEngine-X.Y.Z.tar.gz` (the source tree without
+`reference/`) and its SHA-256; a port pins both and fetches the archive at configure time:
+
+```cmake
+FetchContent_Declare(BozoEngine
+  URL https://github.com/TheBozos/BozoEngine/releases/download/v0.6.0/BozoEngine-0.6.0.tar.gz
+  URL_HASH SHA256=<the release's .sha256>)
+```
+
+Working on the engine and a port together, point the port at a local checkout instead
+(`-DFETCHCONTENT_SOURCE_DIR_BOZOENGINE=<checkout>`, or the port's own override).
+
+To release: set `VERSION` in `CMakeLists.txt`'s `project()` on master, then tag that commit `vX.Y.Z` and push the tag.
+`.github/workflows/release.yml` checks the tag against the version, builds and tests, and publishes the archive
+(`tools/release/source_archive.sh`).
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE). Game data is never part of this repository: every port builds from the player's own disc.
