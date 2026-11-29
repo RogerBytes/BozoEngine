@@ -1021,6 +1021,34 @@ namespace bozo::ee
             ret(ctx, thread->id);
             return false;
         }
+        case KernelCall::ReferSemaStatus:
+        case KernelCall::iReferSemaStatus:
+        {
+            // SemaParam: current count, max count, initial count, waiting threads, attr, option. The id, or -408
+            // (KE_UNKNOWN_SEMID) as the other semaphore calls answer an unknown id. Steambot Chronicles' graphics
+            // interrupt handlers call the i-form.
+            const Semaphore *s = k.findSema(static_cast<int32_t>(a0));
+            if (!s)
+            {
+                ret(ctx, -408);
+                return false;
+            }
+            const uint32_t words[] = {static_cast<uint32_t>(s->count), static_cast<uint32_t>(s->max),
+                                      static_cast<uint32_t>(s->init), static_cast<uint32_t>(s->waiters.size()), s->attr,
+                                      s->option};
+            if (arg(ctx, 1))
+            {
+                uint8_t *out = rt_.memory.hostPointer(arg(ctx, 1), sizeof(words));
+                if (!out)
+                {
+                    host_.fault(*this, ctx, "ReferSemaStatus: status buffer outside guest memory");
+                    return false;
+                }
+                std::memcpy(out, words, sizeof(words));
+            }
+            ret(ctx, s->id);
+            return false;
+        }
         case KernelCall::CreateSema:
         {
             // ee_sema_t: count, max_count, init_count, wait_threads, attr, option.

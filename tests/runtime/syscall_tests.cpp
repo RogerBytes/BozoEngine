@@ -128,7 +128,16 @@ namespace
         check(r.sys(69, static_cast<uint32_t>(sema)) < 0, "PollSema finds none");
         check(r.sys(66, static_cast<uint32_t>(sema)) == sema, "SignalSema");
         check(r.sys(-70, static_cast<uint32_t>(sema)) == sema, "iPollSema");
+
+        // ReferSemaStatus (71) / iReferSemaStatus (-72): the SemaParam words, or no buffer at all.
+        r.poke(0x201000, 0xFFFFFFFF);
+        check(r.sys(66, static_cast<uint32_t>(sema)) == sema, "SignalSema again");
+        check(r.sys(71, static_cast<uint32_t>(sema), 0x201000) == sema, "ReferSemaStatus");
+        check(r.peek(0x201000) == 1 && r.peek(0x201004) == 5 && r.peek(0x201008) == 1 && r.peek(0x20100C) == 0,
+              "ReferSemaStatus: count, max, init, no waiters");
+        check(r.sys(-72, static_cast<uint32_t>(sema), 0) == sema, "iReferSemaStatus with no buffer");
         check(r.sys(65, static_cast<uint32_t>(sema)) == sema, "DeleteSema");
+        check(r.sys(-72, static_cast<uint32_t>(sema), 0x201000) == -408, "iReferSemaStatus of a deleted semaphore");
     }
 
     void blockingResumesAfterTheWrapper()

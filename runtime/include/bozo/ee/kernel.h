@@ -292,6 +292,8 @@ namespace bozo::ee
         // WaitSema: returns the id, or blocks the running thread (the dispatcher then stops it).
         int32_t waitSema(int32_t id);
         int32_t pollSema(int32_t id);
+        // ReferSemaStatus / iReferSemaStatus: the semaphore, or nullptr for an id that names none (no event: a query).
+        const Semaphore *findSema(int32_t id) { return sema(id); }
         void irq(bool dmac, uint32_t cause);
         int32_t addHandler(bool dmac, uint32_t cause, uint32_t pc, int32_t next, uint32_t arg, uint32_t gp, uint32_t sp);
         int32_t removeHandler(bool dmac, uint32_t cause, int32_t id);
