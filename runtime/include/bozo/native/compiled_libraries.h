@@ -58,6 +58,11 @@ namespace bozo::native::irx
         // libsd's sceSdBlockTransStatus one 1 KB block ahead of the sample playing, as the SPU2's input DMA reports it
         // (audio::Libsd::setStatusBlockAhead). Opt in before execution; ports without it keep the byte played next.
         void useBlockTransStatusAhead();
+        // The clock moves only with its own events (deadlines, timers, the EE's time), not with the work compiled code
+        // does: a timer handler's work no longer delays its next period (an IOP timer's period is its compare value,
+        // whatever its handler does), and native code written for a compiled routine meets the same times. Opt in
+        // before execution.
+        void useWorkFreeClock();
         void notifyFrameCompleted();
         // Submit a copied user message to a registered linked native command handler.
         // No system command, transport packet processor or interrupt is executed.

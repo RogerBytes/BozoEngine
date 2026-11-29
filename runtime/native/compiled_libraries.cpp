@@ -110,6 +110,7 @@ namespace bozo::native::irx
         };
         std::deque<Event> events;
         bool readyAudioCompletions = false, deliveringReadyAudio = false, readyAudioAfterImports = false;
+        bool workFreeClock = false; // (useWorkFreeClock: compiled work does not move the clock)
         uint64_t rootCallBudget = 1000000;
         bool nativeDiscFiles = false, deliveringReadyDisc = false;
         uint64_t discRequestSerial = 0;
@@ -332,6 +333,16 @@ namespace bozo::native::irx
                     const auto imported = owner.imports.find(cpu.pc);
                     if (imported != owner.imports.end())
                     {
+                        // BOZO_IRX_CALLS=<file>: every import call (the IOP's cycle, library, ordinal, a0-a3, the caller,
+                        // the result in v0): two runs of the same modules give the same file.
+                        static FILE *callLog = [] {
+                            const char *e = std::getenv("BOZO_IRX_CALLS");
+                            return e ? std::fopen(e, "w") : nullptr;
+                        }();
+                        if (callLog)
+                            std::fprintf(callLog, "%llu %s %u %x %x %x %x ra=%x\n", (unsigned long long)owner.cycle,
+                                         imported->second.library.c_str(), imported->second.ordinal, cpu.gpr[4], cpu.gpr[5],
+                                         cpu.gpr[6], cpu.gpr[7], cpu.gpr[31]);
                         try
                         {
                             owner.service(*this, imported->second);
@@ -343,6 +354,8 @@ namespace bozo::native::irx
                                             imported->second.library, imported->second.ordinal, cpu.pc, cpu.gpr[29],
                                             cpu.gpr[4], cpu.gpr[5]));
                         }
+                        if (callLog)
+                            std::fprintf(callLog, "-> %x\n", cpu.gpr[2]);
                         cpu.pc = cpu.gpr[31];
                         if (owner.readyAudioAfterImports)
                             owner.deliverReadyAudio();
@@ -424,7 +437,8 @@ namespace bozo::native::irx
             current = 0;
             callbackTask = ownerTask;
             const bool done = env.call(function, kReturn);
-            cycle += env.executed;
+            if (!workFreeClock)
+                cycle += env.executed;
             if (exclusions.size() != exclusionsBefore)
                 throw std::runtime_error("native routine returned with unbalanced callback exclusion");
             if (!done)
@@ -540,7 +554,8 @@ namespace bozo::native::irx
                         else
                             task.done = true;
                     }
-                    cycle += env.executed;
+                    if (!workFreeClock)
+                        cycle += env.executed;
                     current = 0;
                     ran = true;
                 }
@@ -2082,6 +2097,13 @@ namespace bozo::native::irx
         if (!p.started.empty() || p.invokeDepth || !p.tasks.empty() || p.calls)
             throw std::runtime_error("native frame policy must be installed before execution");
         p.nativeFrameCallbacks = true;
+    }
+    void CompiledLibraries::useWorkFreeClock()
+    {
+        auto &p = *impl_;
+        if (!p.started.empty() || p.invokeDepth || !p.tasks.empty() || p.calls)
+            throw std::runtime_error("the work-free clock must be installed before execution");
+        p.workFreeClock = true;
     }
     void CompiledLibraries::useBlockTransStatusAhead()
     {
