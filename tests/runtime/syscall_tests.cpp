@@ -264,10 +264,10 @@ namespace
         c.processEvents(10 * ntsc);
         check(c.nextVblankStart() == 11 * ntsc, "ten NTSC fields");
         c.fieldRate(50, 1);
-        const uint64_t pal = c.field();
-        check(pal > ntsc && c.nextVblankStart() == 10 * ntsc + pal, "the next vblank a PAL field after the last");
-        c.processEvents(10 * ntsc + pal);
-        check(c.nextVblankStart() == 10 * ntsc + 2 * pal, "and the one after a field later");
+        const uint64_t palField = c.field();
+        check(palField > ntsc && c.nextVblankStart() == 10 * ntsc + palField, "the next vblank a PAL field after the last");
+        c.processEvents(10 * ntsc + palField);
+        check(c.nextVblankStart() == 10 * ntsc + 2 * palField, "and the one after a field later");
     }
 
     void frameBoundary()
