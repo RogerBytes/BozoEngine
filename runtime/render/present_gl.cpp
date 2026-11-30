@@ -186,7 +186,14 @@ uniform sampler2D uImageAlphaTex;
 uniform int uImageChain;
 uniform vec4 uImageChainTaps[16]; // (offset, alpha) pairs
 uniform float uImageChainColour;
+uniform int uGsArithmetic;
 out vec4 fragColor;
+// A value the GS holds as a byte, from its normalized float: the small bias keeps exact bytes that interpolation or
+// filtering left a hair below (127.99998) from truncating one lower.
+vec4 gsBytes(vec4 v)
+{
+    return floor(v * 255.0 + 0.01);
+}
 vec2 atlasUv(vec2 uv)
 {
     if (uUvBounds.z > uUvBounds.x && uUvBounds.w > uUvBounds.y)
@@ -261,6 +268,15 @@ void main()
         fragColor = vec4(texel.rgb * colour.rgb + vertex.a, uTextureFunction == 2 ? texel.a + colour.a : texel.a);
     else
         fragColor = texel * colour;
+    // GS colour arithmetic (Renderer::setGsArithmetic), scene draws only: the texel (filtered) and the vertex colour
+    // (interpolated) as truncated bytes, modulate as floor(T x C / 128), as the GS does it. Alpha stays as above.
+    bool gsArithmetic = uGsArithmetic != 0 && uTextured != 0 && uTarget == 0 && uImageRadius == 0 && uImageChain == 0 &&
+                        uImageDepth == 0;
+    if (gsArithmetic) {
+        vec3 t = gsBytes(texel).rgb, c = gsBytes(vertex).rgb;
+        vec3 rgb = uTextureFunction == 1 ? t : floor(t * c / 128.0) + (uTextureFunction >= 2 ? gsBytes(vertex).a : 0.0);
+        fragColor.rgb = min(rgb, vec3(255.0)) / 255.0;
+    }
     if (uTextured != 0 && uTextureAlpha == 0)
         fragColor.a = colour.a;
     fragColor = clamp(fragColor, 0.0, 1.0);
@@ -272,8 +288,14 @@ void main()
         if (!pass)
             discard;
     }
-    if (uFog != 0)
-        fragColor.rgb = mix(uFogColour, fragColor.rgb, clamp(uUseQ != 0 ? vFogScreen : vFog, 0.0, 1.0));
+    if (uFog != 0) {
+        float f = clamp(uUseQ != 0 ? vFogScreen : vFog, 0.0, 1.0);
+        if (gsArithmetic) { // GS fog: (F x C + (255 - F) x FOG) >> 8, F the interpolated byte.
+            float F = floor(f * 255.0 + 0.01);
+            fragColor.rgb = floor((F * floor(fragColor.rgb * 255.0 + 0.5) + (255.0 - F) * floor(uFogColour * 255.0 + 0.5)) / 256.0) / 255.0;
+        } else
+            fragColor.rgb = mix(uFogColour, fragColor.rgb, f);
+    }
     if (uLevels != 0)
         fragColor.rgb = clamp(uLevelGain * max(vec3(0.0), min(fragColor.rgb, uLevelHigh) - uLevelLow), 0.0, 1.0);
     if (uOpaque != 0)
@@ -429,7 +451,7 @@ void main()
                   locLevels = -1, locLevelGain = -1, locLevelHigh = -1, locLevelLow = -1,
                   locImageRadius=-1,locImageStep=-1,locImageKernel=-1,locImageDepth=-1,locImageDepthColours=-1,locImageDepthTex=-1,
                   locImageWeights=-1,locImageSize=-1,locImageAlpha=-1,locImageAlphaTex=-1,
-                  locImageChain=-1,locImageChainTaps=-1,locImageChainColour=-1,
+                  locImageChain=-1,locImageChainTaps=-1,locImageChainColour=-1,locGsArithmetic=-1,
                   locLodMode = -1, locLodScale = -1, locLodBias = -1;
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
@@ -953,6 +975,7 @@ void main()
             locImageChain=g.GetUniformLocation(shader,"uImageChain");
             locImageChainTaps=g.GetUniformLocation(shader,"uImageChainTaps[0]");
             locImageChainColour=g.GetUniformLocation(shader,"uImageChainColour");
+            locGsArithmetic=g.GetUniformLocation(shader,"uGsArithmetic");
             locTextureFunction = g.GetUniformLocation(shader, "uTextureFunction");
             locTextureAlpha = g.GetUniformLocation(shader, "uTextureAlpha");
             locLodMode = g.GetUniformLocation(shader, "uLodMode");
@@ -2099,6 +2122,7 @@ void main()
             g.Uniform1i(gpu.locTextureAlpha, m.textureAlpha ? 1 : 0);
             g.Uniform1i(gpu.locLodMode, 0);
             g.Uniform3fv(gpu.locFogColour, 1, fogColour);
+            g.Uniform1i(gpu.locGsArithmetic, Renderer::instance().gsArithmetic() ? 1 : 0);
             g.Uniform1i(gpu.locLevels, m.levels.enabled);
             g.Uniform3fv(gpu.locLevelGain, 1, m.levels.gain);
             g.Uniform3fv(gpu.locLevelHigh, 1, m.levels.high);
