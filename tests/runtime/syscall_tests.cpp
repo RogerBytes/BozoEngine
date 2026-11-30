@@ -255,6 +255,19 @@ namespace
         Rig pal;
         pal.d.kernel().fieldRate(50, 1);
         check(pal.d.kernel().hblank() == pal.d.kernel().field() * 2 / 625, "a line of the PAL field");
+
+        // A field-rate change after many fields: the next vblank a field of the new length after the last one, not the
+        // vblanks so far x the new field (which put it far off).
+        Rig change;
+        Kernel &c = change.d.kernel();
+        const uint64_t ntsc = c.field();
+        c.processEvents(10 * ntsc);
+        check(c.nextVblankStart() == 11 * ntsc, "ten NTSC fields");
+        c.fieldRate(50, 1);
+        const uint64_t palField = c.field();
+        check(palField > ntsc && c.nextVblankStart() == 10 * ntsc + palField, "the next vblank a PAL field after the last");
+        c.processEvents(10 * ntsc + palField);
+        check(c.nextVblankStart() == 10 * ntsc + 2 * palField, "and the one after a field later");
     }
 
     void frameBoundary()
