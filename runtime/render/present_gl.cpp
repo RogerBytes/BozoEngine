@@ -1752,10 +1752,28 @@ void main()
         }
         gl::GLint viewport[4] = {0, 0, 1, 1};
         g.GetIntegerv(gl::kViewport, viewport);
+        // The injector's turn (setBeforeOverlay): the window only, not a capture's framebuffer; it may leave any state.
+        const auto beforeOverlay = [&]
+        {
+            if (!m_beforeOverlay || gpu.presentTo != 0u)
+                return;
+            m_beforeOverlay(m_beforeOverlayUser, viewport[2], viewport[3]);
+            g.BindFramebuffer(gl::kFramebuffer, gpu.presentTo);
+            g.Viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+            g.Disable(gl::kDepthTest);
+            g.Disable(gl::kStencilTest);
+            g.Disable(gl::kScissorTest);
+            g.Disable(gl::kCullFace);
+            g.ColorMask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
+            g.ActiveTexture(gl::kTexture0);
+            g.UseProgram(0);
+            g.BindVertexArray(0);
+        };
         if (overlayOnly)
         {
             if (backdrop)
                 drawOverlay(*backdrop, x, y, width, height);
+            beforeOverlay();
             if (overlay)
                 drawOverlay(*overlay, x, y, width, height);
             return true;
@@ -2308,6 +2326,7 @@ void main()
         gpu.rectangle(gpu.colour, under || !m_presentsAlone ? FlatBlend::Premultiplied : FlatBlend::Replace, x, y, width, height, 0.0f, 1.0f,
                       1.0f, 0.0f, viewport[2], viewport[3]);
         gpu.flatBox = 0;
+        beforeOverlay();
         // Over it, the port's 2D.
         if (overlay)
             drawOverlay(*overlay, x, y, width, height);
