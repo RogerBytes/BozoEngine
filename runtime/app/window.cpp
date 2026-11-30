@@ -10,6 +10,7 @@
 #include "bozo/app/frame_pacer.h"
 #include "bozo/app/input_bindings.h"
 #include "bozo/app/panel.h"
+#include "reshade_bridge.h"
 #include "bozo/app/png.h"
 #include "bozo/app/profiler.h"
 #include "bozo/app/video_settings.h"
@@ -261,11 +262,14 @@ namespace bozo::app
             SDL_Quit();
             return 3;
         }
+        // ReShade's opengl32.dll, when installed, is loaded with the window; it makes its effect runtime with the context.
+        attachReshade();
         SDL_GLContext context = SDL_GL_CreateContext(window);
         const char *missing = nullptr;
         if (!context || !SDL_GL_MakeCurrent(window, context) || !render::gl::load(&procAddress, &missing))
         {
             std::fprintf(stderr, "[window] OpenGL 3.3: %s\n", missing ? missing : SDL_GetError());
+            detachReshade();
             if (context)
                 SDL_GL_DestroyContext(context);
             SDL_DestroyWindow(window);
@@ -317,6 +321,7 @@ namespace bozo::app
             panel.shutdown();
             video::detach();
             renderer.releaseGpu();
+            detachReshade();
             SDL_GL_DestroyContext(context);
             SDL_DestroyWindow(window);
             SDL_Quit();
@@ -930,6 +935,7 @@ namespace bozo::app
         panel.shutdown();
         video::detach();
         renderer.releaseGpu();
+        detachReshade();
         SDL_GL_DestroyContext(context);
         SDL_DestroyWindow(window);
         SDL_Quit();

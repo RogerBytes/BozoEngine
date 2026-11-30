@@ -388,6 +388,16 @@ namespace bozo::render
         // the window (pixels from its top left; the current framebuffer, its viewport the window); false when there is
         // nothing to draw yet.
         bool present(float x, float y, float width, float height);
+        // Called by present() when it draws to the window (framebuffer 0), once the 3D picture (or a movie's) is there
+        // and before the 2D (HUD, menus) goes over it: a post-process injector renders its effects at that point so
+        // they leave the 2D alone (ReShade, bozo/app/reshade_bridge). width, height: the window's, in pixels.
+        // present() binds its own state again afterwards.
+        using BeforeOverlay = void (*)(void *user, int width, int height);
+        void setBeforeOverlay(BeforeOverlay hook, void *user)
+        {
+            m_beforeOverlay = hook;
+            m_beforeOverlayUser = user;
+        }
         // Waits up to timeout seconds for a frame (or a movie picture) published after the one counted in seen, and
         // counts it there: the window shows each game frame once, on the game's clock.
         bool waitForFrame(uint64_t &seen, double timeout);
@@ -459,6 +469,8 @@ namespace bozo::render
         std::shared_ptr<Frame> takeBuilt(Frame &building);
         bool m_enabled = false;
         bool m_presentsAlone = false;
+        BeforeOverlay m_beforeOverlay = nullptr; // present thread
+        void *m_beforeOverlayUser = nullptr;
         bool m_streamDraws = false;
         uint64_t m_group = 0;
         float m_clip[4] = {0, 0, 0, 0};

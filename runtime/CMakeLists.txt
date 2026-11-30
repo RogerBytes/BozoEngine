@@ -138,6 +138,7 @@ if(BOZO_APP)
     app/video_settings.cpp
     app/panel.cpp
     app/profiler_tab.cpp
+    app/reshade_bridge.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
   target_include_directories(bozo_app PRIVATE ${imgui_SOURCE_DIR}/backends)
