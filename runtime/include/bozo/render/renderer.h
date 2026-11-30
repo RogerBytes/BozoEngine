@@ -431,8 +431,9 @@ namespace bozo::render
         int textureSmoothing() const { return m_textureSmoothing.load(std::memory_order_relaxed); }
         // GS colour arithmetic (a port's choice, off by default): scene draws compute in bytes and truncate where the GS
         // does: the filtered texel, the interpolated vertex colour, texel x colour / 128 and the fog
-        // ((F x C + (255 - F) x FOG) / 256). Off, they compute exactly (rounded once, on store), a little brighter.
-        // Image passes (frame copies, filters, chains) are not affected. Live.
+        // ((F x C + (255 - F) x FOG) / 256). Image passes (frame copies, filters, levels, chains) store their result
+        // truncated to bytes, where the target would round. Off, all compute exactly (rounded once, on store), a little
+        // brighter. Live.
         void setGsArithmetic(bool on) { m_gsArithmetic.store(on, std::memory_order_relaxed); }
         bool gsArithmetic() const { return m_gsArithmetic.load(std::memory_order_relaxed); }
         // Anti-aliasing (a PC option, off by default): the frame's 3D drawn into a multisampled target with that many

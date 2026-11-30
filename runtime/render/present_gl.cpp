@@ -298,6 +298,10 @@ void main()
     }
     if (uLevels != 0)
         fragColor.rgb = clamp(uLevelGain * max(vec3(0.0), min(fragColor.rgb, uLevelHigh) - uLevelLow), 0.0, 1.0);
+    // GS colour arithmetic in image passes (copies, filters, levels, chains): the GS stores each pass's result as
+    // truncated bytes, where the 8-bit target would round to nearest. Additive and alpha blends then sum bytes.
+    if (uGsArithmetic != 0 && !gsArithmetic && (uTarget != 0 || uImageRadius != 0 || uImageChain != 0 || uLevels != 0))
+        fragColor.rgb = gsBytes(fragColor).rgb / 255.0;
     if (uOpaque != 0)
         fragColor.a = 1.0;
     if(uImageAlpha != 0)
