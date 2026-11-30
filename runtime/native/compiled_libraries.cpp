@@ -866,6 +866,23 @@ namespace bozo::native::irx
                 ret(a0);
                 return;
             }
+            if (n == 34) // strstr: the first occurrence of the second string in the first (the first itself for ""), else 0
+            {
+                const auto text = string(a0, 0x100000), needle = string(a1, 0x100000);
+                const size_t at = text.find(needle);
+                ret(at == std::string::npos ? 0u : a0 + uint32_t(at));
+                return;
+            }
+            // wmemcopy(dst, src, bytes) and wmemset(dst, value, bytes): a word at a time, bytes / 4 words (Capcom's
+            // SNDDRV.IRX 2.27W moves and clears its stream buffers with them).
+            if (n == 40 || n == 41)
+            {
+                const uint32_t words = a2 / 4u;
+                for (uint32_t i = 0; i < words; ++i)
+                    write(a0 + 4u * i, n == 40 ? read(a1 + 4u * i) : a1);
+                ret(a0);
+                return;
+            }
             if (n == 32) // strrchr: the last occurrence of the character (the terminator included), else 0
             {
                 const auto text = string(a0, 0x100000);
