@@ -54,6 +54,42 @@ namespace
         e.w32(stackTop - 8, 0xabcddcba);
         e.cpu.pc = caller;
     }
+    // CreateThread then DeleteThread 256 times (4 KiB stacks, past what the arena holds without reuse), then once more:
+    // the last thread's stack is a deleted one's again.
+    void threadChurn(Env &e)
+    {
+        const uint32_t caller = e.cpu.gpr[31];
+        const uint32_t descriptor[] = {0x02000000, 0, 0x3608, 0x1000, 32};
+        for (unsigned i = 0; i < 5; ++i)
+            e.w32(0x3640 + i * 4, descriptor[i]);
+        auto status = [&](uint32_t id) {
+            e.cpu.gpr[4] = id;
+            e.cpu.gpr[5] = 0x3700;
+            e.cpu.gpr[31] = 0x3604;
+            if (!e.call(0x36c8, 0x3604))
+                throw std::runtime_error("native ReferThreadStatus blocked");
+            return e.r32(0x3710); // the stack's base
+        };
+        uint32_t first = 0;
+        for (unsigned n = 0; n < 257; ++n)
+        {
+            e.cpu.gpr[4] = 0x3640;
+            e.cpu.gpr[31] = 0x3604;
+            if (!e.call(0x36c0, 0x3604) || int32_t(e.cpu.gpr[2]) <= 0)
+                throw std::runtime_error("native CreateThread failed");
+            const uint32_t id = e.cpu.gpr[2];
+            const uint32_t base = status(id);
+            if (n == 0)
+                first = base;
+            else if (base != first)
+                throw std::runtime_error("a deleted thread's stack was not taken again");
+            e.cpu.gpr[4] = id;
+            e.cpu.gpr[31] = 0x3604;
+            if (!e.call(0x36d0, 0x3604) || e.cpu.gpr[2] != 0)
+                throw std::runtime_error("native DeleteThread failed");
+        }
+        e.cpu.pc = caller;
+    }
     void stackProbe(Env &e)
     {
         e.w32(e.cpu.gpr[29] - 8, 0x55555555);
@@ -99,6 +135,8 @@ namespace
     const Registration timerRegistration("timer.irx", 0xabcd, 0x4000, 0x200, timerEntries, 2);
     const Entry threadEntries[] = {{0x3000, threadStatus}};
     const Registration threadRegistration("thread.irx", 0x6789, 0x3000, 0x200, threadEntries, 1);
+    const Entry churnEntries[] = {{0x3600, threadChurn}};
+    const Registration churnRegistration("churn.irx", 0x5432, 0x3600, 0x200, churnEntries, 1);
     const Entry probeEntries[] = {{0x3400, stackProbe}};
     const Registration probeRegistration("probe.irx", 0x9876, 0x3400, 0x100, probeEntries, 1);
     const Entry clockEntries[] = {{0x2000, clockConversion}};
@@ -193,6 +231,21 @@ int main()
         Image probe{"probe.irx", 0x9876, 0x3400, 0x3400, 0x4000, std::vector<uint8_t>(0x100), {}, {}, false};
         host.addImage(std::move(probe));
         check(host.startImage("probe.irx") == 2, "callback stack isolated from native tasks");
+    }
+    {
+        bozo::libs::Libraries l;
+        CompiledLibraries host(l, 0x10000);
+        Image image{"churn.irx",
+                    0x5432,
+                    0x3600,
+                    0x3600,
+                    0x4000,
+                    std::vector<uint8_t>(0x200),
+                    {{0x36c0, "thbase", 4}, {0x36c8, "thbase", 22}, {0x36d0, "thbase", 5}},
+                    {},
+                    false};
+        host.addImage(std::move(image));
+        check(host.startImage("churn.irx") == 1, "deleted threads' stacks are taken again (no arena exhaustion)");
     }
     {
         bozo::libs::Libraries l;

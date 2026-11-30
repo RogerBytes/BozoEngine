@@ -80,6 +80,26 @@ namespace bozo::native::irx
         uint64_t deferredTarget = 0;
         uint32_t transferSerial = 0;
         uint32_t nextStack = 0x1fe000, invokeDepth = 0;
+        // Stacks of deleted tasks (base << 32 | bytes), taken again by the next tasks they fit: a game that creates and
+        // deletes IOP threads at each map load (Steambot Chronicles) would otherwise run the arena out.
+        std::vector<uint64_t> freeStacks;
+        // The top of a stack of at least `bytes`: the smallest free one that fits (its whole size kept in `bytes`), else
+        // the arena's next.
+        uint32_t takeStack(uint32_t &bytes)
+        {
+            auto best = freeStacks.end();
+            for (auto it = freeStacks.begin(); it != freeStacks.end(); ++it)
+                if (uint32_t(*it) >= bytes && (best == freeStacks.end() || uint32_t(*it) < uint32_t(*best)))
+                    best = it;
+            if (best != freeStacks.end())
+            {
+                const uint32_t base = uint32_t(*best >> 32);
+                bytes = uint32_t(*best);
+                freeStacks.erase(best);
+                return base + bytes;
+            }
+            return 0;
+        }
         struct Interrupt
         {
             uint32_t function = 0, argument = 0, gp = 0;
@@ -386,7 +406,7 @@ namespace bozo::native::irx
             }
         };
         NativeCpu context(uint32_t function, uint32_t gp, uint32_t a0 = 0, uint32_t a1 = 0, uint32_t a2 = 0,
-                          uint32_t stackBytes = 0x4000)
+                          uint32_t stackBytes = 0x4000, uint32_t top = 0)
         {
             if (stackBytes > 0x7e000)
                 throw std::runtime_error("native library task stack is too large");
@@ -394,10 +414,15 @@ namespace bozo::native::irx
             NativeCpu cpu{};
             cpu.pc = function;
             cpu.gpr[28] = gp;
-            cpu.gpr[29] = nextStack;
-            nextStack -= stackBytes;
-            if (nextStack < 0x190000)
-                throw std::runtime_error("native library task stacks exhausted");
+            if (top)
+                cpu.gpr[29] = top; // a deleted task's stack, taken again (takeStack)
+            else
+            {
+                cpu.gpr[29] = nextStack;
+                nextStack -= stackBytes;
+                if (nextStack < 0x190000)
+                    throw std::runtime_error("native library task stacks exhausted");
+            }
             cpu.gpr[31] = kReturn;
             cpu.gpr[4] = a0;
             cpu.gpr[5] = a1;
@@ -1119,7 +1144,8 @@ namespace bozo::native::irx
                     throw std::runtime_error("native task stack request exceeds arena");
                 task.stackBytes = (std::max(requested, 0x100u) + 15u) & ~15u;
                 task.initialPriority = task.priority = read(a0 + 16);
-                task.cpu = context(fn, c.gpr[28], 0, 0, 0, task.stackBytes);
+                const uint32_t reused = takeStack(task.stackBytes);
+                task.cpu = context(fn, c.gpr[28], 0, 0, 0, task.stackBytes, reused);
                 task.stack = task.cpu.gpr[29] - task.stackBytes;
                 task.waiting = true;
                 tasks.emplace(id, std::move(task));
@@ -1155,7 +1181,11 @@ namespace bozo::native::irx
                 for (auto &[id, flag] : eventFlags)
                     std::erase(flag.waiting, it->first);
                 if (n == 5)
+                {
+                    if (it->second.stackBytes)
+                        freeStacks.push_back(uint64_t(it->second.stack) << 32 | it->second.stackBytes);
                     tasks.erase(it);
+                }
                 else
                 {
                     auto &t = it->second;
@@ -2171,6 +2201,7 @@ namespace bozo::native::irx
         p.rpcServers.clear();
         p.libraries.sif.bound.clear();
         p.nextStack = 0x1fe000;
+        p.freeStacks.clear();
         p.invokeDepth = 0;
         p.nextTask = 1;
         p.nextSema = 1;
@@ -2329,6 +2360,15 @@ namespace bozo::native::irx
         }
         else
             p.cdStream = Impl::CdStream{};
+        // Added after "cdstream": a state saved before it has no free stacks (every deleted task's stack stays used).
+        if (!a.loading() || a.sectionLeft())
+        {
+            a.begin("taskstacks");
+            fields(a, p.freeStacks);
+            a.end();
+        }
+        else
+            p.freeStacks.clear();
         a.end();
     }
 }
