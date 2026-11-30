@@ -778,6 +778,11 @@ namespace bozo::ee
         emit(kOpFieldRate, {numerator, denominator});
         if (const uint64_t c = fieldCycles(numerator, denominator))
         {
+            // The next vblank a field of the new length after the last one: counted from the start (vblanks x the
+            // field), a change after many fields of another length moved it far off (Shinobido at 60: NTSC's fields
+            // for minutes, then PAL's for a movie put the next vblank 16 s away, the movie's sound waiting for it).
+            if (c != fieldCycles_ && nextStart_ >= fieldCycles_)
+                nextStart_ = nextStart_ - fieldCycles_ + c;
             fieldCycles_ = c;
             lines_ = numerator / denominator < 55 ? 625 : 525;
         }
@@ -908,7 +913,7 @@ namespace bozo::ee
     void Kernel::vblankStart()
     {
         ++vblankCount_;
-        nextStart_ = static_cast<uint64_t>(vblankCount_ + 1) * fieldCycles_;
+        nextStart_ += fieldCycles_; // a field after this one ((vblanks + 1) x the field while its length never changed)
         // Threads waiting for this vblank, by thread id (calllog: not in the order they blocked).
         std::vector<int32_t> woken;
         for (const auto &[id, t] : threads_)
