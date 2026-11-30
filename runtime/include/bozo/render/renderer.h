@@ -277,6 +277,14 @@ namespace bozo::render
         // nothing presents (headless) and for a point not read yet.
         void wantDepth();
         bool depthAt(float gsX, float gsY, uint32_t &gsZ);
+        // The picture a game reads back from its frame buffer (Steambot Chronicles' menus, drawn over a half-size copy of
+        // the screen): the next present's picture (the frame, the movie and display pictures and the 2D, before anything
+        // the window draws over them), its rectangle (x, y, width, height) in the frame's screen pixels (from the Screen's
+        // origin, 0 .. width / height, rows top-down) averaged down to outWidth x outHeight, RGBA (R in the low byte, rows
+        // top-down, alpha 0x80). Waits up to timeoutMs for that present; false at once when nothing has presented in the
+        // last second (headless), and on a timeout.
+        bool readPicture(float x, float y, float width, float height, int outWidth, int outHeight, std::vector<uint32_t> &rgba,
+                         int timeoutMs = 500);
         // The frame being built's GS Z per unit of z / w.
         float gsZScale() const { return m_building.screen.gsZScale; }
         // A port's numbering of its draw groups (kept: the platform layer may sort by it).
@@ -538,5 +546,19 @@ namespace bozo::render
         std::unordered_map<uint64_t, double> m_depthTilesWanted;       // tile -> when depthAt last asked for it (seconds)
         int m_depthWidth = 0, m_depthHeight = 0;
         Screen m_depthScreen;
+        // readPicture's request, taken by the next present (readPictureNow).
+        struct PictureRequest
+        {
+            float x = 0, y = 0, width = 0, height = 0;
+            int outWidth = 0, outHeight = 0;
+            uint64_t serial = 0, served = 0;
+            std::vector<uint32_t> rgba;
+        };
+        std::mutex m_pictureMutex;
+        std::condition_variable m_pictureServed;
+        PictureRequest m_picture;
+        std::atomic<bool> m_pictureWanted{false};
+        std::atomic<double> m_presentedAt{-10.0}; // the last present's time (seconds)
+        void readPictureNow(float x, float y, float width, float height, const Screen &screen, unsigned framebuffer);
     };
 }

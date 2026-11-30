@@ -1417,6 +1417,88 @@ void main()
 
     void Renderer::wantDepth() { m_depthWantedAt.store(secondsNow(), std::memory_order_relaxed); }
 
+    bool Renderer::readPicture(float x, float y, float width, float height, int outWidth, int outHeight,
+                               std::vector<uint32_t> &rgba, int timeoutMs)
+    {
+        if (outWidth <= 0 || outHeight <= 0 || width <= 0.0f || height <= 0.0f)
+            return false;
+        if (secondsNow() - m_presentedAt.load(std::memory_order_relaxed) > 1.0)
+            return false; // nothing presents (headless, or the window is away)
+        std::unique_lock<std::mutex> lock(m_pictureMutex);
+        const uint64_t serial = ++m_picture.serial;
+        m_picture.x = x;
+        m_picture.y = y;
+        m_picture.width = width;
+        m_picture.height = height;
+        m_picture.outWidth = outWidth;
+        m_picture.outHeight = outHeight;
+        m_pictureWanted.store(true, std::memory_order_release);
+        if (!m_pictureServed.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] { return m_picture.served >= serial; }))
+            return false;
+        if (m_picture.served != serial)
+            return false;
+        rgba = m_picture.rgba;
+        return true;
+    }
+
+    // At the end of a present: the picture just drawn into the caller's framebuffer, the asked-for rectangle of the frame's
+    // screen read back at once (one ReadPixels: a menu's open, not every present) and box-averaged to the size asked for.
+    void Renderer::readPictureNow(float x, float y, float width, float height, const Screen &screen, unsigned framebuffer)
+    {
+        const gl::Api &g = gl::api();
+        PictureRequest want;
+        {
+            std::lock_guard<std::mutex> lock(m_pictureMutex);
+            want = m_picture;
+            want.rgba.clear();
+        }
+        std::vector<uint32_t> out(static_cast<size_t>(want.outWidth) * static_cast<size_t>(want.outHeight), 0x80000000u);
+        if (screen.width > 0.0f && screen.height > 0.0f && width > 0.0f && height > 0.0f)
+        {
+            // The rectangle in window pixels (GL's rows bottom-up: the picture's top at y + height).
+            const float sx = width / screen.width, sy = height / screen.height;
+            const int x0 = static_cast<int>(std::floor(x + want.x * sx)), x1 = static_cast<int>(std::ceil(x + (want.x + want.width) * sx));
+            const int top = static_cast<int>(std::floor(y + height - want.y * sy));
+            const int bottom = static_cast<int>(std::ceil(y + height - (want.y + want.height) * sy));
+            const int w = std::max(1, x1 - x0), h = std::max(1, top - bottom);
+            std::vector<uint8_t> pixels(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+            g.BindFramebuffer(gl::kFramebuffer, framebuffer);
+            g.ReadBuffer(framebuffer ? gl::GLenum(0x8CE0) /* GL_COLOR_ATTACHMENT0 */ : gl::kBack);
+            g.PixelStorei(gl::kPackAlignment, 4);
+            g.ReadPixels(x0, bottom, w, h, gl::kRgba, gl::kUnsignedByte, pixels.data());
+            // Each output pixel the average of the window pixels under it (rows flipped to top-down).
+            for (int oy = 0; oy < want.outHeight; ++oy)
+            {
+                const int ry0 = oy * h / want.outHeight, ry1 = std::max(ry0 + 1, (oy + 1) * h / want.outHeight);
+                for (int ox = 0; ox < want.outWidth; ++ox)
+                {
+                    const int rx0 = ox * w / want.outWidth, rx1 = std::max(rx0 + 1, (ox + 1) * w / want.outWidth);
+                    uint32_t sum[3] = {0, 0, 0}, n = 0;
+                    for (int ry = ry0; ry < ry1 && ry < h; ++ry)
+                        for (int rx = rx0; rx < rx1 && rx < w; ++rx)
+                        {
+                            const uint8_t *px = &pixels[(static_cast<size_t>(h - 1 - ry) * static_cast<size_t>(w) + static_cast<size_t>(rx)) * 4u];
+                            sum[0] += px[0];
+                            sum[1] += px[1];
+                            sum[2] += px[2];
+                            ++n;
+                        }
+                    if (n)
+                        out[static_cast<size_t>(oy) * static_cast<size_t>(want.outWidth) + static_cast<size_t>(ox)] =
+                            (sum[0] / n) | (sum[1] / n) << 8 | (sum[2] / n) << 16 | 0x80000000u;
+                }
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_pictureMutex);
+            if (m_picture.serial == want.serial)
+                m_pictureWanted.store(false, std::memory_order_relaxed);
+            m_picture.rgba = std::move(out);
+            m_picture.served = want.serial;
+        }
+        m_pictureServed.notify_all();
+    }
+
     bool Renderer::depthAt(float gsX, float gsY, uint32_t &gsZ)
     {
         std::lock_guard<std::mutex> lock(m_depthMutex);
@@ -2357,6 +2439,10 @@ void main()
         g.UseProgram(0);
         g.Enable(gl::kBlend);
         g.BlendFunc(gl::kSrcAlpha, gl::kOneMinusSrcAlpha);
+        // A picture the game reads back (readPicture): this present's, before the window draws anything over it.
+        if (m_pictureWanted.load(std::memory_order_acquire))
+            readPictureNow(x, y, width, height, m_shown ? m_shown->screen : (overlay ? overlay->screen : Screen{}), gpu.presentTo);
+        m_presentedAt.store(secondsNow(), std::memory_order_relaxed);
         return true;
     }
 
