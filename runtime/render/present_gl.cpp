@@ -91,8 +91,8 @@ void main()
 }
 )";
 
-        // (A - B) * C + D on the GPU's blender (a factor per colour). What it has no form for, a colour times 1 + C, saturates the
-        // factor at 1.
+        // (A - B) * C + D on the GPU's blender (a factor per colour). A colour times 1 + C (A = D, B = 0) has no form here:
+        // those draws blend in the shader instead (shaderBlend below).
         void applyGsBlend(const gl::Api &g, const Material &m)
         {
             const uint32_t a = m.blendA, b = m.blendB, c = m.blendC, d = m.blendD;
@@ -283,6 +283,7 @@ void main()
     }
     if (uTextured != 0 && uTextureAlpha == 0)
         fragColor.a = colour.a;
+    float sourceAlpha = fragColor.a;   // the GS's As may exceed 0x80 (1.0): the shader blend reads it unclamped
     fragColor = clamp(fragColor, 0.0, 1.0);
     if (uAlphaTest != 0)
     {
@@ -311,7 +312,7 @@ void main()
         // (0x80 = 1.0, truncated) or FIX.
         vec4 target = texelFetch(uBlendDestination, ivec2(gl_FragCoord.xy), 0);
         vec3 cs = gsBytes(fragColor).rgb, cd = floor(target.rgb * 255.0 + 0.5), zero = vec3(0.0);
-        float as = floor(fragColor.a * 128.0 + 0.01), ad = floor(target.a * 128.0 + 0.01);
+        float as = min(floor(sourceAlpha * 128.0 + 0.01), 255.0), ad = floor(target.a * 128.0 + 0.01);
         vec3 a = uBlendForm.x < 0.5 ? cs : uBlendForm.x < 1.5 ? cd : zero;
         vec3 b = uBlendForm.y < 0.5 ? cs : uBlendForm.y < 1.5 ? cd : zero;
         vec3 d = uBlendForm.w < 0.5 ? cs : uBlendForm.w < 1.5 ? cd : zero;
@@ -2161,9 +2162,11 @@ void main()
             const auto channel = [&](uint32_t bit) { return (m.colourMask >> bit) & 1u ? gl::kTrue : gl::kFalse; };
             g.ColorMask(alphaOnly ? gl::kFalse : channel(0),alphaOnly ? gl::kFalse : channel(1),
                         alphaOnly ? gl::kFalse : channel(2),channel(3));
-            // GS arithmetic, image passes: the GS blend in the shader, against a copy of the target, so its factor and
-            // its (A - B) x C / 128 truncate as on the GS (the GPU blender cannot). A few full-screen layers a frame.
-            const bool shaderBlend = m.gsBlend && m.fromFrame && m.source && Renderer::instance().gsArithmetic();
+            // The GS blend in the shader, against a copy of the target: for GS-arithmetic image passes (the factor and
+            // (A - B) x C / 128 truncate as on the GS), and for any draw whose form the GPU blender has no factors for:
+            // X x C + X (A = D, B = 0: ALPHA 0x49 Cd x (1 + As), 0x08 Cs x (1 + As)). Rare: a few draws a frame.
+            const bool timesOnePlus = m.blendA == m.blendD && m.blendB == 2u && m.blendA != 2u;
+            const bool shaderBlend = m.gsBlend && ((m.fromFrame && m.source && Renderer::instance().gsArithmetic()) || timesOnePlus);
             g.Uniform1i(gpu.locShaderBlend, shaderBlend ? 1 : 0);
             if (shaderBlend)
             {
