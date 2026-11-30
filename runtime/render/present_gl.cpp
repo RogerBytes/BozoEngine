@@ -191,6 +191,8 @@ uniform int uShaderBlend;
 uniform vec4 uBlendForm; // A, B, C, D
 uniform float uBlendFix;
 uniform sampler2D uBlendDestination;
+uniform int uDate;            // Material::destinationAlpha: 0 off, 1 pass where the target's alpha is below 0x80, 2 where set
+uniform sampler2D uDateTex;   // the target so far
 out vec4 fragColor;
 // A value the GS holds as a byte, from its normalized float: the small bias keeps exact bytes that interpolation or
 // filtering left a hair below (127.99998) from truncating one lower.
@@ -247,6 +249,13 @@ vec4 sampled()
 }
 void main()
 {
+    if (uDate != 0)
+    {
+        // The target keeps GS alpha 0x80 as 1.0 (255): bit 7 set is 255 in its 8 bits, 0x7F and below 254 or less.
+        bool set = texelFetch(uDateTex, ivec2(gl_FragCoord.xy), 0).a >= 254.5 / 255.0;
+        if (set != (uDate == 2))
+            discard;
+    }
     vec4 vertex = uUseQ != 0 ? vColScreen : vCol;
     vec4 colour = vertex * (255.0 / 128.0);
     if (uTextured == 0 && uDirectColour != 0)
@@ -473,7 +482,7 @@ void main()
                   locImageRadius=-1,locImageStep=-1,locImageKernel=-1,locImageDepth=-1,locImageDepthColours=-1,locImageDepthTex=-1,
                   locImageWeights=-1,locImageSize=-1,locImageAlpha=-1,locImageAlphaTex=-1,
                   locImageChain=-1,locImageChainTaps=-1,locImageChainColour=-1,locGsArithmetic=-1,
-                  locShaderBlend=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,
+                  locShaderBlend=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,locDate=-1,locDateTex=-1,
                   locLodMode = -1, locLodScale = -1, locLodBias = -1;
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
@@ -502,6 +511,8 @@ void main()
         int targetWidth = 0, targetHeight = 0;
         bool targetFiltered = false; // bilinear (render scale other than 1) rather than point
         gl::GLuint targetCopy = 0;   // Material::sampleTarget: the target's colour, copied per batch
+        gl::GLuint dateCopy = 0;     // Material::destinationAlpha: the target so far, copied per batch
+        int dateWidth = 0, dateHeight = 0;
         int copyWidth = 0, copyHeight = 0;
         struct Target {
             gl::GLuint fbo = 0, colour = 0, depth = 0;
@@ -996,6 +1007,8 @@ void main()
             locImageSize=g.GetUniformLocation(shader,"uImageSize");
             locImageAlpha=g.GetUniformLocation(shader,"uImageAlpha");
             locImageAlphaTex=g.GetUniformLocation(shader,"uImageAlphaTex");
+            locDate=g.GetUniformLocation(shader,"uDate");
+            locDateTex=g.GetUniformLocation(shader,"uDateTex");
             locImageChain=g.GetUniformLocation(shader,"uImageChain");
             locImageChainTaps=g.GetUniformLocation(shader,"uImageChainTaps[0]");
             locImageChainColour=g.GetUniformLocation(shader,"uImageChainColour");
@@ -2250,7 +2263,7 @@ void main()
             g.Uniform1i(gpu.locAlphaFunc, static_cast<int>(m.alphaFunc));
             const std::shared_ptr<const Texture> &texture = batch.texture;
             const int textured = m.textured && texture ? 1 : 0, alphaTest = m.alphaTest ? 1 : 0;
-            const int opaque = !m.gsBlend && m.blend == Material::Blend::Opaque ? 1 : 0, fog = m.fog ? 1 : 0;
+            const int opaque = !m.gsBlend && m.blend == Material::Blend::Opaque && !m.frameAlpha ? 1 : 0, fog = m.fog ? 1 : 0;
             const float fogColour[3] = {static_cast<float>(m.fogColour & 0xffu) / 255.0f, static_cast<float>((m.fogColour >> 8) & 0xffu) / 255.0f,
                                         static_cast<float>((m.fogColour >> 16) & 0xffu) / 255.0f};
             g.Uniform1i(gpu.locOpaque, opaque);
@@ -2311,6 +2324,31 @@ void main()
                     g.TexParameteri(gl::kTexture2D,gl::kTextureMagFilter,gl::kLinear);
                     g.Uniform1i(gpu.locImageAlphaTex,2);
                 }
+                g.ActiveTexture(gl::kTexture0);
+            }
+            // TEST.DATE: the target so far on unit 4 (3 is the shader blend's destination), its alpha tested per fragment.
+            g.Uniform1i(gpu.locDate, static_cast<int>(m.destinationAlpha));
+            if (m.destinationAlpha != Material::DestinationAlpha::Off)
+            {
+                const int sw = drawingTarget ? drawWidth : w, sh = drawingTarget ? drawHeight : h;
+                g.ActiveTexture(gl::kTexture0 + 4);
+                if (!gpu.dateCopy || gpu.dateWidth != sw || gpu.dateHeight != sh)
+                {
+                    if (gpu.dateCopy)
+                        g.DeleteTextures(1, &gpu.dateCopy);
+                    gpu.dateCopy = gpu.makeTexture(nullptr, sw, sh, gl::kClampToEdge);
+                    gpu.dateWidth = sw;
+                    gpu.dateHeight = sh;
+                }
+                g.BindTexture(gl::kTexture2D, gpu.dateCopy);
+                g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, gl::kNearest);
+                g.TexParameteri(gl::kTexture2D, gl::kTextureMagFilter, gl::kNearest);
+                if (!drawingTarget && gpu.msSamples)
+                    gpu.resolve();
+                g.CopyTexSubImage2D(gl::kTexture2D, 0, 0, 0, 0, 0, sw, sh);
+                if (!drawingTarget && gpu.msSamples)
+                    g.BindFramebuffer(gl::kFramebuffer, gpu.msFbo);
+                g.Uniform1i(gpu.locDateTex, 4);
                 g.ActiveTexture(gl::kTexture0);
             }
             if (m.fromFrame) {

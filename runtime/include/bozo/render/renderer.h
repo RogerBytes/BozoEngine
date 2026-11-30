@@ -93,6 +93,15 @@ namespace bozo::render
         } blend = Blend::Alpha;
         uint8_t alphaRef = 0; // texels at or below are discarded when alphaTest
         bool alphaTest = false;
+        // TEST.DATE: the draw passes only where the target's alpha so far (GS units: 0x80, the 1.0 the target keeps, and
+        // up) is below 0x80 (Clear: DATM 0) or 0x80 and up (Set: DATM 1). The target is copied for it before the draw.
+        // A game's outlines: an inflated dark mesh drawn where the frame's alpha is set, not over the characters (their
+        // pixels written with alpha 0).
+        enum class DestinationAlpha : uint8_t { Off, Clear, Set };
+        DestinationAlpha destinationAlpha = DestinationAlpha::Off;
+        // The draw writes its own alpha into the target even when opaque, as the GS writes As (what a later draw's
+        // destination alpha test or DST_ALPHA blend reads); without it an opaque draw's alpha is 1.
+        bool frameAlpha = false;
         bool depthTest = true; // GS depth: larger is nearer (GEQUAL)
         bool depthWrite = true; // independent of depthTest; no test means an unconditional write
         bool clampU = false, clampV = false; // CLAMP's WMS / WMT: the texture's edge past 0..1 (else it repeats)
