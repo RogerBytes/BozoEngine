@@ -187,6 +187,10 @@ uniform int uImageChain;
 uniform vec4 uImageChainTaps[16]; // (offset, alpha) pairs
 uniform float uImageChainColour;
 uniform int uGsArithmetic;
+uniform int uShaderBlend;
+uniform vec4 uBlendForm; // A, B, C, D
+uniform float uBlendFix;
+uniform sampler2D uBlendDestination;
 out vec4 fragColor;
 // A value the GS holds as a byte, from its normalized float: the small bias keeps exact bytes that interpolation or
 // filtering left a hair below (127.99998) from truncating one lower.
@@ -302,6 +306,18 @@ void main()
     // truncated bytes, where the 8-bit target would round to nearest. Additive and alpha blends then sum bytes.
     if (uGsArithmetic != 0 && !gsArithmetic && (uTarget != 0 || uImageRadius != 0 || uImageChain != 0 || uLevels != 0))
         fragColor.rgb = gsBytes(fragColor).rgb / 255.0;
+    if (uShaderBlend != 0) {
+        // The GS blend in bytes: floor((A - B) x C / 128) + D, clamped; C the source's or the target's alpha
+        // (0x80 = 1.0, truncated) or FIX.
+        vec4 target = texelFetch(uBlendDestination, ivec2(gl_FragCoord.xy), 0);
+        vec3 cs = gsBytes(fragColor).rgb, cd = floor(target.rgb * 255.0 + 0.5), zero = vec3(0.0);
+        float as = floor(fragColor.a * 128.0 + 0.01), ad = floor(target.a * 128.0 + 0.01);
+        vec3 a = uBlendForm.x < 0.5 ? cs : uBlendForm.x < 1.5 ? cd : zero;
+        vec3 b = uBlendForm.y < 0.5 ? cs : uBlendForm.y < 1.5 ? cd : zero;
+        vec3 d = uBlendForm.w < 0.5 ? cs : uBlendForm.w < 1.5 ? cd : zero;
+        float c = uBlendForm.z < 0.5 ? as : uBlendForm.z < 1.5 ? ad : uBlendFix;
+        fragColor.rgb = clamp(floor((a - b) * c / 128.0) + d, 0.0, 255.0) / 255.0;
+    }
     if (uOpaque != 0)
         fragColor.a = 1.0;
     if(uImageAlpha != 0)
@@ -456,6 +472,7 @@ void main()
                   locImageRadius=-1,locImageStep=-1,locImageKernel=-1,locImageDepth=-1,locImageDepthColours=-1,locImageDepthTex=-1,
                   locImageWeights=-1,locImageSize=-1,locImageAlpha=-1,locImageAlphaTex=-1,
                   locImageChain=-1,locImageChainTaps=-1,locImageChainColour=-1,locGsArithmetic=-1,
+                  locShaderBlend=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,
                   locLodMode = -1, locLodScale = -1, locLodBias = -1;
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
@@ -479,6 +496,8 @@ void main()
         gl::GLuint presentTo = 0; // the framebuffer present() was called with (the window's, or a capture's own)
         gl::GLuint imageDepth=0;
         int imageDepthWidth=0,imageDepthHeight=0;
+        gl::GLuint blendDestination=0;   // the target before a GS-arithmetic image blend (blended in the shader)
+        int blendDestinationWidth=0,blendDestinationHeight=0;
         int targetWidth = 0, targetHeight = 0;
         bool targetFiltered = false; // bilinear (render scale other than 1) rather than point
         gl::GLuint targetCopy = 0;   // Material::sampleTarget: the target's colour, copied per batch
@@ -980,6 +999,8 @@ void main()
             locImageChainTaps=g.GetUniformLocation(shader,"uImageChainTaps[0]");
             locImageChainColour=g.GetUniformLocation(shader,"uImageChainColour");
             locGsArithmetic=g.GetUniformLocation(shader,"uGsArithmetic");
+            locShaderBlend=g.GetUniformLocation(shader,"uShaderBlend");locBlendForm=g.GetUniformLocation(shader,"uBlendForm");
+            locBlendFix=g.GetUniformLocation(shader,"uBlendFix");locBlendDestination=g.GetUniformLocation(shader,"uBlendDestination");
             locTextureFunction = g.GetUniformLocation(shader, "uTextureFunction");
             locTextureAlpha = g.GetUniformLocation(shader, "uTextureAlpha");
             locLodMode = g.GetUniformLocation(shader, "uLodMode");
@@ -1047,6 +1068,8 @@ void main()
                     g.DeleteTextures(1, t);
             if(imageDepth)g.DeleteTextures(1,&imageDepth);
             imageDepth=0;imageDepthWidth=imageDepthHeight=0;
+            if(blendDestination)g.DeleteTextures(1,&blendDestination);
+            blendDestination=0;blendDestinationWidth=blendDestinationHeight=0;
             if (depth != 0)
                 g.DeleteRenderbuffers(1, &depth);
             if (fbo != 0)
@@ -2138,7 +2161,34 @@ void main()
             const auto channel = [&](uint32_t bit) { return (m.colourMask >> bit) & 1u ? gl::kTrue : gl::kFalse; };
             g.ColorMask(alphaOnly ? gl::kFalse : channel(0),alphaOnly ? gl::kFalse : channel(1),
                         alphaOnly ? gl::kFalse : channel(2),channel(3));
-            if (m.gsBlend)
+            // GS arithmetic, image passes: the GS blend in the shader, against a copy of the target, so its factor and
+            // its (A - B) x C / 128 truncate as on the GS (the GPU blender cannot). A few full-screen layers a frame.
+            const bool shaderBlend = m.gsBlend && m.fromFrame && m.source && Renderer::instance().gsArithmetic();
+            g.Uniform1i(gpu.locShaderBlend, shaderBlend ? 1 : 0);
+            if (shaderBlend)
+            {
+                g.Disable(gl::kBlend);
+                if (drawingTarget) g.BindFramebuffer(gl::kFramebuffer, gpu.auxiliary[drawingTarget].fbo);
+                else gpu.resolve();
+                g.ActiveTexture(gl::kTexture0 + 3);
+                if (!gpu.blendDestination) g.GenTextures(1, &gpu.blendDestination);
+                g.BindTexture(gl::kTexture2D, gpu.blendDestination);
+                if (gpu.blendDestinationWidth != drawWidth || gpu.blendDestinationHeight != drawHeight)
+                {
+                    g.TexImage2D(gl::kTexture2D, 0, gl::kRgba8, drawWidth, drawHeight, 0, gl::kRgba, gl::kUnsignedByte, nullptr);
+                    gpu.blendDestinationWidth = drawWidth; gpu.blendDestinationHeight = drawHeight;
+                }
+                g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, gl::kNearest);
+                g.TexParameteri(gl::kTexture2D, gl::kTextureMagFilter, gl::kNearest);
+                g.CopyTexSubImage2D(gl::kTexture2D, 0, 0, 0, 0, 0, drawWidth, drawHeight);
+                g.BindFramebuffer(gl::kFramebuffer, drawingTarget ? gpu.auxiliary[drawingTarget].fbo : gpu.drawFbo());
+                g.Uniform1i(gpu.locBlendDestination, 3);
+                g.ActiveTexture(gl::kTexture0);
+                const float form[4] = {float(m.blendA), float(m.blendB), float(m.blendC), float(m.blendD)};
+                g.Uniform4fv(gpu.locBlendForm, 1, form);
+                g.Uniform1f(gpu.locBlendFix, float(m.blendFix));
+            }
+            else if (m.gsBlend)
                 applyGsBlend(g, m);
             else if (m.blend == Material::Blend::Opaque || alphaOnly)
                 g.Disable(gl::kBlend);
