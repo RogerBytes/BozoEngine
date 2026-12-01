@@ -454,6 +454,26 @@ static void testPortStream()
     m.setPortStream(nullptr);
 }
 
+static void testGaussian()
+{
+    // Off unless a port asks; four samples of 0x7000 at the fraction 0: 4807, 22963, 4871 and -1 (the table's 0xFF,
+    // 0x1FF, 0x100 and 0) times 0x7000, each shifted right 15 (-0.875 to -1): 4206 + 20092 + 4262 - 1.
+    eq("gaussian off by default", Mixer::gaussianInterpolation(), 0);
+    eq("gaussian, a constant at 0", Mixer::gaussian(0x7000, 0x7000, 0x7000, 0x7000, 0u), 28559);
+    // a unit step at each sample: the weights alone, each of the 256 sets summing to 0x7F7F-0x7F81
+    for (uint32_t i = 0; i < 256u; ++i)
+    {
+        const int32_t sum = Mixer::gaussian(0x8000 - 1, 0x8000 - 1, 0x8000 - 1, 0x8000 - 1, i << 4u);
+        if (sum < 0x7F7F - 6 || sum > 0x7F81)
+            eq("gaussian, the weights' sum", sum, 0x7F80);
+    }
+    // the fraction's low 4 bits do not count; y1 alone at 0 is its weight 0x59B3
+    eq("gaussian, y1 alone", Mixer::gaussian(0, 0x8000, 0, 0, 0xFu), 0x59B3);
+    Mixer::setGaussianInterpolation(true);
+    eq("gaussian on", Mixer::gaussianInterpolation(), 1);
+    Mixer::setGaussianInterpolation(false);
+}
+
 int main()
 {
     testPortStream();
@@ -465,6 +485,7 @@ int main()
     testInitMixing();
     testLibsd();
     testReference();
+    testGaussian();
     if (g_failures != 0)
     {
         std::printf("%d failure(s)\n", g_failures);
