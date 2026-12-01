@@ -95,6 +95,14 @@ namespace bozo::audio
         void clearEffectArea(int mode, uint32_t end);
         static uint32_t effectAreaBytes(int mode);
 
+        // How voices are resampled between their samples, for every mixer: 4-point Catmull-Rom (the default: nearly flat
+        // up to the top) or the SPU2's own 4-point Gaussian table (setGaussianInterpolation(true): the highs rolled off
+        // as the console's, e.g. -2.5 dB at 8-12 kHz and -4 dB at 12-16 kHz in Shinobido's music). A port's choice.
+        static void setGaussianInterpolation(bool on);
+        static bool gaussianInterpolation();
+        // The Gaussian interpolation between y1 and y2 at t, a 12-bit fraction (y0..y3 four consecutive samples).
+        static int32_t gaussian(int32_t y0, int32_t y1, int32_t y2, int32_t y3, uint32_t t);
+
         // A group's mix switches (MMIX: bits 0-3 group 0's output into group 1, 4-7 the input, 8-11 the voices; wet
         // right, wet left, dry right, dry left) and its input volume (16-bit level).
         void setMix(int group, uint16_t mix);
