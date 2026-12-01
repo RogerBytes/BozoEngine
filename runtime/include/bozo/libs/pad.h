@@ -56,7 +56,9 @@ namespace bozo::libs
     // held for reads at frames [frame, frame + frames). Buttons: CROSS CIRCLE SQUARE TRIANGLE L1 R1 L2 R2 UP DOWN
     // LEFT RIGHT START SELECT L3 R3. Player 1 always has a controller; players 2-4 only when they have a script (as
     // the reference's PS2X_PAD2_SCRIPT..PS2X_PAD4_SCRIPT). The D-pad also moves the left stick to its end (as the
-    // reference's input does) and every button pressed reports full pressure.
+    // reference's input does) and every button pressed reports full pressure. Sticks alone, with no button bit and no
+    // pressure: LUP LDOWN LLEFT LRIGHT (left stick) and RUP RDOWN RLEFT RRIGHT (right stick) push that stick to its end;
+    // they override the D-pad's push on the same axis (a game that reads the D-pad apart can be given stick moves).
     class ScriptInput final : public PadInput
     {
     public:
@@ -69,6 +71,7 @@ namespace bozo::libs
         {
             uint32_t from = 0, until = 0;
             uint16_t button = 0;
+            uint8_t axis = 0, value = 0x80; // a stick entry: axis 1-4 (lx, ly, rx, ry) pushed to value; 0: a button
         };
         std::map<int, std::vector<Press>> presses_;
     };

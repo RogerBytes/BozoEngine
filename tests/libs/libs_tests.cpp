@@ -415,6 +415,19 @@ void nativeCardStateKeepsHostFolder() {
     }
     std::error_code ec;std::filesystem::remove_all(root,ec);
 }
+void scriptSticks() {
+    bozo::libs::ScriptInput input;std::string error;
+    eq("stick names parse",input.load(0,"0:LUP/2,0:RRIGHT/2,4:UP/2,4:LDOWN/2,8:LEFT/2",error),true);
+    bozo::libs::PadInputState s;
+    input.read(0,0,s);
+    eq("LUP: no button",s.buttons,0);eq("LUP: left stick up",s.ly,0x00);eq("LUP: lx centred",s.lx,0x80);
+    eq("RRIGHT: right stick right",s.rx,0xFF);eq("stick entries press nothing",s.pressure[2],0);
+    input.read(4,0,s);
+    eq("D-pad up still a button",s.buttons,bozo::libs::kPadUp);eq("LDOWN wins over the D-pad's push",s.ly,0xFF);
+    input.read(8,0,s);eq("D-pad alone still pushes the stick",s.lx,0x00);
+    input.read(10,0,s);eq("released sticks centre",s.ly,0x80);
+    bozo::libs::ScriptInput bad;eq("unknown names still refused",bad.load(0,"0:LSIDE/2",error),false);
+}
 void liveScriptInput() {
     const auto path=std::filesystem::temp_directory_path()/
         ("bozo-live-pad-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -930,6 +943,7 @@ int main()
     nativeDualLayerIso();
     nativeCardDirectories();
     liveScriptInput();
+    scriptSticks();
     linearPssDemux();
     sifGetOtherData();
     {
