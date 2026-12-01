@@ -337,13 +337,17 @@ namespace bozo::audio
 
     // A transfer's end, as libsd's DMA interrupt reports it: the channel's handler (handler(channel, its argument)),
     // else its callback (callback(0)), shortly after, as an interrupt handler.
-    void Libsd::transferDone(uint32_t channel)
+    void Libsd::transferDone(uint32_t channel, uint32_t work)
     {
         const Callback &handler = m_state.transHandler[channel], &callback = m_state.transCallback[channel];
-        if (handler.function != 0u)
-            m_host.interruptCall(handler.function, channel, handler.argument, handler.gp, kTransferDelay);
-        else if (callback.function != 0u)
-            m_host.interruptCall(callback.function, 0u, 0u, callback.gp, kTransferDelay);
+        const Callback &target = handler.function != 0u ? handler : callback;
+        if (target.function == 0u)
+            return;
+        const uint32_t a0 = handler.function != 0u ? channel : 0u, a1 = handler.function != 0u ? handler.argument : 0u;
+        if (work != 0u)
+            m_host.interruptCallAfterWork(target.function, a0, a1, target.gp, work + kTransferDelay);
+        else
+            m_host.interruptCall(target.function, a0, a1, target.gp, kTransferDelay);
     }
 
     // Each half is kept until a status read answers it: a driver reading the status after its handler, once the
@@ -585,7 +589,8 @@ namespace bozo::audio
     uint32_t Libsd::cleanEffectWorkArea(uint32_t core, uint32_t channel, uint32_t mode)
     {
         clearEffectWorkArea(core, channel, mode);
-        transferDone(channel & 1u);
+        const uint32_t bytes = (mode & 0xFFu) < 10u ? Mixer::effectAreaBytes(static_cast<int>(mode & 0xFFu)) : 0u;
+        transferDone(channel & 1u, bytes / 2u * kSpu2DmaCyclesPerHalfword);
         return 0u;
     }
 

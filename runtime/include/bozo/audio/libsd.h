@@ -33,6 +33,12 @@ namespace bozo::audio
         // Calls function(a0, a1) with gp as an interrupt handler, delay IOP cycles from the next point the IOP takes
         // queued interrupt calls.
         virtual void interruptCall(uint32_t function, uint32_t a0, uint32_t a1, uint32_t gp, uint32_t delay) = 0;
+        // The same, after hardware work that takes `duration` IOP cycles (an SPU2 DMA the driver chains on). A host that
+        // delivers completions at once (no transfer latency) still waits this long: drivers time their handshakes on it.
+        virtual void interruptCallAfterWork(uint32_t function, uint32_t a0, uint32_t a1, uint32_t gp, uint32_t duration)
+        {
+            interruptCall(function, a0, a1, gp, duration);
+        }
     };
 
     class Libsd
@@ -104,13 +110,18 @@ namespace bozo::audio
         // its transfer landed 2 samples before that half had played, its tail the next half's samples, a click at
         // every half; on the console its software mix of the half takes far longer than those 8 samples.
         static constexpr uint32_t kIrqResponse = 32u * 768u;
+        // SPU2 DMA time per halfword (IOP cycles), as a clear of an effect work area takes: VP2's reverb change
+        // (Csm export 8) clears core 0, then core 1, then releases its lock; the EE asks (Csi RPC 0x1c) about two
+        // frames after the request whether it is still running and sends the request again when it is not, forever
+        // if the clear takes no time. 16 is the value PS2Recomp settled on for the same handshake.
+        static constexpr uint32_t kSpu2DmaCyclesPerHalfword = 16u;
         void serialize(state::Archive &a); // the settings and callbacks (audio_state.cpp)
 
     private:
         void walk(state::Archive &a, bool handler); // serialize, in one layout
         void sync();
         uint32_t batchOne(uint32_t function, uint32_t entry, uint32_t value);
-        void transferDone(uint32_t channel);
+        void transferDone(uint32_t channel, uint32_t work = 0u); // work: hardware time before the end (IOP cycles)
         void inputHalf(uint32_t channel, uint32_t half);
         void spu2Interrupt(int core); // the mixer reached a core's IRQ address
         uint32_t blockPosition(uint32_t channel);
