@@ -294,6 +294,14 @@ namespace bozo::render
         // last second (headless), and on a timeout.
         bool readPicture(float x, float y, float width, float height, int outWidth, int outHeight, std::vector<uint32_t> &rgba,
                          int timeoutMs = 500);
+        // An auxiliary image a game reads back (Material::target 1..7, 9..15: a draw that copied the frame so far into it,
+        // Breath of Fire: Dragon Quarter's memory card picture, taken in the middle of a frame that is presented faded):
+        // the image as it is once a frame published by now has been drawn, all of it, RGBA (R in the low byte, rows
+        // top-down as the screen's, alpha 0x80), and its size. Called on the game's thread after the frame drawing into
+        // the image was published (its end); waits up to timeoutMs for a present showing that frame or a later one. False
+        // at once when nothing has presented in the last second (headless), for an image no frame has drawn, and on a
+        // timeout.
+        bool readImage(uint8_t image, int &width, int &height, std::vector<uint32_t> &rgba, int timeoutMs = 500);
         // The frame being built's GS Z per unit of z / w.
         float gsZScale() const { return m_building.screen.gsZScale; }
         // A port's numbering of its draw groups (kept: the platform layer may sort by it).
@@ -570,5 +578,20 @@ namespace bozo::render
         std::atomic<bool> m_pictureWanted{false};
         std::atomic<double> m_presentedAt{-10.0}; // the last present's time (seconds)
         void readPictureNow(float x, float y, float width, float height, const Screen &screen, unsigned framebuffer);
+        // readImage's request, taken by the first present showing a frame of serial `after` or later (readImageNow).
+        struct ImageRequest
+        {
+            uint8_t image = 0;
+            uint64_t after = 0; // the latest published frame's serial when asked
+            uint64_t serial = 0, served = 0;
+            int width = 0, height = 0;
+            bool ok = false;
+            std::vector<uint32_t> rgba;
+        };
+        std::mutex m_imageMutex;
+        std::condition_variable m_imageServed;
+        ImageRequest m_image;
+        std::atomic<bool> m_imageWanted{false};
+        void readImageNow();
     };
 }
