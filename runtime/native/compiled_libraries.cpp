@@ -222,6 +222,11 @@ namespace bozo::native::irx
             // Libsd calls this after its actual byte copy or mixer half consumption.
             events.push_back({cycle + (readyAudioCompletions ? 0 : delay), fn, a0, a1, gp, readyAudioCompletions});
         }
+        void interruptCallAfterWork(uint32_t fn, uint32_t a0, uint32_t a1, uint32_t gp, uint32_t duration) override
+        {
+            // Hardware work keeps its time even when transfer latency is dropped.
+            events.push_back({cycle + duration, fn, a0, a1, gp, readyAudioCompletions});
+        }
         void deliverReadyAudio()
         {
             if (!readyAudioCompletions || deliveringReadyAudio || !exclusions.empty()) return;

@@ -160,6 +160,7 @@ namespace
         struct Call
         {
             uint32_t function, a0, a1, gp, delay;
+            int work = 0; // queued through interruptCallAfterWork
         };
         std::vector<Call> calls;
         uint64_t iopCycle() override { return cycle; }
@@ -168,6 +169,10 @@ namespace
         void interruptCall(uint32_t function, uint32_t a0, uint32_t a1, uint32_t gp, uint32_t delay) override
         {
             calls.push_back(Call{function, a0, a1, gp, delay});
+        }
+        void interruptCallAfterWork(uint32_t function, uint32_t a0, uint32_t a1, uint32_t gp, uint32_t duration) override
+        {
+            calls.push_back(Call{function, a0, a1, gp, duration, 1});
         }
         void w16(uint32_t at, uint16_t v) { std::memcpy(&ram[at & 0x1FFFFFu], &v, 2); }
         void w32(uint32_t at, uint32_t v) { std::memcpy(&ram[at & 0x1FFFFFu], &v, 4); }
@@ -403,7 +408,10 @@ namespace
             eq("clean end: channel 1's handler", end.function, 0x4000);
             eq("clean end: the channel", end.a0, 1);
             eq("clean end: the handler's argument", end.a1, 0x77);
-            eq("clean end: delay", end.delay, Libsd::kTransferDelay);
+            // Mode 7's area (0x18040 bytes) at the SPU2's DMA rate, then the transfer end's own latency.
+            eq("clean end: after the area's DMA time", end.delay,
+               Mixer::effectAreaBytes(7) / 2u * Libsd::kSpu2DmaCyclesPerHalfword + Libsd::kTransferDelay);
+            eq("clean end: marked as hardware work", end.work, 1);
         }
         eq("libsd handles 13", Libsd::handles(13u), 1);
         eq("libsd does not handle 29", Libsd::handles(29u), 0);
