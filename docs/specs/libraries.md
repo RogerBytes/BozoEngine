@@ -251,7 +251,7 @@ slot 0 is player 1 and port 2 slot 0 player 2. Sockets:
 Their state comes from a `PadInput` (`bozo/libs/pad.h`), by player: `ScriptInput` reads the reference runs'
 frame-keyed scripts (`harness.md` section 1, `reference/tmb/scripts/*_frames.txt`: `frame:BUTTON/frames`, the button
 held for the reads made at game frames [frame, frame + frames), player 1 unless given; players 2-4 have a controller
-only with a script, as the reference's `PS2X_PAD2_SCRIPT`..`PS2X_PAD4_SCRIPT` in `det4p.env`). The PC's devices
+only with a script, as the reference's `PS2X_PAD2_SCRIPT`..`PS2X_PAD4_SCRIPT` in `det4p.env`; the D-pad also pushes the left stick to its end, and the stick-only names `LUP` `LDOWN` `LLEFT` `LRIGHT` / `RUP` `RDOWN` `RLEFT` `RRIGHT` push one stick with no button bit or pressure, winning on their axis). The PC's devices
 (`bozo/app/device_pad.h`, milestone M2) implement it in a window: keyboard, mouse and gamepads through `input.ini`.
 `rumble(player, small, large)` receives the motors the game sets: `scePadSetActDirect`'s six bytes through
 `scePadSetActAlign`'s alignment (byte i drives the small motor, on when non-zero, if its alignment is 0; the large one,

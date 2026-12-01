@@ -1,6 +1,7 @@
 // libpad (libraries.md section 6): the DualShock 2 controllers in ports 1 and 2 and a multitap's slots, answered as the
 // reference does in its deterministic runs, their buttons from a PadInput (a frame-keyed script in the checks, the PC's
 // devices in a window).
+#include <tuple>
 #include "bozo/libs/libraries.h"
 
 #include <algorithm>
@@ -26,6 +27,18 @@ namespace bozo::libs
                 if (n == name)
                     return bit;
             return 0;
+        }
+
+        // A stick-only entry: the axis (1 lx, 2 ly, 3 rx, 4 ry) and the end it is pushed to; {0, 0x80} when not one.
+        std::pair<uint8_t, uint8_t> stickByName(const std::string &n)
+        {
+            static const std::tuple<const char *, uint8_t, uint8_t> names[] = {
+                {"LLEFT", 1, 0x00}, {"LRIGHT", 1, 0xFF}, {"LUP", 2, 0x00}, {"LDOWN", 2, 0xFF},
+                {"RLEFT", 3, 0x00}, {"RRIGHT", 3, 0xFF}, {"RUP", 4, 0x00}, {"RDOWN", 4, 0xFF}};
+            for (const auto &[name, axis, value] : names)
+                if (n == name)
+                    return {axis, value};
+            return {0, 0x80};
         }
     }
 
@@ -57,10 +70,12 @@ namespace bozo::libs
             }
             Press p;
             p.from = static_cast<uint32_t>(std::strtoul(e.substr(0, colon).c_str(), nullptr, 10));
-            p.button = buttonByName(e.substr(colon + 1, slash - colon - 1));
+            const std::string name = e.substr(colon + 1, slash - colon - 1);
+            p.button = buttonByName(name);
+            std::tie(p.axis, p.value) = stickByName(name);
             const uint64_t n = std::strtoull(e.substr(slash + 1).c_str(), nullptr, 10);
             p.until = static_cast<uint32_t>(std::min<uint64_t>(p.from + n, 0xFFFFFFFFull));
-            if (!p.button)
+            if (!p.button && !p.axis)
             {
                 error = "unknown button in pad script entry '" + e + "'";
                 return false;
@@ -89,6 +104,10 @@ namespace bozo::libs
             out.ly = 0x00;
         if (out.buttons & kPadDown)
             out.ly = 0xFF;
+        // Stick entries after the D-pad: they win on their axis.
+        for (const Press &p : it->second)
+            if (p.axis && frame >= p.from && frame < p.until)
+                (p.axis == 1 ? out.lx : p.axis == 2 ? out.ly : p.axis == 3 ? out.rx : out.ry) = p.value;
         // The reference's order puts R1 after L2 (match1p: L1 at byte 16, R1 at byte 18); L2 and R2 are never pressed
         // in the reference runs, so their places (17, 19) are the remaining ones.
         for (int i = 0; i < 12; ++i)
