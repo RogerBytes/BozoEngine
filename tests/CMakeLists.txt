@@ -247,6 +247,13 @@ if(BOZO_APP)
   endif()
   add_test(NAME native_picture_readback_gpu COMMAND bozo-picture-readback-gpu-tests)
   set_tests_properties(native_picture_readback_gpu PROPERTIES LABELS "gpu")
+  add_executable(bozo-image-readback-gpu-tests render/image_readback_gpu_tests.cpp)
+  target_link_libraries(bozo-image-readback-gpu-tests PRIVATE bozo_render SDL3::SDL3-static)
+  if(MINGW)
+    target_link_options(bozo-image-readback-gpu-tests PRIVATE -static)
+  endif()
+  add_test(NAME native_image_readback_gpu COMMAND bozo-image-readback-gpu-tests)
+  set_tests_properties(native_image_readback_gpu PROPERTIES LABELS "gpu")
 endif()
 
 # Unused native image definitions must not write packets; generic SDK output is retained.

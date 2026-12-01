@@ -1482,6 +1482,76 @@ void main()
         return true;
     }
 
+    bool Renderer::readImage(uint8_t image, int &width, int &height, std::vector<uint32_t> &rgba, int timeoutMs)
+    {
+        if (image == 0 || image >= Material::kAuxiliaryImages || image == Material::kPreviousFrame)
+            return false;
+        if (secondsNow() - m_presentedAt.load(std::memory_order_relaxed) > 1.0)
+            return false; // nothing presents (headless, or the window is away)
+        uint64_t after = 0;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            after = m_published ? m_published->serial : 0;
+        }
+        std::unique_lock<std::mutex> lock(m_imageMutex);
+        const uint64_t serial = ++m_image.serial;
+        m_image.image = image;
+        m_image.after = after;
+        m_imageWanted.store(true, std::memory_order_release);
+        if (!m_imageServed.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] { return m_image.served >= serial; }))
+            return false;
+        if (m_image.served != serial || !m_image.ok)
+            return false;
+        width = m_image.width;
+        height = m_image.height;
+        rgba = m_image.rgba;
+        return true;
+    }
+
+    // At the end of a present showing the frame asked for (or a later one): the auxiliary image as the frames drawn so far
+    // left it, read back whole (one ReadPixels: a game's rare snapshot, not every present), its rows turned top-down.
+    void Renderer::readImageNow()
+    {
+        const gl::Api &g = gl::api();
+        ImageRequest want;
+        {
+            std::lock_guard<std::mutex> lock(m_imageMutex);
+            want.image = m_image.image;
+            want.serial = m_image.serial;
+        }
+        const Gpu::Target &t = m_gpu->auxiliary[want.image];
+        std::vector<uint32_t> out;
+        const bool ok = t.fbo && t.colour && t.width > 0 && t.height > 0;
+        if (ok)
+        {
+            std::vector<uint8_t> pixels(static_cast<size_t>(t.width) * static_cast<size_t>(t.height) * 4u);
+            g.BindFramebuffer(gl::kFramebuffer, t.fbo);
+            g.ReadBuffer(gl::GLenum(0x8CE0)); // GL_COLOR_ATTACHMENT0
+            g.PixelStorei(gl::kPackAlignment, 4);
+            g.ReadPixels(0, 0, t.width, t.height, gl::kRgba, gl::kUnsignedByte, pixels.data());
+            g.BindFramebuffer(gl::kFramebuffer, m_gpu->presentTo);
+            out.resize(static_cast<size_t>(t.width) * static_cast<size_t>(t.height));
+            for (int y = 0; y < t.height; ++y)
+                for (int x = 0; x < t.width; ++x)
+                {
+                    const uint8_t *px = &pixels[(static_cast<size_t>(t.height - 1 - y) * static_cast<size_t>(t.width) + static_cast<size_t>(x)) * 4u];
+                    out[static_cast<size_t>(y) * static_cast<size_t>(t.width) + static_cast<size_t>(x)] =
+                        static_cast<uint32_t>(px[0]) | static_cast<uint32_t>(px[1]) << 8 | static_cast<uint32_t>(px[2]) << 16 | 0x80000000u;
+                }
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_imageMutex);
+            if (m_image.serial == want.serial)
+                m_imageWanted.store(false, std::memory_order_relaxed);
+            m_image.ok = ok;
+            m_image.width = ok ? t.width : 0;
+            m_image.height = ok ? t.height : 0;
+            m_image.rgba = std::move(out);
+            m_image.served = want.serial;
+        }
+        m_imageServed.notify_all();
+    }
+
     // At the end of a present: the picture just drawn into the caller's framebuffer, the asked-for rectangle of the frame's
     // screen read back at once (one ReadPixels: a menu's open, not every present) and box-averaged to the size asked for.
     void Renderer::readPictureNow(float x, float y, float width, float height, const Screen &screen, unsigned framebuffer)
@@ -2537,6 +2607,17 @@ void main()
         // A picture the game reads back (readPicture): this present's, before the window draws anything over it.
         if (m_pictureWanted.load(std::memory_order_acquire))
             readPictureNow(x, y, width, height, m_shown ? m_shown->screen : (overlay ? overlay->screen : Screen{}), gpu.presentTo);
+        // An auxiliary image the game reads back (readImage): once the frame shown is the one asked for or later.
+        if (m_imageWanted.load(std::memory_order_acquire) && m_shown)
+        {
+            uint64_t after;
+            {
+                std::lock_guard<std::mutex> lock(m_imageMutex);
+                after = m_image.after;
+            }
+            if (m_shown->serial >= after)
+                readImageNow();
+        }
         m_presentedAt.store(secondsNow(), std::memory_order_relaxed);
         return true;
     }
