@@ -225,7 +225,7 @@ namespace bozo::libs
         {
             CdState &cd = l.cd;
             cd.error = 0;
-            g.cycles = l.callCycles(kSeekCycles);
+            g.cycles = l.callCycles(cd.driveTime ? kSeekCycles : 0);
             cd.readEnd = l.now(g) + g.cycles;
             if (cd.callback)
             {
@@ -288,7 +288,7 @@ namespace bozo::libs
             CdState &cd = l.cd;
             cd.error = ok ? 0 : -1;
             cd.readBytes=ok?n*kSectorBytes:0;
-            const uint64_t drive = static_cast<uint64_t>(n) * kSectorCycles;
+            const uint64_t drive = cd.driveTime ? static_cast<uint64_t>(n) * kSectorCycles : 0;
             g.cycles = l.callCycles(cd.timedCompletion ? 0 : drive);
             cd.readEnd = l.now(g) + (cd.timedCompletion ? g.cycles + drive : g.cycles);
             if(ok && cd.callback)
