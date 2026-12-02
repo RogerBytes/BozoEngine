@@ -65,6 +65,12 @@ namespace bozo::libs
         // it returns. On: sceCdRead returns at once and the callback runs when the drive's time has passed, as on a
         // PS2; the caller's other threads run meanwhile (JC2's menu clears a pointer the read's callback then sets).
         bool timedCompletion = false;
+        // A port's choice. Off: sceCdRead, sceCdReadIOPm and sceCdSeek take no drive time: the PC reads its disc at
+        // once. In real time, a load the game makes with them leaps the EE clock by the drive's time within one frame,
+        // and sound made on that clock (a port's own compiled sound driver) leaps with it: what the leap made is cut to
+        // keep the sound on the host's time, so the music skips ahead. That was Dark Cloud's MIDI music: 0.7 to 0.9 s
+        // a load in its attract demo. The stream (sceCdSt*) keeps the drive's pace either way.
+        bool driveTime = true;
 
         // The stream (sceCdStInit / sceCdStStart / sceCdStRead / sceCdStStop).
         uint32_t ringSectors = 0, banks = 0, iopBuffer = 0;

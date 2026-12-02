@@ -93,6 +93,22 @@ int main() {
         check(call("sceCdSync",{1})==1 && d.kernel().cancelDeadline(libs::kReadDoneKey));
     }
     host.l.cd.timedCompletion=false;host.l.cd.readEnd=0;
+    // No drive time: the read and the seek take none, and the read's end is the call's own end.
+    host.l.cd.driveTime=false;
+    {
+        // Without a callback: nothing queued for the run below.
+        const uint32_t saved=host.l.cd.callback;host.l.cd.callback=0;
+        c.r[4].uw[0]=22;c.r[5].uw[0]=1;c.r[6].uw[0]=0x110000;
+        libs::Guest g(d.runtime(),&c);const uint64_t before=host.l.now(g);
+        host.l.find("sceCdRead")->handler(host.l,g);
+        check(c.r[2].sw[0]==1 && g.cycles==0 && host.l.cd.readEnd==before);
+        check(call("sceCdSync",{1})==0);
+        libs::Guest s(d.runtime(),&c);host.l.find("sceCdSeek")->handler(host.l,s);
+        check(c.r[2].sw[0]==1 && s.cycles==0);
+        check(!d.kernel().handlerQueued());
+        host.l.cd.callback=saved;
+    }
+    host.l.cd.driveTime=true;host.l.cd.readEnd=0;
     libs::Libraries independent;check(!independent.cd.callback && !independent.cd.callbackConfigured);
     const BozoFunctionEntry funcs[]={{0x100000,mainThread},{0x155000,callback}};
     const BozoResumeEntry resumes[]={{0x100000,0x100010,mainThread},{0x155000,0x155010,callback}};
