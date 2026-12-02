@@ -124,6 +124,11 @@ public:
                 sleepUntil(now + std::chrono::microseconds(250));
             }
             m_displaySeen = displayPresents().load(std::memory_order_acquire);
+            // A frame late for its refresh (it ran past it, so the present it waits for has already come) keeps the
+            // schedule below, as on the pacer's clock: a game drawing every other frame (24 ms, then 1 ms) otherwise
+            // made its light frame wait for one more refresh, a pair in three refreshes. On time, the frame takes the
+            // refresh it woke at (the monitor's own rate, 59.94 Hz or 60).
+            due = m_previous + period;
         }
         else if (cap != 0u && m_paced.load(std::memory_order_relaxed))
         {
@@ -143,7 +148,8 @@ public:
         // frames a second, the pictures uneven). Later than a period (a load, a pause) starts it again from now.
         const auto lateBy = due != Clock::time_point{} ? now - due : Clock::duration::max();
         const Clock::time_point next =
-            due != Clock::time_point{} && lateBy < std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / cap))
+            due != Clock::time_point{} && lateBy >= Clock::duration::zero() &&
+                    lateBy < std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / cap))
                 ? due
                 : now;
         // The step is the frame's span on that schedule (from the previous frame's place on it to this one's): a frame
