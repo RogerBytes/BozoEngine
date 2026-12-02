@@ -224,6 +224,7 @@ namespace bozo::render
                     if(p.depthColours){const uint64_t colours=0x4445505448524742ull;h=hash::xxh64(&colours,sizeof(colours),h);}}
                 h=hash::xxh64(&p.alphaSource,sizeof(p.alphaSource),h);
                 h=hash::xxh64(&p.alphaScale,sizeof(float),h);
+                if(p.paletteSource){h=hash::xxh64(&p.paletteSource,sizeof(p.paletteSource),h);h=hash::xxh64(p.paletteWeights.data(),sizeof(float)*3,h);}
                 if(p.chainTaps){h=hash::xxh64(&p.chainTaps,sizeof(p.chainTaps),h);h=hash::xxh64(&p.chainColour,sizeof(float),h);
                     h=hash::xxh64(p.chainOffset.data(),sizeof(float)*p.chainTaps,h);h=hash::xxh64(p.chainAlpha.data(),sizeof(float)*p.chainTaps,h);}
             }
@@ -321,6 +322,13 @@ namespace bozo::render
             for(unsigned i=0;i<=p.radius;++i)if(!std::isfinite(p.weights[i]) || p.weights[i]<0)
                 throw std::invalid_argument("invalid native image kernel");
             if(p.depthColours && !p.depthLookup)throw std::invalid_argument("invalid native depth colours");
+            if(p.paletteSource){
+                if(p.paletteSource>7 || p.paletteSource==material.target || p.depthLookup || p.radius || p.chainTaps ||
+                   !material.textured || !texture || texture->width < 256)
+                    throw std::invalid_argument("invalid native palette lookup");
+                for(float weight:p.paletteWeights)if(!(weight>=0 && weight<=128) || weight!=std::floor(weight))
+                    throw std::invalid_argument("invalid native palette weights");
+            }
             if(p.depthLookup)for(float weight:p.depthWeights)if(!std::isfinite(weight) || weight<0 || weight>1)
                 throw std::invalid_argument("invalid native depth opacity");
             if(p.chainTaps){

@@ -15,7 +15,7 @@ int main(){
     if(held->batches[0].material.imageProcessing->alphaScale!=1 || publish(m)==filtered)++failures;
     const auto reject=[&](Material bad){r.beginFrame(Screen{});bool caught=false;try{r.draw(bad,id,v,3);}catch(const std::invalid_argument &){caught=true;}
         r.endFrame();r.takeFrameDraws();if(!caught || !r.published()->batches.empty())++failures;};
-    for(unsigned which=0;which<19;++which){
+    for(unsigned which=0;which<22;++which){
         Material bad=m;auto b=std::make_shared<Material::ImageProcessing>(*p);bad.imageProcessing=b;
         const auto nan=std::numeric_limits<float>::quiet_NaN();
         switch(which){case 0:b->radius=17;break;case 1:b->alphaSource=8;break;case 2:b->alphaSource=1;break;
@@ -27,7 +27,9 @@ int main(){
         case 13:b->chainTaps=1;b->step={0.5f,0.5f};break;case 14:b->chainTaps=1;b->step={1,0};b->chainOffset[0]=0.01f;break;
         case 15:b->chainTaps=1;b->step={1,0};b->chainAlpha[0]=0.5f;break;case 16:b->chainTaps=33;b->step={1,0};break;
         // Depth colours: without a depth lookup; an alpha above 1 (GS 0x80).
-        case 17:b->depthColours=true;break;case 18:b->depthLookup=true;b->depthColours=true;b->depthWeights[7]=1.5f;break;}
+        case 17:b->depthColours=true;break;case 18:b->depthLookup=true;b->depthColours=true;b->depthWeights[7]=1.5f;break;
+        // Palette lookups: an image past 7, no palette texture, a weight off the integers.
+        case 19:b->paletteSource=8;break;case 20:b->paletteSource=2;break;case 21:b->paletteSource=2;b->paletteWeights[0]=1.5f;break;}
         reject(bad);
     }
     // Depth colours: the mode is part of the digest.
@@ -46,5 +48,5 @@ int main(){
             else r.drawOverlay(line,pair,2,nullptr);}catch(const std::invalid_argument &){rejected=true;}
         r.endFrame();r.takeFrameDraws();if(!rejected)++failures;}}
     bool caught=false;try{r.drawOverlay(m,v,3,nullptr);}catch(const std::invalid_argument &){caught=true;}if(!caught)++failures;
-    std::printf("native image publication, immutable parameters, digests and 19 admission guards: %u failures\n",failures);return failures?1:0;
+    std::printf("native image publication, immutable parameters, digests and 22 admission guards: %u failures\n",failures);return failures?1:0;
 }

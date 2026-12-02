@@ -183,6 +183,9 @@ uniform vec4 uImageWeights[64];
 uniform vec4 uImageSize;
 uniform int uImageAlpha;
 uniform sampler2D uImageAlphaTex;
+uniform int uImagePalette;
+uniform sampler2D uImagePaletteTex;
+uniform vec3 uImagePaletteWeights;
 uniform int uImageChain;
 uniform vec4 uImageChainTaps[16]; // (offset, alpha) pairs
 uniform float uImageChainColour;
@@ -270,6 +273,13 @@ void main()
             int index=int(clamp(floor((1.0-depth)*uImageSize.z),0.0,255.0));
             texel=vec4(vec3(uImageWeights[index/4][index%4]),1.0);
         }
+    }
+    if (uImagePalette != 0) {
+        // The palette entry at the source's luminance, each weighted byte truncated as a GS FIX blend pass stores it.
+        vec3 bytes = floor(texelFetch(uImagePaletteTex, ivec2(gl_FragCoord.xy), 0).rgb * 255.0 + 0.5);
+        vec3 terms = floor(bytes * uImagePaletteWeights / 128.0);
+        int index = int(min(terms.r + terms.g + terms.b, 255.0));
+        texel = texelFetch(uTex, ivec2(index, 0), 0) * vec4(1.0, 1.0, 1.0, 255.0 / 128.0);
     }
     if (uTarget == 1)
         texel.a = 1.0;
@@ -481,6 +491,7 @@ void main()
                   locLevels = -1, locLevelGain = -1, locLevelHigh = -1, locLevelLow = -1,
                   locImageRadius=-1,locImageStep=-1,locImageKernel=-1,locImageDepth=-1,locImageDepthColours=-1,locImageDepthTex=-1,
                   locImageWeights=-1,locImageSize=-1,locImageAlpha=-1,locImageAlphaTex=-1,
+                  locImagePalette=-1,locImagePaletteTex=-1,locImagePaletteWeights=-1,
                   locImageChain=-1,locImageChainTaps=-1,locImageChainColour=-1,locGsArithmetic=-1,
                   locShaderBlend=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,locDate=-1,locDateTex=-1,
                   locLodMode = -1, locLodScale = -1, locLodBias = -1;
@@ -1007,6 +1018,9 @@ void main()
             locImageSize=g.GetUniformLocation(shader,"uImageSize");
             locImageAlpha=g.GetUniformLocation(shader,"uImageAlpha");
             locImageAlphaTex=g.GetUniformLocation(shader,"uImageAlphaTex");
+            locImagePalette=g.GetUniformLocation(shader,"uImagePalette");
+            locImagePaletteTex=g.GetUniformLocation(shader,"uImagePaletteTex");
+            locImagePaletteWeights=g.GetUniformLocation(shader,"uImagePaletteWeights");
             locDate=g.GetUniformLocation(shader,"uDate");
             locDateTex=g.GetUniformLocation(shader,"uDateTex");
             locImageChain=g.GetUniformLocation(shader,"uImageChain");
@@ -2249,7 +2263,10 @@ void main()
             // (A - B) x C / 128 truncate as on the GS), and for any draw whose form the GPU blender has no factors for:
             // X x C + X (A = D, B = 0: ALPHA 0x49 Cd x (1 + As), 0x08 Cs x (1 + As)). Rare: a few draws a frame.
             const bool timesOnePlus = m.blendA == m.blendD && m.blendB == 2u && m.blendA != 2u;
-            const bool shaderBlend = m.gsBlend && ((m.fromFrame && m.source && Renderer::instance().gsArithmetic()) || timesOnePlus);
+            // A palette pass (ImageProcessing::paletteSource) is one of a game's GS image passes: its blend in bytes too.
+            const bool palettePass = m.imageProcessing && m.imageProcessing->paletteSource;
+            const bool shaderBlend = m.gsBlend && ((m.fromFrame && m.source && Renderer::instance().gsArithmetic()) || timesOnePlus ||
+                                                   palettePass);
             g.Uniform1i(gpu.locShaderBlend, shaderBlend ? 1 : 0);
             if (shaderBlend)
             {
@@ -2356,6 +2373,7 @@ void main()
             g.Uniform1i(gpu.locImageDepth,processing && processing->depthLookup);
             g.Uniform1i(gpu.locImageDepthColours,processing && processing->depthLookup && processing->depthColours);
             g.Uniform1i(gpu.locImageAlpha,processing && processing->alphaSource);
+            g.Uniform1i(gpu.locImagePalette,processing && processing->paletteSource);
             g.Uniform1i(gpu.locImageChain,processing?processing->chainTaps:0);
             if(processing && processing->chainTaps){
                 float taps[64]={};
@@ -2393,6 +2411,16 @@ void main()
                     g.TexParameteri(gl::kTexture2D,gl::kTextureMinFilter,gl::kLinear);
                     g.TexParameteri(gl::kTexture2D,gl::kTextureMagFilter,gl::kLinear);
                     g.Uniform1i(gpu.locImageAlphaTex,2);
+                }
+                if(processing->paletteSource){
+                    // The luminance source on unit 5 (3 is the shader blend's destination, 4 TEST.DATE's), read per pixel.
+                    const auto &source=gpu.auxiliary[processing->paletteSource];
+                    if(!source.colour || !touched[processing->paletteSource])throw std::runtime_error("native palette image has no producer this frame");
+                    g.ActiveTexture(gl::kTexture0+5);g.BindTexture(gl::kTexture2D,source.colour);
+                    g.TexParameteri(gl::kTexture2D,gl::kTextureMinFilter,gl::kNearest);
+                    g.TexParameteri(gl::kTexture2D,gl::kTextureMagFilter,gl::kNearest);
+                    g.Uniform1i(gpu.locImagePaletteTex,5);
+                    g.Uniform3fv(gpu.locImagePaletteWeights,1,processing->paletteWeights.data());
                 }
                 g.ActiveTexture(gl::kTexture0);
             }

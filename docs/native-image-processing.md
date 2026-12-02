@@ -23,6 +23,17 @@ leave existing frame digests unchanged.
   the current frame and cannot be the draw target. It samples bilinearly in
   destination framebuffer coordinates. Ordinary alpha blending can then combine
   colour and opacity images without changing the main depth attachment.
+- `paletteSource` grades colour through a 256-entry palette, as a game does with
+  a CLUT on the frame's luminance. The draw's texture is the palette (entry i at
+  x = i of its first row, at least 256 wide). The index is the luminance of
+  auxiliary image `paletteSource` at the pixel, in bytes, each weighted term
+  truncated as the GS's FIX blend passes store it:
+  `min(floor(R*wR/128)+floor(G*wG/128)+floor(B*wB/128),255)`, `paletteWeights`
+  integers 0..128 (default 38, 75, 14). The entry replaces the texel. The source
+  must have a producer in the current frame and cannot be the draw target; it is
+  read unfiltered. This operation excludes convolution, depth lookup and lerp
+  chains. With `gsBlend`, the pass blends in the shader in bytes (any of A, B, C,
+  D), as the GS would.
 - `targetWidth/targetHeight` optionally set a batch's auxiliary image dimensions.
   They travel with the draw, so a later port resize cannot change earlier work.
   Existing global target sizes remain the default. A shared-depth target must
@@ -35,5 +46,5 @@ before publication. Frame digests include each active operation's values.
 `native_image_processing` covers immutable publication, digest changes and
 mutation-free admission failures. With `BOZO_APP=ON`, the hidden video-only
 `native_image_processing_gpu` fixture checks an exact three-tap kernel, current
-depth lookup, independent opacity images, target resizing and optional shader
-state reset. It initializes no host input. No game data is required.
+depth lookup, independent opacity images, a luminance palette lookup, target
+resizing and optional shader state reset. It initializes no host input. No game data is required.
