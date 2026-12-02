@@ -210,14 +210,19 @@ namespace bozo::render
         // pixel's centre: up to about half a pixel's depth slope away from the mark's centre depth.
         float depthOffsetSlope = 0.0f, depthOffsetUnits = 0.0f;
         // The target's stencil (a port's shadow volumes): a fragment passing the depth test counts up or down, wrapping, in the
-        // stencil; stencilNotZero draws only where the count is not 0; stencilClear empties it first (the frame starts empty).
+        // stencil, or empties it (Zero: a surface that never receives a shadow, as the GS's alpha test keeps one out);
+        // stencilNotZero draws only where the count is not 0, stencilPositive only where it is above 0 (1 to 127: as
+        // the GS's alpha count from 0x70 reaching 0x80, a count below 0 stays out); stencilClear empties it first (the frame
+        // starts empty).
         enum class StencilOp : uint8_t
         {
             None,
             IncrementWrap,
             DecrementWrap,
+            Zero,
         } stencilOp = StencilOp::None;
         bool stencilNotZero = false;
+        bool stencilPositive = false;
         bool stencilClear = false;
         // stencilOp counts where the depth test fails instead (z-fail, "Carmack's reverse"): closed volumes then count
         // right when the camera is inside one or a volume crosses the near plane, where z-pass darkens a wedge.

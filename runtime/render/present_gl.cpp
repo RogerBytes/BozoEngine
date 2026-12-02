@@ -46,6 +46,8 @@ namespace
 
 namespace bozo::render
 {
+    // The stencil's empty count (see Material::stencilPositive): counts wrap around it, above and below.
+    constexpr gl::GLint kStencilEmpty = 0x80;
     namespace
     {
         // The object's matrix takes a vertex to PS2 screen space (x, y in GS window coordinates, z GS depth, w); the
@@ -2178,6 +2180,7 @@ void main()
         else
             g.ClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         g.ClearDepth(1.0);
+        g.ClearStencil(kStencilEmpty);
         g.ColorMask(gl::kTrue,gl::kTrue,gl::kTrue,gl::kTrue);
         g.Clear(gl::kColorBufferBit | gl::kDepthBufferBit | gl::kStencilBufferBit);
         const float screenRect[4] = {screen.originX, screen.originY, screen.width, screen.height};
@@ -2326,21 +2329,27 @@ void main()
             else
                 g.Disable(gl::kPolygonOffsetFill);
             if (m.stencilClear)
+            {
+                g.ClearStencil(kStencilEmpty);
                 g.Clear(gl::kStencilBufferBit);
+            }
             if (m.stencilOp != Material::StencilOp::None)
             {
                 g.Enable(gl::kStencilTest);
-                g.StencilFunc(gl::kAlways, 0, 0xFFu);
-                const gl::GLenum count = m.stencilOp == Material::StencilOp::IncrementWrap ? gl::kIncrWrap : gl::kDecrWrap;
+                g.StencilFunc(gl::kAlways, kStencilEmpty, 0xFFu);
+                const gl::GLenum count = m.stencilOp == Material::StencilOp::IncrementWrap   ? gl::kIncrWrap
+                                         : m.stencilOp == Material::StencilOp::DecrementWrap ? gl::kDecrWrap
+                                                                                             : gl::kReplace;
                 if (m.stencilDepthFail)
                     g.StencilOp(gl::kKeep, count, gl::kKeep);
                 else
                     g.StencilOp(gl::kKeep, gl::kKeep, count);
             }
-            else if (m.stencilNotZero)
+            else if (m.stencilNotZero || m.stencilPositive)
             {
+                // Above 0: the empty value is below the stored one (counts 1 to 127; -1 wraps to 0x7F).
                 g.Enable(gl::kStencilTest);
-                g.StencilFunc(gl::kNotEqual, 0, 0xFFu);
+                g.StencilFunc(m.stencilPositive ? gl::kLess : gl::kNotEqual, kStencilEmpty, 0xFFu);
                 g.StencilOp(gl::kKeep, gl::kKeep, gl::kKeep);
             }
             else
