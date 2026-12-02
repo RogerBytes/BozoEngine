@@ -875,9 +875,39 @@ namespace bozo::app
                     const double us = lastSwap == Clock::time_point{} ? 0.0
                                       : std::chrono::duration<double, std::micro>(swapped - lastSwap).count();
                     lastSwap = swapped;
-                    // Steady: thirty refreshes in a row within 1.5 ms of the period so far (a skipped refresh, a load's
-                    // wait, a stale picture's present start it again; the pacer goes back to its clock meanwhile).
-                    if (periodUs > 0.0 && std::fabs(us - periodUs) < 1500.0)
+                    // The monitor's own refresh (asked again now and then: the window may move to another monitor).
+                    static double monitorUs = 0.0;
+                    static uint32_t asked = 0;
+                    if (asked++ % 120u == 0u)
+                    {
+                        const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+                        monitorUs = mode && mode->refresh_rate >= 30.0f && mode->refresh_rate <= 360.0f ? 1e6 / mode->refresh_rate : 0.0;
+                        if (monitorUs > 0.0 && (periodUs <= 0.0 || std::fabs(periodUs - monitorUs) > 0.02 * monitorUs))
+                            periodUs = monitorUs;
+                    }
+                    if (monitorUs > 0.0)
+                    {
+                        // Steady: presents within a quarter refresh of a whole number of refreshes. A timer's jitter (a
+                        // PC with a hypervisor running: its presents were rarely within 1.5 ms of the last period) or a
+                        // late picture no longer starts the count again: the lock was lost and, on the pacer's own clock,
+                        // the two 60 Hz drifted (a player saw 51-55 pictures a second at 60 game frames).
+                        // The period is the monitor's own (refined from the presents, late ones pulled it up: 16.85 ms
+                        // on a 60 Hz monitor, past the pacer's 1 % and so unused).
+                        periodUs = monitorUs;
+                        // A present one refresh after the last counts; one held two to four refreshes halves the count
+                        // instead of starting it again, so an occasional late picture keeps the lock but a game showing
+                        // a picture every other refresh (a cutscene at 30 a second) loses it: its presents are not the
+                        // refreshes the pacer could end frames on (it waited up to two of them for the light frame).
+                        const double k = std::round(us / periodUs);
+                        if (k >= 1.0 && k <= 4.0 && std::fabs(us - k * periodUs) < 0.25 * periodUs)
+                            steady = k == 1.0 ? std::min(steady + 1u, 60u) : steady / 2u;
+                        else
+                            steady = 0;
+                    }
+                    // Without the monitor's rate: thirty refreshes in a row within 1.5 ms of the period so far (a
+                    // skipped refresh, a load's wait, a stale picture's present start it again; the pacer goes back to
+                    // its clock meanwhile).
+                    else if (periodUs > 0.0 && std::fabs(us - periodUs) < 1500.0)
                     {
                         periodUs += (us - periodUs) * 0.05;
                         ++steady;
