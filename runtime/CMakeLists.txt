@@ -78,6 +78,8 @@ target_compile_options(bozo_host PRIVATE -Wall -Wextra)
 # The VU0 programs compute in single precision rounded toward zero, as the reference does: the host's float operations
 # under that rounding mode, never folded or fused (libs/vu0.cpp).
 set_source_files_properties(libs/vu0.cpp PROPERTIES COMPILE_OPTIONS "-frounding-math;-ffp-contract=off")
+# The Universal CRT's float sine and cosine (libs/libm.cpp): plain double operations, never fused.
+set_source_files_properties(libs/libm.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
 # The sampling profiler (bozo/app/profiler.h): no SDL3, so a headless program and the tests link it too.
 add_library(bozo_profiler STATIC app/profiler.cpp)

@@ -8,7 +8,10 @@
 //  - __kernel_sinf(x, y, iy), __kernel_cosf(x, y): the sine and cosine of (float)(x + y) as the reference's C
 //    runtime computes them (the Universal CRT's sinf and cosf on Windows): iy is not used. The game's own kernels
 //    (fdlibm's float polynomials) give other bits on 17% of the reference's calls, a correctly rounded sine on 0.06%.
+//    crtSinf and crtCosf (bozo/libs/crt_math.h) give the Universal CRT's bits on every platform (libraries.md section
+//    3, L1).
 #include "bozo/libs/libraries.h"
+#include "bozo/libs/crt_math.h"
 
 #include <bit>
 #include <cmath>
@@ -58,18 +61,8 @@ namespace bozo::libs
             return m;
         }
 
-        // Elsewhere (no Universal CRT): the correctly rounded value, which differs from the reference's on about 6 in
-        // 10,000 of TMB's calls (libraries.md section 3, open point L1).
-        float sine(float x)
-        {
-            const ReferenceMath &m = referenceMath();
-            return m.sinf ? m.sinf(x) : static_cast<float>(std::sin(static_cast<double>(x)));
-        }
-        float cosine(float x)
-        {
-            const ReferenceMath &m = referenceMath();
-            return m.cosf ? m.cosf(x) : static_cast<float>(std::cos(static_cast<double>(x)));
-        }
+        float sine(float x) { return crtSinf(x); }
+        float cosine(float x) { return crtCosf(x); }
 
         void sqrt_(Libraries &l, Guest &g)
         {
@@ -107,6 +100,78 @@ namespace bozo::libs
             g.write(g.arg(0), y, 8);
             g.ret(static_cast<int32_t>(n));
         }
+    }
+
+    namespace
+    {
+        // The Universal CRT's float kernels, in double: Taylor to x^9 (sine) and x^10 (cosine), each 1/n! the double
+        // nearest it, Horner in x^2. Plain operations in this order (libm.cpp is compiled with -ffp-contract=off,
+        // although the results were also checked with fused multiply-adds).
+        double crtSineKernel(double x)
+        {
+            const double z = x * x;
+            double p = 1.0 / 362880.0;
+            p = p * z - 1.0 / 5040.0;
+            p = p * z + 1.0 / 120.0;
+            p = p * z - 1.0 / 6.0;
+            return x + x * z * p;
+        }
+        double crtCosineKernel(double x)
+        {
+            const double z = x * x;
+            double p = -1.0 / 3628800.0;
+            p = p * z + 1.0 / 40320.0;
+            p = p * z - 1.0 / 720.0;
+            p = p * z + 1.0 / 24.0;
+            p = p * z - 1.0 / 2.0;
+            return 1.0 + z * p;
+        }
+
+        constexpr uint32_t kPiOver4 = 0x3f490fdbu; // (float)(pi/4)
+        constexpr uint32_t kCrtLimit = 0x47f00000u; // 122,880: past it the Universal CRT reduces otherwise
+
+        // sin (cosine false) or cos of x, |x| <= kCrtLimit, as the Universal CRT computes them: in double, |x| <= pi/4
+        // directly (below 2^-7: x - x^3/6 and 1 - x^2/2), else reduced by the nearest multiple k of pi/2 (pi/2 in two
+        // parts: its first 33 bits, 0x1.921fb544p+0, and the double nearest the rest) to r, the kernel of r chosen and
+        // signed by k mod 4 (no short formula for r); rounded once to a float.
+        float crtTrig(float xf, bool cosine)
+        {
+            const double x = xf;
+            const uint32_t magnitude = bits(xf) & 0x7fffffffu;
+            if (magnitude <= kPiOver4)
+            {
+                const double a = std::fabs(x);
+                if (cosine)
+                    return static_cast<float>(a < 0x1p-7 ? 1.0 - a * a / 2.0 : crtCosineKernel(a));
+                const double s = a < 0x1p-7 ? a - a * a * a / 6.0 : crtSineKernel(a);
+                return std::copysign(static_cast<float>(s), xf);
+            }
+            const double k = std::nearbyint(x * 0.63661977236758134308); // 2/pi
+            const double r = (x - k * 0x1.921fb544p+0) - k * 0x1.0b4611a626331p-34;
+            const int q = static_cast<int>(static_cast<long long>(k) & 3);
+            double v;
+            if (!cosine)
+                v = q == 0 ? crtSineKernel(r) : q == 1 ? crtCosineKernel(r) : q == 2 ? -crtSineKernel(r) : -crtCosineKernel(r);
+            else
+                v = q == 0 ? crtCosineKernel(r) : q == 1 ? -crtSineKernel(r) : q == 2 ? -crtCosineKernel(r) : crtSineKernel(r);
+            return static_cast<float>(v);
+        }
+    }
+
+    float crtSinf(float x)
+    {
+        if ((bits(x) & 0x7fffffffu) <= kCrtLimit)
+            return crtTrig(x, false);
+        const ReferenceMath &m = referenceMath();
+        return m.sinf ? m.sinf(x) : static_cast<float>(std::sin(static_cast<double>(x)));
+    }
+
+    float crtCosf(float x)
+    {
+        if ((bits(x) & 0x7fffffffu) <= kCrtLimit)
+            return crtTrig(x, true);
+        const ReferenceMath &m = referenceMath();
+        return m.cosf ? m.cosf(x) : static_cast<float>(std::cos(static_cast<double>(x)));
     }
 
     void addLibm(std::vector<Function> &out)

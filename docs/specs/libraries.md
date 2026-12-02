@@ -144,14 +144,33 @@ kernel results):
   reference 0. Of the candidate reductions, only the one above gives every `n` and `y[0]`; `y[1]` is always 0
   (n rounded from a double product fails at `x = 0x407b53d2`, where `x * 2/pi` is a tie in single precision).
 
-Native: on Windows, `libm` calls `ucrtbase.dll`'s `sinf` and `cosf` by name (not the toolchain's libm: mingw-w64 has
-its own), so the kernels give the reference's bits: 8,780,783 calls in match1p (3,447,372 `__kernel_sinf`,
-3,382,603 `__kernel_cosf`, 1,886,714 reductions, 64,094 `sqrt`), 216 in boot, 0 divergences.
+The Universal CRT's float sine and cosine, as measured against `ucrtbase.dll` on every float: sine is odd and cosine
+even; on [-pi/4, pi/4] (2,123,505,592 inputs each) a correctly rounded value differs on 68,948 sine and 21,776 cosine
+inputs (one unit each), all below 2^-6 or above 2^-2. Both are computed in double and rounded once to a float:
 
-**Open point L1.** Elsewhere (no Universal CRT) the kernels fall back to a correctly rounded value, which differs
-from the reference on about 6 calls in 10,000. A portable bit-exact answer needs the Universal CRT's float sine and
-cosine reproduced; their inputs here are always within [-pi/4, pi/4] (the reduction's), so an exhaustive table of
-where they differ from the correctly rounded value (about 1e9 inputs each to scan, once, on Windows) would do it.
+| `|x|` | how |
+|---|---|
+| below 2^-7 | sine `x - x*x*x/6`, cosine `1 - x*x/2` |
+| 2^-7 to pi/4 (`0x3f490fdb`) | the kernels: with `z = x*x`, sine `x + x*z*p`, `p = ((1/9! * z - 1/7!) * z + 1/5!) * z - 1/3!` (Taylor to `x^9`); cosine `1 + z*p`, `p = (((-1/10! * z + 1/8!) * z - 1/6!) * z + 1/4!) * z - 1/2` (Taylor to `x^10`); each `1/n!` the double nearest it |
+| pi/4 to 122,880 (`0x47f00000`) | `k` = `x * 2/pi` rounded to the nearest integer, `r = (x - k * 0x1.921fb544p+0) - k * 0x1.0b4611a626331p-34` (pi/2: its first 33 bits, then the double nearest the rest), then the kernel of `r` by `k` mod 4 (sine: sin, cos, -sin, -cos; cosine: cos, -sin, -cos, sin), with no short formula for `r` |
+
+These give `ucrtbase.dll`'s bits on every float of magnitude up to 122,880 (2,413,821,954 inputs each), with or without
+fused multiply-adds, and the same bits from GCC 16 on Windows and GCC 13 with glibc on Linux (a hash of every output). A
+coefficient off in its sixth digit gives 44 wrong sines; a single double for pi/2 is wrong from 15.70, the reduced value's
+short formula near each multiple of pi/2. Past 122,880 the Universal CRT reduces otherwise (the first difference, at
+123,650.85, is not chased).
+
+Native: `bozo/libs/crt_math.h`'s `crtSinf` and `crtCosf` compute them on every platform (libm.cpp, compiled without fused
+multiply-adds), for the kernels and for a port's own host code (TMB's snow and 2D rotations). Past 122,880, a NaN or an
+infinity, they call `ucrtbase.dll`'s `sinf` and `cosf` by name on Windows (not the toolchain's libm, although mingw-w64's
+`sinf` and `cosf` are `ucrtbase.dll`'s below 3.2 at least), a correctly rounded value elsewhere. Before them, the Windows
+build called `ucrtbase.dll` for every call: 8,780,783 calls in match1p (3,447,372 `__kernel_sinf`, 3,382,603
+`__kernel_cosf`, 1,886,714 reductions, 64,094 `sqrt`), 216 in boot, 0 divergences; TMB's match1p and 4P records with
+the formulas are identical to those with `ucrtbase.dll`.
+
+**Open point L1, settled up to 122,880.** Off Windows, a sine or cosine of magnitude past 122,880 still falls back to a
+correctly rounded value. The kernels only see one for an angle of magnitude 1.727e12 or more (`0x53c910a5`, the first
+whose reduced `y[0]` passes 122,880; within +-22.78 it stays within pi/4 + 9 units).
 
 ## 4. Kernel-side calls still in the log
 
@@ -756,7 +775,7 @@ calls has its 332 context words compared before and after, and its writes journa
 
 The "followed" column counts the calls answered from the log the native state followed (since B3 also the port
 overrides whose 989SND calls the driver follows: section 15.7). Open points: L1 (section 3: the Universal CRT's float
-sine and cosine off Windows), the `save` run's call log
+sine and cosine off Windows, past 122,880 only), the `save` run's call log
 (section 7), L2/R2's pressure places (section 6), PAL's display constants (not in TMB's runs: US only), libmpeg's open points
 (section 9.8), the CD's free-mode timing against a real drive (section 8.2: a model, not the reference's IOP), and the two points
 the I/O model follows from the log (section 11), and 989SND's sound lifetimes, handler slots and voice allocation
