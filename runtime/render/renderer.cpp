@@ -180,10 +180,10 @@ namespace bozo::render
                 const uint64_t tfx = uint64_t(m.textureFunction) | uint64_t(m.textureAlpha) << 8;
                 h = hash::xxh64(&tfx, sizeof(tfx), h);
             }
-            if (m.stencilOp != Material::StencilOp::None || m.stencilNotZero || m.stencilClear)
+            if (m.stencilOp != Material::StencilOp::None || m.stencilNotZero || m.stencilPositive || m.stencilClear)
             {
                 const uint64_t stencil = uint64_t(m.stencilOp) | uint64_t(m.stencilNotZero) << 8 | uint64_t(m.stencilClear) << 9 |
-                                         uint64_t(m.stencilDepthFail) << 10;
+                                         uint64_t(m.stencilDepthFail) << 10 | uint64_t(m.stencilPositive) << 11;
                 h = hash::xxh64(&stencil, sizeof(stencil), h);
             }
             if (m.mipmap.levels != 0u)
