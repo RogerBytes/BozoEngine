@@ -6,6 +6,7 @@
 #include "bozo/port.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstring>
 #include <stdexcept>
@@ -87,11 +88,37 @@ namespace bozo
     {
         if (address < modulesLow_ || address >= modulesHigh_)
             return nullptr;
-        if (const Module *last = lastModule_; last && address >= last->start && address < last->inner &&
-            std::memcmp(last->resident, last->identity.data(), last->identity.size()) == 0)
+        // The modules found last, most recent first, asked before the whole list (the module found last alone, kept in the
+        // header, missed at each switch: a game's frame goes back and forth between a few modules, and each miss scanned
+        // every module, comparing the identity of each one loaded over the same addresses). Kept here, so the header's
+        // layout stays; reset when the module list changes (its storage or its size).
+        struct Recent
         {
-            reserved = true;
-            return last;
+            const FunctionTable *table = nullptr;
+            const Module *data = nullptr;
+            size_t size = 0;
+            std::array<const Module *, 4> modules{};
+        };
+        thread_local Recent recent;
+        if (recent.table != this || recent.data != modules_.data() || recent.size != modules_.size())
+            recent = Recent{this, modules_.data(), modules_.size(), {}};
+        if (const Module *last = lastModule_; last && recent.modules[0] != last)
+            recent.modules[0] = last; // the header's slot (set by the full scan below, cleared on change) stays the first
+        for (size_t i = 0; i < recent.modules.size(); ++i)
+        {
+            const Module *candidate = recent.modules[i];
+            if (!candidate)
+                break;
+            if (address >= candidate->start && address < candidate->inner &&
+                std::memcmp(candidate->resident, candidate->identity.data(), candidate->identity.size()) == 0)
+            {
+                for (size_t j = i; j > 0; --j)
+                    recent.modules[j] = recent.modules[j - 1];
+                recent.modules[0] = candidate;
+                lastModule_ = candidate;
+                reserved = true;
+                return candidate;
+            }
         }
         const Module *active = nullptr;
         for (const Module &module : modules_)
@@ -108,7 +135,19 @@ namespace bozo
                 active = &module;
         }
         if (active)
+        {
+            size_t at = recent.modules.size() - 1;
+            for (size_t i = 0; i < recent.modules.size(); ++i)
+                if (recent.modules[i] == active)
+                {
+                    at = i;
+                    break;
+                }
+            for (size_t j = at; j > 0; --j)
+                recent.modules[j] = recent.modules[j - 1];
+            recent.modules[0] = active;
             lastModule_ = active;
+        }
         return active;
     }
 
