@@ -1,6 +1,7 @@
 // bozo-libs-tests: the native libraries' parts no call log checks yet (docs/specs/libraries.md): the memory card's
 // save path (the `save` run has no call log), and the heap and rand rules on their own.
 #include "bozo/libs/libraries.h"
+#include "bozo/libs/crt_math.h"
 
 #include <bit>
 #include <cstdio>
@@ -926,8 +927,51 @@ static void debugCalls()
         eq(name, m.call(name, {}), -1);
 }
 
+    // libm's float kernels (libraries.md section 3, L1): the Universal CRT's bits on every platform, within the band
+    // the reduction keeps them in. Inputs where a correctly rounded value is one unit off (both of the CRT's paths:
+    // below 2^-7 and the Taylor polynomials), and their negatives (sine odd, cosine even).
+    void libmKernels()
+    {
+        const uint32_t sines[][2] = {{0x3a852018u, 0x3a852016u}, {0x3ab09237u, 0x3ab09233u}, {0x3e82a456u, 0x3e813a9cu},
+                                     {0x3f3d7ca0u, 0x3f2ca6fcu}, {0x3f490fc3u, 0x3f3504e3u}};
+        const uint32_t cosines[][2] = {{0x3a544395u, 0x3f7ffffau}, {0x3a77def6u, 0x3f7ffff8u}, {0x3ec84635u, 0x3f6ca9e1u},
+                                       {0x3f3e5a71u, 0x3f3c6e51u}, {0x3f490fc5u, 0x3f350502u}};
+        Machine m;
+        for (int k = 0; k < 2; ++k)
+            for (const auto &c : k ? cosines : sines)
+                for (const uint32_t sign : {0u, 0x80000000u})
+                {
+                    m.ctx.fu[12] = c[0] ^ sign; // x
+                    m.ctx.fu[13] = 0;           // y: always 0 from the reduction
+                    m.call(k ? "__kernel_cosf" : "__kernel_sinf", {});
+                    const uint32_t want = k ? c[1] : c[1] ^ sign;
+                    eq(k ? "__kernel_cosf: the Universal CRT's bits" : "__kernel_sinf: the Universal CRT's bits",
+                       m.ctx.fu[0], want);
+                }
+        // crtSinf and crtCosf past pi/4 (reduced by multiples of pi/2): near pi/2, where the reduced value is below
+        // 2^-7, near pi, an angle past 22.78 and 100,000; ucrtbase.dll's bits, and their negatives.
+        const uint32_t wide[][3] = {{0x3fc810bbu, 0x3f7ffe04u, 0x3bff1ef9u}, {0x3fc81e28u, 0x3f7ffe38u, 0x3bf1b213u},
+                                    {0x40490fdau, 0x34222169u, 0xbf800000u}, {0x41b6365fu, 0xbf350507u, 0xbf3504e0u},
+                                    {0x47c35000u, 0x3d126d55u, 0xbf7fd61cu}};
+        for (const auto &w : wide)
+            for (const uint32_t sign : {0u, 0x80000000u})
+            {
+                float x, sx, cx;
+                const uint32_t xb = w[0] ^ sign;
+                std::memcpy(&x, &xb, 4);
+                sx = bozo::libs::crtSinf(x);
+                cx = bozo::libs::crtCosf(x);
+                uint32_t sb, cb;
+                std::memcpy(&sb, &sx, 4);
+                std::memcpy(&cb, &cx, 4);
+                eq("crtSinf: the Universal CRT's bits", sb, w[1] ^ sign);
+                eq("crtCosf: the Universal CRT's bits", cb, w[2]);
+            }
+    }
+
 int main()
 {
+    libmKernels();
     padCalls();
     pad2Calls();
     mpegSdkModel();
