@@ -70,6 +70,13 @@ namespace bozo::render
             uint8_t chainTaps = 0;
             std::array<float,32> chainOffset{}, chainAlpha{};
             float chainColour = 128;
+            // A game's colour grading through a CLUT: the draw's texture is a 256-entry palette (its first row, entry i
+            // at x = i), looked up per pixel by the luminance of auxiliary image paletteSource there, as the GS builds it
+            // from the frame's bytes in FIX-blend passes: index = floor(R wR / 128) + floor(G wG / 128) + floor(B wB / 128),
+            // clamped to 255 (weights in 128ths, integers 0..128). The entry replaces the texel. Zero disables it;
+            // reading the draw target itself is rejected.
+            uint8_t paletteSource = 0;
+            std::array<float,3> paletteWeights{38, 75, 14};
         };
         std::shared_ptr<const ImageProcessing> imageProcessing;
         // Optional per-draw auxiliary dimensions. Main-frame dimensions follow

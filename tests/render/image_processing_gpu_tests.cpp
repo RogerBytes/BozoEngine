@@ -100,6 +100,27 @@ int main(){try{
             ++samples;const int actual=pixels[(24*64+unsigned(x)*4+2)*4];
             if(actual!=int(c)){if(failures<12)std::printf("lerp chain x=%d got%d expected%d\n",x,actual,int(c));++failures;}}
     }
+    // Palette by luminance: the scene copied into an image, then a palette entry at each pixel's
+    // floor(38 R / 128) + floor(75 G / 128) + floor(14 B / 128) lerped over the scene by FIX 64 in bytes.
+    {
+        r.beginFrame(screen);auto scene=plain;scene.directColour=true;
+        quad(scene,0x803264c8u,0,0,32,48);quad(scene,0x805af014u,32,0,32,48); // (200,100,50) | (20,240,90)
+        auto grab=plain;grab.target=1;grab.fromFrame=1;grab.source=0;grab.nearest=true;quad(grab,0x80808080);
+        auto table=std::make_shared<Texture>();table->width=256;table->height=1;table->rgba.resize(256);table->key=0x50414c4554544531ull;table->version=1;
+        for(uint32_t i=0;i<256;++i)table->rgba[i]=0x80000000u|(7u<<16)|((i/2)<<8)|(255u-i);
+        auto lookup=plain;lookup.textured=true;lookup.textureFunction=Material::TextureFunction::Decal;lookup.nearest=true;
+        lookup.gsBlend=true;lookup.blendA=0;lookup.blendB=1;lookup.blendC=2;lookup.blendD=1;lookup.blendFix=64;lookup.colourMask=7;
+        auto palette=std::make_shared<Material::ImageProcessing>();palette->paletteSource=1;lookup.imageProcessing=palette;
+        Vertex v[6];const float xy[6][2]={{0,0},{1,0},{0,1},{1,0},{1,1},{0,1}};
+        for(unsigned i=0;i<6;++i){v[i].x=xy[i][0]*64;v[i].y=xy[i][1]*48;v[i].z=0;v[i].u=xy[i][0];v[i].v=xy[i][1];v[i].rgba=0x80808080u;}
+        r.draw(lookup,id,v,6,table);present();
+        const int scenes[2][3]={{200,100,50},{20,240,90}};
+        for(unsigned half=0;half<2;++half){const int *c=scenes[half];
+            const int index=c[0]*38/128+c[1]*75/128+c[2]*14/128,entry[3]={255-index,index/2,7};
+            for(unsigned k=0;k<3;++k){const int expected=int(std::floor((entry[k]-c[k])*64/128.0))+c[k];
+                const int actual=pixels[(24*64+(half?48u:16u))*4+k];++samples;
+                if(actual!=expected){if(failures<12)std::printf("palette half %u channel %u got%d expected%d\n",half,k,actual,expected);++failures;}}}
+    }
     // Line batches: one horizontal segment lights its own row only (GL_LINES, one pixel wide).
     {r.beginFrame(screen);auto line=plain;line.lines=true;line.directColour=true;Vertex pair[2]{};
      pair[0].x=4;pair[0].y=20.5f;pair[1].x=60;pair[1].y=20.5f;pair[0].rgba=pair[1].rgba=0x80c8c8c8u;r.draw(line,id,pair,2);present();
@@ -107,5 +128,5 @@ int main(){try{
     // Optional shader state must reset on the next ordinary draw/frame.
     r.beginFrame(screen);quad(plain,0x80202020);present();expect(32,24,64);
     r.releaseGpu();SDL_GL_DestroyContext(context);SDL_DestroyWindow(window);SDL_Quit();
-    std::printf("native blur/depth lookup/depth colours/lines/alpha images/frame depth/lerp chain/per-draw resize/reset: %u samples, %u failures\n",samples,failures);return failures?1:0;
+    std::printf("native blur/depth lookup/depth colours/palette/lines/alpha images/frame depth/lerp chain/per-draw resize/reset: %u samples, %u failures\n",samples,failures);return failures?1:0;
 }catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}}
