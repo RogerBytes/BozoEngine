@@ -136,9 +136,16 @@ public:
                 std::this_thread::yield();
         }
         // The next frame is due a period after this one was: frames on time keep the cap's own schedule (taking the
-        // time the wait woke at instead loses the spin's overshoot every frame: 59.4 frames a second at a cap of 60);
-        // a late one starts it again from now.
-        const Clock::time_point next = due != Clock::time_point{} && now - due < std::chrono::milliseconds(2) ? due : now;
+        // time the wait woke at instead loses the spin's overshoot every frame: 59.4 frames a second at a cap of 60).
+        // A frame late by less than a period keeps it too, so the next one starts at once and catches up: a game that
+        // draws every other frame (a PS2 cutscene at 30 pictures a second: one frame of 24 ms, one of 1 ms) then makes
+        // each pair in two periods, as on the console. Restarting from a late frame made each pair 24 + 16.7 ms (48
+        // frames a second, the pictures uneven). Later than a period (a load, a pause) starts it again from now.
+        const auto lateBy = due != Clock::time_point{} ? now - due : Clock::duration::max();
+        const Clock::time_point next =
+            due != Clock::time_point{} && lateBy < std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / cap))
+                ? due
+                : now;
         // The step is the frame's span on that schedule (from the previous frame's place on it to this one's): a frame
         // on time is one period. Measured to `now` instead, each wake-up's overshoot past `due` was counted twice (in
         // this step and, the schedule kept at `due`, again in the next): the steps summed about 1 % more than the real
