@@ -50,6 +50,12 @@ namespace bozo::host
         // waits for EA's driver to answer a command), the watchdog brings the libraries' engine up to the EE clock, a
         // few times a field. Off: only at frame ends (and, in real time with an output, at the sound watcher's stalls).
         bool advanceLibrariesWhileStalled = false;
+        // Real time only: when the EE clock lags the host's time by more than two fields over the frames, a frame end
+        // charges the lag but one field (at most four fields). The libraries' engine runs on the EE clock, so a game running below
+        // its rate (a heavy scene at 54 frames a second) otherwise made sound for only that share of real time: the
+        // output queue drained and crackled. With it, the sound keeps real time whatever the frame rate, as a console's
+        // sound processor does. Off: the EE clock advances only by the game's own work and waits.
+        bool hostTimeClock = false;
         // Optional native game-frame duration. Ports with host-paced frames can charge their logical
         // clock here instead of running a console timer/device loop. Zero keeps explicit port accounting.
         uint64_t framePeriodCycles = 0;
@@ -160,6 +166,8 @@ namespace bozo::host
         // Ends the run when no frame ended for opt_.stallFields fields (a wait that never ends), saying where.
         void watchdog(R5900Context *ctx);
         uint64_t lastFrameCycle_ = 0;
+        int64_t lastHostClockNs_ = 0; // hostTimeClock: the previous frame end, host time
+        double hostClockLag_ = 0;     // hostTimeClock: the EE clock's lag behind it, EE cycles
         uint64_t lastStallAdvance_ = 0; // advanceLibrariesWhileStalled: the EE cycle of the last advance
         void endFrame(R5900Context *ctx);
         void frameSound(uint64_t &hash, uint32_t &count);
