@@ -11,6 +11,10 @@
 //   1..k-1 halved from it, level k the texture's level 0 as it is, then its own levels; the present side moves a level
 //   the game chose k levels down.
 // - Texels: as the port's Texture holds them (alpha as the port decoded it: the GS's 0x80 is 1.0 for a PS2 game's).
+// - DDS: <identity>.dds, BC7 blocks (DX10 header, DXGI_FORMAT_BC7_UNORM) with the whole mip chain down to 1 x 1, is
+//   taken over a PNG of the same texture: no decode (the GPU takes the blocks as they are), a quarter of the memory on
+//   the CPU and the GPU. Its levels are its own (the texture's are not used); the same sizes as a PNG's. Used only where
+//   the driver takes BC7 (GL 4.2, or ARB_texture_compression_bptc).
 // - Loading: worker threads read and decode the files; until a replacement is ready the texture is drawn as it is (or
 //   from its upscaled copy). Nothing waits for a file on the thread that draws.
 // - A replacement takes precedence over texture upscaling.
@@ -33,7 +37,7 @@ namespace bozo::render
     public:
         static TextureReplacements &instance();
 
-        // The folder of <identity>.png files (empty: none). Its files are listed now; set again to list them again.
+        // The folder of <identity>.png / .dds files (empty: none). Its files are listed now; set again to list them again.
         void setFolder(const std::string &folder);
         std::string folder() const;
         bool active() const;

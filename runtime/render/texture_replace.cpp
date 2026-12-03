@@ -14,7 +14,9 @@
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <list>
 #include <mutex>
 #include <thread>
@@ -59,7 +61,7 @@ namespace bozo::render
         bool identityName(const std::filesystem::path &file, uint64_t &identity)
         {
             const std::string stem = file.stem().string(), ext = file.extension().string();
-            if (stem.size() != 16u || (ext != ".png" && ext != ".PNG"))
+            if (stem.size() != 16u || (ext != ".png" && ext != ".PNG" && ext != ".dds" && ext != ".DDS"))
                 return false;
             identity = 0;
             for (char c : stem)
@@ -68,6 +70,63 @@ namespace bozo::render
                 if (v < 0)
                     return false;
                 identity = identity << 4 | static_cast<uint64_t>(v);
+            }
+            return true;
+        }
+
+        bool isDds(const std::string &path)
+        {
+            return path.size() >= 4u && (path.compare(path.size() - 4u, 4u, ".dds") == 0 || path.compare(path.size() - 4u, 4u, ".DDS") == 0);
+        }
+
+        // A DDS file of BC7 blocks (the DX10 header's DXGI_FORMAT_BC7_UNORM, 98, or _SRGB, 99, read as UNORM: the texels
+        // are the game's, as its PNG would hold them) with its whole mip chain, level 0 down to 1 x 1: the GPU takes the
+        // blocks as they are (no decode) and cannot make levels for a compressed texture. Anything else is refused.
+        bool readDds(const std::string &path, uint32_t &width, uint32_t &height, std::vector<std::vector<uint8_t>> &blocks,
+                     std::string &why)
+        {
+            std::ifstream in(path, std::ios::binary);
+            uint8_t head[148];
+            if (!in.read(reinterpret_cast<char *>(head), sizeof(head)))
+            {
+                why = "not a DDS file (too short)";
+                return false;
+            }
+            const auto word = [&](size_t at) { uint32_t v; std::memcpy(&v, head + at, 4); return v; };
+            if (std::memcmp(head, "DDS ", 4) != 0 || word(4) != 124u || word(76) != 32u)
+            {
+                why = "not a DDS file";
+                return false;
+            }
+            constexpr uint32_t kFourCc = 0x4u, kDx10 = 0x30315844u; // DDPF_FOURCC, "DX10"
+            if (!(word(80) & kFourCc) || word(84) != kDx10 || (word(128) != 98u && word(128) != 99u) || word(132) != 3u || word(140) != 1u)
+            {
+                why = "not BC7 (a DX10 header with DXGI_FORMAT_BC7_UNORM, one 2D image)";
+                return false;
+            }
+            height = word(12);
+            width = word(16);
+            const uint32_t count = std::max(1u, word(28));
+            uint32_t chain = 1;
+            for (uint32_t side = std::max(width, height); side > 1u; side >>= 1)
+                ++chain;
+            if (width == 0u || height == 0u || count != chain)
+            {
+                char text[120];
+                std::snprintf(text, sizeof(text), "%ux%u with %u mip levels (it needs its whole chain, %u, down to 1x1)", width, height, count, chain);
+                why = text;
+                return false;
+            }
+            blocks.assign(count, {});
+            for (uint32_t n = 0; n < count; ++n)
+            {
+                const size_t w = std::max(1u, width >> n), h = std::max(1u, height >> n);
+                blocks[n].resize(((w + 3u) / 4u) * ((h + 3u) / 4u) * 16u);
+                if (!in.read(reinterpret_cast<char *>(blocks[n].data()), static_cast<std::streamsize>(blocks[n].size())))
+                {
+                    why = "cut short (fewer blocks than its mip levels need)";
+                    return false;
+                }
             }
             return true;
         }
@@ -156,7 +215,7 @@ namespace bozo::render
                 drop(recent.back());
         }
 
-        // The folder's <identity>.png files; true when the list differs from the one before (entries of changed files
+        // The folder's <identity>.png / .dds files (a DDS over a PNG); true when the list differs from the one before (entries of changed files
         // dropped).
         bool list()
         {
@@ -170,7 +229,10 @@ namespace bozo::render
                         continue;
                     std::error_code fe;
                     File f{it->path().string(), it->last_write_time(fe), it->file_size(fe)};
-                    now.emplace(identity, std::move(f));
+                    // A DDS file over a PNG of the same texture (made from it: the GPU takes its blocks as they are).
+                    const auto [at, added] = now.emplace(identity, f);
+                    if (!added && isDds(f.path) && !isDds(at->second.path))
+                        at->second = std::move(f);
                 }
             bool changed = now.size() != files.size();
             for (const auto &[identity, f] : files)
@@ -194,7 +256,9 @@ namespace bozo::render
         {
             uint32_t width = 0, height = 0;
             std::vector<uint32_t> rgba;
-            if (!readPng(job.path, width, height, rgba, &why))
+            std::vector<std::vector<uint8_t>> blocks;
+            const bool dds = isDds(job.path);
+            if (dds ? !readDds(job.path, width, height, blocks, why) : !readPng(job.path, width, height, rgba, &why))
                 return nullptr;
             const Texture &source = *job.source;
             const uint32_t factor = source.width ? width / source.width : 0u;
@@ -214,6 +278,12 @@ namespace bozo::render
             copy->version = source.version;
             copy->pages = source.pages;
             copy->asset = true;
+            if (dds)
+            {
+                copy->compressedFormat = 0x8E8Cu; // GL_COMPRESSED_RGBA_BPTC_UNORM
+                copy->blocks = std::move(blocks);
+                return copy;
+            }
             if (factor == 1u)
                 copy->levels = source.levels;
             else
@@ -260,9 +330,7 @@ namespace bozo::render
                         Entry &e = it->second;
                         e.status = Status::Ready;
                         e.copy = copy;
-                        e.bytes = copy->rgba.size() * sizeof(uint32_t);
-                        for (const std::vector<uint32_t> &level : copy->levels)
-                            e.bytes += level.size() * sizeof(uint32_t);
+                        e.bytes = textureBytes(*copy);
                         recent.push_front(job.identity);
                         e.recent = recent.begin();
                         stats.bytes += e.bytes;

@@ -55,6 +55,8 @@ namespace bozo::render::gl
     constexpr GLenum kTextureMagFilter = 0x2800, kTextureMinFilter = 0x2801, kTextureWrapS = 0x2802, kTextureWrapT = 0x2803;
     constexpr GLenum kNearest = 0x2600, kLinear = 0x2601, kRepeat = 0x2901, kClampToEdge = 0x812F;
     constexpr GLenum kRgb = 0x1907, kRgba = 0x1908, kRgba8 = 0x8058;
+    // BC7 (GL 4.2 core, ARB_texture_compression_bptc before): texture replacements read from DDS files.
+    constexpr GLenum kCompressedRgbaBptcUnorm = 0x8E8C;
     constexpr GLenum kDepthComponent = 0x1902, kDepthComponent24 = 0x81A6;
     constexpr GLenum kArrayBuffer = 0x8892, kPixelPackBuffer = 0x88EB;
     constexpr GLenum kStreamDraw = 0x88E0, kStreamRead = 0x88E1, kDynamicDraw = 0x88E8;
@@ -139,6 +141,8 @@ namespace bozo::render::gl
     X(void, ActiveTexture, (GLenum texture))                                                                           \
     X(void, TexImage2D, (GLenum target, GLint level, GLint internalFormat, GLsizei width, GLsizei height, GLint border, \
                          GLenum format, GLenum type, const void *pixels))                                              \
+    X(void, CompressedTexImage2D, (GLenum target, GLint level, GLenum internalFormat, GLsizei width, GLsizei height,    \
+                                   GLint border, GLsizei imageSize, const void *data))                                 \
     X(void, TexParameteri, (GLenum target, GLenum name, GLint param))                                                  \
     X(void, TexParameterf, (GLenum target, GLenum pname, GLfloat param))                                               \
     X(void, GenerateMipmap, (GLenum target))                                                                         \
