@@ -7,7 +7,6 @@
 #include "bozo/render/texture_pack.h"
 
 #include <cstring>
-#include <fstream>
 
 namespace bozo::render::packs
 {
@@ -16,33 +15,51 @@ namespace bozo::render::packs
         m_files.clear();
         m_records = 0;
         m_ok = false;
-        std::ifstream in(path, std::ios::binary);
+        if (!m_mapped.open(path))
+            return false;
+        const uint8_t *p = m_mapped.data(), *const end = p + m_mapped.size();
+        const auto take = [&](void *out, size_t n) {
+            if (static_cast<size_t>(end - p) < n)
+                return false;
+            std::memcpy(out, p, n);
+            p += n;
+            return true;
+        };
         char magic[8] = {};
         uint32_t files = 0;
-        if (!in.read(magic, 8) || std::memcmp(magic, kMagic, 8) != 0 || !in.read(reinterpret_cast<char *>(&files), 4))
+        if (!take(magic, 8) || std::memcmp(magic, kMagic, 8) != 0 || !take(&files, 4))
+        {
+            m_mapped.close();
             return false;
-        for (uint32_t f = 0; f < files && in; ++f)
+        }
+        bool ok = true;
+        for (uint32_t f = 0; f < files && ok; ++f)
         {
             uint16_t length = 0;
-            in.read(reinterpret_cast<char *>(&length), 2);
-            std::string name(length, '\0');
-            in.read(name.data(), length);
+            ok = take(&length, 2) && static_cast<size_t>(end - p) >= length;
+            if (!ok)
+                break;
+            std::string name(reinterpret_cast<const char *>(p), length);
+            p += length;
             uint32_t count = 0;
-            in.read(reinterpret_cast<char *>(&count), 4);
+            if (!(ok = take(&count, 4)))
+                break;
             std::vector<TextureRecord> &list = m_files[name];
             list.resize(count);
             for (TextureRecord &r : list)
             {
                 uint32_t header[4] = {};
-                in.read(reinterpret_cast<char *>(header), 16);
+                if (!(ok = take(header, 16) && static_cast<size_t>(end - p) >= header[3]))
+                    break;
                 r.psm = header[0];
                 r.width = header[1];
                 r.height = header[2];
-                r.texels.resize(header[3]);
-                in.read(reinterpret_cast<char *>(r.texels.data()), header[3]);
+                r.texels = TexelBytes::view(p, header[3]);
+                p += header[3];
             }
             m_records += count;
         }
+        // As the stream reader did: what was read before a truncation stays (its records point into the mapping).
         m_ok = true;
         return true;
     }

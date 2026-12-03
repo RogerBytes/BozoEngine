@@ -60,6 +60,7 @@ add_library(bozo_render STATIC
   render/png_read.cpp
   render/worker_priority.cpp
   render/mesh_pack.cpp
+  render/mapped_file.cpp
   render/mesh_draw.cpp)
 target_link_libraries(bozo_render PUBLIC bozo_runtime_headers)
 target_compile_options(bozo_render PRIVATE -Wall -Wextra)
