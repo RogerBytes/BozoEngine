@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Bozos (boubou666 and Arzaroth). MIT licence (see LICENSE at the repository root).
 //
-// The PNG writer (bozo/app/png.h): the PNG specification's chunks (IHDR, IDAT, IEND, each with its CRC-32), the image
+// The PNG writer (bozo/render/png_write.h): the PNG specification's chunks (IHDR, IDAT, IEND, each with its CRC-32), the image
 // data a zlib stream of stored deflate blocks (RFC 1950 / 1951) with its Adler-32.
-#include "bozo/app/png.h"
+#include "bozo/render/png_write.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdio>
 #include <vector>
 
-namespace bozo::app
+namespace bozo::render
 {
     namespace
     {

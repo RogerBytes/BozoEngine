@@ -23,7 +23,8 @@ without writing them:
   - render scale (the 3D drawn larger and averaged down) and MSAA anti-aliasing;
   - texture smoothing (trilinear, anisotropic);
   - [texture upscaling](docs/texture-upscale.md) (2x, 4x) and the player's own
-    [texture packs](docs/texture-replace.md) (PNG or BC7 DDS files drawn instead of the game's textures);
+    [texture packs](docs/texture-replace.md) (PNG or BC7 DDS files drawn instead of the game's textures, made from the
+    texture dump's files: `PS2X_TEXTURE_DUMP=1`);
   - the frame rate: the game's, or the monitor's with the frames between interpolated.
 - **Play:** controls and gamepads rebound in the Controls tab, multitap, fast forward, pause in the background.
 - **[Save states](docs/save-states.md):** F5 saves, F7 loads, F6 picks a slot; a state loads in a new process too.

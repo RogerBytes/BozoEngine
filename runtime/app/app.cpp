@@ -4,6 +4,7 @@
 // The port as a PC game (bozo/app/app.h), moved from the team's ps2_app.cpp (phase4-inventory.md section 2): the
 // identity now set at run time instead of by CMake definitions. It includes <windows.h>.
 #include "bozo/app/app.h"
+#include "bozo/render/texture_dump.h"
 
 #include <algorithm>
 #include <atomic>
@@ -279,7 +280,10 @@ namespace bozo::app
             std::error_code ec;
             fs::create_directories(result, ec);
             const fs::path absolute = fs::absolute(result, ec);
-            return ec ? result.lexically_normal() : absolute.lexically_normal();
+            const fs::path made = ec ? result.lexically_normal() : absolute.lexically_normal();
+            // PS2X_TEXTURE_DUMP=1 writes into this folder's texture_dump (bozo/render/texture_dump.h).
+            render::TextureDump::instance().setDefaultFolder((made / "texture_dump").string());
+            return made;
         }();
         return directory;
     }

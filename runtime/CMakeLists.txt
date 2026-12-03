@@ -58,6 +58,8 @@ add_library(bozo_render STATIC
   render/texture_upscale.cpp
   render/texture_replace.cpp
   render/png_read.cpp
+  render/png_write.cpp
+  render/texture_dump.cpp
   render/worker_priority.cpp
   render/mesh_pack.cpp
   render/mapped_file.cpp
@@ -136,7 +138,6 @@ if(BOZO_APP)
     app/device_pad.cpp
     app/input_bindings.cpp
     app/app.cpp
-    app/png.cpp
     app/audio_device.cpp
     app/video_settings.cpp
     app/panel.cpp
