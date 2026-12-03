@@ -387,6 +387,19 @@ namespace bozo::render
         }
     }
 
+    void Renderer::drawTracked(const Material &material, const float matrix[16], const Vertex *vertices, uint32_t count,
+                               std::shared_ptr<const Texture> texture, const uint64_t *ids)
+    {
+        const size_t before = m_building.batches.size();
+        draw(material, matrix, vertices, count, std::move(texture));
+        if (ids && m_building.batches.size() == before + 1u)
+        {
+            Batch &batch = m_building.batches.back();
+            batch.idFirst = static_cast<int32_t>(m_building.triangleIds.size());
+            m_building.triangleIds.insert(m_building.triangleIds.end(), ids, ids + count / 3u);
+        }
+    }
+
     void Renderer::drawOverlay(const Material &material, const Vertex *vertices, uint32_t count, std::shared_ptr<const Texture> texture)
     {
         if (material.levels.enabled)

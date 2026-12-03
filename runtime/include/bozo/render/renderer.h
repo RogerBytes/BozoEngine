@@ -355,6 +355,13 @@ namespace bozo::render
         // Screen-space triangles whose vertices move from frame to frame: triangle i is ids[i] (0: none).
         void drawTracked(const Material &material, const Vertex *vertices, uint32_t count, std::shared_ptr<const Texture> texture,
                          const uint64_t *ids);
+        // A keyed draw whose vertices move in its object's space from frame to frame (a skinned character's pose): as
+        // draw(), the key and parts kept; triangle i is ids[i] (0: none, ids unique in the frame). While the object is
+        // matched to the older frame (setKey: not new, not a teleport or a cut), each tracked triangle's corners are
+        // drawn between where the older frame had them and where the newer has them, in the object's space, under the
+        // matrix between the two.
+        void drawTracked(const Material &material, const float matrix[16], const Vertex *vertices, uint32_t count,
+                         std::shared_ptr<const Texture> texture, const uint64_t *ids);
         // The window's frame rate: 0 the game's (each published frame shown once, as it comes: the default), -1 the
         // monitor's (vsync; frames between the game's drawn interpolated), n > 0 that many a second (no vsync).
         // Interpolation needs the port's own frame (presentsAlone); otherwise frames are shown as they come whatever

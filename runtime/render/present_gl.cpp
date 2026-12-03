@@ -2310,6 +2310,10 @@ void main()
                 const Batch &b = frame->batches[i];
                 if (b.idFirst < 0)
                     continue;
+                // A keyed one (its corners in its object's space): only while the object is matched, and no jump test
+                // (the space is the object's, not the screen's).
+                const bool keyed = b.key != 0u;
+                const bool unmatched = keyed && (m_match.previous[i] < 0 || m_match.kind[i] == kTeleport || m_match.cut[i]);
                 const bool viewCut = m_match.cutViews.count(viewOf(b.clip)) != 0u;
                 m_trackedScratch.assign(frame->vertices.begin() + b.first, frame->vertices.begin() + b.first + b.count);
                 bool moved = false;
@@ -2320,13 +2324,13 @@ void main()
                         continue;
                     ++info.trackedTriangles;
                     const auto found = previous->tracked.find(id);
-                    if (viewCut || found == previous->tracked.end() || found->second + 3u > previous->vertices.size())
+                    if (viewCut || unmatched || found == previous->tracked.end() || found->second + 3u > previous->vertices.size())
                         continue;
                     const Vertex *pv = &previous->vertices[found->second];
                     Vertex *cv = &m_trackedScratch[3u * t];
                     const float dx = (cv[0].x + cv[1].x + cv[2].x - pv[0].x - pv[1].x - pv[2].x) / 3.0f;
                     const float dy = (cv[0].y + cv[1].y + cv[2].y - pv[0].y - pv[1].y - pv[2].y) / 3.0f;
-                    if (std::hypot(dx, dy) > jumpPixels)
+                    if (!keyed && std::hypot(dx, dy) > jumpPixels)
                         continue;
                     for (int k = 0; k < 3; ++k)
                     {
