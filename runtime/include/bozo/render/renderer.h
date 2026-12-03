@@ -465,6 +465,13 @@ namespace bozo::render
         // brighter. Live.
         void setGsArithmetic(bool on) { m_gsArithmetic.store(on, std::memory_order_relaxed); }
         bool gsArithmetic() const { return m_gsArithmetic.load(std::memory_order_relaxed); }
+        // The GS's additive blend in bytes (a port's choice, off by default): a Material::Blend::Additive draw adds
+        // floor(Cs x As / 128), as the GS adds each layer (ALPHA 0x48), where the blender would add Cs x As exactly and
+        // round once. A faint layer the GS truncates to nothing then adds nothing: a stack of them (Steambot
+        // Chronicles' light beams, eight layers of a few levels each) no longer brightens what the GS leaves dark. Exact:
+        // the shader truncates the term, the blender adds it (ONE, ONE). Live.
+        void setGsAdditiveArithmetic(bool on) { m_gsAdditiveArithmetic.store(on, std::memory_order_relaxed); }
+        bool gsAdditiveArithmetic() const { return m_gsAdditiveArithmetic.load(std::memory_order_relaxed); }
         // Anti-aliasing (a PC option, off by default): the frame's 3D drawn into a multisampled target with that many
         // samples a pixel (2, 4 or 8, as far as the GPU goes; 0 or 1 none), resolved wherever the frame is read (its
         // copies, the depth tiles, the present). Live.
@@ -534,6 +541,7 @@ namespace bozo::render
         std::atomic<uint32_t> m_textureUpscale{1u};
         std::atomic<int> m_textureSmoothing{0};
         std::atomic<bool> m_gsArithmetic{false};
+        std::atomic<bool> m_gsAdditiveArithmetic{false};
         std::atomic<int> m_antiAliasing{0};
 
         // Interpolation's frames (newest last, a few game frames' worth) and the clock they are placed on, under m_mutex.

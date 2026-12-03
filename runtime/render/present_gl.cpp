@@ -193,6 +193,7 @@ uniform vec4 uImageChainTaps[16]; // (offset, alpha) pairs
 uniform float uImageChainColour;
 uniform int uGsArithmetic;
 uniform int uShaderBlend;
+uniform int uTruncatedAdd;  // Renderer::setGsAdditiveArithmetic: an Additive draw's Cs x As / 128, truncated
 uniform vec4 uBlendForm; // A, B, C, D
 uniform float uBlendFix;
 uniform sampler2D uBlendDestination;
@@ -339,6 +340,11 @@ void main()
         vec3 d = uBlendForm.w < 0.5 ? cs : uBlendForm.w < 1.5 ? cd : zero;
         float c = uBlendForm.z < 0.5 ? as : uBlendForm.z < 1.5 ? ad : uBlendFix;
         fragColor.rgb = clamp(floor((a - b) * c / 128.0) + d, 0.0, 255.0) / 255.0;
+    }
+    if (uTruncatedAdd != 0) {
+        // The GS's additive term in bytes, floor(Cs x As / 128) (As 0x80 = 1.0); the blender adds it as it is (ONE, ONE).
+        float as = min(floor(sourceAlpha * 128.0 + 0.01), 255.0);
+        fragColor.rgb = floor(gsBytes(fragColor).rgb * as / 128.0) / 255.0;
     }
     if (uOpaque != 0)
         fragColor.a = 1.0;
@@ -500,7 +506,7 @@ void main()
                   locImageWeights=-1,locImageSize=-1,locImageAlpha=-1,locImageAlphaTex=-1,
                   locImagePalette=-1,locImagePaletteTex=-1,locImagePaletteWeights=-1,
                   locImageChain=-1,locImageChainTaps=-1,locImageChainColour=-1,locGsArithmetic=-1,
-                  locShaderBlend=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,locDate=-1,locDateTex=-1,
+                  locShaderBlend=-1,locTruncatedAdd=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,locDate=-1,locDateTex=-1,
                   locLodMode = -1, locLodScale = -1, locLodBias = -1;
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
@@ -1129,7 +1135,7 @@ void main()
             locImageChainTaps=g.GetUniformLocation(shader,"uImageChainTaps[0]");
             locImageChainColour=g.GetUniformLocation(shader,"uImageChainColour");
             locGsArithmetic=g.GetUniformLocation(shader,"uGsArithmetic");
-            locShaderBlend=g.GetUniformLocation(shader,"uShaderBlend");locBlendForm=g.GetUniformLocation(shader,"uBlendForm");
+            locShaderBlend=g.GetUniformLocation(shader,"uShaderBlend");locTruncatedAdd=g.GetUniformLocation(shader,"uTruncatedAdd");locBlendForm=g.GetUniformLocation(shader,"uBlendForm");
             locBlendFix=g.GetUniformLocation(shader,"uBlendFix");locBlendDestination=g.GetUniformLocation(shader,"uBlendDestination");
             locTextureFunction = g.GetUniformLocation(shader, "uTextureFunction");
             locTextureAlpha = g.GetUniformLocation(shader, "uTextureAlpha");
@@ -2395,6 +2401,10 @@ void main()
             const bool shaderBlend = m.gsBlend && ((m.fromFrame && m.source && Renderer::instance().gsArithmetic()) || timesOnePlus ||
                                                    palettePass);
             g.Uniform1i(gpu.locShaderBlend, shaderBlend ? 1 : 0);
+            // Renderer::setGsAdditiveArithmetic: the additive term truncated in the shader, added as it is (ONE, ONE).
+            const bool truncatedAdd = Renderer::instance().gsAdditiveArithmetic() && !shaderBlend && !m.gsBlend &&
+                                      m.blend == Material::Blend::Additive;
+            g.Uniform1i(gpu.locTruncatedAdd, truncatedAdd ? 1 : 0);
             if (shaderBlend)
             {
                 g.Disable(gl::kBlend);
@@ -2425,11 +2435,14 @@ void main()
             else
             {
                 g.Enable(gl::kBlend);
-                g.BlendFuncSeparate(m.blend==Material::Blend::DestinationBySource ? gl::kOne :
-                                    m.blend==Material::Blend::AdditiveByDestination ? gl::kDstAlpha : gl::kSrcAlpha,
-                                    m.blend==Material::Blend::DestinationBySource ? gl::kSrcAlpha :
-                                    m.blend == Material::Blend::Alpha ? gl::kOneMinusSrcAlpha : gl::kOne, gl::kOne,
-                                    gl::kOneMinusSrcAlpha);
+                if (truncatedAdd)
+                    g.BlendFuncSeparate(gl::kOne, gl::kOne, gl::kOne, gl::kOneMinusSrcAlpha);
+                else
+                    g.BlendFuncSeparate(m.blend==Material::Blend::DestinationBySource ? gl::kOne :
+                                        m.blend==Material::Blend::AdditiveByDestination ? gl::kDstAlpha : gl::kSrcAlpha,
+                                        m.blend==Material::Blend::DestinationBySource ? gl::kSrcAlpha :
+                                        m.blend == Material::Blend::Alpha ? gl::kOneMinusSrcAlpha : gl::kOne, gl::kOne,
+                                        gl::kOneMinusSrcAlpha);
                 g.BlendEquation(gl::kFuncAdd);
             }
             g.DepthMask(m.depthWrite ? gl::kTrue : gl::kFalse);
