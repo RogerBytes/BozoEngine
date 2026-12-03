@@ -51,10 +51,21 @@ namespace bozo::app
             std::atomic<bool> done{false};
         };
 
+        bool normalPriority()
+        {
+            static const bool normal = [] { const char *v = std::getenv("PS2X_NORMAL_PRIORITY"); return v && *v == '1'; }();
+            return normal;
+        }
+
         int SDLCALL gameThreadMain(void *data)
         {
             auto *t = static_cast<GameThread *>(data);
             profiler::registerThread("game"); // (the Profiler tab's and PS2X_PROFILE's)
+            // Above the PC's other programs (a browser's busy threads took the game's core: frames over their 16.7 ms
+            // with Firefox at half the CPU, VP2S user 2026-12-03). The thread sleeps between frames, so the others keep
+            // the rest. PS2X_NORMAL_PRIORITY=1: as before.
+            if (!normalPriority())
+                SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);
             t->result = t->game->run();
             profiler::unregisterThread();
             t->done.store(true, std::memory_order_release);
@@ -305,6 +316,8 @@ namespace bozo::app
             registerStateTab(saveState, game.loadState);
         registerProfilerTab();
         profiler::registerThread("window"); // (this thread: the draw lists, the present)
+        if (!normalPriority())
+            SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH); // the present on time too (gameThreadMain)
 
         GameThread thread;
         thread.game = &game;
