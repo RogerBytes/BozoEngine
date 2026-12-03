@@ -1,8 +1,31 @@
 # Texture replacements
 
 This is a player's option: a folder of PNG files, each drawn instead of the texture it names. The pack is the
-player's own, made on their PC from their own game. For example, a port dumps its decoded textures, and an
-upscaler or hand edits turn them into replacements. Nothing of a game ships with the engine or a port.
+player's own, made on their PC from their own game. For example, the engine's texture dump writes a port's decoded
+textures (below), and an upscaler or hand edits turn them into replacements. Nothing of a game ships with the engine or
+a port.
+
+## Making a pack: the texture dump
+
+`bozo/render/texture_dump.h` writes the textures a port gives it, each once, as `<identity>.png`: the name its
+replacement takes. A player runs the game with it on, plays through what they want in the pack, upscales or edits the
+files and puts them in the pack's folder.
+
+- **Switch:** `PS2X_TEXTURE_DUMP`, read at the first use: unset, empty or `0` off; `1` the user folder's
+  `texture_dump` (bozo_app sets it when it makes the user folder; without one `$PS2X_USER_DIR/texture_dump`, else the
+  current folder's); anything else the folder itself. A launcher sets this one variable for any port.
+  `TextureDump::configure` does the same from code (a port's own option).
+- **A port's part:** call `TextureDump::instance().note(texture, source)` where it decodes a texture (once per
+  decode, not per draw). Only `Texture::asset` textures are written, as only those are replaced. `source` is the
+  port's own columns for the index, tab-separated (TEX0, TEXA, the record it came from), named once with
+  `setSourceColumns`. Off, `note` costs an atomic load.
+- **Files:** RGBA PNG (`bozo/render/png_write.h`, stored deflate: written on the caller's thread with no compression
+  to wait for), the texels exactly as the `Texture` holds them, alpha included as the port decoded it (a PS2 game's
+  GS alpha, `0x80` opaque): read back, a file has the same identity. Tools that want straight alpha double it and keep
+  the values over `0x80`.
+- **index.tsv:** a line per file: identity, width, height, the largest alpha, then the port's columns.
+- **Once:** a texture is written once per run, and a file already in the folder (an earlier run's) is kept, so a
+  dump grows over several sessions.
 
 ## Files
 
@@ -45,6 +68,7 @@ of a PNG's decode (about 25 ms for Soulcalibur III's 4x pack), and holds a quart
 | Settings window (F2), Video tab | Texture pack | on / off (`texture_pack = off`), applies at once; shown when there is a pack |
 | environment | `PS2X_TEXTURE_PACK_RELOAD=1` | lists the folder again every 2 s on its own thread; changed files are read and drawn again (development) |
 | environment | `PS2X_TEXTURE_STATS=1` | logs replacements loaded, refused and kept, with texture memory, every 10 s |
+| environment | `PS2X_TEXTURE_DUMP` | `1` or a folder: the texture dump (above) |
 
 ## Loading and frame time
 
@@ -84,3 +108,8 @@ of a PNG's decode (about 25 ms for Soulcalibur III's 4x pack), and holds a quart
   non-assets, and a rescan after a change and after a removal;
 - DDS files: a BC7 DDS read over a PNG of the same texture with its whole chain, and refusal of one without its
   chain, of another format, and of a refused size.
+
+`tests/render/texture_dump_tests.cpp` (no GPU, CI) covers the PNG writer (RGBA and RGB read back, a UTF-8 path) and
+the dump: off until set, `1`'s folder, each texture once and assets only, every file read back with its identity, the
+index's lines, an earlier run's file kept, a folder that cannot be made, and a dumped file taken back as a pack's 2x
+replacement.
