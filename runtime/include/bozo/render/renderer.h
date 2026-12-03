@@ -138,6 +138,7 @@ namespace bozo::render
         // Images 9..15 are auxiliary targets like 1..7 (not the previous frame). An image keeps its pixels until a
         // draw into it in a later frame: a game's frame snapshot drawn while it fades is copied once, then sampled.
         static constexpr uint8_t kAuxiliaryImages = 16;
+        // Point sampling (the GS's TEX1 MMAG / MMIN 0), for frame draws and overlay quads alike; bilinear otherwise.
         bool nearest = false;
         // The vertices are line segments (pairs, one pixel wide: the GS's LINE / LINE STRIP) instead of triangles.
         bool lines = false;

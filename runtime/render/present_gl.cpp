@@ -1331,7 +1331,9 @@ void main()
         }
 
         // The gathered 2D, drawn with `textureId` under `blend` onto the current framebuffer (viewport w x h).
-        void flushFlat(gl::GLuint textureId, FlatBlend blend, int viewportWidth, int viewportHeight, float texAlpha = 1.0f)
+        // filter: -1 the texture's own filtering, 0 bilinear, 1 point sampling (an overlay batch's Material::nearest).
+        void flushFlat(gl::GLuint textureId, FlatBlend blend, int viewportWidth, int viewportHeight, float texAlpha = 1.0f,
+                       int filter = -1)
         {
             if (flat.empty())
                 return;
@@ -1353,6 +1355,12 @@ void main()
             g.Uniform2f(locFlatFoot, flatFoot[0], flatFoot[1]);
             g.ActiveTexture(gl::kTexture0);
             g.BindTexture(gl::kTexture2D, textureId);
+            if (filter >= 0)
+            {
+                const gl::GLint f = static_cast<gl::GLint>(filter ? gl::kNearest : gl::kLinear);
+                g.TexParameteri(gl::kTexture2D, gl::kTextureMagFilter, f);
+                g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, f);
+            }
             setFlatBlend(blend);
             g.DrawArrays(gl::kTriangles, 0, static_cast<gl::GLsizei>(flat.size()));
             g.BindVertexArray(0);
@@ -1578,6 +1586,10 @@ void main()
         gl::GLuint texture = 0;
         FlatBlend blend = FlatBlend::Alpha;
         float texAlpha = 1.0f;
+        // Material::nearest: the GS's point sampling (TEX1 MMAG / MMIN 0). Sampled bilinear instead, a sprite magnified
+        // from part of a texture page blends the texels beside its rectangle into its first and last half texel (a
+        // pause menu's dim, 16 texels across the screen: a lighter band down the screen's left edge).
+        bool nearest = false;
         for (const Batch &batch : overlay.batches)
         {
             const Material &m = batch.material;
@@ -1589,11 +1601,12 @@ void main()
             bool compressed = false;
             const gl::GLuint id = m.textured && batch.texture ?
                 gpu.overlayTexture(batch.texture, batch.texture->asset ? upscale : TextureUpscale{}, compressed) : gpu.white;
-            if (id != texture || want != blend)
+            if (id != texture || want != blend || m.nearest != nearest)
             {
-                gpu.flushFlat(texture, blend, viewport[2], viewport[3], texAlpha);
+                gpu.flushFlat(texture, blend, viewport[2], viewport[3], texAlpha, nearest ? 1 : 0);
                 texture = id;
                 blend = want;
+                nearest = m.nearest;
                 texAlpha = compressed ? 255.0f / 128.0f : 1.0f;
             }
             const auto put = [&](const Vertex &v)
@@ -1632,7 +1645,7 @@ void main()
                 i += 3u;
             }
         }
-        gpu.flushFlat(texture, blend, viewport[2], viewport[3], texAlpha);
+        gpu.flushFlat(texture, blend, viewport[2], viewport[3], texAlpha, nearest ? 1 : 0);
         g.ColorMask(gl::kTrue,gl::kTrue,gl::kTrue,gl::kTrue);
     }
 
