@@ -868,6 +868,7 @@ namespace bozo::app
                 static Clock::time_point lastSwap{};
                 static double periodUs = 0.0;
                 static uint32_t steady = 0;
+                static bool locked = false;
                 if (rate == 0 && options.vsync && !options.lockstep && !options.hidden && !noFinish)
                 {
                     g.Finish();
@@ -894,15 +895,17 @@ namespace bozo::app
                         // The period is the monitor's own (refined from the presents, late ones pulled it up: 16.85 ms
                         // on a 60 Hz monitor, past the pacer's 1 % and so unused).
                         periodUs = monitorUs;
-                        // A present one refresh after the last counts; one held two to four refreshes halves the count
-                        // instead of starting it again, so an occasional late picture keeps the lock but a game showing
-                        // a picture every other refresh (a cutscene at 30 a second) loses it: its presents are not the
-                        // refreshes the pacer could end frames on (it waited up to two of them for the light frame).
+                        // A present one refresh after the last counts one; one held two to four refreshes takes four, so
+                        // a game showing a picture every other refresh (a cutscene at 30 a second) loses the lock within
+                        // a dozen presents: its presents are not the refreshes the pacer could end frames on (it waited
+                        // up to two of them for the light frame). Anything else (a timestamp off by more than a quarter
+                        // refresh: the thread woke late under load; a load's stall) leaves the count: it reset it once,
+                        // and a field walk with a browser open lost the lock a third of the time, each loss a few
+                        // seconds of pictures held twice (VP2S user, 2026-12-03). Locked from 30, kept down to 10.
                         const double k = std::round(us / periodUs);
                         if (k >= 1.0 && k <= 4.0 && std::fabs(us - k * periodUs) < 0.25 * periodUs)
-                            steady = k == 1.0 ? std::min(steady + 1u, 60u) : steady / 2u;
-                        else
-                            steady = 0;
+                            steady = k == 1.0 ? std::min(steady + 1u, 60u) : steady > 4u ? steady - 4u : 0u;
+                        locked = locked ? steady >= 10u : steady >= 30u;
                     }
                     // Without the monitor's rate: thirty refreshes in a row within 1.5 ms of the period so far (a
                     // skipped refresh, a load's wait, a stale picture's present start it again; the pacer goes back to
@@ -917,7 +920,9 @@ namespace bozo::app
                         periodUs = us > 4000.0 && us < 50000.0 ? us : 0.0;
                         steady = 0;
                     }
-                    FramePacer::displayPeriodUs().store(steady >= 30u ? static_cast<uint32_t>(periodUs + 0.5) : 0u,
+                    if (monitorUs <= 0.0)
+                        locked = steady >= 30u;
+                    FramePacer::displayPeriodUs().store(locked ? static_cast<uint32_t>(periodUs + 0.5) : 0u,
                                                         std::memory_order_relaxed);
                     FramePacer::displayPresents().fetch_add(1u, std::memory_order_release);
                 }
@@ -926,6 +931,7 @@ namespace bozo::app
                     lastSwap = {};
                     periodUs = 0.0;
                     steady = 0;
+                    locked = false;
                     FramePacer::displayPeriodUs().store(0u, std::memory_order_relaxed);
                 }
             }
