@@ -541,7 +541,17 @@ void main()
         struct Target {
             gl::GLuint fbo = 0, colour = 0, depth = 0;
             int width = 0, height = 0;
+            // Its images at the other sizes it was drawn at, kept for a change back: a target a frame draws at two sizes
+            // (a blur's quarter and sixteenth) was made again at each change, ten a present in VP2's forest, each one
+            // waiting for the GPU (half a millisecond). At most kSpares.
+            struct Spare { gl::GLuint colour = 0, depth = 0; int width = 0, height = 0; };
+            std::vector<Spare> spares;
+            // What fbo has attached, complete (checked when it was attached): attached and checked again only when it
+            // changes (a check at each switch of target cost the driver's validation, dozens a present).
+            gl::GLuint attachedColour = 0, attachedDepth = 0;
+            int attachedDepthWidth = 0, attachedDepthHeight = 0;
         };
+        static constexpr size_t kSpares = 4;
         Target auxiliary[Material::kAuxiliaryImages];
         gl::GLuint previousColour = 0;
         int previousWidth = 0, previousHeight = 0;
@@ -549,18 +559,43 @@ void main()
         bool auxiliaryTarget(unsigned n, int width, int height, bool shared) {
             const auto &g = gl::api();
             auto &t = auxiliary[n];
-            if (!t.fbo) { g.GenFramebuffers(1,&t.fbo); g.GenRenderbuffers(1,&t.depth); }
-            if (t.width != width || t.height != height) {
-                if (t.colour) g.DeleteTextures(1,&t.colour);
-                t.colour = makeTexture(nullptr,width,height,gl::kClampToEdge);
-                g.BindRenderbuffer(gl::kRenderbuffer,t.depth);
-                g.RenderbufferStorage(gl::kRenderbuffer,gl::kDepthComponent24,width,height);
+            if (!t.fbo) g.GenFramebuffers(1,&t.fbo);
+            if (!t.colour || t.width != width || t.height != height) {
+                // The images at this size: kept from an earlier use, else made (the ones at the size left are kept).
+                if (t.colour) t.spares.push_back(Target::Spare{t.colour,t.depth,t.width,t.height});
+                t.colour = t.depth = 0;
+                for (auto it = t.spares.begin(); it != t.spares.end(); ++it)
+                    if (it->width == width && it->height == height) {
+                        t.colour = it->colour; t.depth = it->depth;
+                        t.spares.erase(it);
+                        break;
+                    }
+                if (!t.colour) {
+                    t.colour = makeTexture(nullptr,width,height,gl::kClampToEdge);
+                    g.GenRenderbuffers(1,&t.depth);
+                    g.BindRenderbuffer(gl::kRenderbuffer,t.depth);
+                    g.RenderbufferStorage(gl::kRenderbuffer,gl::kDepthComponent24,width,height);
+                }
+                while (t.spares.size() > kSpares) {
+                    g.DeleteTextures(1,&t.spares.front().colour);
+                    g.DeleteRenderbuffers(1,&t.spares.front().depth);
+                    t.spares.erase(t.spares.begin());
+                }
                 t.width=width; t.height=height;
             }
             g.BindFramebuffer(gl::kFramebuffer,t.fbo);
-            g.FramebufferTexture2D(gl::kFramebuffer,gl::kColorAttachment0,gl::kTexture2D,t.colour,0);
-            g.FramebufferRenderbuffer(gl::kFramebuffer,gl::kDepthAttachment,gl::kRenderbuffer,shared ? depth : t.depth);
-            return g.CheckFramebufferStatus(gl::kFramebuffer)==gl::kFramebufferComplete;
+            const gl::GLuint d = shared ? depth : t.depth;
+            const int dw = shared ? targetWidth : t.width, dh = shared ? targetHeight : t.height;
+            if (t.attachedColour != t.colour || t.attachedDepth != d || t.attachedDepthWidth != dw || t.attachedDepthHeight != dh) {
+                g.FramebufferTexture2D(gl::kFramebuffer,gl::kColorAttachment0,gl::kTexture2D,t.colour,0);
+                g.FramebufferRenderbuffer(gl::kFramebuffer,gl::kDepthAttachment,gl::kRenderbuffer,d);
+                if (g.CheckFramebufferStatus(gl::kFramebuffer)!=gl::kFramebufferComplete) {
+                    t.attachedColour = t.attachedDepth = 0;
+                    return false;
+                }
+                t.attachedColour = t.colour; t.attachedDepth = d; t.attachedDepthWidth = dw; t.attachedDepthHeight = dh;
+            }
+            return true;
         }
         int maxAnisotropy = 1; // the GPU's (init)
         // Anti-aliasing (Renderer::antiAliasing): the frame's 3D drawn into msFbo, a multisampled colour and depth-stencil
@@ -1207,6 +1242,7 @@ void main()
             idleCopies.clear();
             idleBytes = 0;
             for (auto &t : auxiliary) {
+                for (const auto &spare : t.spares) { g.DeleteTextures(1,&spare.colour); g.DeleteRenderbuffers(1,&spare.depth); }
                 if (t.colour) g.DeleteTextures(1,&t.colour);
                 if (t.depth) g.DeleteRenderbuffers(1,&t.depth);
                 if (t.fbo) g.DeleteFramebuffers(1,&t.fbo);
@@ -2373,9 +2409,12 @@ void main()
                     if(m.targetWidth){drawWidth=m.targetWidth;drawHeight=m.targetHeight;}
                     if (shared)
                         gpu.resolve(); // the frame's depth so far, for a target sharing it
+                    // At another size its images are others (kept from an earlier use, or new): blank, as new ones.
+                    const auto &was = gpu.auxiliary[drawingTarget];
+                    const bool resized = !was.colour || was.width != drawWidth || was.height != drawHeight;
                     if (!gpu.auxiliaryTarget(drawingTarget,drawWidth,drawHeight,shared))
                         throw std::runtime_error("native render target framebuffer incomplete");
-                    if (!touched[drawingTarget] || explicitResize) {
+                    if (!touched[drawingTarget] || explicitResize || resized) {
                         g.Disable(gl::kScissorTest); scissored=false;
                         g.ColorMask(gl::kTrue,gl::kTrue,gl::kTrue,gl::kTrue);
                         g.DepthMask(gl::kTrue); g.ClearColor(0,0,0,0);
