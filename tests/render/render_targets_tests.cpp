@@ -689,6 +689,53 @@ int main()
         decal(4, 1.0f, "decal moved toward the camera, 4x anti-aliasing");
         decal(8, 1.0f, "decal moved toward the camera, 8x anti-aliasing");
     }
+    {
+        // Keyed tracked triangles (a skinned pose): presents between two published frames move a matched object's
+        // corners in its own space; an object new in the newer frame keeps its own, whatever ids the older one had.
+        const auto tracked = [&](uint64_t key, float shift, uint64_t id) {
+            Vertex v[3];
+            const float xy[3][2] = {{0, 0}, {16, 0}, {0, 16}};
+            for (int i = 0; i < 3; ++i)
+            {
+                v[i].x = xy[i][0] + shift;
+                v[i].y = xy[i][1];
+                v[i].z = 1;
+                v[i].rgba = 0x80808080;
+            }
+            renderer.setKey(key);
+            renderer.drawTracked(plain, identity, v, 3, nullptr, &id);
+            renderer.setKey(0);
+        };
+        renderer.setFrameRate(240);
+        for (int frame = 0; frame < 30; ++frame)
+        {
+            renderer.beginFrame(screen);
+            tracked(11, static_cast<float>(frame), 1);
+            // Key 12 is new in the last frame, with the id key 13 had before: its triangle is not moved from 13's.
+            tracked(frame == 29 ? 12 : 13, 8.0f, 2);
+            renderer.endFrame();
+            if (frame < 29)
+                SDL_Delay(33);
+        }
+        uint32_t best = 0, keyed = 0;
+        for (int i = 0; i < 40; ++i)
+        {
+            renderer.present(0, 0, 32, 32);
+            const Renderer::PresentInfo info = renderer.lastPresent();
+            if (info.alpha < 1.0f && info.trackedTriangles >= 2u)
+            {
+                best = std::max(best, info.trackedInterpolated);
+                keyed = info.trackedTriangles;
+            }
+            SDL_Delay(2);
+        }
+        if (keyed != 2u || best != 1u)
+        {
+            std::printf("FAIL keyed tracked triangles: %u of %u moved between frames, expected 1 of 2\n", best, keyed);
+            ++failures;
+        }
+        renderer.setFrameRate(0);
+    }
     renderer.releaseGpu();
     SDL_GL_DestroyContext(context);
     SDL_DestroyWindow(window);
