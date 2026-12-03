@@ -6,6 +6,7 @@
 // cache itself is emulation and stays behind, phase4-inventory.md section 2.1).
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -25,7 +26,23 @@ namespace bozo::render
         // Decoded from the game's own texture data (a pack, the disc), not a picture made at run time: texture upscaling may
         // scale it (bozo/render/texture_upscale.h).
         bool asset = false;
+        // A compressed copy (a texture replacement read from a DDS file, bozo/render/texture_replace.h): its GL internal
+        // format (0: none, rgba and levels hold the texels) and its blocks level by level, level 0 first, each level
+        // max(1, width >> n) x max(1, height >> n) down to 1 x 1. rgba and levels stay empty.
+        uint32_t compressedFormat = 0;
+        std::vector<std::vector<uint8_t>> blocks;
     };
+
+    // The texture's texels in bytes, its levels and blocks included.
+    inline size_t textureBytes(const Texture &texture)
+    {
+        size_t bytes = texture.rgba.size() * sizeof(uint32_t);
+        for (const std::vector<uint32_t> &level : texture.levels)
+            bytes += level.size() * sizeof(uint32_t);
+        for (const std::vector<uint8_t> &level : texture.blocks)
+            bytes += level.size();
+        return bytes;
+    }
 
     // Index of palette entry `index` in a CSM1 palette stored as a 16-pixel-wide CT32 / CT16 image: (x, y).
     inline void csm1Position(uint32_t index, uint32_t &x, uint32_t &y)

@@ -19,6 +19,7 @@
 // - LoadedImages: where the game loaded each of the pack's files in EE memory (checked by size and CRC32), so an
 //   EE address resolves to (file, offset).
 
+#include "bozo/render/mapped_file.h"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -149,7 +150,8 @@ namespace bozo::render::packs
     public:
         static constexpr char kMagic[9] = "PS2XMSH1";
 
-        // Reads the whole pack (false: missing or not this format, error() says which; the pack stays empty).
+        // Maps the pack and reads its index (false: missing or not this format, error() says which; the pack stays
+        // empty). The objects' data is read from the disk as it is first used (MappedFile).
         bool load(const std::string &path);
         bool loaded() const { return m_ok; }
         const std::string &error() const { return m_error; }
@@ -159,7 +161,7 @@ namespace bozo::render::packs
         size_t objectCount() const;
 
     private:
-        std::vector<uint8_t> m_blob; // the objects point into it
+        MappedFile m_blob; // the pack, mapped: the objects point into it
         std::vector<MeshFile> m_files;
         std::string m_error;
         bool m_ok = false;

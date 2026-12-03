@@ -385,18 +385,23 @@ in vec4 vCol;
 uniform sampler2D uTex;
 uniform int uBox;    // 0: the texel; n: the average of n x n taps across the window pixel's footprint
 uniform vec2 uFoot;  // that footprint, in the texture's coordinates
+uniform float uTexAlpha; // 255 / 128 for a texture whose alpha is still the GS's (a compressed replacement), else 1
 out vec4 fragColor;
+vec4 alphaScaled(vec4 t)
+{
+    return vec4(t.rgb, min(t.a * uTexAlpha, 1.0));
+}
 void main()
 {
     if (uBox <= 0)
     {
-        fragColor = texture(uTex, vUv) * vCol;
+        fragColor = alphaScaled(texture(uTex, vUv)) * vCol;
         return;
     }
     vec4 sum = vec4(0.0);
     for (int j = 0; j < uBox; ++j)
         for (int i = 0; i < uBox; ++i)
-            sum += texture(uTex, vUv + ((vec2(i, j) + 0.5) / float(uBox) - 0.5) * uFoot);
+            sum += alphaScaled(texture(uTex, vUv + ((vec2(i, j) + 0.5) / float(uBox) - 0.5) * uFoot));
     fragColor = sum / float(uBox * uBox) * vCol;
 }
 )";
@@ -500,7 +505,7 @@ void main()
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
         gl::GLuint flatShader = 0;
-        gl::GLint locViewport = -1, locFlatTex = -1, locFlatBox = -1, locFlatFoot = -1;
+        gl::GLint locViewport = -1, locFlatTex = -1, locFlatBox = -1, locFlatFoot = -1, locFlatTexAlpha = -1;
         // The flat shader's box filter for the next flushFlat (0: none): n x n taps over a footprint of foot (u, v).
         int flatBox = 0;
         float flatFoot[2] = {0.0f, 0.0f};
@@ -648,6 +653,7 @@ void main()
             const Texture *shared = nullptr; // a larger copy's: the GPU texture is sharedCopies' (not this slot's own)
             int anisotropy = 1;      // the texture's anisotropic filtering as last set (texture smoothing)
             double lastUsed = 0.0;   // the present that last drew it (presentNow): unused slots are let go (sweepTextures)
+            bool compressed = false; // holds a compressed replacement's blocks (no generated levels; the overlay scales its alpha)
         };
         // Larger copies (replacements, upscaled copies) on the GPU, by the copy (the same object for the same texels: the
         // replacements' and the upscaler's caches give it back): a slot whose key changed for the same texture (a game's
@@ -680,9 +686,7 @@ void main()
         size_t largeUploads = 0;
         void sent(GpuTexture &slot, const Texture &image)
         {
-            size_t bytes = image.rgba.size() * sizeof(uint32_t);
-            for (const std::vector<uint32_t> &level : image.levels)
-                bytes += level.size() * sizeof(uint32_t);
+            const size_t bytes = render::textureBytes(image);
             textureBytes += bytes - slot.bytes;
             slot.bytes = bytes;
             ++uploads;
@@ -735,6 +739,32 @@ void main()
             return id;
         }
 
+        // A compressed replacement's texture (Texture::blocks), every level of it: the GPU takes the blocks as they are.
+        // compressedOk: the driver took BC7 when init() tried it (else such a replacement is never used).
+        bool compressedOk = false;
+        gl::GLuint makeCompressedTexture(const Texture &image, gl::GLenum wrap, int &levels)
+        {
+            const gl::Api &g = gl::api();
+            gl::GLuint id = 0;
+            g.GenTextures(1, &id);
+            g.BindTexture(gl::kTexture2D, id);
+            levels = -1;
+            for (size_t n = 0; n < image.blocks.size(); ++n)
+            {
+                const int width = std::max(1, static_cast<int>(image.width >> n)), height = std::max(1, static_cast<int>(image.height >> n));
+                g.CompressedTexImage2D(gl::kTexture2D, static_cast<gl::GLint>(n), image.compressedFormat, width, height, 0,
+                                       static_cast<gl::GLsizei>(image.blocks[n].size()), image.blocks[n].data());
+                levels = static_cast<int>(n);
+            }
+            levels = std::max(levels, 0);
+            g.TexParameteri(gl::kTexture2D, gl::kTextureMaxLevel, levels);
+            g.TexParameteri(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
+            g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinear));
+            g.TexParameteri(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(wrap));
+            g.TexParameteri(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(wrap));
+            return id;
+        }
+
         // Whether the slot's GPU copy must be sent again: another texture, other upscaling, or its scaled copy made since.
         // `scaled`: that copy (null: the texture as it is).
         bool stale(GpuTexture &slot, const std::shared_ptr<const Texture> &source, TextureUpscale upscale, bool wrapU, bool wrapV,
@@ -749,6 +779,8 @@ void main()
             bool loading = false;
             if (source->asset)
                 scaled = replacements.find(source, loading);
+            if (scaled && scaled->compressedFormat != 0u && !compressedOk)
+                scaled.reset(); // a BC7 replacement the driver cannot take: the texture as it is
             uint8_t wanted = scaled ? 2u : 0u;
             // No upscaled copy for a texture whose replacement is being read: the workers would make one only to drop it.
             if (!scaled && !loading && upscale.on())
@@ -759,9 +791,7 @@ void main()
             if (scaled && !(same && wanted <= slot.holds) && !sharedCopies.count(scaled.get()))
             {
                 // A larger copy to send: within this present's upload budget, else at a later present (drawn as it was).
-                size_t bytes = scaled->rgba.size() * sizeof(uint32_t);
-                for (const std::vector<uint32_t> &level : scaled->levels)
-                    bytes += level.size() * sizeof(uint32_t);
+                const size_t bytes = render::textureBytes(*scaled);
                 if (largeUploads + bytes > kLargeUploadBytes && largeUploads != 0u)
                 {
                     scaled.reset();
@@ -790,7 +820,8 @@ void main()
             return true;
         }
 
-        gl::GLuint overlayTexture(const std::shared_ptr<const Texture> &source, TextureUpscale upscale)
+        // compressed: set when the texture holds a compressed replacement (its alpha still the GS's: drawn scaled).
+        gl::GLuint overlayTexture(const std::shared_ptr<const Texture> &source, TextureUpscale upscale, bool &compressed)
         {
             GpuTexture &slot = overlayTextures[source->key != 0u ? source->key : reinterpret_cast<uintptr_t>(source.get())];
             slot.lastUsed = now;
@@ -800,13 +831,25 @@ void main()
                 if (slot.id != 0)
                     gl::api().DeleteTextures(1, &slot.id);
                 const Texture &image = scaled ? *scaled : *source;
-                std::vector<uint32_t> rgba(image.rgba);
-                for (uint32_t &c : rgba)
-                    c = (c & 0xffffffu) | (std::min<uint32_t>(255u, ((c >> 24) * 255u + 64u) / 128u) << 24);
-                slot.id = makeTexture(rgba.data(), static_cast<int>(image.width), static_cast<int>(image.height), gl::kClampToEdge);
+                slot.compressed = image.compressedFormat != 0u;
+                if (slot.compressed)
+                {
+                    // Its alpha scaled as it is drawn (flushFlat's texAlpha): the blocks cannot be changed here.
+                    int levels = 0;
+                    slot.id = makeCompressedTexture(image, gl::kClampToEdge, levels);
+                    gl::api().TexParameteri(gl::kTexture2D, gl::kTextureMaxLevel, 0);
+                }
+                else
+                {
+                    std::vector<uint32_t> rgba(image.rgba);
+                    for (uint32_t &c : rgba)
+                        c = (c & 0xffffffu) | (std::min<uint32_t>(255u, ((c >> 24) * 255u + 64u) / 128u) << 24);
+                    slot.id = makeTexture(rgba.data(), static_cast<int>(image.width), static_cast<int>(image.height), gl::kClampToEdge);
+                }
                 slot.source = source;
                 sent(slot, image);
             }
+            compressed = slot.compressed;
             return slot.id;
         }
 
@@ -908,11 +951,28 @@ void main()
                         slot.shared = scaled.get();
                         slot.source = source;
                         slot.levels = c.levels;
-                        slot.generated = false;
+                        slot.compressed = scaled->compressedFormat != 0u;
+                        slot.generated = slot.compressed;
                         return slot.id;
                     }
                 }
                 const Texture &image = scaled ? *scaled : *source;
+                slot.compressed = image.compressedFormat != 0u;
+                if (slot.compressed)
+                {
+                    // Its whole chain from the file; nothing generated (the GPU cannot for a compressed texture).
+                    slot.id = makeCompressedTexture(image, gl::kRepeat, slot.levels);
+                    slot.source = source;
+                    sent(slot, image);
+                    slot.generated = true;
+                    if (scaled)
+                    {
+                        SharedCopy &c = sharedCopies[scaled.get()];
+                        c = SharedCopy{slot.id, scaled, slot.levels, slot.bytes, 1, {}};
+                        slot.shared = scaled.get();
+                    }
+                    return slot.id;
+                }
                 slot.id = makeTexture(image.rgba.data(), static_cast<int>(image.width), static_cast<int>(image.height), gl::kRepeat);
                 slot.source = source;
                 sent(slot, image);
@@ -946,7 +1006,7 @@ void main()
         void generateLevels(GpuTexture &slot)
         {
             const gl::Api &g = gl::api();
-            if (slot.levels != slot.shift || slot.generated || !slot.source || !slot.source->levels.empty())
+            if (slot.levels != slot.shift || slot.generated || slot.compressed || !slot.source || !slot.source->levels.empty())
                 return;
             if (slot.shift != 0)
                 g.TexParameteri(gl::kTexture2D, gl::kTextureBaseLevel, slot.shift);
@@ -1091,6 +1151,7 @@ void main()
             locLodBias = g.GetUniformLocation(shader, "uLodBias");
             locViewport = g.GetUniformLocation(flatShader, "uViewport");
             locFlatTex = g.GetUniformLocation(flatShader, "uTex");
+            locFlatTexAlpha = g.GetUniformLocation(flatShader, "uTexAlpha");
             locFlatBox = g.GetUniformLocation(flatShader, "uBox");
             locFlatFoot = g.GetUniformLocation(flatShader, "uFoot");
             g.GenVertexArrays(1, &vao);
@@ -1107,6 +1168,23 @@ void main()
             g.BindVertexArray(0);
             const uint32_t opaqueWhite = 0xffffffffu;
             white = makeTexture(&opaqueWhite, 1, 1, gl::kClampToEdge);
+            // BC7 (texture replacements from DDS files): one 4 x 4 block tried; a driver that refuses it never gets one.
+            {
+                while (g.GetError() != 0u)
+                {
+                }
+                Texture probe;
+                probe.width = probe.height = 4;
+                probe.compressedFormat = gl::kCompressedRgbaBptcUnorm;
+                probe.blocks.assign(3, std::vector<uint8_t>(16, 0));
+                probe.blocks[0][0] = 0x40; // mode 6, everything else zero: a valid block
+                int levels = 0;
+                gl::GLuint id = makeCompressedTexture(probe, gl::kClampToEdge, levels);
+                compressedOk = g.GetError() == 0u;
+                g.DeleteTextures(1, &id);
+                if (!compressedOk)
+                    std::fprintf(stderr, "[render] BC7 textures not supported by this driver: DDS texture replacements are not used\n");
+            }
             return true;
         }
 
@@ -1211,7 +1289,7 @@ void main()
         }
 
         // The gathered 2D, drawn with `textureId` under `blend` onto the current framebuffer (viewport w x h).
-        void flushFlat(gl::GLuint textureId, FlatBlend blend, int viewportWidth, int viewportHeight)
+        void flushFlat(gl::GLuint textureId, FlatBlend blend, int viewportWidth, int viewportHeight, float texAlpha = 1.0f)
         {
             if (flat.empty())
                 return;
@@ -1228,6 +1306,7 @@ void main()
             g.UseProgram(flatShader);
             g.Uniform2f(locViewport, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight));
             g.Uniform1i(locFlatTex, 0);
+            g.Uniform1f(locFlatTexAlpha, texAlpha);
             g.Uniform1i(locFlatBox, flatBox);
             g.Uniform2f(locFlatFoot, flatFoot[0], flatFoot[1]);
             g.ActiveTexture(gl::kTexture0);
@@ -1456,6 +1535,7 @@ void main()
         const TextureUpscale upscale = textureUpscale();
         gl::GLuint texture = 0;
         FlatBlend blend = FlatBlend::Alpha;
+        float texAlpha = 1.0f;
         for (const Batch &batch : overlay.batches)
         {
             const Material &m = batch.material;
@@ -1464,13 +1544,15 @@ void main()
                 m.blend==Material::Blend::DestinationBySource ? FlatBlend::DestinationBySource :
                 m.blend==Material::Blend::AlphaOnly ? FlatBlend::AlphaOnly :
                 m.blend==Material::Blend::Opaque ? FlatBlend::Replace : FlatBlend::Alpha;
+            bool compressed = false;
             const gl::GLuint id = m.textured && batch.texture ?
-                gpu.overlayTexture(batch.texture, batch.texture->asset ? upscale : TextureUpscale{}) : gpu.white;
+                gpu.overlayTexture(batch.texture, batch.texture->asset ? upscale : TextureUpscale{}, compressed) : gpu.white;
             if (id != texture || want != blend)
             {
-                gpu.flushFlat(texture, blend, viewport[2], viewport[3]);
+                gpu.flushFlat(texture, blend, viewport[2], viewport[3], texAlpha);
                 texture = id;
                 blend = want;
+                texAlpha = compressed ? 255.0f / 128.0f : 1.0f;
             }
             const auto put = [&](const Vertex &v)
             {
@@ -1508,7 +1590,7 @@ void main()
                 i += 3u;
             }
         }
-        gpu.flushFlat(texture, blend, viewport[2], viewport[3]);
+        gpu.flushFlat(texture, blend, viewport[2], viewport[3], texAlpha);
         g.ColorMask(gl::kTrue,gl::kTrue,gl::kTrue,gl::kTrue);
     }
 

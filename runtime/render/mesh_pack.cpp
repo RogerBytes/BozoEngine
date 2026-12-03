@@ -81,23 +81,19 @@ namespace bozo::render::packs
 
     bool MeshPack::load(const std::string &path)
     {
-        m_blob.clear();
+        m_blob.close();
         m_files.clear();
         m_ok = false;
-        std::ifstream in(path, std::ios::binary | std::ios::ate);
-        if (!in)
+        if (!m_blob.open(path))
         {
             m_error = "missing";
             return false;
         }
-        m_blob.resize(static_cast<size_t>(in.tellg()));
-        in.seekg(0);
-        in.read(reinterpret_cast<char *>(m_blob.data()), static_cast<std::streamsize>(m_blob.size()));
         Reader r{m_blob.data(), m_blob.data() + m_blob.size()};
         if (m_blob.size() < 12u || std::memcmp(m_blob.data(), kMagic, 8) != 0)
         {
             m_error = "not a mesh pack of this version";
-            m_blob.clear();
+            m_blob.close();
             return false;
         }
         r.skip(8);
@@ -174,7 +170,7 @@ namespace bozo::render::packs
         {
             m_error = "truncated";
             m_files.clear();
-            m_blob.clear();
+            m_blob.close();
             return false;
         }
         m_ok = true;

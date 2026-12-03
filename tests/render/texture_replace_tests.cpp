@@ -116,6 +116,34 @@ namespace
         return text;
     }
 
+    // A DDS file of BC7 blocks (DX10 header), `levels` mip levels of w x h, each block filled with `fill`.
+    void writeDds(const std::filesystem::path &path, uint32_t w, uint32_t h, uint32_t levels, uint8_t fill, uint32_t dxgi = 98)
+    {
+        uint8_t head[148] = {};
+        const auto put = [&](size_t at, uint32_t v) { std::memcpy(head + at, &v, 4); };
+        std::memcpy(head, "DDS ", 4);
+        put(4, 124);
+        put(8, 0x1u | 0x2u | 0x4u | 0x1000u | 0x20000u);
+        put(12, h);
+        put(16, w);
+        put(28, levels);
+        put(76, 32);
+        put(80, 0x4u);
+        std::memcpy(head + 84, "DX10", 4);
+        put(108, 0x1000u | 0x400000u | 0x8u);
+        put(128, dxgi);
+        put(132, 3);
+        put(140, 1);
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char *>(head), sizeof(head));
+        for (uint32_t n = 0; n < levels; ++n)
+        {
+            const uint32_t lw = std::max(1u, w >> n), lh = std::max(1u, h >> n);
+            const std::vector<char> blocks(((lw + 3u) / 4u) * ((lh + 3u) / 4u) * 16u, static_cast<char>(fill));
+            out.write(blocks.data(), static_cast<std::streamsize>(blocks.size()));
+        }
+    }
+
     std::shared_ptr<const Texture> waitFor(const std::shared_ptr<const Texture> &source, bool &loading)
     {
         TextureReplacements &r = TextureReplacements::instance();
@@ -194,10 +222,30 @@ int main()
         check(copy && copy->rgba[0] == rgba(200, 0, 0, 0x80), "the changed file is read again");
         std::filesystem::remove(folder / name(textureIdentity(*b)));
         check(r.rescan() && !r.find(b, loading) && !loading, "a removed file is no replacement");
+        // ---- DDS (BC7) ----
+        {
+            const auto d = asset(4, 4, 21), e = asset(8, 8, 22), f = asset(4, 4, 23), g = asset(4, 4, 24);
+            const auto stem = [&](const std::shared_ptr<const Texture> &t) { return name(textureIdentity(*t)).substr(0, 16); };
+            writeDds(folder / (stem(d) + ".dds"), 16, 16, 5, 0x40);                                   // 4x, whole chain
+            writePng(folder / (stem(d) + ".png"), 16, 16, big);                                        // the DDS wins
+            writeDds(folder / (stem(e) + ".dds"), 16, 16, 1, 0x40);                                   // no chain: refused
+            writeDds(folder / (stem(f) + ".dds"), 16, 16, 5, 0x40, 71);                               // BC1: refused
+            writeDds(folder / (stem(g) + ".dds"), 12, 12, 4, 0x40);                                   // 3x: refused
+            check(r.rescan(), "DDS files seen");
+            const auto copyD = waitFor(d, loading);
+            check(copyD && copyD->compressedFormat == 0x8E8Cu && copyD->width == 16u && copyD->height == 16u && copyD->rgba.empty() &&
+                      copyD->levels.empty() && copyD->blocks.size() == 5u && copyD->blocks[0].size() == 256u && copyD->blocks[2].size() == 16u &&
+                      copyD->blocks[4].size() == 16u && copyD->blocks[0][0] == 0x40,
+                  "a BC7 DDS read over the PNG, its whole chain");
+            check(textureBytes(*copyD) == 256u + 64u + 16u + 16u + 16u, "its bytes");
+            const uint64_t refused = r.stats().refused;
+            check(!waitFor(e, loading) && !waitFor(f, loading) && !waitFor(g, loading) && r.stats().refused == refused + 3u,
+                  "a DDS without its chain, not BC7, or 3x: refused");
+        }
         r.setFolder("");
         check(!r.active() && !r.find(a, loading), "off with no folder");
         std::filesystem::remove_all(folder);
-        std::puts("png reader (dynamic/fixed/stored, 5 filters, 5 colour types) and texture replacements (4x levels, same size, refusal, non-assets, rescan) passed");
+        std::puts("png reader (dynamic/fixed/stored, 5 filters, 5 colour types) and texture replacements (4x levels, same size, refusal, non-assets, rescan, BC7 DDS) passed");
         return 0;
     }
     catch (const std::exception &e)

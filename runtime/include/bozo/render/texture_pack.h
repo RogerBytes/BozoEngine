@@ -14,9 +14,11 @@
 //
 // docs/native_packs.md has the format and TMB's key scheme as the worked example.
 
+#include "bozo/render/mapped_file.h"
 #include "bozo/render/texture.h"
 
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -31,10 +33,45 @@ namespace bozo::render::packs
     inline bool psmIndexed(uint32_t psm) { return psm == PSMT8 || psm == PSMT4 || psmIsH(psm); }
     inline bool psmEightBit(uint32_t psm) { return psm == PSMT8 || psm == PSMT8H; }
 
+    // A record's texels: a view into the mapped pack (TexturePack::load), or bytes of its own (a record made in code:
+    // assigned a list or a vector).
+    class TexelBytes
+    {
+    public:
+        TexelBytes() = default;
+        TexelBytes(std::initializer_list<uint8_t> bytes) : m_own(bytes) {}
+        TexelBytes(std::vector<uint8_t> bytes) : m_own(std::move(bytes)) {}
+        TexelBytes &operator=(std::initializer_list<uint8_t> bytes)
+        {
+            m_own = bytes;
+            m_view = nullptr;
+            m_viewSize = 0;
+            return *this;
+        }
+        static TexelBytes view(const uint8_t *data, size_t size)
+        {
+            TexelBytes t;
+            t.m_view = data;
+            t.m_viewSize = size;
+            return t;
+        }
+        const uint8_t *data() const { return m_view ? m_view : m_own.data(); }
+        size_t size() const { return m_view ? m_viewSize : m_own.size(); }
+        bool empty() const { return size() == 0u; }
+        uint8_t operator[](size_t i) const { return data()[i]; }
+        const uint8_t *begin() const { return data(); }
+        const uint8_t *end() const { return data() + size(); }
+
+    private:
+        std::vector<uint8_t> m_own;
+        const uint8_t *m_view = nullptr;
+        size_t m_viewSize = 0;
+    };
+
     struct TextureRecord
     {
         uint32_t psm = 0, width = 0, height = 0;
-        std::vector<uint8_t> texels; // indexed: a byte per texel; CT32 / CT24: 4 bytes; CT16: 2 bytes
+        TexelBytes texels; // indexed: a byte per texel; CT32 / CT24: 4 bytes; CT16: 2 bytes
     };
 
     class TexturePack
@@ -42,8 +79,9 @@ namespace bozo::render::packs
     public:
         static constexpr char kMagic[9] = "PS2XTEX1";
 
-        // Reads the whole pack (false: missing or not this format; it stays empty). Records never move once loaded:
-        // a port may keep pointers to them.
+        // Maps the pack and reads its index (false: missing or not this format; it stays empty). The records' texels
+        // stay in the mapped file, read from the disk as they are first used (MappedFile). Records never move once
+        // loaded: a port may keep pointers to them.
         bool load(const std::string &path);
         bool loaded() const { return m_ok; }
 
@@ -55,6 +93,7 @@ namespace bozo::render::packs
         size_t recordCount() const { return m_records; }
 
     private:
+        MappedFile m_mapped; // the records' texels point into it
         std::unordered_map<std::string, std::vector<TextureRecord>> m_files;
         size_t m_records = 0;
         bool m_ok = false;
