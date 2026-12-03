@@ -18,6 +18,24 @@ upscaler or hand edits turn them into replacements. Nothing of a game ships with
 - **Scope:** only a port's texture assets (`Texture::asset`) are replaced, never movie frames, render targets or
   frame reads.
 
+## DDS files (BC7)
+
+A replacement can also be `<identity>.dds`: BC7 blocks the GPU takes as they are. It is read in about 1 ms instead
+of a PNG's decode (about 25 ms for Soulcalibur III's 4x pack), and holds a quarter of the memory on the CPU and the GPU
+(Soulcalibur III: 1557 replacements in 629 MB, against 437 in 1040 MB as PNG).
+
+- **Format:** a DX10 header with `DXGI_FORMAT_BC7_UNORM` (98; `_SRGB`, 99, is read as UNORM), one 2D image, and the
+  whole mip chain down to 1 x 1: the GPU cannot make levels for a compressed texture. Anything else is refused with a
+  message.
+- **Size:** as a PNG's. Its levels are its own: the texture's own levels are not used under it.
+- **Over a PNG:** when a folder holds both for the same identity, the DDS is taken.
+- **Alpha:** the texels as a PNG would hold them (a PS2 game's GS alpha, `0x80` is 1.0); the overlay scales it in its
+  shader, since compressed blocks cannot be changed when sent.
+- **Driver:** used where the driver takes BC7 (GL 4.2, or `ARB_texture_compression_bptc`), tried once at start;
+  elsewhere a DDS replacement is not used and the texture is drawn as it is.
+- **Making them:** `tools/texture_dds.py <folder>` writes `<identity>.dds` beside each PNG (BC7 through `etcpak`,
+  levels halved as the engine halves them), resuming where it stopped.
+
 ## Settings
 
 | Where | Name | Values |
@@ -63,4 +81,6 @@ upscaler or hand edits turn them into replacements. Nothing of a game ships with
   row filters, RGBA, RGB, grey with alpha, and palette with tRNS;
 - refusal of cut or wrong files;
 - replacements read by the workers: 4x levels and the mean of a halved texel, same-size files, a refused 3x,
-  non-assets, and a rescan after a change and after a removal.
+  non-assets, and a rescan after a change and after a removal;
+- DDS files: a BC7 DDS read over a PNG of the same texture with its whole chain, and refusal of one without its
+  chain, of another format, and of a refused size.
