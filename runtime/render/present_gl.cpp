@@ -652,6 +652,7 @@ void main()
             size_t bytes = 0;        // sent to the GPU (generated levels not counted)
             const Texture *shared = nullptr; // a larger copy's: the GPU texture is sharedCopies' (not this slot's own)
             int anisotropy = 1;      // the texture's anisotropic filtering as last set (texture smoothing)
+            double lastUsed = 0.0;   // the present that last drew it (presentNow): unused slots are let go (sweepTextures)
             bool compressed = false; // holds a compressed replacement's blocks (no generated levels; the overlay scales its alpha)
         };
         // Larger copies (replacements, upscaled copies) on the GPU, by the copy (the same object for the same texels: the
@@ -674,6 +675,10 @@ void main()
         uint64_t sharedGeneration = 0; // TextureReplacements::generation() of the copies kept
         size_t textureBytes = 0;
         double textureStatsAt = 0.0;
+        // The present's time (presentNow), for the slots' lastUsed; and when the slots were last swept.
+        double now = 0.0;
+        double sweptAt = 0.0;
+        static constexpr double kUnusedSeconds = 30.0;
         // Larger copies (replacements, upscaled copies) sent to the GPU this present, in bytes: past kLargeUploadBytes the
         // others wait for a later present, drawn as they were meanwhile, so copies finishing together (a level's, the
         // workers' batch) never take a frame's time. The first of a present always goes.
@@ -819,6 +824,7 @@ void main()
         gl::GLuint overlayTexture(const std::shared_ptr<const Texture> &source, TextureUpscale upscale, bool &compressed)
         {
             GpuTexture &slot = overlayTextures[source->key != 0u ? source->key : reinterpret_cast<uintptr_t>(source.get())];
+            slot.lastUsed = now;
             std::shared_ptr<const Texture> scaled;
             if (stale(slot, source, upscale, false, false, scaled))
             {
@@ -845,6 +851,39 @@ void main()
             }
             compressed = slot.compressed;
             return slot.id;
+        }
+
+        // The slots no present drew for kUnusedSeconds let go, every few seconds. Kept, a slot held its texture and, for a
+        // replacement or an upscaled copy, that copy's pixels in memory (SharedCopy::copy) for as long as the game ran:
+        // nearly every slot stays in use, so its copy never went idle and kIdleCopyBytes never applied. With an HD pack
+        // every replacement ever drawn stayed in RAM (1876 of them, 3.1 GB, after 13 minutes of Soulcalibur III, the
+        // replacements' own budget 2 GB), growing to the end. Let go, a shared copy goes idle (dropped past kIdleCopyBytes)
+        // and the replacements' cache alone decides what stays; a texture drawn again is sent again.
+        void sweepTextures()
+        {
+            if (now - sweptAt < 5.0)
+                return;
+            sweptAt = now;
+            for (auto it = textures.begin(); it != textures.end();)
+                if (now - it->second.lastUsed > kUnusedSeconds)
+                {
+                    release(it->second);
+                    it = textures.erase(it);
+                }
+                else
+                    ++it;
+            for (auto it = overlayTextures.begin(); it != overlayTextures.end();)
+                if (now - it->second.lastUsed > kUnusedSeconds)
+                {
+                    if (it->second.id != 0)
+                    {
+                        gl::api().DeleteTextures(1, &it->second.id);
+                        textureBytes -= it->second.bytes;
+                    }
+                    it = overlayTextures.erase(it);
+                }
+                else
+                    ++it;
         }
 
         void dropIdle(size_t keep)
@@ -887,6 +926,7 @@ void main()
         gl::GLuint texture(uint64_t key, const std::shared_ptr<const Texture> &source, TextureUpscale upscale, bool wrapU, bool wrapV)
         {
             GpuTexture &slot = textures[key];
+            slot.lastUsed = now;
             std::shared_ptr<const Texture> scaled;
             if (const uint64_t generation = TextureReplacements::instance().generation(); generation != sharedGeneration)
             {
@@ -2045,6 +2085,8 @@ void main()
             gpu.presentTo = static_cast<gl::GLuint>(bound);
         }
         gpu.largeUploads = 0;
+        gpu.now = presentNow;
+        gpu.sweepTextures();
         static const bool s_textureStats = [] { const char *v = std::getenv("PS2X_TEXTURE_STATS"); return v && *v && *v != '0'; }();
         if (const TextureUpscale upscale = textureUpscale(); (upscale.on() || s_textureStats || TextureReplacements::instance().active()) && presentNow - gpu.textureStatsAt >= 10.0)
         {
