@@ -10,7 +10,44 @@ mixer; what it reads, saves and polls comes from native implementations of the l
 To see which games run on it and how far along they are, go to [RecompWatcher](https://thebozos.github.io/RecompWatcher/).
 The engine's own plan is in [docs/PLAN.md](docs/PLAN.md).
 
-Ports can also statically compile disc libraries into native C++ and bind their SDK imports to reusable host services. This has no interpreter or device fallback; see [native library and port services](docs/native-irx.md).
+Ports can also statically compile disc libraries into native C++ and bind their SDK imports to reusable host services.
+This has no interpreter or device fallback; see [native library and port services](docs/native-irx.md).
+
+## What a port gets
+
+A port built on the engine is a PC game on Windows and Linux. With the real-time layer (`BOZO_APP`), it gets these
+without writing them:
+
+- **A window** (SDL3, OpenGL 3.3): windowed, full screen or borderless, any size; widescreen where the port supports it.
+- **Picture options** (the settings window, F2, Video tab, saved in `video.ini`):
+  - render scale (the 3D drawn larger and averaged down) and MSAA anti-aliasing;
+  - texture smoothing (trilinear, anisotropic);
+  - [texture upscaling](docs/texture-upscale.md) (2x, 4x) and the player's own
+    [texture packs](docs/texture-replace.md) (PNG or BC7 DDS files drawn instead of the game's textures);
+  - the frame rate: the game's, or the monitor's with the frames between interpolated.
+- **Play:** controls and gamepads rebound in the Controls tab, multitap, fast forward, pause in the background.
+- **[Save states](docs/save-states.md):** F5 saves, F7 loads, F6 picks a slot; a state loads in a new process too.
+- **Tools:** a frame rate counter (F3); a sampling profiler (F2, Profiler tab); ReShade's effects under the HUD
+  (Windows).
+- **Its own tabs** beside Controls and Video (`bozo/app/settings_tabs.h`): cheats, a port's own options.
+- **Its saves, settings and logs** in a user folder (`%APPDATA%\<port>`, `~/.local/share/<port>`), with a crash
+  report (Windows) and message boxes instead of a silent exit.
+
+## Building
+
+CMake 3.20 or newer, Ninja, and a C++20 GCC: MinGW-w64's UCRT64 (MSYS2) on Windows, the system's on Linux. Movies
+need FFmpeg's `libavcodec` and `libavutil` (`BOZO_FFMPEG_ROOT`, or pkg-config); SDL3 and Dear ImGui are fetched and built
+static. A port usually builds the engine as part of itself (see Releases below); on its own:
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOZO_APP=ON
+cmake --build build
+ctest --test-dir build
+```
+
+`BOZO_APP=OFF` (the default) builds what needs no window: the recompiler, the runtime headless, the checkers. The
+checkers (`bozo-run`, `bozo-replay`) need zlib; `-DBOZO_BUILD_TOOLS=OFF` leaves them out.
+`tools/bench_lock.sh` shares one machine between game runs, builds and benchmarks.
 
 ## Why
 
@@ -39,6 +76,21 @@ Ports can also statically compile disc libraries into native C++ and bind their 
 `tools/branding/make_logo.py` makes The Bozos' logos for any port: `python make_logo.py port <name> "<TITLE>"
 "<SUBTITLE>" [fire]` (`--help`).
 
+## Documentation
+
+| Document | What |
+|---|---|
+| [docs/PLAN.md](docs/PLAN.md) | The plan: goals, architecture, phases, how nothing is allowed to change, clean room |
+| [docs/coverage.md](docs/coverage.md) | Which PS2 libraries and IOP modules are answered natively, and which games link them |
+| [docs/specs/](docs/specs) | The specs the code is written from: the R5900, the ABI, the kernel, the libraries, 989SND, IOP timing, call logs, capture and replay, the harness, symbol maps, function discovery |
+| [docs/native-irx.md](docs/native-irx.md) | Disc libraries compiled to C++, their SDK calls bound to native services |
+| [docs/explicit-entries.md](docs/explicit-entries.md) | `bozo-recomp --entries`: entry points from an offline analysis |
+| [docs/native-image-processing.md](docs/native-image-processing.md) | Image operations a port gives the renderer (`Material::ImageProcessing`) |
+| [docs/save-states.md](docs/save-states.md) | Save states: what is saved, the file, a port's own sections |
+| [docs/texture-upscale.md](docs/texture-upscale.md) | Texture upscaling, and which textures a port marks as its art (`Texture::asset`) |
+| [docs/texture-replace.md](docs/texture-replace.md) | Texture packs: the files' names (`textureIdentity`), sizes, DDS, settings, loading |
+| [docs/perf-notes.md](docs/perf-notes.md), `docs/phase4-*` | Working notes: frame time, the phase 4 milestones |
+
 ## Releases
 
 A port builds on a released version, not on a commit. Each release `vX.Y.Z` on
@@ -47,7 +99,7 @@ A port builds on a released version, not on a commit. Each release `vX.Y.Z` on
 
 ```cmake
 FetchContent_Declare(BozoEngine
-  URL https://github.com/TheBozos/BozoEngine/releases/download/v0.6.0/BozoEngine-0.6.0.tar.gz
+  URL https://github.com/TheBozos/BozoEngine/releases/download/v0.7.18/BozoEngine-0.7.18.tar.gz
   URL_HASH SHA256=<the release's .sha256>)
 ```
 
