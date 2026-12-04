@@ -193,6 +193,7 @@ uniform vec4 uImageChainTaps[16]; // (offset, alpha) pairs
 uniform float uImageChainColour;
 uniform int uGsArithmetic;
 uniform int uShaderBlend;
+uniform int uTruncatedAlpha; // Renderer::setGsAlphaArithmetic: an alpha blend's source term, premultiplied, biased down
 uniform int uTruncatedAdd;  // Renderer::setGsAdditiveArithmetic: an Additive draw's Cs x As / 128, truncated
 uniform vec4 uBlendForm; // A, B, C, D
 uniform float uBlendFix;
@@ -340,6 +341,13 @@ void main()
         vec3 d = uBlendForm.w < 0.5 ? cs : uBlendForm.w < 1.5 ? cd : zero;
         float c = uBlendForm.z < 0.5 ? as : uBlendForm.z < 1.5 ? ad : uBlendFix;
         fragColor.rgb = clamp(floor((a - b) * c / 128.0) + d, 0.0, 255.0) / 255.0;
+    }
+    if (uTruncatedAlpha != 0) {
+        // (Cs - Cd) x As / 128 + Cd as the GS truncates it: Cs x As / 128 less 0.499 here, + Cd x (1 - As / 128) by the
+        // blender (ONE, ONE_MINUS_SRC_ALPHA), rounded once: the floor of the sum.
+        float as = min(floor(sourceAlpha * 128.0 + 0.01), 128.0);
+        fragColor.rgb = max(gsBytes(fragColor).rgb * as / 128.0 - 0.499, 0.0) / 255.0;
+        fragColor.a = as / 128.0;
     }
     if (uTruncatedAdd != 0) {
         // The GS's additive term in bytes, floor(Cs x As / 128) (As 0x80 = 1.0); the blender adds it as it is (ONE, ONE).
@@ -506,7 +514,7 @@ void main()
                   locImageWeights=-1,locImageSize=-1,locImageAlpha=-1,locImageAlphaTex=-1,
                   locImagePalette=-1,locImagePaletteTex=-1,locImagePaletteWeights=-1,
                   locImageChain=-1,locImageChainTaps=-1,locImageChainColour=-1,locGsArithmetic=-1,
-                  locShaderBlend=-1,locTruncatedAdd=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,locDate=-1,locDateTex=-1,
+                  locShaderBlend=-1,locTruncatedAdd=-1,locTruncatedAlpha=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,locDate=-1,locDateTex=-1,
                   locLodMode = -1, locLodScale = -1, locLodBias = -1;
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
@@ -1170,7 +1178,7 @@ void main()
             locImageChainTaps=g.GetUniformLocation(shader,"uImageChainTaps[0]");
             locImageChainColour=g.GetUniformLocation(shader,"uImageChainColour");
             locGsArithmetic=g.GetUniformLocation(shader,"uGsArithmetic");
-            locShaderBlend=g.GetUniformLocation(shader,"uShaderBlend");locTruncatedAdd=g.GetUniformLocation(shader,"uTruncatedAdd");locBlendForm=g.GetUniformLocation(shader,"uBlendForm");
+            locShaderBlend=g.GetUniformLocation(shader,"uShaderBlend");locTruncatedAdd=g.GetUniformLocation(shader,"uTruncatedAdd");locTruncatedAlpha=g.GetUniformLocation(shader,"uTruncatedAlpha");locBlendForm=g.GetUniformLocation(shader,"uBlendForm");
             locBlendFix=g.GetUniformLocation(shader,"uBlendFix");locBlendDestination=g.GetUniformLocation(shader,"uBlendDestination");
             locTextureFunction = g.GetUniformLocation(shader, "uTextureFunction");
             locTextureAlpha = g.GetUniformLocation(shader, "uTextureAlpha");
@@ -2465,6 +2473,11 @@ void main()
             const bool truncatedAdd = Renderer::instance().gsAdditiveArithmetic() && !shaderBlend && !m.gsBlend &&
                                       m.blend == Material::Blend::Additive;
             g.Uniform1i(gpu.locTruncatedAdd, truncatedAdd ? 1 : 0);
+            // Renderer::setGsAlphaArithmetic: (Cs - Cd) x As + Cd, from Blend::Alpha or a GS blend of that form (ALPHA 0x44).
+            const bool gsAlphaForm = m.gsBlend && m.blendA == 0u && m.blendB == 1u && m.blendC == 0u && m.blendD == 1u;
+            const bool truncatedAlpha = Renderer::instance().gsAlphaArithmetic() && !shaderBlend &&
+                                        (gsAlphaForm || (!m.gsBlend && m.blend == Material::Blend::Alpha));
+            g.Uniform1i(gpu.locTruncatedAlpha, truncatedAlpha ? 1 : 0);
             if (shaderBlend)
             {
                 g.Disable(gl::kBlend);
@@ -2487,6 +2500,12 @@ void main()
                 const float form[4] = {float(m.blendA), float(m.blendB), float(m.blendC), float(m.blendD)};
                 g.Uniform4fv(gpu.locBlendForm, 1, form);
                 g.Uniform1f(gpu.locBlendFix, float(m.blendFix));
+            }
+            else if (truncatedAlpha)
+            {
+                g.Enable(gl::kBlend);
+                g.BlendFuncSeparate(gl::kOne, gl::kOneMinusSrcAlpha, gl::kOne, m.gsBlend ? gl::kZero : gl::kOneMinusSrcAlpha);
+                g.BlendEquation(gl::kFuncAdd);
             }
             else if (m.gsBlend)
                 applyGsBlend(g, m);
