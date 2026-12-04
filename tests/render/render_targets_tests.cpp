@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <vector>
 using namespace bozo::render;
 namespace
 {
@@ -707,31 +708,71 @@ int main()
             renderer.setKey(0);
         };
         renderer.setFrameRate(240);
-        for (int frame = 0; frame < 30; ++frame)
+        for (int frame = 0; frame < 60; ++frame)
         {
             renderer.beginFrame(screen);
             tracked(11, static_cast<float>(frame), 1);
             // Key 12 is new in the last frame, with the id key 13 had before: its triangle is not moved from 13's.
-            tracked(frame == 29 ? 12 : 13, 8.0f, 2);
+            tracked(frame == 59 ? 12 : 13, 8.0f, 2);
+            // The 2D published with each frame: red on even frames, blue on odd ones.
+            {
+                Vertex o[6];
+                const float xy[6][2] = {{0, 0}, {16, 0}, {0, 16}, {16, 0}, {16, 16}, {0, 16}};
+                for (int i = 0; i < 6; ++i)
+                {
+                    o[i].x = xy[i][0];
+                    o[i].y = xy[i][1];
+                    o[i].rgba = frame % 2 == 0 ? 0x80000080u : 0x80800000u;
+                }
+                renderer.drawOverlay(plain, o, 6, nullptr);
+                renderer.publishOverlay(screen);
+            }
             renderer.endFrame();
-            if (frame < 29)
+            if (frame < 59)
                 SDL_Delay(33);
         }
-        uint32_t best = 0, keyed = 0;
-        for (int i = 0; i < 40; ++i)
+        std::vector<std::pair<uint64_t, bool>> shown; // each present's newer frame and whether its 2D was red
+        std::vector<Renderer::PresentInfo> infos;
+        for (int i = 0; i < 60; ++i)
         {
             renderer.present(0, 0, 32, 32);
-            const Renderer::PresentInfo info = renderer.lastPresent();
-            if (info.alpha < 1.0f && info.trackedTriangles >= 2u)
+            infos.push_back(renderer.lastPresent());
+            uint8_t rgba[4]{};
+            gl::api().ReadPixels(16, 16, 1, 1, gl::kRgba, gl::kUnsignedByte, rgba);
+            shown.emplace_back(infos.back().to, rgba[0] > 128);
+            SDL_Delay(2);
+        }
+        // Between the last two frames (the newest the last presents show): key 11 moved, key 12 (new) not.
+        uint32_t best = 0, keyed = 0;
+        for (const Renderer::PresentInfo &info : infos)
+            if (info.to == infos.back().to && info.alpha < 1.0f)
             {
                 best = std::max(best, info.trackedInterpolated);
                 keyed = info.trackedTriangles;
             }
-            SDL_Delay(2);
-        }
         if (keyed != 2u || best != 1u)
         {
             std::printf("FAIL keyed tracked triangles: %u of %u moved between frames, expected 1 of 2\n", best, keyed);
+            ++failures;
+        }
+        // The 2D shown is the one published with the frame drawn (the last presents show the newest, frame 59).
+        const uint64_t newest = shown.back().first;
+        bool behind = false;
+        for (const auto &[to, red] : shown)
+        {
+            const uint64_t frame = 59u - (newest - to);
+            behind = behind || to != newest;
+            if (red != (frame % 2u == 0u))
+            {
+                std::printf("FAIL interpolated 2D: frame %llu shown with the 2D of another frame\n",
+                            static_cast<unsigned long long>(frame));
+                ++failures;
+                break;
+            }
+        }
+        if (!behind)
+        {
+            std::puts("FAIL interpolated 2D: no present drew a frame behind the newest");
             ++failures;
         }
         renderer.setFrameRate(0);

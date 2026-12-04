@@ -504,6 +504,16 @@ namespace bozo::render
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             frame->serial = ++m_serial;
+            frame->overlay = m_overlayPublished;
+            // The publishing interval, followed at every rate: the window's clock is right as soon as interpolation
+            // starts, and the settings can show the game's rate.
+            const double sinceLast = frame->time - m_lastPublish;
+            if (m_lastPublish > 0.0 && sinceLast > 0.0 && sinceLast < 0.25)
+            {
+                m_interval += (std::clamp(sinceLast, 1.0 / 250.0, 1.0 / 15.0) - m_interval) * 0.05;
+                m_intervalKnown = true;
+            }
+            m_lastPublish = frame->time;
             if (interpolate)
             {
                 // Its place on the window's clock: the publishing times smoothed (the game publishes a frame when its
@@ -513,7 +523,6 @@ namespace bozo::render
                 const std::shared_ptr<const Frame> last = m_history.empty() ? nullptr : m_history.back();
                 if (last && t > last->time && t - last->time < 0.25)
                 {
-                    m_interval += (std::clamp(t - last->time, 1.0 / 250.0, 1.0 / 15.0) - m_interval) * 0.05;
                     const double predicted = last->pts + m_interval;
                     double pts = predicted + (t - predicted) * 0.1;
                     if (std::fabs(t - pts) > 4.0 * m_interval)
@@ -538,6 +547,12 @@ namespace bozo::render
             ++m_publishes;
         }
         m_publishedChanged.notify_all();
+    }
+
+    double Renderer::gameFrameRate() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_intervalKnown ? 1.0 / m_interval : 0.0;
     }
 
     bool Renderer::waitForFrame(uint64_t &seen, double timeout)
