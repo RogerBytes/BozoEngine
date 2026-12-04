@@ -16,6 +16,7 @@
 #include "bozo/app/video_settings.h"
 #include "bozo/app/window.h"
 #include "bozo/render/gl.h"
+#include "bozo/render/renderer.h"
 
 #include <SDL3/SDL.h>
 
@@ -655,10 +656,14 @@ namespace bozo::app
             }
         }
 
-        // The window's frame rate: the game's 60, or the monitor's with the frames between the game's interpolated (a set
-        // rate, from video.ini or PS2X_FRAME_RATE, is offered as it is).
+        // The window's frame rate: the game's (as it publishes: 60, or 30 for a game that waits two fields a frame), or the
+        // monitor's with the frames between the game's interpolated (a set rate, from video.ini or PS2X_FRAME_RATE, is
+        // offered as it is).
         const int refresh = video::monitorRefresh();
-        std::vector<std::pair<int, std::string>> rates = {{0, "60 (the game's)"},
+        const double measured = render::Renderer::instance().gameFrameRate();
+        const int gameRate = measured > 0.0 ? static_cast<int>(std::lround(measured)) : 0;
+        const std::string gameRateText = gameRate > 0 ? std::to_string(gameRate) : std::string("Its own rate");
+        std::vector<std::pair<int, std::string>> rates = {{0, gameRateText + " (the game's)"},
                                                           {-1, "Match the monitor (" + std::to_string(refresh) + " Hz), smoothed (experimental)"}};
         for (const int set : {current.frameRate, edited.frameRate})
             if (set > 0 && std::none_of(rates.begin(), rates.end(), [&](const auto &r) { return r.first == set; }))
@@ -676,9 +681,13 @@ namespace bozo::app
             ImGui::EndCombo();
         }
         envNote("PS2X_FRAME_RATE");
-        ImGui::TextDisabled("The game runs at 60. Above that, each frame is drawn between the game's two latest:");
-        ImGui::TextDisabled("smoother on a high-refresh monitor, one game frame (17 ms) more input lag. Applies at once.");
-        ImGui::TextDisabled("Experimental: a few effects (rain, lens flares, some trails) still move at 60.");
+        if (gameRate > 0)
+            ImGui::TextDisabled("The game runs at %d. Above that, each frame is drawn between the game's two latest:", gameRate);
+        else
+            ImGui::TextDisabled("Above the game's own rate, each frame is drawn between the game's two latest:");
+        ImGui::TextDisabled("smoother on a high-refresh monitor, one game frame (%d ms) more input lag. Applies at once.",
+                            gameRate > 0 ? static_cast<int>(std::lround(1000.0 / gameRate)) : 17);
+        ImGui::TextDisabled("Experimental: what a port does not track between frames still moves at the game's rate.");
         ImGui::TextDisabled("The picture keeps its 4:3, centred with bars, whatever the window's shape.");
 
         ImGui::Separator();

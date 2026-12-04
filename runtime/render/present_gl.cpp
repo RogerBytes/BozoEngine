@@ -2115,6 +2115,10 @@ void main()
         }
         else if (published && published != m_shown && (!m_shown || published->time > m_shown->time))
             m_shown = published;
+        // Interpolating, the 2D published with the frame shown (a game frame behind the newest), while the port
+        // publishes its 2D with its frames (the newest frame has the newest 2D; otherwise the newest 2D).
+        if (interpolate && m_shown && m_shown->overlay && published && published->overlay == overlay)
+            overlay = m_shown->overlay;
         if (backdrop && secondsNow() - backdrop->time > 0.2)
             backdrop = nullptr;
         // Nothing of the port's own frame yet (a movie, a loading bar): only its 2D and the movie's picture.

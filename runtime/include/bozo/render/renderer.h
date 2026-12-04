@@ -370,6 +370,8 @@ namespace bozo::render
         // its corners between (drawTracked). Moved from the fork's native_renderer (phase 4, M4b).
         void setFrameRate(int rate) { m_frameRate.store(rate, std::memory_order_relaxed); }
         int frameRate() const { return m_frameRate.load(std::memory_order_relaxed); }
+        // The game's own frame rate as it publishes (its frames a second, smoothed; 0 before two frames came in a row).
+        double gameFrameRate() const;
         bool interpolating() const { return frameRate() != 0 && m_presentsAlone && !m_streamDraws && m_enabled; }
         // What the last present() drew: when, the two published frames (their serials, from = 0: none) and how far
         // between them (1: the newer as it is).
@@ -426,6 +428,9 @@ namespace bozo::render
             std::unordered_map<uint64_t, uint32_t> tracked;
             double pts = 0.0;
             bool continuous = false;
+            // The 2D published with it (publishOverlay before its endFrame): drawn with it while interpolating, so the
+            // 2D keeps step with the 3D shown a game frame behind.
+            std::shared_ptr<const Frame> overlay;
         };
 
         // ---- Present thread ----
@@ -554,7 +559,9 @@ namespace bozo::render
 
         // Interpolation's frames (newest last, a few game frames' worth) and the clock they are placed on, under m_mutex.
         std::deque<std::shared_ptr<const Frame>> m_history;
-        double m_interval = 1.0 / 60.0; // the publishing interval, smoothed
+        double m_interval = 1.0 / 60.0; // the publishing interval, smoothed (whatever the frame rate)
+        double m_lastPublish = 0.0;     // the last endFrame's time
+        bool m_intervalKnown = false;
         double m_late = 0.0;            // how late frames come against their place on the clock, recent worst (decaying)
         // Present thread: picks the two frames to draw between and how far; false: none yet.
         bool pickInterpolated(std::shared_ptr<const Frame> &from, std::shared_ptr<const Frame> &to, float &alpha, double now);
