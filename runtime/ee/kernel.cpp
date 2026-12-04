@@ -252,7 +252,7 @@ namespace bozo::ee
         if (running_ == id)
             running_ = 0;
         if (deleted)
-            threads_.erase(id);
+            eraseThread(id); // ExitDeleteThread: the dispatcher is still in the thread's frame
     }
 
     int32_t Kernel::terminateThread(int32_t id, bool deleted, bool interruptSafe)
@@ -265,11 +265,11 @@ namespace bozo::ee
         emit(kOpTerminate, {static_cast<uint32_t>(id), deleted ? 1u : 0u, interruptSafe ? 1u : 0u});
         removeFromQueue(*t);
         t->state = ThreadState::Dormant;
-        t->frames.resize(1);
+        dropHandlers(*t); // (an iTerminateThread from a handler stacked on the thread: its frame is being run)
         if (running_ == id)
             running_ = 0;
         if (deleted)
-            threads_.erase(id);
+            eraseThread(id);
         return 0; // calllog: TerminateThread returns 0
     }
 
@@ -281,8 +281,26 @@ namespace bozo::ee
         if (t->state != ThreadState::Dormant)
             return -405;
         emit(kOpTerminate, {static_cast<uint32_t>(id), 1u});
-        threads_.erase(id);
+        eraseThread(id);
         return 0; // calllog: DeleteThread returns 0
+    }
+
+    void Kernel::eraseThread(int32_t id)
+    {
+        const auto it = threads_.find(id);
+        if (it == threads_.end())
+            return;
+        retiredThreads_.push_back(std::move(it->second));
+        threads_.erase(it);
+    }
+
+    void Kernel::dropHandlers(Thread &t)
+    {
+        while (t.frames.size() > 1)
+        {
+            retiredFrames_.push_back(std::move(t.frames.back()));
+            t.frames.pop_back();
+        }
     }
 
     int32_t Kernel::changePriority(int32_t id, uint32_t priority, bool interruptSafe)
