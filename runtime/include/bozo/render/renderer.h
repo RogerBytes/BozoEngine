@@ -485,6 +485,14 @@ namespace bozo::render
         // the shader truncates the term, the blender adds it (ONE, ONE). Live.
         void setGsAdditiveArithmetic(bool on) { m_gsAdditiveArithmetic.store(on, std::memory_order_relaxed); }
         bool gsAdditiveArithmetic() const { return m_gsAdditiveArithmetic.load(std::memory_order_relaxed); }
+        // The GS's alpha blend in bytes (a port's choice, off by default): a Material::Blend::Alpha draw, or a GS blend
+        // of that form ((Cs - Cd) x As / 128 + Cd, ALPHA 0x44), ends as floor(...) where the blender rounds to nearest.
+        // Many faint layers into one image (Jade Cocoon 2's Wind Forest dust: thousands of low-alpha squares a frame)
+        // then build up as the GS builds them, where rounding each to nearest came out 7% brighter. The shader sends the
+        // source term premultiplied, Cs x As / 128 less just under half a level (not below 0), and the blender adds
+        // Cd x (1 - As / 128) and rounds: the floor of the sum. As above 0x80 counts as 0x80. Live.
+        void setGsAlphaArithmetic(bool on) { m_gsAlphaArithmetic.store(on, std::memory_order_relaxed); }
+        bool gsAlphaArithmetic() const { return m_gsAlphaArithmetic.load(std::memory_order_relaxed); }
         // Anti-aliasing (a PC option, off by default): the frame's 3D drawn into a multisampled target with that many
         // samples a pixel (2, 4 or 8, as far as the GPU goes; 0 or 1 none), resolved wherever the frame is read (its
         // copies, the depth tiles, the present). Live.
@@ -555,6 +563,7 @@ namespace bozo::render
         std::atomic<int> m_textureSmoothing{0};
         std::atomic<bool> m_gsArithmetic{false};
         std::atomic<bool> m_gsAdditiveArithmetic{false};
+        std::atomic<bool> m_gsAlphaArithmetic{false};
         std::atomic<int> m_antiAliasing{0};
 
         // Interpolation's frames (newest last, a few game frames' worth) and the clock they are placed on, under m_mutex.
