@@ -265,7 +265,8 @@ namespace bozo::libs
             finish(l,kFnChdir,result);g.ret(0);
         }
 
-        // sceMcMkdir(port, slot, name): 0, or -4 when the parent is missing, -8 when it exists.
+        // sceMcMkdir(port, slot, name): 0, or -4 when the parent is missing or the name exists (libmc's
+        // sceMcResNoEntry: VP2's save treats -4 as "folder already there" and fails on anything else).
         void mkdir(Libraries &l, Guest &g)
         {
             const int port = static_cast<int>(g.arg(0));
@@ -276,7 +277,7 @@ namespace bozo::libs
                 McCard &card = l.mc.card(port);
                 const std::string parent = parentOf(name);
                 if (card.exists(name))
-                    r = -8;
+                    r = -4;
                 else if (parent.empty() || card.exists(parent))
                 {
                     McCard::Entry &e = card.create(name, true, l.mc.date);

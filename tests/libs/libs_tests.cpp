@@ -133,7 +133,7 @@ namespace
         m.call("sceMcMkdir", {0, 0, 0x101000});
         eq("Mkdir", m.result(), 0);
         m.call("sceMcMkdir", {0, 0, 0x101000});
-        eq("Mkdir again", m.result(), -8);
+        eq("Mkdir again (exists: -4)", m.result(), -4);
         m.string(0x101000, "/BASCUS-97101/icon.sys");
         m.call("sceMcOpen", {0, 0, 0x101000, 0x203});
         const int32_t fd = m.result();
