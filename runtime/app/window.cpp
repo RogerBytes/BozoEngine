@@ -114,6 +114,11 @@ namespace bozo::app
                 g.ReadBuffer(m_offscreen ? render::gl::GLenum(0x8CE0) /* GL_COLOR_ATTACHMENT0 */ : render::gl::kBack);
                 g.PixelStorei(render::gl::kPackAlignment, 4);
                 g.ReadPixels(0, 0, w, h, render::gl::kRgba, render::gl::kUnsignedByte, job.pixels.data());
+                // The read complete before the writer thread gets (and frees) the pixels: with NVIDIA's threaded driver
+                // (595.97) about half the runs of a Steambot capture failed in nvoglv64.dll a few frames after it
+                // (0xC0000409, once 0xC0000005), as if the copy into the pixels were still going. With this Finish (or
+                // a synchronous debug context) none of 22 did.
+                g.Finish();
                 {
                     std::lock_guard<std::mutex> lock(m_mutex);
                     m_jobs.push_back(std::move(job));
