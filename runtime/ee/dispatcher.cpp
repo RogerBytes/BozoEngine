@@ -705,6 +705,7 @@ namespace bozo::ee
     {
         for (;;)
         {
+            kernel_.releaseRetired(); // no frame is being run: what the last one's kernel calls took away can go
             if (safePointDue.load(std::memory_order_relaxed))
             {
                 safePointDue.store(false, std::memory_order_relaxed);

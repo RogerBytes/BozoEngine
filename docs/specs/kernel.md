@@ -32,7 +32,10 @@ observer before its consequences, which are one depth deeper; `bozo-run` checks 
 reused. `StartThread` gives the thread a fresh context: a0 the argument, gp, sp = stack + size, pc the entry, ra 0,
 vf0.w and Q 1.0 (R 0), Status 0x10001. A thread whose entry returns (to pc 0) ends: the dispatcher makes `exit`
 (origin dispatcher). `TerminateThread` returns 0, or -413 (KE_DORMANT) for a thread that has ended (boot #1394773);
-`DeleteThread` returns 0.
+`DeleteThread` returns 0. A thread or handler frame these calls take away (`ExitDeleteThread`, `DeleteThread`,
+`TerminateThread`) is freed only at the dispatcher's next dispatch (`Kernel::releaseRetired`): a thread that deletes
+itself is still the frame `Dispatcher::runFrame` writes to as the guest stops (Breath of Fire: Dragon Quarter's
+`movie_thread` ends each movie so; freed at once, it crashed about 1 boot in 70).
 
 **Ready queues.** One FIFO per priority (0 highest) holds the ready threads; the running thread is outside them.
 The scheduler runs the running thread unless a ready thread has a strictly higher priority, else the head of the

@@ -371,6 +371,18 @@ namespace bozo::ee
 
         const std::map<int32_t, std::unique_ptr<Thread>> &threads() const { return threads_; }
 
+        // Threads and handler frames a kernel call took away (ExitDeleteThread, DeleteThread, TerminateThread) are kept
+        // until the dispatcher's next dispatch: the call can come from the very frame being run (a thread deleting
+        // itself), which Dispatcher::runFrame still writes to as the guest stops. Freed here, between two frames.
+        void releaseRetired()
+        {
+            if (!retiredThreads_.empty() || !retiredFrames_.empty())
+            {
+                retiredThreads_.clear();
+                retiredFrames_.clear();
+            }
+        }
+
     private:
         void emit(uint32_t op, std::initializer_list<uint32_t> args, uint64_t wide = 0);
         struct Nested
@@ -385,6 +397,8 @@ namespace bozo::ee
         void vblankEnd();
         void raise(bool dmac, uint32_t cause);
         Semaphore *sema(int32_t id);
+        void eraseThread(int32_t id); // to retiredThreads_
+        void dropHandlers(Thread &t); // the stacked handlers' frames to retiredFrames_
 
         KernelObserver *observer_ = nullptr;
         KernelObserver defaultObserver_;
@@ -394,6 +408,8 @@ namespace bozo::ee
         uint32_t depth_ = 0;
 
         std::map<int32_t, std::unique_ptr<Thread>> threads_;
+        std::vector<std::unique_ptr<Thread>> retiredThreads_;
+        std::vector<std::unique_ptr<Frame>> retiredFrames_;
         std::array<std::deque<int32_t>, kPriorities> ready_;
         uint64_t readyMask_[2] = {0, 0}; // bit p: ready_[p] not empty (kept by noteQueue after every change)
         void noteQueue(uint32_t p);
