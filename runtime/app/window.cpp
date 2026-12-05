@@ -953,6 +953,24 @@ namespace bozo::app
                     FramePacer::displayPeriodUs().store(0u, std::memory_order_relaxed);
                 }
             }
+            // At most two presents in flight, whatever waited above: a fence after each swap, the one from the present
+            // before last waited for (already passed after the glFinish above). Presents nothing waited for (a hidden
+            // window: the tests; frames between, lockstep, no vsync) let the CPU run ahead of the GPU unbounded, and
+            // with NVIDIA's threaded driver (595.97) a heavy scene then failed in nvoglv64.dll (0xC0000409, the display
+            // driver reset with it): Steambot's Millimotive fight with the machine under the train, 1,700 to 2,100
+            // draws a frame, 5 of 6 hidden runs from that state; with this wait none of 10 (the game's RAM unchanged).
+            {
+                static render::gl::GLsync inFlight[2] = {nullptr, nullptr};
+                static unsigned next = 0;
+                if (render::gl::GLsync &oldest = inFlight[next])
+                {
+                    g.ClientWaitSync(oldest, 0x00000001u /* GL_SYNC_FLUSH_COMMANDS_BIT */, 1000000000ull);
+                    g.DeleteSync(oldest);
+                    oldest = nullptr;
+                }
+                inFlight[next] = g.FenceSync(render::gl::kSyncGpuCommandsComplete, 0);
+                next = (next + 1u) % 2u;
+            }
 
             if (options.stats && seconds(statsSince, now) >= 2.0)
             {
