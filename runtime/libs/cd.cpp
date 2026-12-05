@@ -25,6 +25,32 @@ namespace bozo::libs
             return fseeko(f, static_cast<off_t>(at), SEEK_SET) == 0;
 #endif
         }
+
+        // An ISO 9660 path's parts, upper case, without a device ("cdrom0:"), "." parts or ';version' suffixes.
+        std::vector<std::string> pathParts(const std::string &path)
+        {
+            std::string clean = path;
+            for (char &c : clean) if (c == '\\') c = '/';
+            if (const auto colon = clean.find(':'); colon != std::string::npos) clean.erase(0, colon + 1);
+            std::vector<std::string> parts;
+            for (size_t at = 0; at < clean.size();) {
+                const size_t end = clean.find('/', at);
+                auto part = clean.substr(at, end == std::string::npos ? end : end - at);
+                if (const size_t version = part.find(';'); version != std::string::npos) part.resize(version);
+                for (char &c : part) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                if (!part.empty() && part != ".") parts.push_back(part);
+                if (end == std::string::npos) break;
+                at = end + 1;
+            }
+            return parts;
+        }
+
+        std::string joined(const std::vector<std::string> &parts)
+        {
+            std::string path;
+            for (const auto &part : parts) path += "/" + part;
+            return path;
+        }
     }
 
     DiscImage::~DiscImage()
@@ -70,12 +96,40 @@ namespace bozo::libs
         if (!f_)
             return false;
         std::memset(out, 0, static_cast<size_t>(count) * kSectorBytes);
-        if (lbn >= sectors_)
-            return true;
-        const uint32_t n = std::min(count, sectors_ - lbn);
-        if (!seek(f_, static_cast<uint64_t>(lbn) * kSectorBytes))
+        if (lbn < sectors_)
+        {
+            const uint32_t n = std::min(count, sectors_ - lbn);
+            if (!seek(f_, static_cast<uint64_t>(lbn) * kSectorBytes) || std::fread(out, kSectorBytes, n, f_) != n)
+                return false;
+        }
+        // The overlay's sectors (addData), after the image's.
+        const uint64_t first = std::max<uint64_t>(lbn, sectors_), end = uint64_t(lbn) + count;
+        const uint64_t last = std::min<uint64_t>(end, uint64_t(sectors_) + overlaySectors());
+        if (first < last)
+            std::memcpy(out + (first - lbn) * kSectorBytes, overlay_.data() + (first - sectors_) * kSectorBytes,
+                        static_cast<size_t>(last - first) * kSectorBytes);
+        return true;
+    }
+
+    uint32_t DiscImage::addData(const std::vector<uint8_t> &bytes)
+    {
+        if (!f_)
+            return 0;
+        const uint32_t sector = sectors_ + overlaySectors();
+        overlay_.insert(overlay_.end(), bytes.begin(), bytes.end());
+        overlay_.resize((overlay_.size() + kSectorBytes - 1) / kSectorBytes * kSectorBytes, 0);
+        if (bytes.empty())
+            overlay_.resize(overlay_.size() + kSectorBytes, 0); // a sector of its own all the same
+        return sector;
+    }
+
+    bool DiscImage::replaceFile(const std::string &path, const std::vector<uint8_t> &bytes)
+    {
+        const auto parts = pathParts(path);
+        if (!f_ || parts.empty())
             return false;
-        return std::fread(out, kSectorBytes, n, f_) == n;
+        replaced_[joined(parts)] = {addData(bytes), static_cast<uint32_t>(bytes.size())};
+        return true;
     }
 
     bool DiscImage::layer1Start(uint32_t &start)
@@ -102,18 +156,13 @@ namespace bozo::libs
             for (char &c : value) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
             return value;
         };
-        std::string clean = path;
-        for (char &c : clean) if (c == '\\') c = '/';
-        if (const auto colon = clean.find(':'); colon != std::string::npos) clean.erase(0, colon + 1);
-        std::vector<std::string> parts;
-        for (size_t at = 0; at < clean.size();) {
-            const size_t end = clean.find('/', at);
-            const auto part = clean.substr(at, end == std::string::npos ? end : end - at);
-            if (!part.empty() && part != ".") parts.push_back(normal(part));
-            if (end == std::string::npos) break;
-            at = end + 1;
-        }
+        const std::vector<std::string> parts = pathParts(path);
         if (parts.empty()) return false;
+        if (layer == 0)
+            if (const auto replaced = replaced_.find(joined(parts)); replaced != replaced_.end()) {
+                lbn = replaced->second.first; bytes = replaced->second.second;
+                return true;
+            }
         uint32_t base = 0;
         if (layer > 1 || (layer == 1 && !layer1Start(base))) return false;
         uint8_t pvd[kSectorBytes];

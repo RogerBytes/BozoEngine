@@ -67,9 +67,11 @@ add_library(bozo_render STATIC
 target_link_libraries(bozo_render PUBLIC bozo_runtime_headers)
 target_compile_options(bozo_render PRIVATE -Wall -Wextra)
 
-# The port API (bozo/port.h): what a game port's overrides build on (phase 4).
+# The port API (bozo/port.h): what a game port's overrides build on (phase 4), and translation files
+# (bozo/text/translation.h).
 add_library(bozo_port STATIC
-  port/port.cpp)
+  port/port.cpp
+  text/translation.cpp)
 target_link_libraries(bozo_port PUBLIC bozo_libs)
 target_compile_options(bozo_port PRIVATE -Wall -Wextra)
 

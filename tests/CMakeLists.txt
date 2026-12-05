@@ -67,6 +67,14 @@ if(MINGW)
 endif()
 add_test(NAME libs COMMAND bozo-libs-tests)
 
+# Translation files (runtime/text) and the data a port lays over the disc (DiscImage::addData / replaceFile).
+add_executable(bozo-translation-tests text/translation_tests.cpp)
+target_link_libraries(bozo-translation-tests PRIVATE bozo_port)
+if(MINGW)
+  target_link_options(bozo-translation-tests PRIVATE -static)
+endif()
+add_test(NAME translation COMMAND bozo-translation-tests)
+
 # The native mixer and libsd (runtime/audio): the voice-status rules, the clock, libsd's entries, and the reference's
 # samples for a fixed scenario (audio/mixer_scenario.h).
 add_executable(bozo-audio-tests audio/audio_tests.cpp)

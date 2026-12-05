@@ -402,6 +402,15 @@ it; without one the CD library stays answered from the log. TMB_Recomp's runtime
 sectors (the primary volume descriptor and the directories at boot, with its own ISO 9660 code) and streams movies by
 LBN, so the image is required. Every sector a call wrote in the logs equals the image's.
 
+A port can lay data over the disc (`DiscImage::addData`, `DiscImage::replaceFile`): a translation's text, a fixed
+file. Its sectors follow the image's last one and read as the disc's own (`read`, so `sceCdRead`, `sceRead` and the
+stream alike); `sectors()` stays the image's, so a stream still ends at the disc's end. `replaceFile` makes
+`findFile` (so `sceCdSearchFile`, `sceOpen`, `sceGetstat`) answer an ISO 9660 path with the new contents and their
+size; it applies to the first layer's volume. Nothing of it is written to the image or kept in save states: the port
+lays the same data each time it starts, before the game reads it. Dark Cloud lays its Spanish message files and a new
+`DATA.HD2` this way (DC_Recomp `docs/TRANSLATIONS.md`). Translation files themselves are read by `bozo/text/
+translation.h` (the format is in its header). The `translation` suite checks both on a generated image.
+
 ### 8.1 What each call answers (settled on the records)
 
 | Function | Native answer |
