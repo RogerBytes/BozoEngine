@@ -18,9 +18,10 @@ namespace bozo::libs
     constexpr uint64_t kSeekCycles = 29491200; // 100 ms
     // A read's seek, when CdState::seekTime is on: a read that starts kLongSeekSectors or more from the drive's position
     // (either way) waits kLongSeekCycles before its sectors come; a nearer one does not. Measured on PCSX2 with Dragon
-    // Quarter's loader (its sceCdSync(1) polled once a frame): reads 15,728 sectors and more away took 3 frames more
-    // than nearer ones (570,496 away the same), reads up to 14,925 away no frame more, whatever the distance.
-    constexpr uint32_t kLongSeekSectors = 15300;
+    // Quarter's loader (its sceCdSync(1) polled once a frame): reads 15,116 sectors and more away took 3 frames more
+    // than nearer ones (570,496 away the same), reads up to 14,925 away no frame more, whatever the distance. (PCSX2's
+    // own rule, a 100 ms full seek from 14,764 sectors and a 30 ms one from 16, does not show as such in those frames.)
+    constexpr uint32_t kLongSeekSectors = 15000;
     constexpr uint64_t kLongSeekCycles = 16220160; // 55 ms
     constexpr uint32_t kReadDoneKey = 0x84000000u; // the kernel deadline a timed read's callback waits on
 
