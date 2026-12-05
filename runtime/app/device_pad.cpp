@@ -60,6 +60,8 @@ namespace bozo::app
         bool background = false;
         // The settings window's hold (DevicePad::setHeld): the keyboard / the mouse kept from the game.
         bool heldKeys = false, heldMouse = false, heldPads = false;
+        // The host's hold of the mouse (DevicePad::holdMouse), set from any thread.
+        std::atomic<bool> hostMouse{false};
 
         // The gamepad of a player: the one input.ini names, else the player's among the connected ones (player n the
         // nth, as the fork gave port n the nth raylib gamepad).
@@ -192,6 +194,10 @@ namespace bozo::app
         impl_->heldMouse = mouse;
     }
 
+    void DevicePad::holdMouse(bool held) { impl_->hostMouse.store(held, std::memory_order_relaxed); }
+
+    bool DevicePad::settingsHoldMouse() const { return impl_->heldMouse; }
+
     uint32_t DevicePad::windowActions() const { return impl_->windowActions; }
 
     void DevicePad::update(bool focused)
@@ -217,7 +223,8 @@ namespace bozo::app
         }
 
         // Cursor capture while playing: the motion is then unbounded (no screen edge), and the cursor hidden.
-        const bool capture = mouse.capture && focused && !m.heldMouse;
+        const bool heldMouse = m.heldMouse || m.hostMouse.load(std::memory_order_relaxed);
+        const bool capture = mouse.capture && focused && !heldMouse;
         if (capture != m.captured)
         {
             if (SDL_Window *w = SDL_GetKeyboardFocus())
@@ -239,7 +246,7 @@ namespace bozo::app
             devices.keys = keys;
             devices.keyCount = keyCount;
         }
-        if (allowed && !m.heldMouse)
+        if (allowed && !heldMouse)
         {
             devices.mouseButtons = SDL_GetMouseState(nullptr, nullptr);
             devices.mouseX = std::clamp(m.speedX * scale, -1.0f, 1.0f);
