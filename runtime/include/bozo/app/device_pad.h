@@ -38,6 +38,13 @@ namespace bozo::app
         // Window thread: while the settings window (F2) holds them, the keyboard, the mouse or the gamepads do not reach
         // the game (the gamepads then steer the settings window), and the cursor is not captured.
         void setHeld(bool keyboard, bool mouse, bool gamepads = false);
+        // Any thread: the host's own hold of the mouse, for a menu it steers with the cursor (the host reads the cursor
+        // and its clicks itself, from SDL's events). Held, as while the settings window holds it: the cursor free and
+        // shown (not captured), and the mouse's buttons, motion and wheel kept from the game's bindings. Off at first.
+        void holdMouse(bool held);
+        // Window thread (an SDL event watch): whether the settings window holds the mouse now (its clicks are the
+        // settings window's, not the host's menu's).
+        bool settingsHoldMouse() const;
         // Window thread, after update: the window's actions the players' bindings hold (input::windowActions, every
         // player's together; the gamepads' even while they are held from the game).
         uint32_t windowActions() const;
