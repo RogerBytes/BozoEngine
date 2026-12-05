@@ -227,6 +227,7 @@ namespace bozo::libs
             cd.error = 0;
             g.cycles = l.callCycles(cd.driveTime ? kSeekCycles : 0);
             cd.readEnd = l.now(g) + g.cycles;
+            cd.head = g.arg(0);
             if (cd.callback)
             {
                 ee::QueuedHandler h;
@@ -283,20 +284,31 @@ namespace bozo::libs
             g.ret(1);
         }
 
-        void readEnds(Libraries &l, Guest &g, bool ok, uint32_t n)
+        // The seek before a read at `lbn` (CdState::seekTime; 0 when off, or near where the drive is).
+        uint64_t seekCycles(const CdState &cd, uint32_t lbn)
+        {
+            const uint32_t distance = lbn > cd.head ? lbn - cd.head : cd.head - lbn;
+            return cd.seekTime && distance >= kLongSeekSectors ? kLongSeekCycles : 0;
+        }
+
+        void readEnds(Libraries &l, Guest &g, bool ok, uint32_t lbn, uint32_t n)
         {
             CdState &cd = l.cd;
             cd.error = ok ? 0 : -1;
             cd.readBytes=ok?n*kSectorBytes:0;
-            const uint64_t drive = cd.driveTime ? static_cast<uint64_t>(n) * kSectorCycles : 0;
-            g.cycles = l.callCycles(cd.timedCompletion ? 0 : drive);
-            cd.readEnd = l.now(g) + (cd.timedCompletion ? g.cycles + drive : g.cycles);
+            // The sectors' time is charged to the caller (timedCompletion: it runs after the call); a seek before them
+            // is the drive's own wait either way: the read ends that much later (sceCdSync busy, the callback after it).
+            const uint64_t seek = cd.driveTime ? seekCycles(cd, lbn) : 0;
+            const uint64_t transfer = cd.driveTime ? static_cast<uint64_t>(n) * kSectorCycles : 0;
+            cd.head = lbn + n;
+            g.cycles = l.callCycles(cd.timedCompletion ? 0 : transfer);
+            cd.readEnd = l.now(g) + g.cycles + seek + (cd.timedCompletion ? transfer : 0);
             if(ok && cd.callback)
             {
                 if(!l.dispatcher()) throw std::runtime_error("CD callback requires native dispatcher");
                 ee::QueuedHandler h;h.kind=ee::kInvokeLibraryCall;h.pc=cd.callback;
                 h.gp=cd.callbackGp;h.sp=cd.callbackStack;h.a[0]=1; // SCECdFuncRead
-                if(cd.timedCompletion)
+                if(cd.timedCompletion || seek)
                     l.dispatcher()->kernel().scheduleDeadline(kReadDoneKey, cd.readEnd, h);
                 else
                     // The read returns after charging its full duration; this callback cannot execute inside that
@@ -311,7 +323,7 @@ namespace bozo::libs
         void read(Libraries &l, Guest &g)
         {
             const uint32_t lbn = g.arg(0), n = g.arg(1), to = g.arg(2);
-            readEnds(l, g, sectorsTo(l, g, lbn, n, to), n);
+            readEnds(l, g, sectorsTo(l, g, lbn, n, to), lbn, n);
         }
 
         // sceCdReadIOPm(lbn, sectors, IOP buffer, mode): as sceCdRead, into the memory of the port's compiled modules
@@ -323,7 +335,7 @@ namespace bozo::libs
             const bool ok = l.sif.transfer && sectors(l, lbn, n, data);
             if (ok)
                 l.sif.transfer(to, data.data(), static_cast<uint32_t>(data.size()));
-            readEnds(l, g, ok, n);
+            readEnds(l, g, ok, lbn, n);
         }
 
         // sceCdSync(mode): mode 0 waits for the read to finish (a vblank wait, its v0 0), then 0; mode 1: 1 while a

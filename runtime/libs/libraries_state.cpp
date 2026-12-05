@@ -192,6 +192,11 @@ namespace bozo::libs
                cd.callbackStack, cd.callbackConfigured, cd.ringSectors, cd.banks, cd.iopBuffer, cd.streaming,
                cd.streamLbn, cd.delivered, cd.produced, cd.producedAt, cd.paused, cd.pendingSectors, cd.pendingBuffer,
                cd.pendingError);
+        // A state written before CdState::seekTime ends here: the drive is at the disc's start.
+        if (a.loading() && a.sectionLeft() == 0)
+            cd.head = 0;
+        else
+            fields(a, cd.head);
         a.end();
 
         a.begin("vu0");
