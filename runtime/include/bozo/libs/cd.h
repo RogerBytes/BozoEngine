@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <string>
 #include <map>
+#include <utility>
+#include <vector>
 
 namespace bozo::libs
 {
@@ -44,10 +46,21 @@ namespace bozo::libs
         // the image cannot be read.
         bool read(uint32_t lbn, uint32_t count, uint8_t *out);
 
+        // Data a port lays over the disc (a translation's text, a fixed file), read as the disc's own: its sectors
+        // follow the image's last one (sectors() is unchanged, so a stream ends at the disc's end). Only after open():
+        // addData answers the data's first sector (0 when the image is not open); replaceFile makes findFile answer
+        // that ISO 9660 path (any case, ';version' optional) with the new contents and their size instead of the
+        // disc's. Nothing of it is in save states: a port lays the same data again when it starts.
+        uint32_t addData(const std::vector<uint8_t> &bytes);
+        bool replaceFile(const std::string &path, const std::vector<uint8_t> &bytes);
+        uint32_t overlaySectors() const { return static_cast<uint32_t>(overlay_.size() / kSectorBytes); }
+
     private:
         std::FILE *f_ = nullptr;
         std::string path_;
         uint32_t sectors_ = 0;
+        std::vector<uint8_t> overlay_; // whole sectors, the first at sectors_
+        std::map<std::string, std::pair<uint32_t, uint32_t>> replaced_; // normal path: (first sector, bytes)
     };
 
     struct CdState
