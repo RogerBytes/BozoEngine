@@ -299,6 +299,13 @@ namespace bozo::render
         // nothing presents (headless) and for a point not read yet.
         void wantDepth();
         bool depthAt(float gsX, float gsY, uint32_t &gsZ);
+        // Blocking depth reads, for a run that presents only when the port asks (a headless test run): each present
+        // reads the tiles depthAt asked for since the last read at once, keeps only those, and takes no account of the
+        // time. depthAt then answers from the frame presented last, whatever the GPU's pace: the same frames give the
+        // same depth on every run. Off (the window): reads stay asynchronous and one present late.
+        void setDepthBlocking(bool on);
+        // The serial of the frame depthAt reads (0 before any read).
+        uint64_t depthFrame();
         // The picture a game reads back from its frame buffer (Steambot Chronicles' menus, drawn over a half-size copy of
         // the screen): the next present's picture (the frame, the movie and display pictures and the 2D, before anything
         // the window draws over them), its rectangle (x, y, width, height) in the frame's screen pixels (from the Screen's
@@ -522,7 +529,7 @@ namespace bozo::render
         void noteDrawList(const Frame &frame, uint64_t kind);
         struct Gpu;
         void drawOverlay(const Frame &overlay, float x, float y, float width, float height); // present thread
-        void readDepthTiles(int width, int height, const Screen &screen);                    // present thread
+        void readDepthTiles(int width, int height, const Screen &screen, uint64_t frame);                    // present thread
 
         Frame m_building;
         Frame m_overlayBuilding;
@@ -607,6 +614,8 @@ namespace bozo::render
         std::unordered_map<uint64_t, std::vector<float>> m_depthTiles; // of the frame presented last (or the one before)
         std::unordered_map<uint64_t, double> m_depthTilesWanted;       // tile -> when depthAt last asked for it (seconds)
         int m_depthWidth = 0, m_depthHeight = 0;
+        bool m_depthBlocking = false;
+        uint64_t m_depthFrame = 0;
         Screen m_depthScreen;
         // readPicture's request, taken by the next present (readPictureNow).
         struct PictureRequest
