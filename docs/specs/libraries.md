@@ -412,7 +412,7 @@ LBN, so the image is required. Every sector a call wrote in the logs equals the 
 | `sceCdDiskReady(mode)` | 2 (ready) |
 | `sceFsReset()` | 0 |
 | `sceCdReadClock(clock)` | 1; the 8 bytes stat 0, second, minute, hour, 0, day, month, year in BCD: the reference's deterministic clock, 2001-06-18 12:00:00 (`CdState::hostClock` for the host's time in the real runtime) |
-| `sceCdRead(lbn, sectors, buffer, mode)` | 1; the sectors are in the buffer when it returns (the reference's too: its runs hold them); it takes `sectors` x 114,400 EE cycles (every read of the logs) |
+| `sceCdRead(lbn, sectors, buffer, mode)` | 1; the sectors are in the buffer when it returns (the reference's too: its runs hold them); it takes `sectors` x 114,400 EE cycles (every read of the logs); with `CdState::seekTime` (a port's choice, off by default) a read that starts 15,000 sectors or more from the drive's position (the sector after its last read or seek) ends 55 ms later (`kLongSeekSectors`, `kLongSeekCycles`; the call's own time unchanged: `sceCdSync(1)` busy, the callback on a deadline at the end), a nearer one no later: PCSX2's frames with Dragon Quarter's loader |
 | `sceCdReadIOPm(lbn, sectors, IOP buffer, mode)` | as `sceCdRead`, the sectors handed to `SifState::transfer` (a port's compiled modules); 0 and the error set when the port has none |
 | `sceCdSync(0)` | waits for the read to end: when it waits, a vblank wait (reason 4, its result 0, no completion) until the vblank the drive is done by; then 0 |
 | `sceCdSync(1)` | 1 while a read is in progress, else 0 |
@@ -454,8 +454,8 @@ divergences.
 
 **Drive calls.** From the SDK's interface; SC3's game code reaches none directly (`sceCdNcmdDiskReady` and `sceCdSyncS`
 come from its library's own `sceCdRead` and `sceCdInit`, both native):
-- `sceCdSeek(lbn)`: 1. A hundred milliseconds of the EE clock (`kSeekCycles`, a fixed time, not a head model), charged
-  like a read's, with the callback (function 4) when one is set.
+- `sceCdSeek(lbn)`: 1. A hundred milliseconds of the EE clock (`kSeekCycles`, a fixed time), charged like a read's,
+  with the callback (function 4) when one is set; the drive is then at `lbn` (`CdState::head`, for `seekTime`).
 - `sceCdBreak`: 1. A command in progress ends now with error 1 (aborted); with none, nothing changes.
 - `sceCdNcmdDiskReady`: 6 while a read or seek is in progress, else 2. `sceCdSyncS`: 0, S commands finish in their call.
 - `sceCdGetDiskType`: 0x14 (a PS2 DVD) with an image set, else 0 (no disc).

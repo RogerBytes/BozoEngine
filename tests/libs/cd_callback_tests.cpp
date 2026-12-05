@@ -92,6 +92,28 @@ int main() {
         check(host.l.cd.readEnd==before+g.cycles+libs::kSectorCycles && d.kernel().nextEvent()<=host.l.cd.readEnd);
         check(call("sceCdSync",{1})==1 && d.kernel().cancelDeadline(libs::kReadDoneKey));
     }
+    // Seek time: a read kLongSeekSectors or more from where the drive is (either way) waits kLongSeekCycles before
+    // its sectors; a nearer one does not. Timed: both after the call.
+    host.l.cd.seekTime=true;host.l.cd.head=0;
+    for(const auto &[lbn,seek]:{std::pair<uint32_t,uint64_t>{22,0},{libs::kLongSeekSectors+23,libs::kLongSeekCycles},
+                                {libs::kLongSeekSectors+30,0},{24,libs::kLongSeekCycles}})
+    {
+        c.r[4].uw[0]=lbn;c.r[5].uw[0]=1;c.r[6].uw[0]=0x110000;
+        libs::Guest g(d.runtime(),&c);const uint64_t before=host.l.now(g);
+        host.l.find("sceCdRead")->handler(host.l,g);
+        check(host.l.cd.readEnd==before+g.cycles+seek+libs::kSectorCycles && host.l.cd.head==lbn+1);
+        check(d.kernel().cancelDeadline(libs::kReadDoneKey));
+    }
+    // Untimed: the sectors' time is the call's, the seek still ends the read later, its callback on the deadline.
+    host.l.cd.timedCompletion=false;
+    {
+        c.r[4].uw[0]=100000;c.r[5].uw[0]=1;c.r[6].uw[0]=0x110000;
+        libs::Guest g(d.runtime(),&c);const uint64_t before=host.l.now(g);
+        host.l.find("sceCdRead")->handler(host.l,g);
+        check(g.cycles==libs::kSectorCycles && host.l.cd.readEnd==before+g.cycles+libs::kLongSeekCycles);
+        check(call("sceCdSync",{1})==1 && !d.kernel().handlerQueued() && d.kernel().cancelDeadline(libs::kReadDoneKey));
+    }
+    host.l.cd.seekTime=false;host.l.cd.head=0;
     host.l.cd.timedCompletion=false;host.l.cd.readEnd=0;
     // No drive time: the read and the seek take none, and the read's end is the call's own end.
     host.l.cd.driveTime=false;

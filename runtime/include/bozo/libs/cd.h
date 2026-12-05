@@ -16,6 +16,13 @@ namespace bozo::libs
     // reference/tmb/README.md, the Midtown Suburbs freeze).
     constexpr uint64_t kSectorCycles = 114400;
     constexpr uint64_t kSeekCycles = 29491200; // 100 ms
+    // A read's seek, when CdState::seekTime is on: a read that starts kLongSeekSectors or more from the drive's position
+    // (either way) waits kLongSeekCycles before its sectors come; a nearer one does not. Measured on PCSX2 with Dragon
+    // Quarter's loader (its sceCdSync(1) polled once a frame): reads 15,116 sectors and more away took 3 frames more
+    // than nearer ones (570,496 away the same), reads up to 14,925 away no frame more, whatever the distance. (PCSX2's
+    // own rule, a 100 ms full seek from 14,764 sectors and a 30 ms one from 16, does not show as such in those frames.)
+    constexpr uint32_t kLongSeekSectors = 15000;
+    constexpr uint64_t kLongSeekCycles = 16220160; // 55 ms
     constexpr uint32_t kReadDoneKey = 0x84000000u; // the kernel deadline a timed read's callback waits on
 
     // The game's disc: an ISO 9660 image of 2048-byte sectors (the user's own copy of the game).
@@ -71,6 +78,13 @@ namespace bozo::libs
         // keep the sound on the host's time, so the music skips ahead. That was Dark Cloud's MIDI music: 0.7 to 0.9 s
         // a load in its attract demo. The stream (sceCdSt*) keeps the drive's pace either way.
         bool driveTime = true;
+        // A port's choice. Off: a read takes its sectors' time wherever it starts. On: a read far from where the drive
+        // is seeks first (kLongSeekSectors, kLongSeekCycles): the read ends that much later (sceCdSync busy, its
+        // callback after it), whether timedCompletion is on or not; its sectors' time is charged as timedCompletion
+        // says. A game that asks for a file and goes on (Dragon Quarter's loader polls sceCdSync(1) once a frame)
+        // sees it arrive frames later, as on PCSX2.
+        bool seekTime = false;
+        uint32_t head = 0; // the sector after the drive's last read or seek (seekTime)
 
         // The stream (sceCdStInit / sceCdStStart / sceCdStRead / sceCdStStop).
         uint32_t ringSectors = 0, banks = 0, iopBuffer = 0;
