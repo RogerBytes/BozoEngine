@@ -56,6 +56,9 @@ namespace bozo::app
         // the mouse (the settings window is open: the cursor is the panel's).
         bool holdsKeyboard() const;
         bool holdsMouse() const;
+        // The window hides the cursor over the game: Dear ImGui's backend shows it again every frame (SDL_ShowCursor in
+        // its NewFrame) unless told the cursor is not its own.
+        void setCursorHidden(bool hidden);
         // The gamepads: while the settings window is open they steer it (D-pad / left stick move, Cross activates,
         // Circle cancels), not the game.
         bool holdsGamepads() const;

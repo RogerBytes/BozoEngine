@@ -211,6 +211,16 @@ namespace bozo::app
         return impl_->ready && impl_->settings && (impl_->bindingAction >= 0 || ImGui::GetIO().WantTextInput);
     }
     bool Panel::holdsMouse() const { return impl_->ready && impl_->settings; }
+    void Panel::setCursorHidden(bool hidden)
+    {
+        if (!impl_->ready)
+            return;
+        ImGuiIO &io = ImGui::GetIO();
+        if (hidden)
+            io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+        else
+            io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
+    }
 
     void Panel::draw()
     {
