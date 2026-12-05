@@ -180,6 +180,28 @@ int main()
     quad(plain, 0x80808080);
     present();
     expectDepth(0);
+    // Blocking reads (a headless run): one present reads the tiles asked for since the last read, from that frame,
+    // and depthAt answers from it until the next present, with no retry and no time involved.
+    renderer.setDepthBlocking(true);
+    const auto blockingDepth = [&](float z, const char *name)
+    {
+        renderer.beginFrame(depthScreen);
+        quad(depthMaterial, 0x80808080, 0, 16, z);
+        uint32_t ignored = 0;
+        (void)renderer.depthAt(8, 8, ignored); // asks for its tile
+        present();
+        uint32_t got = ~0u;
+        const auto frame = renderer.published();
+        if (!renderer.depthAt(8, 8, got) || std::abs(int(got) - int(z)) > 1 || !frame || renderer.depthFrame() != frame->serial)
+        {
+            std::printf("FAIL blocking depth %s: %u, expected %u (frame %llu, read from %llu)\n", name, got, unsigned(z),
+                        frame ? static_cast<unsigned long long>(frame->serial) : 0ull, static_cast<unsigned long long>(renderer.depthFrame()));
+            ++failures;
+        }
+    };
+    blockingDepth(300, "first frame");
+    blockingDepth(700, "next frame");
+    renderer.setDepthBlocking(false);
     // The GS's own blend, (A - B) * C + D, with FIX and on the frame so far.
     const auto gsBlend = [](uint8_t a, uint8_t b, uint8_t c, uint8_t d, uint8_t fix = 0)
     {

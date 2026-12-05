@@ -767,6 +767,7 @@ void main()
             size_t used = 0;             // its bytes
             int width = 0, height = 0;
             uint64_t serial = 0;         // which read it was (the newest completed one is taken)
+            uint64_t frame = 0;          // the serial of the frame it was read from
         };
         static constexpr int kDepthReads = 3;
         DepthRead depthReads[kDepthReads];
@@ -1658,6 +1659,16 @@ void main()
     }
 
     void Renderer::wantDepth() { m_depthWantedAt.store(secondsNow(), std::memory_order_relaxed); }
+    void Renderer::setDepthBlocking(bool on)
+    {
+        std::lock_guard<std::mutex> lock(m_depthMutex);
+        m_depthBlocking = on;
+    }
+    uint64_t Renderer::depthFrame()
+    {
+        std::lock_guard<std::mutex> lock(m_depthMutex);
+        return m_depthFrame;
+    }
 
     bool Renderer::readPicture(float x, float y, float width, float height, int outWidth, int outHeight,
                                std::vector<uint32_t> &rgba, int timeoutMs)
@@ -2806,8 +2817,13 @@ void main()
         g.Viewport(0,0,w,h);
         g.Disable(gl::kScissorTest);
         g.BindVertexArray(0);
-        if (secondsNow() - m_depthWantedAt.load(std::memory_order_relaxed) < 1.0)
-            readDepthTiles(w, h, screen);
+        bool blockingDepth;
+        {
+            std::lock_guard<std::mutex> lock(m_depthMutex);
+            blockingDepth = m_depthBlocking;
+        }
+        if (blockingDepth || secondsNow() - m_depthWantedAt.load(std::memory_order_relaxed) < 1.0)
+            readDepthTiles(w, h, screen, m_shown ? m_shown->serial : 0);
         g.DepthMask(gl::kTrue);
         g.Disable(gl::kDepthTest);
         g.BindFramebuffer(gl::kFramebuffer, gpu.presentTo);
@@ -2881,27 +2897,60 @@ void main()
     // present reads nothing and depthAt keeps the tiles it has. The tiles are read by runs along their rows (one
     // ReadPixels a run, neighbours a gap of up to two tiles apart joined): a night arena's headlights want hundreds of
     // tiles a present, and a ReadPixels each (up to 1,400 a present) held the window thread for most of the frame.
-    void Renderer::readDepthTiles(int w, int h, const Screen &screen)
+    void Renderer::readDepthTiles(int w, int h, const Screen &screen, uint64_t frame)
     {
         const gl::Api &g = gl::api();
         Gpu &gpu = *m_gpu;
         std::vector<uint64_t> tiles;
+        bool blocking;
         {
             std::lock_guard<std::mutex> lock(m_depthMutex);
+            blocking = m_depthBlocking;
             if (w != m_depthWidth || h != m_depthHeight)
             {
                 m_depthTiles.clear();
-                m_depthTilesWanted.clear();
+                if (!blocking) // blocking: the tiles were asked for at this size's points (the port presents to read them)
+                    m_depthTilesWanted.clear();
             }
             m_depthWidth = w;
             m_depthHeight = h;
             m_depthScreen = screen;
             const double now = secondsNow();
             for (auto it = m_depthTilesWanted.begin(); it != m_depthTilesWanted.end();)
-                if (now - it->second > 0.5)
+                if (!blocking && now - it->second > 0.5)
                     it = m_depthTilesWanted.erase(it);
                 else
                     tiles.push_back((it++)->first);
+            if (blocking)
+                m_depthTilesWanted.clear();
+        }
+        if (blocking)
+        {
+            // Read now, into memory: this frame's tiles replace whatever was read before (the frame, not the time,
+            // decides what depthAt answers).
+            std::unordered_map<uint64_t, std::vector<float>> depth;
+            std::vector<uint32_t> pixels(static_cast<size_t>(kDepthTile) * kDepthTile);
+            g.BindBuffer(gl::kPixelPackBuffer, 0);
+            g.PixelStorei(gl::kPackAlignment, 4);
+            for (const uint64_t key : tiles)
+            {
+                const int ty = static_cast<int>(key >> 32), tx = static_cast<int>(key & 0xffffffffu);
+                const int x0 = tx * kDepthTile, top = ty * kDepthTile;
+                const int cw = std::min(kDepthTile, w - x0), ch = std::min(kDepthTile, h - top);
+                if (cw <= 0 || ch <= 0)
+                    continue;
+                g.ReadPixels(x0, h - (top + ch), cw, ch, gl::kDepthStencil, gl::kUnsignedInt248, pixels.data());
+                std::vector<float> &tile = depth[key];
+                tile.assign(static_cast<size_t>(kDepthTile) * kDepthTile, 1.0f); // past the edge: far
+                for (int row = 0; row < ch; ++row) // read bottom-up, kept top-down
+                    for (int x = 0; x < cw; ++x)
+                        tile[static_cast<size_t>(ch - 1 - row) * kDepthTile + x] =
+                            static_cast<float>(pixels[static_cast<size_t>(row) * cw + x] >> 8) / 16777215.0f;
+            }
+            std::lock_guard<std::mutex> lock(m_depthMutex);
+            m_depthTiles.swap(depth);
+            m_depthFrame = frame;
+            return;
         }
         // The reads completed by now: the newest is taken, the older ones dropped.
         int done = -1;
@@ -2960,6 +3009,7 @@ void main()
             r.runs.clear();
             std::lock_guard<std::mutex> lock(m_depthMutex);
             m_depthTiles.swap(depth);
+            m_depthFrame = r.frame;
         }
         if (tiles.empty())
             return;
@@ -3013,6 +3063,7 @@ void main()
         r.width = w;
         r.height = h;
         r.serial = ++gpu.depthSerial;
+        r.frame = frame;
         r.fence = g.FenceSync(gl::kSyncGpuCommandsComplete, 0);
     }
 }
