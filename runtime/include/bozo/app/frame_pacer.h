@@ -112,18 +112,29 @@ public:
         if (onDisplay)
         {
             // The display's next refresh after this frame's start: not before nine tenths of a period (a refresh the
-            // frame already passed, a present that came early), not after two (no refresh: a hidden window).
+            // frame already passed, a present that came early), not after a period and a quarter (no refresh: a
+            // present held up, then the frame goes on the pacer's own clock and keeps its schedule below). Waiting
+            // up to two periods, a swap held for four refreshes (the driver, another program on the GPU) cost the
+            // game a frame each time: 56 frames a second, and the sound the game makes ran dry (underruns).
             const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / cap));
-            const Clock::time_point earliest = m_previous + period * 9 / 10, latest = m_previous + period * 2;
+            const Clock::time_point earliest = m_previous + period * 9 / 10, latest = m_previous + period * 5 / 4;
+            // Presents counted past m_displaySeen are refreshes this frame may end on (signed: see below).
+            const auto presented = [&] {
+                return static_cast<int64_t>(displayPresents().load(std::memory_order_acquire) - m_displaySeen) > 0;
+            };
+            bool refreshed = false;
             for (;;)
             {
                 now = Clock::now();
-                if (now >= latest ||
-                    (now >= earliest && displayPresents().load(std::memory_order_acquire) != m_displaySeen))
+                refreshed = presented();
+                if (now >= latest || (now >= earliest && refreshed))
                     break;
                 sleepUntil(now + std::chrono::microseconds(250));
             }
-            m_displaySeen = displayPresents().load(std::memory_order_acquire);
+            // Gone without its refresh's present: that present, when it comes, is this frame's, not the next one's (taken
+            // as the next refresh, it let the next frame go at once: 64 frames a second under a present a quarter
+            // period late).
+            m_displaySeen = displayPresents().load(std::memory_order_acquire) + (refreshed ? 0u : 1u);
             // A frame late for its refresh (it ran past it, so the present it waits for has already come) keeps the
             // schedule below, as on the pacer's clock: a game drawing every other frame (24 ms, then 1 ms) otherwise
             // made its light frame wait for one more refresh, a pair in three refreshes. On time, the frame takes the
