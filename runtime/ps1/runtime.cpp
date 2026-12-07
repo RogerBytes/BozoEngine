@@ -71,6 +71,7 @@ namespace
     uint32_t g_gpuDumpFrames = 0, g_gpuDumpHeader = 0;
     std::set<uint32_t> g_gpuDumpExtra;
     std::set<uint32_t> g_pngFrames; // PS1_PNG
+    std::set<uint32_t> g_ramDumpFrames; // PS1_RAMDUMP
     uint32_t g_sceneDumpFrame = 0;  // PS1_SCENEDUMP
     bool g_vramPng = false;         // PS1_VRAMPNG=1
     uint32_t g_firstDrawFrame = 0;
@@ -435,6 +436,18 @@ namespace
                 gpu_write_png((g_outDir + name).c_str(), true);
             }
         }
+        // PS1_RAMDUMP="1500,1600": main RAM (2 MB) at these frames' VSync, as ram_<frame>.bin, scratch only (finding a
+        // game's variables by comparing dumps)
+        if (g_ramDumpFrames.count(g_frame) && !g_outDir.empty())
+        {
+            char name[64];
+            std::snprintf(name, sizeof name, "/ram_%04u.bin", g_frame);
+            if (FILE *f = std::fopen((g_outDir + name).c_str(), "wb"))
+            {
+                std::fwrite(g_ram, 1, kRamSize, f);
+                std::fclose(f);
+            }
+        }
         // PS1_SCENEDUMP=frame: the GL picture's draws for the shown buffer at that frame (recording on), scratch only
         if (g_sceneDumpFrame && g_frame == g_sceneDumpFrame && !g_outDir.empty()) scene_dump(g_outDir.c_str());
         if (g_frames && (g_frame % 30 == 0 || g_frame < 3))
@@ -492,11 +505,12 @@ bozo::ps1::LibpressData rt_libpress() { return g_libpress; }
 // ---- I/O -----------------------------------------------------------------------------------------------------------
 static Ctx *g_ctx;
 
-// ---- debugging: store watch (PS1_WATCH=lo-hi) ---------------------------------------------------------------------
-uint32_t g_watchLo = 0, g_watchLen = 0;
+// ---- debugging: store watch (PS1_WATCH=lo-hi, or lo-hi@frame: from that frame on) ---------------------------------
+uint32_t g_watchLo = 0, g_watchLen = 0, g_watchFrom = 0;
 void rt_watch(uint32_t a, uint32_t v, int size)
 {
     static int n = 0;
+    if (g_frame < g_watchFrom) return;
     uint32_t old = 0;
     std::memcpy(&old, host_ptr(a), size); // called before the store: log only changes
     const uint32_t mask = size == 4 ? 0xFFFFFFFFu : (1u << (8 * size)) - 1;
@@ -949,6 +963,7 @@ namespace bozo::ps1
             unsigned lo = 0, hi = 0;
             if (std::sscanf(w, "%x-%x", &lo, &hi) == 2 && hi > lo)
             {
+                if (const char *at = std::strchr(w, '@')) g_watchFrom = (uint32_t)std::strtoul(at + 1, nullptr, 10);
                 g_watchLo = lo & 0x1FFFFFFFu;
                 g_watchLen = hi - lo;
                 rt_log("watching stores to %08x-%08x", g_watchLo, g_watchLo + g_watchLen);
@@ -956,6 +971,7 @@ namespace bozo::ps1
         }
         if (const char *b = std::getenv("PS1_BREAK")) g_breakFn = (uint32_t)std::strtoul(b, nullptr, 16);
         for (uint32_t f : numberList(std::getenv("PS1_PNG"))) g_pngFrames.insert(f);
+        for (uint32_t f : numberList(std::getenv("PS1_RAMDUMP"))) g_ramDumpFrames.insert(f);
         if (const char *d = std::getenv("PS1_SCENEDUMP"))
         {
             g_sceneDumpFrame = (uint32_t)std::strtoul(d, nullptr, 10);

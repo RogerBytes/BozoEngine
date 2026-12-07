@@ -26,6 +26,11 @@
 #include <unordered_map>
 
 bool g_sceneOn = false;
+bool g_ui = false;      // the walk is in the 2D's slots
+int g_uiSlots = 0;      // setUiSlots
+bool g_wideOn = false;  // setWidescreen
+uint64_t g_projSeen = 0;
+int g_quiet = 1000;     // VBlanks since the GTE last projected
 
 namespace
 {
@@ -40,6 +45,16 @@ namespace
     constexpr int kCellW = 64, kCellH = 16, kCellsX = 1024 / kCellW, kCellsY = 512 / kCellH;
     uint64_t g_cells[kCellsY][kCellsX] = {};
     uint64_t g_stamp = 1;
+    // Widescreen: the cells whose pixels hold narrowed 3D (drawn while the GTE narrowed X), until a fill or an image
+    // covers them; a copy carries them. A backdrop mostly made of them is widened with the 3D.
+    bool g_narrowCell[kCellsY][kCellsX] = {};
+
+    template <typename F> void eachCoveredCell(int x, int y, int w, int h, F f) // cells wholly inside the rectangle
+    {
+        for (int cy = 0; cy < kCellsY; ++cy)
+            for (int cx = 0; cx < kCellsX; ++cx)
+                if (cx * kCellW >= x && (cx + 1) * kCellW <= x + w && cy * kCellH >= y && (cy + 1) * kCellH <= y + h) f(cx, cy);
+    }
 
     void markCells(int x0, int y0, int x1, int y1) // inclusive, clamped to picture memory
     {
@@ -130,9 +145,32 @@ namespace
         return t;
     }
 
+    // A 2D primitive's vertices in a draw, and its pixels (placed in widescreen).
+    struct UiPrim
+    {
+        size_t draw, first, count;
+        int x0, y0, x1, y1;
+    };
+
     // A display buffer: an area shown at some time, with what was drawn into it since.
     struct Buffer
     {
+        std::vector<UiPrim> ui;
+        bool backdropNarrowed = false; // its backdrop mostly narrowed 3D (g_narrowCell)
+        bool drew3d = false;      // a 3D primitive among its draws
+        // Widescreen: its pixels as they were when the walk reached the 2D after drawing 3D, and the 2D drawn over
+        // them then, the backdrop while only 2D is drawn over them since (a paused game redrawing its menu over its
+        // last picture: that picture's 2D, drawn 4:3 by the soft backend, would show stretched behind the new; its
+        // HUD, no longer drawn, is replayed placed). A copy of a whole buffer onto another carries them.
+        std::vector<uint16_t> clean;
+        bool cleanValid = false;
+        std::vector<SceneDraw> cleanUi;
+        std::vector<UiPrim> cleanUiPrims;
+        bool snapOpen = false; // the 2D after the snapshot still being drawn: kept when the buffer's draws end
+        size_t snapDraw = 0, snapUi = 0;
+        // the replayed 2D's textures, copied under keys of their own: the page they came from may be decoded anew
+        // (its picture memory reloaded) under the same key, which the renderer keeps one GPU copy of
+        std::unordered_map<const Texture *, std::shared_ptr<const Texture>> cleanTextures;
         int x = 0, y = 0, w = 0, h = 0;
         bool active = false;  // a backdrop taken, draws following it
         bool written = false; // a non-primitive write since: fold before going on
@@ -152,15 +190,37 @@ namespace
         return x0 < b.x + b.w && x1 >= b.x && y0 < b.y + b.h && y1 >= b.y;
     }
 
+    // The 2D drawn since the clean snapshot, kept with it (Buffer::clean), when the buffer's draws end.
+    void closeSnap(Buffer &b)
+    {
+        if (!b.snapOpen) return;
+        b.snapOpen = false;
+        const size_t from = std::min(b.snapDraw, b.draws.size());
+        b.cleanUi.assign(b.draws.begin() + static_cast<std::ptrdiff_t>(from), b.draws.end());
+        b.cleanTextures.clear();
+        b.cleanUiPrims.clear();
+        for (size_t k = std::min(b.snapUi, b.ui.size()); k < b.ui.size(); ++k)
+            if (b.ui[k].draw >= from)
+            {
+                UiPrim u = b.ui[k];
+                u.draw -= from;
+                b.cleanUiPrims.push_back(u);
+            }
+    }
+
     // The buffer's backdrop: its pixels now, drawn first and opaque.
     void begin(Buffer &b)
     {
+        closeSnap(b);
         auto t = newTexture(static_cast<uint32_t>(b.w), static_cast<uint32_t>(b.h));
         t->key = (1ull << 63) | static_cast<uint64_t>(&b - g_buffers.data()); // a slot per buffer
         const uint16_t *vram = gpu_vram();
+        const bool clean = g_wideOn && b.cleanValid && b.clean.size() == static_cast<size_t>(b.w) * b.h;
         for (int y = 0; y < b.h; ++y)
             for (int x = 0; x < b.w; ++x)
-                t->rgba[static_cast<size_t>(y) * b.w + x] = rgba15(vram[static_cast<size_t>((b.y + y) & 511) * 1024 + ((b.x + x) & 1023)]);
+                t->rgba[static_cast<size_t>(y) * b.w + x] =
+                    rgba15(clean ? b.clean[static_cast<size_t>(y) * b.w + x]
+                                 : vram[static_cast<size_t>((b.y + y) & 511) * 1024 + ((b.x + x) & 1023)]);
         SceneDraw d;
         d.material.textured = true;
         d.material.blend = Material::Blend::Opaque;
@@ -176,17 +236,59 @@ namespace
         d.vertices = {corner[0], corner[1], corner[2], corner[1], corner[3], corner[2]};
         if (b.active && b.draws.size() > 1) ++g_stats.folds;
         b.draws.clear();
+        b.ui.clear();
+        {
+            int cells = 0, narrow = 0;
+            for (int cy = std::max(0, b.y / kCellH); cy <= std::min(kCellsY - 1, (b.y + b.h - 1) / kCellH); ++cy)
+                for (int cx = std::max(0, b.x / kCellW); cx <= std::min(kCellsX - 1, (b.x + b.w - 1) / kCellW); ++cx)
+                {
+                    ++cells;
+                    narrow += g_narrowCell[cy][cx] ? 1 : 0;
+                }
+            b.backdropNarrowed = g_wideOn && cells > 0 && narrow * 2 >= cells;
+        }
+        b.drew3d = false;
         b.draws.push_back(std::move(d));
         b.vertices = 6;
+        if (clean)
+            for (size_t k = 0; k < b.cleanUiPrims.size(); ++k)
+            {
+                if (k == 0 || b.cleanUiPrims[k].draw != b.cleanUiPrims[k - 1].draw)
+                    if (b.cleanUiPrims[k].draw < b.cleanUi.size())
+                    {
+                        b.draws.push_back(b.cleanUi[b.cleanUiPrims[k].draw]);
+                        SceneDraw &d = b.draws.back();
+                        if (d.texture)
+                        {
+                            std::shared_ptr<const Texture> &own = b.cleanTextures[d.texture.get()];
+                            if (!own)
+                            {
+                                auto copy = std::make_shared<Texture>(*d.texture);
+                                copy->version = ++g_textureVersion;
+                                copy->key = (1ull << 61) | copy->version;
+                                own = std::move(copy);
+                            }
+                            d.texture = own;
+                            d.material.tex0 = own->key;
+                        }
+                        b.vertices += d.vertices.size();
+                    }
+                UiPrim u = b.cleanUiPrims[k];
+                u.draw = b.draws.size() - 1;
+                b.ui.push_back(u);
+            }
         b.active = true;
         b.written = false;
     }
 
     void reset(Buffer &b)
     {
+        closeSnap(b);
         b.active = b.written = b.drawnShown = false;
         b.shownFrames = 0;
         b.draws.clear();
+        b.ui.clear();
+        b.drew3d = false;
         b.vertices = 0;
     }
 
@@ -237,10 +339,11 @@ namespace
                a.material.directColour == m.directColour;
     }
 
-    void add(Buffer &b, const Material &m, const std::shared_ptr<const Texture> &t, const float clip[4], const Vertex *v, size_t n)
+    void add(Buffer &b, const Material &m, const std::shared_ptr<const Texture> &t, const float clip[4], const Vertex *v, size_t n,
+             bool ui, const int box[4])
     {
         // A semi-transparent draw is not merged with the one before (each blends over what is drawn before it).
-        if (!m.gsBlend && b.draws.size() > 1 && sameState(b.draws.back(), m, t, clip))
+        if (!m.gsBlend && b.draws.size() > 1 && b.draws.back().ui == ui && sameState(b.draws.back(), m, t, clip))
             b.draws.back().vertices.insert(b.draws.back().vertices.end(), v, v + n);
         else
         {
@@ -250,8 +353,11 @@ namespace
             d.texture = t;
             std::memcpy(d.clip, clip, sizeof d.clip);
             d.vertices.assign(v, v + n);
+            d.ui = ui;
             b.draws.push_back(std::move(d));
         }
+        if (ui)
+            b.ui.push_back({b.draws.size() - 1, b.draws.back().vertices.size() - n, n, box[0], box[1], box[2], box[3]});
         b.vertices += n;
     }
 
@@ -371,26 +477,36 @@ void scene_primitive(const GpuPrimitive &p)
     }
 
     const uint32_t mode = (p.page >> 5) & 3;
+    // In widescreen: the 2D placed on its own; the rest, while the game projects, narrowed 3D in the buffer's pixels
+    // (lines are the 3D's wherever they are: a game's rain or sparks in its nearest slots)
+    const bool ui = g_wideOn && g_ui && p.kind != GpuPrimitive::Line;
+    const bool narrowed = g_wideOn && !ui && g_quiet < 30;
+    const int box[4] = {x0, y0, x1, y1};
+    if (narrowed)
+        for (int cy = std::max(0, y0) / kCellH; cy <= std::min(511, y1) / kCellH; ++cy)
+            for (int cx = std::max(0, x0) / kCellW; cx <= std::min(1023, x1) / kCellW; ++cx) g_narrowCell[cy][cx] = true;
     for (Buffer *b : into)
     {
+        if (narrowed) b->drew3d = true;
+        if (!ui) b->cleanValid = false;
         if (p.textured && p.semi)
         {
             // its plain texels opaque, then its semi-transparent ones blended
-            add(*b, m, page(p.page, p.clut, p.window, 1), clip, v, n);
+            add(*b, m, page(p.page, p.clut, p.window, 1), clip, v, n, ui, box);
             Material s = m;
             semiBlend(s, mode);
-            add(*b, s, page(p.page, p.clut, p.window, 2), clip, v, n);
+            add(*b, s, page(p.page, p.clut, p.window, 2), clip, v, n, ui, box);
         }
         else if (p.textured)
-            add(*b, m, page(p.page, p.clut, p.window, 0), clip, v, n);
+            add(*b, m, page(p.page, p.clut, p.window, 0), clip, v, n, ui, box);
         else if (p.semi)
         {
             Material s = m;
             semiBlend(s, mode);
-            add(*b, s, nullptr, clip, v, n);
+            add(*b, s, nullptr, clip, v, n, ui, box);
         }
         else
-            add(*b, m, nullptr, clip, v, n);
+            add(*b, m, nullptr, clip, v, n, ui, box);
         if (g_shown >= 0 && b == &g_buffers[static_cast<size_t>(g_shown)]) b->drawnShown = true;
         if (b->vertices > kMostVertices) b->written = true; // folded at its next use
     }
@@ -401,7 +517,165 @@ void scene_written(int x, int y, int w, int h)
     if (w <= 0 || h <= 0) return;
     markCells(x, y, x + w - 1, y + h - 1);
     for (Buffer &b : g_buffers)
-        if (b.active && overlaps(b, x, y, x + w - 1, y + h - 1)) b.written = true;
+        if (overlaps(b, x, y, x + w - 1, y + h - 1))
+        {
+            if (b.active) b.written = true;
+            b.cleanValid = false;
+        }
+    eachCoveredCell(x, y, w, h, [](int cx, int cy) { g_narrowCell[cy][cx] = false; });
+}
+
+void scene_copied(int sx, int sy, int dx, int dy, int w, int h)
+{
+    scene_written(dx, dy, w, h);
+    eachCoveredCell(dx, dy, w, h, [&](int cx, int cy)
+    {
+        const int x = (cx * kCellW + kCellW / 2 - dx + sx) & 1023, y = (cy * kCellH + kCellH / 2 - dy + sy) & 511;
+        g_narrowCell[cy][cx] = g_narrowCell[y / kCellH][x / kCellW];
+    });
+    // a whole buffer copied from another's area: its clean pixels and 2D go with it
+    for (Buffer &to : g_buffers)
+    {
+        if (to.x < dx || to.y < dy || to.x + to.w > dx + w || to.y + to.h > dy + h) continue;
+        for (Buffer &from : g_buffers)
+            if (&from != &to && from.x == to.x - dx + sx && from.y == to.y - dy + sy && from.w == to.w && from.h == to.h &&
+                from.cleanValid)
+            {
+                closeSnap(from);
+                to.clean = from.clean;
+                to.cleanUi = from.cleanUi;
+                to.cleanUiPrims = from.cleanUiPrims;
+                to.cleanTextures = from.cleanTextures;
+                // moved to the copy's place
+                const float mx = static_cast<float>(to.x - from.x), my = static_cast<float>(to.y - from.y);
+                for (SceneDraw &d : to.cleanUi)
+                {
+                    for (Vertex &v : d.vertices)
+                    {
+                        v.x += mx;
+                        v.y += my;
+                    }
+                    if (d.clip[2] > d.clip[0])
+                    {
+                        d.clip[0] += mx;
+                        d.clip[2] += mx;
+                        d.clip[1] += my;
+                        d.clip[3] += my;
+                    }
+                }
+                for (UiPrim &u : to.cleanUiPrims)
+                {
+                    u.x0 += to.x - from.x;
+                    u.x1 += to.x - from.x;
+                    u.y0 += to.y - from.y;
+                    u.y1 += to.y - from.y;
+                }
+                to.cleanValid = true;
+                to.snapOpen = false;
+                break;
+            }
+    }
+}
+
+void scene_set_ui(bool on)
+{
+    // reaching the 2D after 3D: the buffers drawn into keep their pixels as they are (Buffer::clean)
+    if (on && !g_ui && g_wideOn)
+    {
+        const uint16_t *vram = gpu_vram();
+        for (Buffer &b : g_buffers)
+            if (b.drew3d && !b.cleanValid)
+            {
+                b.clean.resize(static_cast<size_t>(b.w) * b.h);
+                for (int y = 0; y < b.h; ++y)
+                    for (int x = 0; x < b.w; ++x)
+                        b.clean[static_cast<size_t>(y) * b.w + x] = vram[static_cast<size_t>((b.y + y) & 511) * 1024 + ((b.x + x) & 1023)];
+                b.cleanValid = true;
+                b.snapOpen = true;
+                b.snapDraw = b.draws.size();
+                b.snapUi = b.ui.size();
+                b.cleanUi.clear();
+                b.cleanUiPrims.clear();
+            }
+    }
+    g_ui = on;
+}
+int scene_ui_slots() { return g_wideOn ? g_uiSlots : 0; }
+
+namespace
+{
+    // Widescreen: the frame's screen 4/3 as wide; the 3D (and the narrowed backdrop) stretched by 4/3 from the
+    // buffer's left edge, the 2D's pieces placed (bozo/ps1/scene.h).
+    void widen(const Buffer &b, SceneFrame &out)
+    {
+        constexpr float kWide = 4.0f / 3.0f;
+        const float ox = static_cast<float>(b.x), w = static_cast<float>(b.w), extra = w * (kWide - 1.0f);
+        auto stretch = [&](float x) { return ox + (x - ox) * kWide; };
+        for (size_t i = 0; i < out.draws.size(); ++i)
+        {
+            SceneDraw &d = out.draws[i];
+            if (d.ui || (i == 0 && !b.backdropNarrowed)) continue;
+            for (Vertex &v : d.vertices) v.x = stretch(v.x);
+            if (d.clip[2] > d.clip[0])
+            {
+                d.clip[0] = stretch(d.clip[0]);
+                d.clip[2] = stretch(d.clip[2]);
+            }
+        }
+        // A backdrop that is not narrowed (a picture drawn 4:3) stays 4:3, in the middle
+        if (!b.backdropNarrowed && !out.draws.empty())
+            for (Vertex &v : out.draws[0].vertices) v.x += extra / 2.0f;
+        // The 2D: pieces of primitives that touch (within a few pixels, in any order), each placed as a whole
+        const size_t n = b.ui.size();
+        std::vector<size_t> root(n);
+        for (size_t i = 0; i < n; ++i) root[i] = i;
+        auto find = [&](size_t i)
+        {
+            while (root[i] != i) i = root[i] = root[root[i]];
+            return i;
+        };
+        constexpr int kTouch = 8;
+        for (size_t i = 0; i < n; ++i)
+            for (size_t j = i + 1; j < n; ++j)
+                if (b.ui[j].x0 <= b.ui[i].x1 + kTouch && b.ui[j].x1 >= b.ui[i].x0 - kTouch && b.ui[j].y0 <= b.ui[i].y1 + kTouch &&
+                    b.ui[j].y1 >= b.ui[i].y0 - kTouch)
+                    root[find(j)] = find(i);
+        std::vector<int> box(n * 4);
+        for (size_t i = 0; i < n; ++i)
+        {
+            box[i * 4] = box[i * 4 + 1] = 1 << 20;
+            box[i * 4 + 2] = box[i * 4 + 3] = -(1 << 20);
+        }
+        for (size_t i = 0; i < n; ++i)
+        {
+            int *g = &box[find(i) * 4];
+            g[0] = std::min(g[0], b.ui[i].x0);
+            g[1] = std::min(g[1], b.ui[i].y0);
+            g[2] = std::max(g[2], b.ui[i].x1);
+            g[3] = std::max(g[3], b.ui[i].y1);
+        }
+        for (size_t i = 0; i < n; ++i)
+        {
+            const int *g = &box[find(i) * 4];
+            const float left = static_cast<float>(g[0]) - ox, right = static_cast<float>(g[2] + 1) - ox;
+            // a piece over (nearly) the whole screen, a fade: stretched; any other, however large (a menu's whole
+            // layout), keeps its shape
+            const bool full = right - left >= w * 0.98f && static_cast<float>(g[3] - g[1] + 1) >= static_cast<float>(b.h) * 0.9f;
+            const float centre = (left + right) / 2.0f;
+            const float shift = centre < w / 3.0f ? 0.0f : centre > w * 2.0f / 3.0f ? extra : extra / 2.0f;
+            SceneDraw &d = out.draws[b.ui[i].draw];
+            for (size_t q = b.ui[i].first; q < b.ui[i].first + b.ui[i].count && q < d.vertices.size(); ++q)
+                d.vertices[q].x = full ? stretch(d.vertices[q].x) : d.vertices[q].x + shift;
+        }
+        for (SceneDraw &d : out.draws)
+            if (d.ui && d.clip[2] > d.clip[0])
+            {
+                d.clip[0] = ox;
+                d.clip[2] = ox + w * kWide;
+            }
+        out.screen.width = w * kWide;
+        out.wide = true;
+    }
 }
 
 void scene_display()
@@ -468,6 +742,14 @@ namespace bozo::ps1
     bool takeScene(SceneFrame &out)
     {
         out.draws.clear();
+        out.wide = false;
+        if (gte_projections() != g_projSeen)
+        {
+            g_projSeen = gte_projections();
+            g_quiet = 0;
+        }
+        else if (g_quiet < 1000)
+            ++g_quiet;
         int x, y, w, h;
         bool rgb24;
         const bool on = gpu_display_rect(x, y, w, h, rgb24);
@@ -489,6 +771,8 @@ namespace bozo::ps1
         out.screen.width = static_cast<float>(b.w);
         out.screen.height = static_cast<float>(b.h);
         out.draws = b.draws;
+        out.wide = false;
+        if (g_wideOn && (b.drew3d || b.backdropNarrowed)) widen(b, out);
         ++g_stats.presented;
         // A buffer drawn into while it is shown (one buffer, no flip): from the second VBlank in a row, its draws
         // so far are folded into its backdrop so they do not pile up.
@@ -507,4 +791,12 @@ namespace bozo::ps1
     }
 
     SceneStats sceneStats() { return g_stats; }
+
+    void setWidescreen(bool on)
+    {
+        g_wideOn = on;
+        gte_set_widescreen(on);
+    }
+    bool widescreen() { return g_wideOn; }
+    void setUiSlots(int slots) { g_uiSlots = slots; }
 }

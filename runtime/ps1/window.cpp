@@ -14,6 +14,7 @@
 #include "bozo/app/audio_device.h"
 #include "bozo/app/device_pad.h"
 #include "bozo/app/frame_pacer.h"
+#include "bozo/app/video_settings.h"
 #include "bozo/app/window.h"
 #include "bozo/libs/pad.h"
 #include "bozo/render/renderer.h"
@@ -39,6 +40,9 @@ namespace bozo::ps1
         renderer.setPresentsAlone(true); // the window shows only the published picture
 
         uint64_t version = 0;
+        // The port's own VBlank work (its cheats, say) and its way out (a Quit in its menu) still reach the game.
+        const std::function<void(uint64_t, const Picture &)> portVBlank = options.onVBlank;
+        std::atomic<bool> *const portStop = options.stop;
         options.stop = &stop;
         options.pad = [&](uint64_t frame)
         {
@@ -64,10 +68,28 @@ namespace bozo::ps1
         SceneFrame scene;
         bool sceneShown = false;
         static constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-        options.onVBlank = [&](uint64_t, const Picture &picture)
+        // Widescreen (bozo/ps1/scene.h): the player's setting (the Video tab, a port's menu) followed at each VBlank,
+        // the window's picture 16:9 while a frame is widened
+        setWidescreen(window.glPicture && window.widescreen);
+        bool shownWide = false;
+        auto showWide = [&](bool wide)
         {
+            if (wide != shownWide) app::setPictureAspect(wide ? 16.0f / 9.0f : 0.0f);
+            shownWide = wide;
+        };
+        options.onVBlank = [&](uint64_t frame, const Picture &picture)
+        {
+            if (portVBlank) portVBlank(frame, picture);
+            if (portStop && portStop->load(std::memory_order_acquire)) stop.store(true);
+            if (window.glPicture && window.videoSettings && app::video::widescreenOffered())
+            {
+                const app::video::Shared shared = app::video::shared();
+                const bool want = shared.open ? shared.applied.widescreen : app::video::edited().widescreen;
+                if (want != widescreen()) setWidescreen(want);
+            }
             if (takeScene(scene))
             {
+                showWide(scene.wide);
                 if (!sceneShown) renderer.clearBackdrop();
                 sceneShown = true;
                 renderer.beginFrame(scene.screen);
@@ -82,6 +104,7 @@ namespace bozo::ps1
                 return;
             }
             sceneShown = false;
+            showWide(false);
             // The displayed area as the screen: GS-style coordinates of the picture's own pixels.
             render::Screen screen;
             screen.originX = 0.0f;
@@ -105,6 +128,7 @@ namespace bozo::ps1
         app::WindowOptions windowOptions;
         windowOptions.title = window.title;
         windowOptions.hidden = window.hidden;
+        windowOptions.videoSettings = window.videoSettings;
         windowOptions.quitAfterFrames = window.quitAfterFrames;
         windowOptions.aspect = 4.0f / 3.0f;
         windowOptions.captureDir = window.captureDir;
@@ -116,6 +140,8 @@ namespace bozo::ps1
         game.framesEnded = [] { return frames(); };
         const int code = app::runWindow(windowOptions, game, &devices);
         audio.close();
+        setWidescreen(false);
+        app::setPictureAspect(0.0f);
         if (window.glPicture)
         {
             const SceneStats stats = sceneStats();

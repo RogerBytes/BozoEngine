@@ -17,6 +17,10 @@ void gte_write_ctrl(Ctx *c, uint32_t r, uint32_t v);
 void gte_command(Ctx *c, uint32_t cmd);
 void gte_reset();
 uint32_t gte_state_hash();
+// Widescreen (scene.cpp, setWidescreen): RTPS / RTPT narrow X by 3/4 around the projection centre; the perspective
+// transforms done so far (the recorder tells a 3D frame by them).
+void gte_set_widescreen(bool on);
+uint64_t gte_projections();
 
 // The soft backend (soft_gpu.cpp): picture memory, the rasteriser, the display area, PNG output
 void gpu_packet(const uint32_t *p, size_t n);
@@ -56,8 +60,12 @@ struct GpuPrimitive
 extern bool g_sceneOn;
 void scene_primitive(const GpuPrimitive &p);
 void scene_written(int x, int y, int w, int h);
+void scene_copied(int sx, int sy, int dx, int dy, int w, int h); // a copy in picture memory (scene_written of its destination too)
 void scene_display();
 void scene_dump(const char *dir); // PS1_SCENEDUMP
+// libgpu's ordering table walk: the primitives from here on are the 2D (setUiSlots), until set back.
+void scene_set_ui(bool on);
+int scene_ui_slots();
 
 // The primitive stream (runtime.cpp): words of primitives in GP0's format, split into packets (an image transfer's
 // words after its packet) for the backend, counted in the per-frame record; and an ordering table drawn

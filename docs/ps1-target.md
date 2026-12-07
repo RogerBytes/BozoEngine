@@ -172,6 +172,43 @@ engine renderer:
 - **Not reproduced**: the mask bit (set and check), dithering, the 24-bit display (shown by the soft picture), the
   sub-pixel positions the GTE computes (vertices are whole pixels, as libgpu has them).
 
+### Widescreen
+
+`bozo/ps1/scene.h`'s `setWidescreen(on)` shows the GL picture 16:9 (`SceneFrame::wide`, `app::setPictureAspect`).
+The soft picture, the game state and the per-frame records do not change; with it off, nothing changes.
+
+- **The game's culling sees 16:9.** RTPS and RTPT narrow the projected X by 3/4 around the screen's centre
+  (`gte.cpp`), so what a game clips or culls against its 4:3 screen covers the wider view. The recorder then
+  stretches each 3D primitive's X by 4/3 from the buffer's left edge, and the screen is 4/3 as wide.
+- **The 2D keeps its proportions.** A port names how many of its ordering table's last entries hold its 2D
+  (`setUiSlots`; a table of fewer than 64 empty entries has none). GpuDrawList walks the table twice: first to count
+  its empty entries, then marking the primitives after the given one as 2D. Lines stay 3D (a game's rain). 2D
+  primitives that touch (8 pixels or less apart, in any order) form a group, placed by the third of the screen its
+  centre is in: left groups stay at the left edge, centre ones move by half the added width, right ones by all of
+  it. A group of 98% of the width and 90% of the height or more (a full-screen picture) is stretched instead.
+- **Backdrops.** Picture memory narrowed by the GTE is tracked in cells of 64 x 16: a cell is marked by a 3D
+  primitive drawn while the GTE projected within the last 30 VBlanks, cleared by a fill or load covering it, carried
+  by copies (`scene_copied`). A backdrop half or more marked is stretched; another, on a wide frame, stays 4:3 and
+  centred.
+- **A game that stops drawing its 3D** (a pause over the last frame) gets the buffer as it was before its 2D: each
+  buffer keeps a clean copy taken when the walk reaches the 2D after 3D, with that frame's 2D. While only 2D is
+  drawn, the clean copy is the backdrop and the kept 2D is replayed, placed as above (its textures kept under their
+  own keys). A whole-buffer copy carries both to the other buffer.
+
+`WindowRun::widescreen` sets it at the start. With `WindowRun::videoSettings` and `video::offerWidescreen(true)` it
+then follows the player's setting (the Video tab, `video::post`) at each VBlank.
+
+### The player's settings and a port's own options
+
+`WindowRun::videoSettings` gives the window the player's video settings (`bozo/app/video_settings.h`: video.ini, the
+F2 Video tab, a port's menu through `video::post`); the port calls `video::loadAtStartup` first. A test run leaves
+it off and gets the defaults.
+
+A port's own `Options::onVBlank` still runs at each VBlank in the window, before the picture (the game thread: it may
+write the game's RAM, for cheats). Its `Options::stop`, once set, ends the run as closing the window does (a Quit in
+its menu). A port answers a game function of its own with `bind` (its address in the lift's `--externals`), and may
+call the game's functions from it with `rt_call` (its registers saved and restored around the call).
+
 ## 5. Order of work
 
 1. Done: the proof of concept's runtime moved in, unchanged in behaviour. Its per-frame records matched.
@@ -190,7 +227,10 @@ engine renderer:
 7. Done: movies (libcd's streaming, XA-ADPCM, libpress's driver) and LoadExec between programs. The first game's
    boot program plays both its movies with their sound and starts the game, which is the same as when started
    alone (its baselines are unchanged).
-8. Later:
+8. Done: widescreen with the game's culling at 16:9 and its 2D placed at 16:9, the player's video settings, and a
+   port's own VBlank work and stop in the window. The first game's levels, title and pause were checked at 16:9
+   in PNGs; its baselines are unchanged.
+9. Later:
    - libsnd, reverb and the SPU's IRQ (for the games that use them);
    - the R3000A profile in bozo-recomp;
    - save states.

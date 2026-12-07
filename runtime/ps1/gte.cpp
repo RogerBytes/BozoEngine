@@ -38,6 +38,8 @@ namespace
     } g;
 
     uint8_t unr[257];
+    bool g_wide = false;
+    uint64_t g_projections = 0;
     struct InitUnr
     {
         InitUnr()
@@ -156,7 +158,12 @@ namespace
         }
         pushSz(m[2] >> 12);
         const uint32_t n = divide(g.h, g.sz[3]);
-        int64_t x = (int64_t)n * g.ir[1] + g.ofx;
+        // Widescreen: X narrowed by 3/4 around the centre (OFX), so a 16:9 view fits the game's 4:3 screen; the
+        // recorder widens the picture back by 4/3
+        int64_t px = (int64_t)n * g.ir[1];
+        if (g_wide) px = px * 3 / 4;
+        ++g_projections;
+        int64_t x = px + g.ofx;
         int64_t y = (int64_t)n * g.ir[2] + g.ofy;
         setMac0(x);
         setMac0(y);
@@ -494,3 +501,6 @@ uint32_t gte_state_hash()
     for (size_t i = 0; i < sizeof(g); ++i) h = (h ^ p[i]) * 16777619u;
     return h;
 }
+
+void gte_set_widescreen(bool on) { g_wide = on; }
+uint64_t gte_projections() { return g_projections; }

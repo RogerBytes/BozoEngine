@@ -102,19 +102,37 @@ namespace bozo::ps1::native
     }
 
     // drawList(list): an ordering table or packet list: each node a header (word count << 24 | next) and its words,
-    // until the end marker (bit 23 of next set)
+    // until the end marker (bit 23 of next set). With the 2D's slots set (scene_ui_slots, widescreen), an ordering
+    // table (64 empty entries or more) is walked twice: first to count its entries, then marking the primitives
+    // linked from its last `slots` entries (the nearest, ClearOTagR's order) as the 2D.
     void GpuDrawList(Ctx *c)
     {
         gpu_note_draw_list();
-        uint32_t a = c->r[4] & 0x1FFFFC;
+        const uint32_t head = c->r[4] & 0x1FFFFC;
+        uint32_t uiFrom = 0; // the 1-based empty entry after which the 2D starts (0: none)
+        if (const int slots = scene_ui_slots(); slots > 0)
+        {
+            uint32_t empties = 0, a = head;
+            for (uint32_t guard = 0; guard < 1000000; ++guard)
+            {
+                const uint32_t h = rd32(a);
+                if ((h >> 24) == 0) ++empties;
+                if (h & 0x800000) break;
+                a = h & 0x1FFFFC;
+            }
+            if (empties >= 64) uiFrom = empties - static_cast<uint32_t>(slots) + 1;
+        }
+        uint32_t a = head, seen = 0;
         for (uint32_t guard = 0; guard < 1000000; ++guard)
         {
             const uint32_t h = rd32(a);
             const uint32_t n = h >> 24;
+            if (n == 0 && uiFrom && ++seen == uiFrom) scene_set_ui(true);
             for (uint32_t i = 0; i < n; ++i) gp0_write(rd32(a + 4 + 4 * i));
             if (h & 0x800000) break;
             a = h & 0x1FFFFC;
         }
+        scene_set_ui(false);
         c->r[2] = 0;
     }
 

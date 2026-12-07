@@ -327,7 +327,7 @@ namespace
                 if (g_checkMask && (d & 0x8000)) continue;
                 d = (uint16_t)(tmp[(size_t)y * w + x] | (g_setMask ? 0x8000 : 0));
             }
-        if (g_sceneOn) scene_written(dx, dy, w, h);
+        if (g_sceneOn) scene_copied(sx, sy, dx, dy, w, h);
     }
 
     Xfer xferRect(const uint32_t *p)
