@@ -17,14 +17,14 @@ the game's own calls (arguments, the memory they change, what callers expect) an
 | Layer | Where | What |
 |---|---|---|
 | Lifter | `tools/ps1/` | R3000A (MIPS I + GTE) to C++, one function per guest function. Python, moved from the proof of concept as it is. An R3000A profile in bozo-recomp comes later and is checked against this lifter's output. |
-| CPU runtime | `runtime/ps1/cpu.cpp`, `bozo/ps1/recomp.h` | the guest context, the memory map, the dispatcher, non-local returns, code modules loaded at run time |
-| Kernel | `runtime/ps1/kernel.cpp` | the BIOS's A0/B0/C0 functions answered natively, events, the interrupt chain, the VBlank |
+| CPU runtime | `runtime/ps1/runtime.cpp`, `bozo/ps1/recomp.h` | the guest context, the memory map, the dispatcher, non-local returns, code modules loaded at run time |
+| Kernel | `runtime/ps1/runtime.cpp` | the BIOS's A0/B0/C0 functions answered natively, events, the interrupt chain, the VBlank |
 | GTE | `runtime/ps1/gte.cpp` | the geometry coprocessor's registers and commands |
-| libetc | `runtime/ps1/libetc.cpp` | VSync, the pads (StartPAD / the pad buffers) |
+| libetc | `runtime/ps1/runtime.cpp` | VSync, the pads (StartPAD / the pad buffers) |
 | libcd | `runtime/ps1/libcd.cpp`, `disc.cpp` | CdInit, CdControl(F), CdSync, CdReady, CdRead(Sync), over a model of the drive's position (CD-DA play, reports) read from the player's .cue/.bin |
-| libgpu | `runtime/ps1/libgpu.cpp` | ResetGraph, SetDispMask, DrawSync, ClearImage, LoadImage, StoreImage, MoveImage, ClearOTagR, DrawPrim, PutDrawEnv, DrawOTagEnv, PutDispEnv: each answered at the call, its primitives handed to a backend |
+| libgpu | `runtime/ps1/libgpu.cpp` | libgpu's driver: the table of functions its public calls reach the GPU through (queue, GP1, packets, ordering tables, image load/store, clear, reset, sync, status), answered natively, its primitives handed to a backend |
 | Soft backend | `runtime/ps1/soft_gpu.cpp` | the first backend: a software rasteriser over a 1024 x 512 16-bit picture memory |
-| Presenting | `runtime/ps1/present.cpp` (BOZO_APP) | the displayed area as RGBA, published through `Renderer::setBackdrop` each VSync; the pads from `app::DevicePad` |
+| Presenting | `runtime/ps1/window.cpp` (BOZO_APP) | the displayed area as RGBA, published through `Renderer::setBackdrop` each VSync; the pads from `app::DevicePad` |
 
 ## 2. Answering at the call
 
@@ -34,23 +34,31 @@ means the following.
 - **The game binds its library functions by address.** A port lists which guest function is which library call
   (`ps1::bind(0x80058150, ps1::libgpu::DrawOTagEnv)`). The dispatcher answers a bound address natively before any
   lifted code. The lifter routes every call to a bound address through the dispatcher (`--externals`).
-- **libgpu.**
-  - DrawOTagEnv / DrawPrim walk the guest's packets in RAM and hand each primitive to the backend.
-  - LoadImage / StoreImage / MoveImage / ClearImage copy rectangles of picture memory directly.
-  - PutDrawEnv / PutDispEnv set the drawing area, offset, texture window and display area from the guest's
-    DRAWENV / DISPENV.
-  - DrawSync returns 0 at once, since everything is drawn when it is asked for.
+- **libgpu, at its driver.** libgpu's public functions (ResetGraph, LoadImage, PutDrawEnv, DrawOTagEnv...) keep their
+  bookkeeping: the DRAWENV and DISPENV records they keep, the packets they build, the state other library functions
+  read back. They reach the hardware only through a table of driver functions inside the library, which is where
+  the hardware starts.
+  - Natives answer that table instead. The first game's table holds: the command queue, a GP1 write and its
+    read-back, a packet, an ordering table, image load and store, the clear, the GPU information, reset, sync and
+    status.
+  - The queue runs each command at once, so DrawSync never waits.
+  - Primitives go to the backend as they are asked for.
+  - Images are copied directly into or out of picture memory.
   - Nothing goes through DMA or the GPU's ports.
-- **VSync.** Each VSync the game asks for is a display frame:
+  - Answering the public functions instead would mean redoing their bookkeeping in native code and keeping it in
+    step with the game's own records. Answering the driver keeps the library's semantics exactly as the game's code
+    has them.
+- **VSync** (libetc's public function) is answered natively. Each VSync the game asks for is a display frame:
   - the VBlank goes to the game's interrupt handlers, which count it;
   - the pads are read;
   - the drive moves 1/60 s;
   - the picture is published, and the frame is held to 60 a second in a window.
   - A loop that never calls VSync (a load) still gets a VBlank every 20,000 checkpoints of lifted code.
 - **What is not answered yet** still reaches the register stand-ins left from the proof of concept. This covers
-  libspu/libsnd (sound, muted for now) and the root counters. Each register access is logged once, so the list of
-  what remains is visible in every run. A GPU, DMA2 or DMA6 access is reported as an error: libgpu is answered
-  entirely.
+  libspu/libsnd (sound, muted for now), the interrupt and DMA controls the kernel stand-in uses, a root counter's
+  set-up and one CD controller initialisation. Each register access is logged once, so the list of what remains is
+  visible in every run. A GPU, DMA2 or DMA6 access is reported as an error and counted on the run's last line: libgpu
+  is answered entirely, and the first game reaches none.
 
 ## 3. The CPU runtime
 
@@ -84,10 +92,13 @@ as PNG at given frames, to scratch folders only.
 
 ## 5. Order of work
 
-1. The proof of concept's runtime moves in, unchanged in behaviour. Its per-frame records must still match.
-2. libgpu answered at the call, then the GPU and DMA2/DMA6 register paths removed.
-3. VSync answered natively.
-4. The window: picture, pad, pacing. The first game is playable through its first level, without sound.
+1. Done: the proof of concept's runtime moved in, unchanged in behaviour. Its per-frame records matched.
+2. Done: libgpu's driver answered natively, and the GPU and DMA2/DMA6 register paths removed. The first game's
+   pictures are identical to the proof of concept's at ten frames from boot to its first level.
+3. Done: VSync answered natively.
+4. Done for scripted input: the window shows the picture at 60 frames a second, and the pad reaches the game through
+   `libs::PadInput`. The first game reaches its first level and its player moves. A person playing through that
+   level with a keyboard or gamepad is still to be checked.
 5. Later:
    - libspu/libsnd natively (sound);
    - the OpenGL backend for libgpu (higher resolutions);
@@ -96,12 +107,20 @@ as PNG at given frames, to scratch folders only.
 
 ## 6. Tests
 
-- `ps1_soft_gpu`: the rasteriser's output for a fixed set of primitives (flat, shaded, textured with 4/8/15-bit
-  pages, semi-transparency, rectangles, lines, fills, copies) against hashes. This is a regression test, not a
-  hardware truth.
-- `ps1_libgpu`: an ordering table built in a synthetic RAM, walked by DrawOTagEnv, and checked against the
-  primitives the backend received.
-- `ps1_lifter`: the Python lifter run on hand-assembled MIPS (delay slots, `ra` tricks, jump tables), with the C++
-  it emits compiled and run.
+Both tests run with `BOZO_PS1`.
+
+- `ps1_libgpu`: the driver natives over the soft backend, on a guest RAM of their own. Each case checks what
+  psx-spx defines:
+  - an image load and store round trip;
+  - both clear paths: their exact edges, and the drawing area put back;
+  - the ordering table's linked-list format;
+  - a flat triangle's coverage and the top-left rule;
+  - GP1(10h)'s answers;
+  - the GP1 read-back and the queue.
+- `ps1_lifter`: the lifter run on a hand-assembled program, with the C++ it emits compiled and run. The program
+  covers delay slots (a branch's and a call's), a return through a copy of `ra`, the `ra`-skip idiom, and an
+  unaligned word through `lwr`/`lwl`.
+- Later: the rasteriser's output for textured, shaded and semi-transparent primitives, and jump tables in the
+  lifter's program.
 
 A game's own runs (per-frame hashes through its menus and levels) live in its port, which has the disc.

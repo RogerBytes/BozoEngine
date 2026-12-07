@@ -64,6 +64,9 @@ namespace bozo::ps1
         windowOptions.hidden = window.hidden;
         windowOptions.quitAfterFrames = window.quitAfterFrames;
         windowOptions.aspect = 4.0f / 3.0f;
+        windowOptions.captureDir = window.captureDir;
+        windowOptions.captureFrames = window.captureFrames;
+        windowOptions.captureScene = !window.captureFrames.empty();
         app::Game game;
         game.run = [&] { return run(program, options); };
         game.stop = [&] { stop.store(true); };

@@ -519,3 +519,34 @@ if(MINGW)
   target_link_options(bozo-state-tests PRIVATE -static)
 endif()
 add_test(NAME state COMMAND bozo-state-tests)
+
+# The PS1 target (docs/ps1-target.md section 6), with BOZO_PS1: libgpu's driver natives over the soft backend, and the
+# lifter on a hand-assembled program, its C++ compiled and run.
+if(BOZO_PS1)
+  add_executable(bozo-ps1-libgpu-tests ps1/libgpu_tests.cpp)
+  target_link_libraries(bozo-ps1-libgpu-tests PRIVATE bozo_ps1)
+  if(MINGW)
+    target_link_options(bozo-ps1-libgpu-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_libgpu COMMAND bozo-ps1-libgpu-tests)
+  set_tests_properties(ps1_libgpu PROPERTIES TIMEOUT 10)
+
+  set(ps1_lift_dir ${CMAKE_CURRENT_BINARY_DIR}/ps1_lift)
+  add_custom_command(
+    OUTPUT ${ps1_lift_dir}/t_00.cpp ${ps1_lift_dir}/t_table.cpp ${ps1_lift_dir}/t_funcs.h
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${ps1_lift_dir}
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/lifter_case.py ${ps1_lift_dir}/case.exe
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${ps1_lift_dir}/case.exe ${ps1_lift_dir}
+            --prefix t --files 1
+    DEPENDS ps1/lifter_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    COMMENT "Lifting the PS1 lifter's test program")
+  add_executable(bozo-ps1-lifter-tests ps1/lifter_tests.cpp ${ps1_lift_dir}/t_00.cpp ${ps1_lift_dir}/t_table.cpp)
+  target_include_directories(bozo-ps1-lifter-tests PRIVATE ${ps1_lift_dir})
+  target_link_libraries(bozo-ps1-lifter-tests PRIVATE bozo_ps1)
+  target_compile_options(bozo-ps1-lifter-tests PRIVATE -fno-strict-aliasing -fwrapv -Wno-unused-label -Wno-unused-variable)
+  if(MINGW)
+    target_link_options(bozo-ps1-lifter-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_lifter COMMAND bozo-ps1-lifter-tests)
+  set_tests_properties(ps1_lifter PROPERTIES TIMEOUT 10)
+endif()

@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "bozo/ps1/ps1.h"
 
@@ -19,6 +20,10 @@ namespace bozo::ps1
         bool hidden = false;          // a test run: the window never shown (bozo::app::WindowOptions::hidden)
         uint64_t quitAfterFrames = 0; // close once the game ran this many VBlanks (0: never)
         bool paced = true;            // held to 60 VBlanks a second (off: as fast as the PC goes)
+        // Test captures (bozo::app::WindowOptions): the picture presented after each of these VBlanks, as PNG in
+        // captureDir (a scratch folder), the renderer's own picture with nothing drawn over it.
+        std::string captureDir;
+        std::vector<uint64_t> captureFrames;
     };
 
     // Runs `program` as run() does (options.onVBlank, pad and stop are the window's), in the window until it closes or
