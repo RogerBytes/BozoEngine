@@ -107,6 +107,16 @@ namespace bozo::ps1
     // Answers calls to `addr` (any segment's address of a function in RAM) with `fn` instead of the lifted code.
     void bind(uint32_t addr, Fn fn, const char *name);
 
+    // Answers calls to a function of a lifted code module (`offset` from its base; the module named as its lift names
+    // it) with `fn`, wherever the game loads the module. The module's lift must route that offset through the
+    // dispatcher (ps1_lift_module.py's externals): run() refuses to start otherwise. Bound by a Program's bind, as
+    // bind() is.
+    void bindModule(const char *module, uint32_t offset, Fn fn, const char *name);
+
+    // The base of the module `module` while it is the one loaded (0 otherwise): a native bound with bindModule reads
+    // the module's own variables at base + offset.
+    uint32_t moduleBase(const char *module);
+
     // The lifted executable: its function table (tools/ps1/ps1_lift.py's <prefix>_table, sorted by address) and the
     // addresses its calls reach through the dispatcher (<prefix>_routed: the lift's --externals). A native bound to an
     // address the lift did not route would be bypassed by direct calls: run() refuses to start then.

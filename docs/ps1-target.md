@@ -125,7 +125,8 @@ means the following.
   - If they differ, the caller unwinds to the frame that expects it.
 - **Code modules.** Overlays such as a level's code, read from the disc at run time, are lifted at offset 0 against
   a module base. They are registered with a few identity words. The dispatcher recognises a module where the game
-  first calls its entry.
+  first calls its entry. The lift may route some of a module's own functions through the dispatcher (its
+  `externals`), so that a port can answer them.
 
 ## 4. Presenting and pacing
 
@@ -209,6 +210,11 @@ write the game's RAM, for cheats). Its `Options::stop`, once set, ends the run a
 its menu). A port answers a game function of its own with `bind` (its address in the lift's `--externals`), and may
 call the game's functions from it with `rt_call` (its registers saved and restored around the call).
 
+A function of a code module is answered the same way with `bindModule(module, offset, ...)`, wherever the game
+loads the module. The module's lift routes that offset through the dispatcher (`ps1_lift_module.py`'s `externals`),
+and `run()` refuses to start if it does not. The native reads the module's own variables at `moduleBase(module)` +
+offset. The first game answers its front end's OPTIONS menu this way.
+
 ## 5. Order of work
 
 1. Done: the proof of concept's runtime moved in, unchanged in behaviour. Its per-frame records matched.
@@ -229,7 +235,8 @@ call the game's functions from it with `rt_call` (its registers saved and restor
    alone (its baselines are unchanged).
 8. Done: widescreen with the game's culling at 16:9 and its 2D placed at 16:9, the player's video settings, and a
    port's own VBlank work and stop in the window. The first game's levels, title and pause were checked at 16:9
-   in PNGs; its baselines are unchanged.
+   in PNGs; its baselines are unchanged. A port may also answer a code module's function (the first game's front
+   end OPTIONS menu, checked headless).
 9. Later:
    - libsnd, reverb and the SPU's IRQ (for the games that use them);
    - the R3000A profile in bozo-recomp;
@@ -270,6 +277,11 @@ These tests run with `BOZO_PS1`.
 - `ps1_lifter`: the lifter run on a hand-assembled program, with the C++ it emits compiled and run. The program
   covers delay slots (a branch's and a call's), a return through a copy of `ra`, the `ra`-skip idiom, and an
   unaligned word through `lwr`/`lwl`.
+- `ps1_module`: the module lifter on a hand-assembled module, linked at 0 and placed at a base of its own, whose
+  entry calls one of its functions routed as an external. The checks:
+  - the module recognised where it is called, and its external reached through the dispatcher;
+  - its base known once it is called (and no base for a module not loaded);
+  - a native bound with `bindModule` answering the external, and reading the base.
 - Later: the rasteriser's output for textured, shaded and semi-transparent primitives, and jump tables in the
   lifter's program.
 

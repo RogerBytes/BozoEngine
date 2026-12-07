@@ -190,5 +190,7 @@ struct ModuleDesc
     const uint32_t (*ident)[2]; // (offset, word) the unrelocated code must show
     unsigned nident;
     uint32_t *base;             // MB in the generated code
+    const uint32_t *routed = nullptr; // offsets its calls reach through the dispatcher (the lift's externals)
+    unsigned nrouted = 0;
 };
 void rt_register_module(const ModuleDesc *m);

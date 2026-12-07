@@ -570,4 +570,22 @@ if(BOZO_PS1)
   endif()
   add_test(NAME ps1_lifter COMMAND bozo-ps1-lifter-tests)
   set_tests_properties(ps1_lifter PROPERTIES TIMEOUT 10)
+
+  # The module lifter on a hand-assembled module with one external, answered by a native (bozo::ps1::bindModule)
+  add_custom_command(
+    OUTPUT ${ps1_lift_dir}/mod_case.cpp
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${ps1_lift_dir}
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/module_case.py ${PROJECT_SOURCE_DIR}/tools/ps1
+            ${ps1_lift_dir}
+    DEPENDS ps1/module_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift_module.py
+            ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    COMMENT "Lifting the PS1 module lifter's test module")
+  add_executable(bozo-ps1-module-tests ps1/module_tests.cpp ${ps1_lift_dir}/mod_case.cpp)
+  target_link_libraries(bozo-ps1-module-tests PRIVATE bozo_ps1)
+  target_compile_options(bozo-ps1-module-tests PRIVATE -fno-strict-aliasing -fwrapv -Wno-unused-label -Wno-unused-variable)
+  if(MINGW)
+    target_link_options(bozo-ps1-module-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_module COMMAND bozo-ps1-module-tests)
+  set_tests_properties(ps1_module PROPERTIES TIMEOUT 10)
 endif()

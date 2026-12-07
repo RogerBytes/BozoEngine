@@ -11,8 +11,11 @@ relocated constant is emitted as `MB + K`, MB being the base the runtime learns 
 executable, and are written to <name>.calls for its lift (ps1_lift.py --calls). Unrelocated words that point
 into RAM go to <name>.pointers (--pointers): the lift keeps those that land on a function start.
 
+`externals` are offsets of the module's own functions that a port answers natively (bozo::ps1::bindModule): calls to
+them go through the dispatcher instead of straight to the lifted function, and the module's description lists them.
+
   from ps1_lift_module import ModuleLifter
-  ModuleLifter(name, binary, relocations).run(out_dir)
+  ModuleLifter(name, binary, relocations, externals=()).run(out_dir)
 """
 import os
 import struct
@@ -24,11 +27,11 @@ from ps1_lift import Lifter  # noqa: E402
 
 
 class ModuleLifter(Lifter):
-    def __init__(self, name, binary, reloc):
+    def __init__(self, name, binary, reloc, externals=()):
         self.size = len(binary)
         binary = binary + bytes(-len(binary) % 4)  # the module's tail is data; pad to whole words
         self.img = img = Image(binary, 0, 0, name)
-        self.externals = set()
+        self.externals = set(externals)
         self.warn, self.hazards = [], []
         self.reloc = dict(reloc)
         self.name = name
@@ -124,8 +127,12 @@ class ModuleLifter(Lifter):
         src += [f"    {{0x{a:x}u, {n}}}," for a, n in sorted(rows)]
         src.append("};")
         src.append(f"static const uint32_t {p}ident[][2] = {{" + ", ".join(f"{{0x{o:x}u, 0x{w:08x}u}}" for o, w in ident) + "};")
+        routed = ""
+        if self.externals:
+            src.append(f"static const uint32_t {p}routed[] = {{" + ", ".join(f"0x{o:x}u" for o in sorted(self.externals)) + "};")
+            routed = f", {p}routed, {len(self.externals)}u"
         src.append(f'static const ModuleDesc {p}desc = {{"{self.name}", {len(self.img.data)}u, {p}table, {len(rows)}u, '
-                   f"{p}ident, {len(ident)}u, &g_modbase_{p}}};")
+                   f"{p}ident, {len(ident)}u, &g_modbase_{p}{routed}}};")
         src.append(f"static const bool {p}registered = (rt_register_module(&{p}desc), true);")
         os.makedirs(outdir, exist_ok=True)
         path = os.path.join(outdir, f"mod_{self.name}.cpp")

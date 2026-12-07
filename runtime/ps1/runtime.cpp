@@ -82,6 +82,14 @@ namespace
     std::map<uint32_t, uint32_t> g_rootCounter;
 
     std::map<uint32_t, std::pair<Fn, const char *>> g_overrides;
+    struct ModuleOverride
+    {
+        std::string module;
+        uint32_t offset;
+        Fn fn;
+        const char *name;
+    };
+    std::vector<ModuleOverride> g_moduleOverrides; // bozo::ps1::bindModule
 
     std::vector<const ModuleDesc *> &modules()
     {
@@ -676,7 +684,21 @@ void rt_call(Ctx *c, uint32_t target)
         }
     }
     const FuncEntry *f = find(target);
-    if (!f) f = find_module(target);
+    if (!f)
+    {
+        f = find_module(target);
+        if (f && g_active && !g_moduleOverrides.empty())
+        {
+            const uint32_t off = phys(target) - phys(*g_active->base);
+            for (const ModuleOverride &o : g_moduleOverrides)
+                if (o.offset == off && o.module == g_active->name)
+                {
+                    o.fn(c);
+                    c->ret = c->r[31];
+                    return;
+                }
+        }
+    }
     if (f)
     {
         f->fn(c);
@@ -821,6 +843,23 @@ namespace bozo::ps1
         rt_override(addr, fn, name);
     }
 
+    void bindModule(const char *module, uint32_t offset, Fn fn, const char *name)
+    {
+        for (ModuleOverride &o : g_moduleOverrides)
+            if (o.module == module && o.offset == offset)
+            {
+                o.fn = fn;
+                o.name = name;
+                return;
+            }
+        g_moduleOverrides.push_back({module, offset, fn, name});
+    }
+
+    uint32_t moduleBase(const char *module)
+    {
+        return g_active && std::strcmp(g_active->name, module) == 0 ? *g_active->base : 0;
+    }
+
     uint64_t frames() { return g_vblanks.load(std::memory_order_relaxed); }
 
     namespace native
@@ -921,6 +960,7 @@ namespace bozo::ps1
             if (program.bind)
             {
                 g_overrides.clear();
+                g_moduleOverrides.clear();
                 program.bind();
             }
             for (const auto &[addr, o] : g_overrides)
@@ -930,6 +970,19 @@ namespace bozo::ps1
                            o.second, addr);
                     return 0;
                 }
+            for (const ModuleOverride &o : g_moduleOverrides)
+            {
+                const ModuleDesc *m = nullptr;
+                for (const ModuleDesc *d : modules())
+                    if (o.module == d->name) m = d;
+                if (!m || std::find(m->routed, m->routed + m->nrouted, o.offset) == m->routed + m->nrouted)
+                {
+                    rt_log("FATAL: %s bound at %s+%x, which %s (route it with the module lift's externals)", o.name,
+                           o.module.c_str(), o.offset, m ? "the module's lift does not route through the dispatcher"
+                                                         : "is no lifted module");
+                    return 0;
+                }
+            }
             g_table = program.table;
             g_tableSize = program.count;
             g_libpress = program.libpress;
