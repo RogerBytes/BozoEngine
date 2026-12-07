@@ -52,6 +52,14 @@ if(MINGW)
 endif()
 add_test(NAME frame_pacer_pause COMMAND bozo-frame-pacer-pause-tests)
 
+# What a slow frame waited for (bozo/app/frame_waits.h): game-thread waits by kind, the PC's state over a slice.
+add_executable(bozo-frame-waits-tests app/frame_waits_tests.cpp)
+target_link_libraries(bozo-frame-waits-tests PRIVATE bozo_runtime_core)
+if(MINGW)
+  target_link_options(bozo-frame-waits-tests PRIVATE -static)
+endif()
+add_test(NAME frame_waits COMMAND bozo-frame-waits-tests)
+
 # The runtime core (runtime/): guest memory views, the function table and overrides, COP0 Status.
 add_executable(bozo-runtime-tests runtime/runtime_tests.cpp)
 target_link_libraries(bozo-runtime-tests PRIVATE bozo_runtime_core)
