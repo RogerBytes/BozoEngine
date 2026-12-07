@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Bozos (boubou666 and Arzaroth). MIT licence (see LICENSE at the repository root).
 //
-// Read-only access to the player's .cue/.bin (track 1, raw MODE2/2352 sectors) and its ISO 9660 file system.
-// For the PS1 target's libcd and its loader.
+// Read-only access to the player's .cue/.bin (raw 2352-byte sectors: track 1 MODE2, the audio tracks CD-DA) and its
+// ISO 9660 file system. For the PS1 target's libcd and its loader. The disc is the .cue's files one after the other
+// (each file starts with its track's pregap, INDEX 00 at 00:00:00).
 #include "disc.h"
 #include <cstdio>
 #include <cstring>
@@ -12,6 +13,32 @@
 
 static FILE *g_bin;
 static std::vector<std::string> g_trackFiles;
+struct TrackFile
+{
+    uint32_t start = 0, sectors = 0; // the file's first sector on the disc and its length
+    FILE *file = nullptr;            // opened when first read (track 1: g_bin)
+};
+static std::vector<TrackFile> g_layout;
+
+static void layout()
+{
+    if (!g_layout.empty()) return;
+    uint32_t lba = 0;
+    for (const std::string &path : g_trackFiles)
+    {
+        TrackFile t;
+        t.start = lba;
+        if (FILE *f = std::fopen(path.c_str(), "rb"))
+        {
+            _fseeki64(f, 0, SEEK_END);
+            t.sectors = (uint32_t)((uint64_t)_ftelli64(f) / 2352);
+            std::fclose(f);
+        }
+        lba += t.sectors;
+        g_layout.push_back(t);
+    }
+    if (!g_layout.empty()) g_layout[0].file = g_bin;
+}
 
 bool disc_open(const std::string &cue)
 {
@@ -41,9 +68,16 @@ size_t disc_track_count() { return g_trackFiles.size(); }
 
 bool disc_read_raw(uint32_t lba, uint8_t out[2352])
 {
-    if (_fseeki64(g_bin, (int64_t)lba * 2352, SEEK_SET) != 0)
-        return false;
-    return std::fread(out, 1, 2352, g_bin) == 2352;
+    layout();
+    for (size_t k = 0; k < g_layout.size(); ++k)
+    {
+        TrackFile &t = g_layout[k];
+        if (lba < t.start || lba - t.start >= t.sectors) continue;
+        if (!t.file) t.file = std::fopen(g_trackFiles[k].c_str(), "rb");
+        if (!t.file || _fseeki64(t.file, (int64_t)(lba - t.start) * 2352, SEEK_SET) != 0) return false;
+        return std::fread(out, 1, 2352, t.file) == 2352;
+    }
+    return false;
 }
 
 bool disc_read_user(uint32_t lba, uint8_t out[2048])

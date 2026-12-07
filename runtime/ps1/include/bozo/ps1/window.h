@@ -20,6 +20,7 @@ namespace bozo::ps1
         bool hidden = false;          // a test run: the window never shown (bozo::app::WindowOptions::hidden)
         uint64_t quitAfterFrames = 0; // close once the game ran this many VBlanks (0: never)
         bool paced = true;            // held to 60 VBlanks a second (off: as fast as the PC goes)
+        bool sound = true;            // the game's sound on the default playback device (off: mixed, not heard)
         // Test captures (bozo::app::WindowOptions): the picture presented after each of these VBlanks, as PNG in
         // captureDir (a scratch folder), the renderer's own picture with nothing drawn over it.
         std::string captureDir;

@@ -18,9 +18,8 @@ namespace bozo::app
 {
     namespace
     {
-        constexpr int kRate = 48000;
         constexpr int kFrameBytes = 4; // stereo 16-bit
-        double ms(double frames) { return frames * 1000.0 / kRate; }
+        double ms(double frames, int rate) { return frames * 1000.0 / rate; }
     }
 
     struct AudioDevice::State
@@ -69,7 +68,7 @@ namespace bozo::app
         }
         const std::string frames = std::to_string(m_options.deviceFrames);
         SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, frames.c_str());
-        const SDL_AudioSpec spec{SDL_AUDIO_S16LE, 2, kRate};
+        const SDL_AudioSpec spec{SDL_AUDIO_S16LE, 2, m_options.rate};
         m_state->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, request, m_state.get());
         if (!m_state->stream)
         {
@@ -106,14 +105,14 @@ namespace bozo::app
         State &s = *m_state;
         if (!s.stream || !count)
             return;
-        const double target = m_options.latencyMs * kRate / 1000.0;
+        const double target = m_options.latencyMs * m_options.rate / 1000.0;
         const double queued = SDL_GetAudioStreamQueued(s.stream) / static_cast<double>(kFrameBytes);
         std::lock_guard<std::mutex> lock(s.mutex);
         s.pushed += count;
         // The game ran ahead of real time (a burst after a stall, the boot before the frames are held to their rate):
         // what comes while the queue is beyond its limit is dropped, so the latency comes back at once instead of
         // over the seconds the ratio would take.
-        if (ms(queued) > m_options.maxQueueMs || (s.dropping && ms(queued) > m_options.latencyMs))
+        if (ms(queued, m_options.rate) > m_options.maxQueueMs || (s.dropping && ms(queued, m_options.rate) > m_options.latencyMs))
         {
             s.dropping = true;
             s.dropped += count;
@@ -133,9 +132,9 @@ namespace bozo::app
         }
         if (s.started)
         {
-            s.queueMs = ms(queued);
-            s.minQueueMs = std::min(s.minQueueMs, ms(queued));
-            s.maxQueueMs = std::max(s.maxQueueMs, ms(queued + count));
+            s.queueMs = ms(queued, m_options.rate);
+            s.minQueueMs = std::min(s.minQueueMs, ms(queued, m_options.rate));
+            s.maxQueueMs = std::max(s.maxQueueMs, ms(queued + count, m_options.rate));
             // Proportional: a queue 50% over its target plays 1% faster.
             const double error = (s.level - target) / target;
             const float ratio = static_cast<float>(1.0 + std::clamp(error * 0.02, -0.01, 0.01));
@@ -152,7 +151,7 @@ namespace bozo::app
             std::fprintf(stderr,
                          "[audio] queue %.1f ms (%.1f-%.1f), device %.1f ms, ratio %.4f, underruns %llu (+%llu), dropped %llu "
                          "frames (+%llu)\n",
-                         ms(s.level), s.minQueueMs, s.maxQueueMs, s.deviceMs, s.ratio, static_cast<unsigned long long>(underruns),
+                         ms(s.level, m_options.rate), s.minQueueMs, s.maxQueueMs, s.deviceMs, s.ratio, static_cast<unsigned long long>(underruns),
                          static_cast<unsigned long long>(underruns - s.lastUnderruns), static_cast<unsigned long long>(s.dropped),
                          static_cast<unsigned long long>(s.dropped - s.lastDropped));
             s.lastUnderruns = underruns;
@@ -169,7 +168,7 @@ namespace bozo::app
         out.dropped = s.dropped;
         out.underruns = s.underruns.load(std::memory_order_relaxed);
         out.missing = s.missing.load(std::memory_order_relaxed);
-        out.queueMs = s.level < 0 ? 0 : ms(s.level);
+        out.queueMs = s.level < 0 ? 0 : ms(s.level, m_options.rate);
         out.minQueueMs = s.minQueueMs > 1e8 ? 0 : s.minQueueMs;
         out.maxQueueMs = s.maxQueueMs;
         out.deviceMs = s.deviceMs;

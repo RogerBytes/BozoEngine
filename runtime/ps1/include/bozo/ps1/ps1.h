@@ -27,6 +27,7 @@ namespace bozo::ps1
         void CdReady(Ctx *c);
         void CdRead(Ctx *c);
         void CdReadSync(Ctx *c);
+        void CdReadyCallback(Ctx *c); // (func): reports and the end of a track (AutoPause) are passed to it
         // libetc / libpad (runtime/ps1/runtime.cpp)
         void StartPAD(Ctx *c);
         void VSync(Ctx *c);
@@ -46,7 +47,33 @@ namespace bozo::ps1
         void GpuSync(Ctx *c);        // (mode)
         void GpuRunQueue(Ctx *c);    // ()
         void GpuStatus(Ctx *c);      // ()
+        // libspu (runtime/ps1/libspu.cpp): the functions of libspu that reach the sound processor, answered on the
+        // native mixer. The rest of libspu stays the game's code.
+        void SpuInitHardware(Ctx *c);       // _spu_init (flag)
+        void SpuWriteByIo(Ctx *c);          // _spu_writeByIO (ram, bytes)
+        void SpuTransfer(Ctx *c);           // _spu_t (command, ...)
+        void SpuTransferEnd(Ctx *c);        // the transfer's end: libspu's DMA channel callback
+        void SpuSetRegister(Ctx *c);        // _spu_FsetRXX (index, value, address)
+        void SpuSetRegisterAddress(Ctx *c); // _spu_FsetRXXa (index, address)
+        void SpuSetVoiceAttrRange(Ctx *c);  // _SpuSetVoiceAttr (attr, first, last, noWait)
+        void SpuSetKey(Ctx *c);             // (on, voices)
+        void SpuGetKeyStatus(Ctx *c);       // (voice bit)
+        void SpuGetAllKeysStatus(Ctx *c);   // (status)
+        void SpuSetVoiceVolume(Ctx *c);     // (voice, left, right)
+        void SpuSetVoicePitch(Ctx *c);      // (voice, pitch)
+        void SpuSetMasterVolume(Ctx *c);    // (left, right)
     }
+
+    // Where the game's libspu keeps the variables its natives share with the rest of libspu (0: none).
+    struct LibspuData
+    {
+        uint32_t transferAddress = 0;  // u16: the transfer address in 8-byte units (SpuSetTransferStartAddr's)
+        uint32_t transferCallback = 0; // u32: the function SpuSetTransferCallback set (0: none)
+        uint32_t sampleNotes = 0;      // u16[24]: each voice's sample note (SpuVoiceAttr's sample_note)
+    };
+
+    // The sound's rate: the PS1's sound processor's, 735 stereo samples a VBlank.
+    constexpr uint32_t kAudioRate = 44100u;
 
     // Answers calls to `addr` (any segment's address of a function in RAM) with `fn` instead of the lifted code.
     void bind(uint32_t addr, Fn fn, const char *name);
@@ -85,6 +112,11 @@ namespace bozo::ps1
         // The pad in port 1 at each VBlank: PS1 digital pad buttons, bit set = pressed (bozo::libs::PadButton's order).
         // Null: no buttons (or the PS1_PAD script).
         std::function<uint16_t(uint64_t frame)> pad;
+        // libspu's variables (LibspuData).
+        LibspuData libspu;
+        // Called at each VBlank (the game thread) with its sound: stereo 16-bit samples at kAudioRate, interleaved.
+        // Null: mixed (the game reads its voices back) but not heard.
+        std::function<void(const int16_t *frames, size_t count)> onAudio;
         // Set from any thread: the run ends at the next VBlank.
         std::atomic<bool> *stop = nullptr;
     };

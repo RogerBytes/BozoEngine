@@ -530,6 +530,13 @@ if(BOZO_PS1)
   endif()
   add_test(NAME ps1_libgpu COMMAND bozo-ps1-libgpu-tests)
   set_tests_properties(ps1_libgpu PROPERTIES TIMEOUT 10)
+  add_executable(bozo-ps1-libspu-tests ps1/libspu_tests.cpp)
+  target_link_libraries(bozo-ps1-libspu-tests PRIVATE bozo_ps1)
+  if(MINGW)
+    target_link_options(bozo-ps1-libspu-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_libspu COMMAND bozo-ps1-libspu-tests)
+  set_tests_properties(ps1_libspu PROPERTIES TIMEOUT 10)
 
   set(ps1_lift_dir ${CMAKE_CURRENT_BINARY_DIR}/ps1_lift)
   add_custom_command(

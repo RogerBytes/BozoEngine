@@ -5,10 +5,12 @@ add_library(bozo_ps1 STATIC
   gte.cpp
   libcd.cpp
   libgpu.cpp
+  libspu.cpp
   disc.cpp
   soft_gpu.cpp
 )
 target_include_directories(bozo_ps1 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(bozo_ps1 PUBLIC bozo_audio) # the native mixer libspu plays on
 target_compile_options(bozo_ps1 PRIVATE -Wall -Wextra -fno-strict-aliasing -fwrapv)
 
 if(BOZO_APP)

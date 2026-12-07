@@ -8,6 +8,8 @@
 #include "bozo/ps1/ps1.h"
 #include "disc.h"
 #include "internal.h"
+
+#include <cstring>
 #include <cstdio>
 #include <vector>
 
@@ -16,6 +18,7 @@ namespace
     uint32_t g_pos = 0;        // the head: absolute LBA (MSF - 150)
     uint8_t g_mode = 0;        // Setmode: bit 0 CD-DA, bit 1 AutoPause, bit 2 Report
     bool g_playing = false;
+    uint64_t g_playSample = 0; // CD-DA: the next stereo sample played (588 a sector), from Play's position
     uint32_t g_playSub = 0;    // play position fraction: 75 sectors a second, 60 VSyncs a second
     uint64_t g_sectorsRead = 0, g_reads = 0;
     // a drive report waiting for CdReady (psx-spx "CDROM Controller": Play with Report mode sends INT1 every
@@ -23,6 +26,23 @@ namespace
     bool g_reportPending = false;
     uint8_t g_report[8] = {};
     bool g_dataEnd = false;    // AutoPause stopped at a track's end (INT4)
+    uint32_t g_readyCallback = 0; // CdReadyCallback's function (0: none)
+
+    // The drive's interrupt as libcd's handler passes it on: the ready callback with the interrupt's kind (CdlDataReady
+    // 1, CdlDataEnd 4). Its result argument is 0 (no result buffer of libcd's is kept here).
+    void ready(Ctx *c, uint32_t kind)
+    {
+        if (!g_readyCallback || !c) return;
+        uint32_t regs[32];
+        std::memcpy(regs, c->r, sizeof regs);
+        const uint32_t hi = c->hi, lo = c->lo;
+        c->r[4] = kind;
+        c->r[5] = 0;
+        rt_call(c, g_readyCallback);
+        std::memcpy(c->r, regs, sizeof regs);
+        c->hi = hi;
+        c->lo = lo;
+    }
     int g_logGetloc = 0;
 
     uint8_t bcd(uint32_t v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); }
@@ -75,6 +95,7 @@ namespace
             if (param) g_pos = msfParam(param);
             g_playing = true;
             g_playSub = 0;
+            g_playSample = (uint64_t)g_pos * 588u;
             g_dataEnd = false;
             rt_log("CD-DA: Play at LBA %u = track %d (mode %02x)", g_pos, trackOf(g_pos), g_mode);
             break;
@@ -114,7 +135,21 @@ namespace
 
 namespace bozo::ps1::native
 {
-    void CdInit(Ctx *c) { c->r[2] = 1; }
+    // CdReadyCallback(func): the function the drive's interrupts are passed to; answers the previous one.
+    void CdReadyCallback(Ctx *c)
+    {
+        const uint32_t previous = g_readyCallback;
+        g_readyCallback = c->r[4];
+        c->r[2] = previous;
+    }
+
+    // CdInit(): the drive is ready at once; libcd's reset also sets up the CD's sound input in the sound processor
+    // (libspu.cpp)
+    void CdInit(Ctx *c)
+    {
+        spu_cd_reset();
+        c->r[2] = 1;
+    }
     void CdControl(Ctx *c) { command(c, c->r[4] & 0xFF, c->r[5], c->r[6]); c->r[2] = 1; }
     void CdControlF(Ctx *c) { command(c, c->r[4] & 0xFF, c->r[5], 0); c->r[2] = 1; }
     void CdSync(Ctx *c) { if (c->r[5]) wr8(c->r[5], stat()); c->r[2] = 2; }  // CdlComplete
@@ -164,9 +199,32 @@ namespace bozo::ps1::native
     void CdReadSync(Ctx *c) { if (c->r[5]) wr8(c->r[5], stat()); c->r[2] = 0; } // nothing left to read
 }
 
+// CD-DA for this VBlank: the playing track's samples from the play position (the .bin's raw sectors: 588 stereo 16-bit
+// samples each, little-endian, left first), as many as the VBlank plays (735 at 75 sectors a second). The sample
+// position follows Play's; libcd_vblank moves the drive's own position at the same rate.
+size_t libcd_audio(int16_t *out, size_t frames)
+{
+    if (!g_playing) return 0;
+    static uint32_t cachedLba = 0xFFFFFFFFu;
+    static uint8_t sector[2352];
+    for (size_t i = 0; i < frames; ++i, ++g_playSample)
+    {
+        const uint32_t lba = (uint32_t)(g_playSample / 588u), at = (uint32_t)(g_playSample % 588u) * 4u;
+        if (lba != cachedLba)
+        {
+            if (!disc_read_raw(lba, sector)) std::memset(sector, 0, sizeof sector);
+            cachedLba = lba;
+        }
+        out[2 * i] = (int16_t)(sector[at] | (sector[at + 1] << 8));
+        out[2 * i + 1] = (int16_t)(sector[at + 2] | (sector[at + 3] << 8));
+    }
+    return frames;
+}
+
 // Each VSync: a playing drive moves 75 sectors a second (NTSC: 1.25 a VSync), reports every 10 sectors in Report
-// mode, and with AutoPause stops where the next track starts.
-void libcd_vblank()
+// mode, and with AutoPause stops where the next track starts (CdlDataEnd). Reports and the end go to the ready
+// callback.
+void libcd_vblank(Ctx *c)
 {
     if (!g_playing) return;
     g_playSub += 75;
@@ -175,11 +233,18 @@ void libcd_vblank()
         g_playSub -= 60;
         const int before = trackOf(g_pos);
         ++g_pos;
-        if (g_pos >= index1((int)disc_track_count() + 1)) { g_playing = false; g_dataEnd = true; return; }
+        if (g_pos >= index1((int)disc_track_count() + 1))
+        {
+            g_playing = false;
+            g_dataEnd = true;
+            ready(c, 4);
+            return;
+        }
         if ((g_mode & 2) && trackOf(g_pos) != before)
         {
             g_playing = false;
             g_dataEnd = true;
+            ready(c, 4);
             return;
         }
         if ((g_mode & 4) && g_pos % 10 == 0)
@@ -195,6 +260,7 @@ void libcd_vblank()
             g_report[5] = relative ? l[4] : l[7];
             g_report[6] = g_report[7] = 0; // peak level: no audio yet
             g_reportPending = true;
+            ready(c, 1);
         }
     }
 }

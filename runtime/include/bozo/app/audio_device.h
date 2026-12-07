@@ -24,6 +24,7 @@ namespace bozo::app
         uint32_t deviceFrames = 512; // the device's buffer asked of SDL (frames at 48 kHz: 10.7 ms)
         double maxQueueMs = 64.0;  // beyond this, what is pushed is dropped until the queue is back at its target
         bool stats = false;        // every 2 s on stderr: queue, latency, ratio, underruns, drops
+        int rate = 48000;          // what push() is given: frames a second (the device converts)
     };
 
     class AudioDevice
@@ -41,7 +42,7 @@ namespace bozo::app
         void close();
         bool isOpen() const;
 
-        // Any thread: interleaved stereo frames at 48 kHz.
+        // Any thread: interleaved stereo frames at the options' rate (48 kHz unless set).
         void push(const int16_t *frames, size_t count);
 
         struct Stats

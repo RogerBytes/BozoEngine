@@ -23,8 +23,9 @@ the game's own calls (arguments, the memory they change, what callers expect) an
 | libetc | `runtime/ps1/runtime.cpp` | VSync, the pads (StartPAD / the pad buffers) |
 | libcd | `runtime/ps1/libcd.cpp`, `disc.cpp` | CdInit, CdControl(F), CdSync, CdReady, CdRead(Sync), over a model of the drive's position (CD-DA play, reports) read from the player's .cue/.bin |
 | libgpu | `runtime/ps1/libgpu.cpp` | libgpu's driver: the table of functions its public calls reach the GPU through (queue, GP1, packets, ordering tables, image load/store, clear, reset, sync, status), answered natively, its primitives handed to a backend |
+| libspu | `runtime/ps1/libspu.cpp` | the functions of libspu that reach the sound processor (its set-up, transfers, the internal register setters, voice attributes, keys and their status, voice and main volumes), answered on the engine's native mixer (`bozo/audio/mixer.h`); CD-DA from the drive's play position |
 | Soft backend | `runtime/ps1/soft_gpu.cpp` | the first backend: a software rasteriser over a 1024 x 512 16-bit picture memory |
-| Presenting | `runtime/ps1/window.cpp` (BOZO_APP) | the displayed area as RGBA, published through `Renderer::setBackdrop` each VSync; the pads from `app::DevicePad` |
+| Presenting | `runtime/ps1/window.cpp` (BOZO_APP) | the displayed area as RGBA, published through `Renderer::setBackdrop` each VSync; the pads from `app::DevicePad`; the sound on `app::AudioDevice` |
 
 ## 2. Answering at the call
 
@@ -54,9 +55,36 @@ means the following.
   - the drive moves 1/60 s;
   - the picture is published, and the frame is held to 60 a second in a window.
   - A loop that never calls VSync (a load) still gets a VBlank every 20,000 checkpoints of lifted code.
-- **What is not answered yet** still reaches the register stand-ins left from the proof of concept. This covers
-  libspu/libsnd (sound, muted for now), the interrupt and DMA controls the kernel stand-in uses, a root counter's
-  set-up and one CD controller initialisation. Each register access is logged once, so the list of what remains is
+- **libspu, at the functions that reach the sound processor.** libspu has no driver table: its functions write the
+  processor's registers themselves, through a pointer to them. The ones that do are answered natively, and the rest of
+  libspu (the sound memory allocator, the transfer mode and callback bookkeeping, the event set-up) stays the game's
+  code. In the first game that is 13 functions:
+  - `_spu_init`, the processor's start state (silent voices on libspu's looping silent block);
+  - the transfers: by I/O, and libspu's transfer function (its address, direction and the transfer itself). The
+    transfer is copied at once, then the DMA channel's end interrupt is raised so libspu's end callback runs. That
+    callback is a native too: it calls the game's transfer callback, or delivers libspu's transfer event;
+  - the internal setters libspu writes one register through (by index: a value, or an address in 8-byte units);
+  - `_SpuSetVoiceAttr` (an SpuVoiceAttr's fields by its mask, the note converted with libspu's own integer
+    arithmetic), SpuSetKey, SpuGetKeyStatus and SpuGetAllKeysStatus, and the voice volume, voice pitch and main volume
+    calls.
+
+  Each answer acts on the mixer's voice state, the one the PS2's libsd plays on. The PS1's 24 voices are one of the
+  mixer's groups, with the same ADPCM blocks, envelopes, volume sweeps and Gaussian interpolation. The mixer runs at
+  the processor's own rate, 44.1 kHz: 735 samples each VBlank, so a pitch of 0x1000 plays one sample per output
+  sample. What a call sets takes effect from the next VBlank's samples. A status read sees the voices as of the last
+  VBlank. A port gives the addresses of the three libspu variables these natives share with the rest of libspu
+  (`ps1::LibspuData`).
+- **CD-DA** plays from the drive model's position: the raw sectors of the track playing (any file of the .cue), 588
+  samples a sector, 735 a VBlank, at the CD volume libcd's initialisation sets. Native CdInit sets that volume, as
+  libcd's reset does, and libspu's `_spu_init` turns the CD input off, so the result follows the game's
+  initialisation order.
+- **Sound output.** Each VBlank's samples go to the port (`Options::onAudio`), to a WAV file, or to the window's sound
+  device at 44.1 kHz (`app::AudioOptions::rate`; the device converts the rate). Each frame's record carries their
+  digest, so the per-frame regression runs cover the sound too.
+- **What is not answered yet** still reaches the register stand-ins left from the proof of concept. This covers the
+  interrupt and DMA controls the kernel stand-in uses, a root counter's set-up and one CD controller
+  initialisation. Reverb is not played (its work area is kept), nor are noise, pitch modulation or the SPU's IRQ;
+  the first game sets none of them besides the work area. Each register access is logged once, so the list of what remains is
   visible in every run. A GPU, DMA2 or DMA6 access is reported as an error and counted on the run's last line: libgpu
   is answered entirely, and the first game reaches none.
 
@@ -99,15 +127,18 @@ as PNG at given frames, to scratch folders only.
 4. Done for scripted input: the window shows the picture at 60 frames a second, and the pad reaches the game through
    `libs::PadInput`. The first game reaches its first level and its player moves. A person playing through that
    level with a keyboard or gamepad is still to be checked.
-5. Later:
-   - libspu/libsnd natively (sound);
+5. Done: libspu natively, and CD-DA. The first game reaches no SPU register. Its sound plays in the window, and a
+   headless run can write it to a WAV file. Its game logic is unchanged: the same GTE operation count over its
+   1,500-frame level run. Not yet compared with a console by ear.
+6. Later:
+   - libsnd, reverb and the SPU's IRQ (for the games that use them);
    - the OpenGL backend for libgpu (higher resolutions);
    - the R3000A profile in bozo-recomp;
    - save states.
 
 ## 6. Tests
 
-Both tests run with `BOZO_PS1`.
+These tests run with `BOZO_PS1`.
 
 - `ps1_libgpu`: the driver natives over the soft backend, on a guest RAM of their own. Each case checks what
   psx-spx defines:
@@ -117,6 +148,12 @@ Both tests run with `BOZO_PS1`.
   - a flat triangle's coverage and the top-left rule;
   - GP1(10h)'s answers;
   - the GP1 read-back and the queue.
+- `ps1_libspu`: the libspu natives on the mixer, on a guest RAM of their own:
+  - a transfer into sound memory and back, in whole 64-byte blocks;
+  - the address setter's rounding;
+  - a voice from an SpuVoiceAttr with every field, keyed on and off, through all four key statuses;
+  - the VBlank's samples: full volume on both sides, then one side silenced, then the release;
+  - libspu's note-to-pitch conversion: octaves, a semitone, the 0x3FFF limit.
 - `ps1_lifter`: the lifter run on a hand-assembled program, with the C++ it emits compiled and run. The program
   covers delay slots (a branch's and a call's), a return through a copy of `ra`, the `ra`-skip idiom, and an
   unaligned word through `lwr`/`lwl`.

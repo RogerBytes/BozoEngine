@@ -284,6 +284,25 @@ namespace
 
     // ---- DMA: transfers complete at once ------------------------------------------------------------------------
     void raise_irq(int bit) { g_istat |= 1u << bit; }
+}
+
+// A channel's transfer ended (a DMA started here, or a library's transfer answered natively): its interrupt, as DICR
+// enables it.
+void dma_complete(int ch)
+{
+    if (g_dicr & (1u << (16 + ch)))
+    {
+        g_dicr |= 1u << (24 + ch);
+        if ((g_dicr & 0x800000u))
+        {
+            g_dicr |= 0x80000000u;
+            raise_irq(3);
+        }
+    }
+}
+
+namespace
+{
     void dma_start(int ch)
     {
         uint32_t &madr = g_dma[ch][0], bcr = g_dma[ch][1], &chcr = g_dma[ch][2];
@@ -296,16 +315,7 @@ namespace
                 rt_log("DMA%d started (chcr %08x madr %08x bcr %08x) in fn %08x: completed with no transfer", ch, chcr, madr, bcr, 0);
         }
         chcr &= ~0x01000000u & ~0x10000000u;
-        // completion interrupt
-        if (g_dicr & (1u << (16 + ch)))
-        {
-            g_dicr |= 1u << (24 + ch);
-            if ((g_dicr & 0x800000u))
-            {
-                g_dicr |= 0x80000000u;
-                raise_irq(3);
-            }
-        }
+        dma_complete(ch);
     }
 
     // ---- interrupts and VSync -------------------------------------------------------------------------------------
@@ -389,10 +399,11 @@ namespace
         ++g_frame;
         const uint32_t ramHash = fnv(g_ram, kRamSize);
         if (g_frames)
-            std::fprintf(g_frames, "frame %u ram %08x scratch %08x gte %08x gp0words %u polys %u rects %u lines %u fills %u loads %u otags %u gteops %llu ticks %llu fn %08x vram %08x\n",
+            std::fprintf(g_frames, "frame %u ram %08x scratch %08x gte %08x gp0words %u polys %u rects %u lines %u fills %u loads %u otags %u gteops %llu ticks %llu fn %08x vram %08x audio %016llx\n",
                          g_frame, ramHash, fnv(g_scratch, sizeof g_scratch), gte_state_hash(), g_gs.words, g_gs.polys, g_gs.rects,
                          g_gs.lines, g_gs.fills, g_gs.loads, g_gs.otags, (unsigned long long)c->gte_ops,
-                         (unsigned long long)c->ticks, c->fn, gpu_vram_hash());
+                         (unsigned long long)c->ticks, c->fn, gpu_vram_hash(),
+                         (unsigned long long)spu_audio_hash());
         // PS1_PNG="201,451": the display area at these frames' VSync (and PS1_VRAMPNG: all of VRAM), scratch only
         if (g_pngFrames.count(g_frame))
         {
@@ -446,7 +457,8 @@ void rt_events(Ctx *c)
     raise_irq(0);
     g_gpustat ^= 0x80000000u;
     pad_vblank();
-    libcd_vblank();
+    spu_vblank();
+    libcd_vblank(c);
     end_frame(c);
     deliver_irq(c);
 }
@@ -492,8 +504,13 @@ void rt_break_hit(Ctx *c)
     rt_log("break at %08x (hit %d):%s", g_breakFn, n, out.c_str());
 }
 
+// debugging: PS1_IOPROFILE=1 counts register accesses by function and 256-byte register page, logged at the end
+bool g_ioProfile = false;
+std::map<std::pair<uint32_t, uint32_t>, uint64_t> g_ioCounts; // (function, page | 1 for writes) -> accesses
+
 static void io_note(const char *what, uint32_t a, uint32_t v, int size)
 {
+    if (g_ioProfile) ++g_ioCounts[{g_ctx ? g_ctx->fn : 0, (a & ~0xFFu) | (what[0] == 'w' ? 1u : 0u)}];
     const uint64_t key = ((uint64_t)(what[0]) << 40) | a;
     if (g_ioSeen.insert(key).second)
         rt_log("io %s %08x size %d value %08x (fn %08x)", what, a, size, v, g_ctx ? g_ctx->fn : 0);
@@ -584,6 +601,10 @@ void io_write(uint32_t a, uint32_t v, int size)
 }
 
 // ---- dispatcher ----------------------------------------------------------------------------------------------------
+static void deliver_event(Ctx *c, uint32_t cls, uint32_t spec);
+void rt_deliver_event(Ctx *c, uint32_t cls, uint32_t spec) { deliver_event(c, cls, spec); }
+const bozo::ps1::Options *rt_options() { return g_options; }
+
 static void deliver_event(Ctx *c, uint32_t cls, uint32_t spec)
 {
     for (auto &e : g_events)
@@ -805,6 +826,7 @@ namespace bozo::ps1
     int run(const Program &program, const Options &options)
     {
         g_options = &options;
+        spu_start(options.libspu);
         g_table = program.table;
         g_tableSize = program.count;
         g_outDir = options.outDir;
@@ -886,6 +908,7 @@ namespace bozo::ps1
                 at = end + 1;
             }
         }
+        g_ioProfile = std::getenv("PS1_IOPROFILE") != nullptr;
         if (const char *t = std::getenv("PS1_IOTRACE")) g_ioTrace = (uint32_t)std::strtoul(t, nullptr, 16) & 0x1FFFFFFFu;
         static Ctx ctx;
         Ctx *c = &ctx;
@@ -920,6 +943,10 @@ namespace bozo::ps1
                "%llu GPU register accesses",
                code, g_frame, (unsigned long long)c->ticks, (unsigned long long)c->gte_ops, g_firstDrawFrame, c->fn,
                (unsigned long long)g_gpuRegisterAccesses);
+        for (const auto &[k, n] : g_ioCounts)
+            rt_log("io profile: fn %08x %s page %08x: %llu", k.first, (k.second & 1) ? "writes" : "reads ", k.second & ~1u,
+                   (unsigned long long)n);
+        g_ioCounts.clear();
         if (g_frames) std::fclose(g_frames);
         if (g_gpuDump) std::fclose(g_gpuDump);
         if (g_log != stderr) std::fclose(g_log);

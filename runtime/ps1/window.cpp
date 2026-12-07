@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 
+#include "bozo/app/audio_device.h"
 #include "bozo/app/device_pad.h"
 #include "bozo/app/frame_pacer.h"
 #include "bozo/app/window.h"
@@ -37,6 +38,19 @@ namespace bozo::ps1
             devices.read(static_cast<uint32_t>(frame), 0, state);
             return state.buttons; // libs::PadButton's order is the PS1 digital pad's
         };
+        // The sound: the VBlank's samples (44.1 kHz) to the device, which converts them to its own rate.
+        app::AudioOptions audioOptions;
+        audioOptions.rate = static_cast<int>(kAudioRate);
+        app::AudioDevice audio(audioOptions);
+        if (window.sound && audio.open())
+        {
+            auto port = options.onAudio;
+            options.onAudio = [&audio, port](const int16_t *frames, size_t count)
+            {
+                audio.push(frames, count);
+                if (port) port(frames, count);
+            };
+        }
         options.onVBlank = [&](uint64_t, const Picture &picture)
         {
             // The displayed area as the screen: GS-style coordinates of the picture's own pixels.
@@ -71,6 +85,8 @@ namespace bozo::ps1
         game.run = [&] { return run(program, options); };
         game.stop = [&] { stop.store(true); };
         game.framesEnded = [] { return frames(); };
-        return app::runWindow(windowOptions, game, &devices);
+        const int code = app::runWindow(windowOptions, game, &devices);
+        audio.close();
+        return code;
     }
 }
