@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Bozos (boubou666 and Arzaroth). MIT licence (see LICENSE at the repository root).
+//
+// The PS1 target in BozoEngine's window (docs/ps1-target.md section 4): the game runs on the window's game thread; each
+// VBlank its displayed picture is published (Renderer::setBackdrop, held), the frame held to 60 a second
+// (app::FramePacer), and port 1's pad read from the PC's devices (app::DevicePad, player 1).
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include "bozo/ps1/ps1.h"
+
+namespace bozo::ps1
+{
+    struct WindowRun
+    {
+        std::string title = "BozoEngine PS1";
+        bool hidden = false;          // a test run: the window never shown (bozo::app::WindowOptions::hidden)
+        uint64_t quitAfterFrames = 0; // close once the game ran this many VBlanks (0: never)
+        bool paced = true;            // held to 60 VBlanks a second (off: as fast as the PC goes)
+    };
+
+    // Runs `program` as run() does (options.onVBlank, pad and stop are the window's), in the window until it closes or
+    // the game stops. Returns the game's exit code (3: no window).
+    int runWindowed(const Program &program, Options options, const WindowRun &window);
+}

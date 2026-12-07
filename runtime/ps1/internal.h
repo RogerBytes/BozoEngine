@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Bozos (boubou666 and Arzaroth). MIT licence (see LICENSE at the repository root).
+//
+// The PS1 target's runtime: what its parts tell each other (not for ports).
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+#include "bozo/ps1/recomp.h"
+
+// GTE (gte.cpp)
+uint32_t gte_read_data(Ctx *c, uint32_t r);
+void gte_write_data(Ctx *c, uint32_t r, uint32_t v);
+uint32_t gte_read_ctrl(Ctx *c, uint32_t r);
+void gte_write_ctrl(Ctx *c, uint32_t r, uint32_t v);
+void gte_command(Ctx *c, uint32_t cmd);
+void gte_reset();
+uint32_t gte_state_hash();
+
+// The soft backend (soft_gpu.cpp): picture memory, the rasteriser, the display area, PNG output
+void gpu_packet(const uint32_t *p, size_t n);
+void gpu_image_word(uint32_t w);
+uint32_t gpu_read();
+void gpu_gp1(uint32_t v);
+uint32_t gpu_vram_hash();
+bool gpu_write_png(const char *path, bool wholeVram);
+// The displayed area as RGBA (R low, alpha 0x80) into out (at least 1024 x 512 words): its size; false when the display
+// is off.
+bool gpu_display_rgba(uint32_t *out, uint32_t &width, uint32_t &height);
+
+// libcd (libcd.cpp): the drive's play position and reports, each VBlank
+void libcd_vblank();

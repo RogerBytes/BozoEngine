@@ -1,0 +1,927 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Bozos (boubou666 and Arzaroth). MIT licence (see LICENSE at the repository root).
+//
+// The PS1 target's runtime (docs/ps1-target.md): the dispatcher (non-local returns, code modules), the kernel's
+// A0/B0/C0 functions answered natively, events, interrupts and the VBlank, the register stand-ins no library answers
+// yet (each access logged once), the per-frame record, and run(). No BIOS image is used.
+#include "bozo/ps1/ps1.h"
+#include "disc.h"
+#include "internal.h"
+#include <atomic>
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+uint8_t g_ram[kRamSize];
+uint32_t g_fnStack[1024];
+uint32_t g_raStack[1024];
+uint32_t g_fnDepth = 0;
+uint8_t g_scratch[1024];
+
+namespace
+{
+    struct StopRun { int code; };
+    struct ExceptionReturn {};
+    struct LongJump { uint32_t buf; uint32_t value; };
+
+    FILE *g_log = stderr;
+    std::string g_outDir;
+    uint32_t g_frameLimit = 0;
+    const FuncEntry *g_table = nullptr; // the lifted executable (bozo::ps1::Program)
+    unsigned g_tableSize = 0;
+    uint32_t g_textLo = 0, g_textHi = 0;
+    const bozo::ps1::Options *g_options = nullptr;
+    std::atomic<uint64_t> g_vblanks{0};
+    std::vector<uint32_t> g_picture(1024 * 512);
+    int32_t g_ticksPerFrame = 20000;
+    uint32_t g_frame = 0;
+
+    // cop0
+    uint32_t g_sr = 0, g_cause = 0, g_epc = 0;
+    // interrupts
+    uint32_t g_istat = 0, g_imask = 0;
+    bool g_inIrq = false;
+    // BIOS state
+    uint32_t g_hook = 0;                       // HookEntryInt buffer
+    std::map<uint32_t, std::vector<uint32_t>> g_irqChains; // priority -> structs
+    struct Event { uint32_t cls, spec, mode, func; bool enabled, ready; };
+    std::vector<Event> g_events;
+    uint32_t g_padBuf[2] = {0, 0}, g_padSize[2] = {0, 0};
+    bool g_padStarted = false;
+    uint32_t g_randSeed = 0x24040001u;
+    // DMA
+    uint32_t g_dma[7][3]; // MADR, BCR, CHCR
+    uint32_t g_dpcr = 0x07654321u, g_dicr = 0;
+    // GPU
+    uint32_t g_gpustat = 0x1C802000u; // ready for commands, DMA and VRAM reads (no GPU timing: always ready)
+    std::vector<uint32_t> g_gp0;   // the current packet
+    uint32_t g_gp0Need = 0, g_imageWords = 0;
+    struct GpuFrameStats { uint32_t words = 0, polys = 0, rects = 0, lines = 0, fills = 0, loads = 0, env = 0, otags = 0; } g_gs;
+    FILE *g_gpuDump = nullptr;
+    uint32_t g_gpuDumpFrames = 0, g_gpuDumpHeader = 0;
+    std::set<uint32_t> g_gpuDumpExtra;
+    std::set<uint32_t> g_pngFrames; // PS1_PNG
+    bool g_vramPng = false;         // PS1_VRAMPNG=1
+    uint32_t g_firstDrawFrame = 0;
+    FILE *g_frames = nullptr;
+    // other I/O: remembered values
+    std::map<uint32_t, uint32_t> g_ioMem;
+    std::set<uint64_t> g_ioSeen;
+    std::map<uint32_t, uint32_t> g_rootCounter;
+
+    std::map<uint32_t, std::pair<Fn, const char *>> g_overrides;
+
+    std::vector<const ModuleDesc *> &modules()
+    {
+        static std::vector<const ModuleDesc *> m;
+        return m;
+    }
+    const ModuleDesc *g_active = nullptr; // the module whose base is set and still matches
+
+    uint32_t phys(uint32_t a) { return a & 0x1FFFFFu; }
+
+    bool module_matches(const ModuleDesc *m, uint32_t base)
+    {
+        for (unsigned k = 0; k < m->nident; ++k)
+            if (rd32(base + m->ident[k][0]) != m->ident[k][1])
+                return false;
+        return true;
+    }
+    // a call into a lifted module: the active one's range, or a module recognised at its entry (offset 0)
+    const FuncEntry *find_module(uint32_t a)
+    {
+        auto lookup = [](const ModuleDesc *m, uint32_t off) -> const FuncEntry * {
+            const FuncEntry *b = m->table, *e = m->table + m->count;
+            const FuncEntry *it = std::lower_bound(b, e, off, [](const FuncEntry &f, uint32_t v) { return f.addr < v; });
+            return (it != e && it->addr == off) ? it : nullptr;
+        };
+        if (g_active)
+        {
+            const uint32_t base = *g_active->base;
+            if (phys(a) >= phys(base) && phys(a) < phys(base) + g_active->size)
+            {
+                if (phys(a) == phys(base) && !module_matches(g_active, base))
+                    g_active = nullptr; // another module loaded there
+                else
+                    return lookup(g_active, phys(a) - phys(base));
+            }
+        }
+        for (const ModuleDesc *m : modules())
+            if (module_matches(m, a))
+            {
+                *m->base = a;
+                g_active = m;
+                rt_log("module %s recognised at %08x (%u bytes, %u entries)", m->name, a, m->size, m->count);
+                return lookup(m, 0);
+            }
+        return nullptr;
+    }
+
+    const FuncEntry *find(uint32_t a)
+    {
+        if ((a & 0x1FFFFFFFu) < 0x800000u) a = 0x80000000u | (a & 0x1FFFFFu); // RAM through any segment
+        if (a < g_textLo || a >= g_textHi) return nullptr;
+        const FuncEntry *b = g_table, *e = g_table + g_tableSize;
+        const FuncEntry *it = std::lower_bound(b, e, a, [](const FuncEntry &f, uint32_t v) { return f.addr < v; });
+        return (it != e && it->addr == a) ? it : nullptr;
+    }
+
+    void stop(int code) { throw StopRun{code}; }
+
+    uint32_t fnv(const uint8_t *p, size_t n, uint32_t h = 2166136261u)
+    {
+        for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 16777619u;
+        return h;
+    }
+
+    std::string guest_string(uint32_t a)
+    {
+        std::string s;
+        for (uint32_t i = 0; i < 1024; ++i)
+        {
+            const uint8_t ch = (uint8_t)rd8(a + i);
+            if (!ch) break;
+            s += (char)ch;
+        }
+        return s;
+    }
+
+    // printf with guest arguments: a0 the format, then a1..a3, then the stack (sp + 16...)
+    std::string guest_printf(Ctx *c, uint32_t fmtAddr, int firstArg)
+    {
+        const std::string fmt = guest_string(fmtAddr);
+        int arg = firstArg;
+        auto next = [&]() -> uint32_t {
+            uint32_t v = arg < 4 ? c->r[4 + arg] : rd32(c->r[29] + 4u * arg);
+            ++arg;
+            return v;
+        };
+        std::string out;
+        for (size_t i = 0; i < fmt.size(); ++i)
+        {
+            if (fmt[i] != '%') { out += fmt[i]; continue; }
+            size_t j = i + 1;
+            while (j < fmt.size() && std::strchr("-+ #0123456789.lh", fmt[j])) ++j;
+            if (j >= fmt.size()) break;
+            std::string spec = fmt.substr(i, j - i);
+            spec.erase(std::remove(spec.begin(), spec.end(), 'l'), spec.end());
+            spec.erase(std::remove(spec.begin(), spec.end(), 'h'), spec.end());
+            char buf[512];
+            const char conv = fmt[j];
+            if (conv == '%') out += '%';
+            else if (conv == 's') { std::snprintf(buf, sizeof buf, (spec + "s").c_str(), guest_string(next()).c_str()); out += buf; }
+            else if (conv == 'c') { out += (char)next(); }
+            else if (std::strchr("dixXuop", conv)) { std::snprintf(buf, sizeof buf, (spec + conv).c_str(), next()); out += buf; }
+            else out += spec + conv;
+            i = j;
+        }
+        return out;
+    }
+
+    // ---- GPU: GP0 packets are recorded, nothing is drawn ---------------------------------------------------------
+    uint32_t gp0_size(uint32_t w)
+    {
+        const uint32_t cmd = w >> 24;
+        if (cmd >= 0x20 && cmd < 0x40)
+        {
+            const uint32_t n = (cmd & 8) ? 4 : 3, tex = (cmd & 4) ? 1 : 0, gour = (cmd & 0x10) ? 1 : 0;
+            return 1 + n * (1 + tex) + (gour ? n - 1 : 0);
+        }
+        if (cmd >= 0x40 && cmd < 0x60)
+            return (cmd & 8) ? 0xFFFF : ((cmd & 0x10) ? 4 : 3); // polylines: until the terminator
+        if (cmd >= 0x60 && cmd < 0x80)
+            return 2 + ((cmd & 4) ? 1 : 0) + (((cmd >> 3) & 3) == 0 ? 1 : 0);
+        if (cmd >= 0x80 && cmd < 0xA0) return 4;
+        if (cmd >= 0xA0 && cmd < 0xC0) return 3;
+        if (cmd >= 0xC0 && cmd < 0xE0) return 3;
+        if (cmd == 0x02) return 3;
+        return 1;
+    }
+    void gp0_packet(const std::vector<uint32_t> &p)
+    {
+        const uint32_t cmd = p[0] >> 24;
+        if (cmd >= 0x20 && cmd < 0x40) ++g_gs.polys;
+        else if (cmd >= 0x40 && cmd < 0x60) ++g_gs.lines;
+        else if (cmd >= 0x60 && cmd < 0x80) ++g_gs.rects;
+        else if (cmd == 0x02) ++g_gs.fills;
+        else if (cmd >= 0xA0 && cmd < 0xC0) ++g_gs.loads;
+        else if (cmd >= 0xE1 && cmd <= 0xE6) ++g_gs.env;
+        if ((cmd >= 0x20 && cmd < 0x80) && !g_firstDrawFrame)
+        {
+            g_firstDrawFrame = g_frame ? g_frame : 1;
+            rt_log("first draw primitive: GP0 %08x in frame %u", p[0], g_frame);
+        }
+        // the first 8 frames that draw, and the frames PS1_GP0FRAMES lists
+        const uint32_t cur = g_frame + 1;
+        if (g_gpuDump && (g_gpuDumpFrames < 8 || g_gpuDumpExtra.count(cur)))
+        {
+            if (g_gpuDumpHeader != cur)
+            {
+                g_gpuDumpHeader = cur;
+                if (g_gpuDumpExtra.count(cur) == 0) ++g_gpuDumpFrames;
+                std::fprintf(g_gpuDump, "frame %u\n", cur);
+            }
+            std::fprintf(g_gpuDump, "  ");
+            for (size_t i = 0; i < p.size() && i < 16; ++i) std::fprintf(g_gpuDump, "%08x ", p[i]);
+            std::fprintf(g_gpuDump, "\n");
+        }
+    }
+    void gp0_write(uint32_t w)
+    {
+        ++g_gs.words;
+        if (g_imageWords)
+        {
+            --g_imageWords;
+            gpu_image_word(w);
+            return;
+        }
+        g_gp0.push_back(w);
+        if (g_gp0.size() == 1)
+            g_gp0Need = gp0_size(w);
+        if (g_gp0Need == 0xFFFF)
+        {
+            if (g_gp0.size() > 2 && (w & 0xF000F000u) == 0x50005000u)
+                g_gp0Need = (uint32_t)g_gp0.size();
+            else
+                return;
+        }
+        if (g_gp0.size() < g_gp0Need)
+            return;
+        const uint32_t cmd = g_gp0[0] >> 24;
+        if (cmd >= 0xA0 && cmd < 0xC0) // CPU to VRAM: the image data follows
+        {
+            const uint32_t wh = g_gp0[2];
+            const uint32_t w2 = ((wh & 0xFFFF) - 1) % 1024 + 1, h2 = ((wh >> 16) - 1) % 512 + 1;
+            g_imageWords = (w2 * h2 + 1) / 2;
+        }
+        gp0_packet(g_gp0);
+        gpu_packet(g_gp0.data(), g_gp0.size());
+        g_gp0.clear();
+    }
+
+    // ---- DMA: transfers complete at once ------------------------------------------------------------------------
+    void raise_irq(int bit) { g_istat |= 1u << bit; }
+    void dma_start(int ch)
+    {
+        uint32_t &madr = g_dma[ch][0], bcr = g_dma[ch][1], &chcr = g_dma[ch][2];
+        const uint32_t mode = (chcr >> 9) & 3;
+        if (ch == 2)
+        {
+            if (mode == 2) // linked list: the ordering table
+            {
+                ++g_gs.otags;
+                uint32_t a = madr & 0x1FFFFC, guard = 0;
+                while (guard++ < 1000000)
+                {
+                    const uint32_t h = rd32(a);
+                    const uint32_t n = h >> 24;
+                    for (uint32_t i = 0; i < n; ++i) gp0_write(rd32(a + 4 + 4 * i));
+                    if (h & 0x800000) break;
+                    a = h & 0x1FFFFC;
+                }
+            }
+            else if (chcr & 1) // RAM to GPU blocks (LoadImage)
+            {
+                const uint32_t words = mode == 0 ? (bcr & 0xFFFF ? bcr & 0xFFFF : 0x10000) : (bcr & 0xFFFF) * (bcr >> 16);
+                for (uint32_t i = 0; i < words; ++i) gp0_write(rd32(madr + 4 * i));
+            }
+            else // GPU to RAM blocks (StoreImage): GPUREAD words
+            {
+                const uint32_t words = mode == 0 ? (bcr & 0xFFFF ? bcr & 0xFFFF : 0x10000) : (bcr & 0xFFFF) * (bcr >> 16);
+                for (uint32_t i = 0; i < words; ++i) wr32(madr + 4 * i, gpu_read());
+            }
+        }
+        else if (ch == 6) // OTC: clear an ordering table (entries link downwards, the last one ends the list)
+        {
+            uint32_t n = bcr & 0xFFFF ? bcr & 0xFFFF : 0x10000, a = madr & 0x1FFFFC;
+            while (n--)
+            {
+                wr32(a, n ? ((a - 4) & 0xFFFFFF) : 0xFFFFFF);
+                a -= 4;
+            }
+        }
+        else
+        {
+            const uint64_t key = 0x1000000000ull | ch;
+            if (g_ioSeen.insert(key).second)
+                rt_log("DMA%d started (chcr %08x madr %08x bcr %08x) in fn %08x: completed with no transfer", ch, chcr, madr, bcr, 0);
+        }
+        chcr &= ~0x01000000u & ~0x10000000u;
+        // completion interrupt
+        if (g_dicr & (1u << (16 + ch)))
+        {
+            g_dicr |= 1u << (24 + ch);
+            if ((g_dicr & 0x800000u))
+            {
+                g_dicr |= 0x80000000u;
+                raise_irq(3);
+            }
+        }
+    }
+
+    // ---- interrupts and VSync -------------------------------------------------------------------------------------
+    bool irq_enabled() { return (g_sr & 1u) && (g_sr & 0x400u); }
+
+    void run_guest(Ctx *c, uint32_t at) { rt_call(c, at); }
+
+    void deliver_irq(Ctx *c)
+    {
+        if (g_inIrq || !(g_istat & g_imask) || !irq_enabled())
+            return;
+        g_inIrq = true;
+        const Ctx saved = *c;
+        const uint32_t savedSr = g_sr;
+        g_epc = c->pc;
+        g_sr = (g_sr & ~0x3Fu) | ((g_sr << 2) & 0x3Cu); // push the interrupt-enable stack: interrupts off
+        try
+        {
+            if (g_hook)
+            {
+                // the BIOS jumps to the hook buffer as longjmp would: ra, sp, fp, s0-s7, gp from the buffer
+                c->r[31] = rd32(g_hook + 0);
+                c->r[29] = rd32(g_hook + 4);
+                c->r[30] = rd32(g_hook + 8);
+                for (int i = 0; i < 8; ++i) c->r[16 + i] = rd32(g_hook + 12 + 4 * i);
+                c->r[28] = rd32(g_hook + 44);
+                c->r[2] = 1;
+                run_guest(c, c->r[31]);
+            }
+            else
+            {
+                for (auto &[prio, list] : g_irqChains)
+                    for (uint32_t s : list)
+                    {
+                        const uint32_t first = rd32(s + 8), second = rd32(s + 4);
+                        if (!first) continue;
+                        c->r[29] = saved.r[29] - 0x100;
+                        c->r[31] = 0;
+                        run_guest(c, first);
+                        if (c->r[2] && second)
+                        {
+                            c->r[4] = c->r[2];
+                            run_guest(c, second);
+                        }
+                    }
+            }
+        }
+        catch (const ExceptionReturn &)
+        {
+        }
+        *c = saved;
+        g_sr = savedSr;
+        g_inIrq = false;
+    }
+
+    // PS1_PAD="from-to:mask,..." holds buttons on port 1 over frame ranges. mask bits (psx-spx "Controllers"):
+    // 0001 Select, 0008 Start, 0010 Up, 0020 Right, 0040 Down, 0080 Left, 0100 L2, 0200 R2, 0400 L1, 0800 R1,
+    // 1000 Triangle, 2000 Circle, 4000 Cross, 8000 Square
+    struct PadPress { uint32_t from, to, mask; };
+    std::vector<PadPress> g_padScript;
+
+    void pad_vblank()
+    {
+        uint32_t held = 0;
+        for (const PadPress &p : g_padScript)
+            if (g_frame >= p.from && g_frame <= p.to) held |= p.mask;
+        if (g_options && g_options->pad)
+            held |= g_options->pad(g_frame);
+        for (int k = 0; k < 2; ++k)
+            if (g_padStarted && g_padBuf[k])
+            {
+                wr8(g_padBuf[k] + 0, k == 0 ? 0x00 : 0xFF); // port 1: a digital pad; port 2: none
+                wr8(g_padBuf[k] + 1, 0x41);
+                wr8(g_padBuf[k] + 2, k == 0 ? ~held & 0xFF : 0xFF);        // buttons are active low
+                wr8(g_padBuf[k] + 3, k == 0 ? ~(held >> 8) & 0xFF : 0xFF);
+            }
+    }
+
+    void end_frame(Ctx *c)
+    {
+        ++g_frame;
+        const uint32_t ramHash = fnv(g_ram, kRamSize);
+        if (g_frames)
+            std::fprintf(g_frames, "frame %u ram %08x scratch %08x gte %08x gp0words %u polys %u rects %u lines %u fills %u loads %u otags %u gteops %llu ticks %llu fn %08x vram %08x\n",
+                         g_frame, ramHash, fnv(g_scratch, sizeof g_scratch), gte_state_hash(), g_gs.words, g_gs.polys, g_gs.rects,
+                         g_gs.lines, g_gs.fills, g_gs.loads, g_gs.otags, (unsigned long long)c->gte_ops,
+                         (unsigned long long)c->ticks, c->fn, gpu_vram_hash());
+        // PS1_PNG="201,451": the display area at these frames' VSync (and PS1_VRAMPNG: all of VRAM), scratch only
+        if (g_pngFrames.count(g_frame))
+        {
+            char name[64];
+            std::snprintf(name, sizeof name, "/frame_%04u.png", g_frame);
+            gpu_write_png((g_outDir + name).c_str(), false);
+            if (g_vramPng)
+            {
+                std::snprintf(name, sizeof name, "/vram_%04u.png", g_frame);
+                gpu_write_png((g_outDir + name).c_str(), true);
+            }
+        }
+        if (g_frames && (g_frame % 30 == 0 || g_frame < 3))
+        {
+            std::fprintf(g_frames, "  stack:");
+            for (uint32_t i = 0; i < g_fnDepth && i < 1024; ++i) std::fprintf(g_frames, " %08x", g_fnStack[i]);
+            std::fprintf(g_frames, "\n");
+        }
+        g_gs = GpuFrameStats{};
+        g_vblanks.store(g_frame, std::memory_order_relaxed);
+        if (g_options && g_options->onVBlank)
+        {
+            bozo::ps1::Picture picture;
+            picture.enabled = gpu_display_rgba(g_picture.data(), picture.width, picture.height);
+            picture.rgba = g_picture.data();
+            g_options->onVBlank(g_frame, picture);
+        }
+        if ((g_frameLimit && g_frame >= g_frameLimit) || (g_options && g_options->stop && g_options->stop->load()))
+            stop(0);
+    }
+} // namespace
+
+void rt_log(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    std::fprintf(g_log, "[%5u] ", g_frame);
+    std::vfprintf(g_log, fmt, ap);
+    std::fprintf(g_log, "\n");
+    va_end(ap);
+    std::fflush(g_log);
+}
+
+void rt_events(Ctx *c)
+{
+    c->budget = g_ticksPerFrame;
+    // one VSync per budget: the VBlank interrupt, root counters, the pad
+    raise_irq(0);
+    g_gpustat ^= 0x80000000u;
+    pad_vblank();
+    libcd_vblank();
+    end_frame(c);
+    deliver_irq(c);
+}
+
+// ---- I/O -----------------------------------------------------------------------------------------------------------
+static Ctx *g_ctx;
+
+// ---- debugging: store watch (PS1_WATCH=lo-hi) ---------------------------------------------------------------------
+uint32_t g_watchLo = 0, g_watchLen = 0;
+void rt_watch(uint32_t a, uint32_t v, int size)
+{
+    static int n = 0;
+    uint32_t old = 0;
+    std::memcpy(&old, host_ptr(a), size); // called before the store: log only changes
+    const uint32_t mask = size == 4 ? 0xFFFFFFFFu : (1u << (8 * size)) - 1;
+    if (((old ^ v) & mask) == 0) return;
+    if (n++ < 300)
+        rt_log("watch: store%d %08x <- %08x, was %08x (fn %08x, ra %08x)", size * 8, a, v & mask, old & mask,
+               g_ctx ? g_ctx->fn : 0, g_ctx ? g_ctx->r[31] : 0);
+}
+
+uint32_t g_breakFn = 0xFFFFFFFFu;
+void rt_break_hit(Ctx *c)
+{
+    static int n = 0;
+    if (n++ >= 12) return;
+    static const char *names[32] = {"zr", "at", "v0", "v1", "a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7",
+                                    "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "t8", "t9", "k0", "k1", "gp", "sp", "fp", "ra"};
+    std::string out;
+    char b[160];
+    for (int r = 1; r < 32; ++r)
+    {
+        const uint32_t v = c->r[r];
+        std::snprintf(b, sizeof b, "\n    %s=%08x", names[r], v);
+        out += b;
+        if (host_ptr(v) && (v & 3) == 0 && (v & 0x1FFFFFFFu) >= 0x10000u)
+        {
+            std::snprintf(b, sizeof b, "  -> %08x %08x %08x %08x %08x %08x", rd32(v), rd32(v + 4), rd32(v + 8), rd32(v + 12),
+                          rd32(v + 16), rd32(v + 20));
+            out += b;
+        }
+    }
+    rt_log("break at %08x (hit %d):%s", g_breakFn, n, out.c_str());
+}
+
+static void io_note(const char *what, uint32_t a, uint32_t v, int size)
+{
+    const uint64_t key = ((uint64_t)(what[0]) << 40) | a;
+    if (g_ioSeen.insert(key).second)
+        rt_log("io %s %08x size %d value %08x (fn %08x)", what, a, size, v, g_ctx ? g_ctx->fn : 0);
+    // the first access to unmapped space (past RAM's mirrors, past the 1 KB scratchpad): registers and calls
+    static bool dumped = false;
+    if (!dumped && g_ctx && (a < 0x1F000000u || (a >= 0x1F800400u && a < 0x1F801000u)))
+    {
+        dumped = true;
+        static const char *names[32] = {"zr", "at", "v0", "v1", "a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7",
+                                        "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "t8", "t9", "k0", "k1", "gp", "sp", "fp", "ra"};
+        std::string regs, calls;
+        char b[32];
+        for (int r = 0; r < 32; ++r) { std::snprintf(b, sizeof b, " %s=%08x", names[r], g_ctx->r[r]); regs += b; }
+        for (uint32_t k = 0; k < g_fnDepth && k < 1024; ++k) { std::snprintf(b, sizeof b, " %08x", g_fnStack[k]); calls += b; }
+        rt_log("unmapped access: registers%s", regs.c_str());
+        rt_log("unmapped access: calls%s", calls.c_str());
+        if (FILE *f = g_outDir.empty() ? nullptr : std::fopen((g_outDir + "/ram_at_unmapped.bin").c_str(), "wb")) // scratch output, not for the repo
+        {
+            std::fwrite(g_ram, 1, kRamSize, f);
+            std::fwrite(g_scratch, 1, sizeof g_scratch, f);
+            std::fclose(f);
+        }
+    }
+}
+
+uint32_t io_read(uint32_t a, int size)
+{
+    const uint32_t p = a & 0x1FFFFFFFu;
+    uint32_t v = 0;
+    if (p == 0x1F801070) v = g_istat;
+    else if (p == 0x1F801074) v = g_imask;
+    else if (p >= 0x1F801080 && p < 0x1F8010F0) v = g_dma[(p - 0x1F801080) >> 4][((p & 0xF) >> 2) % 3];
+    else if (p == 0x1F8010F0) v = g_dpcr;
+    else if (p == 0x1F8010F4) v = g_dicr;
+    else if (p == 0x1F801810) v = gpu_read(); // GPUREAD
+    else if (p == 0x1F801814) v = g_gpustat;
+    else if (p >= 0x1F801100 && p < 0x1F801130 && (p & 0xF) == 0) v = (g_rootCounter[p] += 64) & 0xFFFF;
+    else if (p == 0x1F801DAE) v = g_ioMem[0x1F801DAA] & 0x3F; // SPUSTAT mirrors SPUCNT's low bits, never busy
+    else
+    {
+        auto it = g_ioMem.find(p);
+        v = it == g_ioMem.end() ? 0 : it->second;
+    }
+    io_note("read", p, v, size);
+    if (size == 1) v &= 0xFF;
+    else if (size == 2) v &= 0xFFFF;
+    return v;
+}
+
+uint32_t g_ioTrace = 0; // debugging: PS1_IOTRACE=addr logs writes to that register with the call stack
+
+void io_write(uint32_t a, uint32_t v, int size)
+{
+    const uint32_t p = a & 0x1FFFFFFFu;
+    if (p == g_ioTrace)
+    {
+        static int n = 0;
+        if (n++ < 40)
+        {
+            std::string calls;
+            char b[16];
+            for (uint32_t k = 0; k < g_fnDepth && k < 1024; ++k) { std::snprintf(b, sizeof b, " %08x", g_fnStack[k]); calls += b; }
+            rt_log("iotrace: %08x <- %08x, calls%s", p, v, calls.c_str());
+        }
+    }
+    if (p == 0x1F801070) { g_istat &= v; return; }
+    if (p == 0x1F801074) { g_imask = v; return; }
+    if (p >= 0x1F801080 && p < 0x1F8010F0)
+    {
+        const int ch = (p - 0x1F801080) >> 4, reg = ((p & 0xF) >> 2) % 3;
+        g_dma[ch][reg] = v;
+        if (reg == 2 && (v & 0x01000000u))
+            dma_start(ch);
+        return;
+    }
+    if (p == 0x1F8010F0) { g_dpcr = v; return; }
+    if (p == 0x1F8010F4)
+    {
+        g_dicr = (g_dicr & 0x7F000000u & ~(v & 0x7F000000u)) | (v & 0x00FFFFFFu);
+        return;
+    }
+    if (p == 0x1F801810) { gp0_write(v); return; }
+    if (p == 0x1F801814)
+    {
+        io_note("GP1", p, v, size);
+        gpu_gp1(v);
+        return;
+    }
+    io_note("write", p, v, size);
+    g_ioMem[p] = v;
+}
+
+// ---- dispatcher ----------------------------------------------------------------------------------------------------
+static void deliver_event(Ctx *c, uint32_t cls, uint32_t spec)
+{
+    for (auto &e : g_events)
+        if (e.enabled && e.cls == cls && e.spec == spec)
+        {
+            if (e.mode == 0x2000) e.ready = true;
+            else if (e.func) { Ctx s = *c; rt_call(c, e.func); *c = s; }
+        }
+}
+
+static void bios(Ctx *c, uint32_t table, uint32_t n);
+
+void rt_call(Ctx *c, uint32_t target)
+{
+    if (target == 0xA0 || target == 0xB0 || target == 0xC0)
+    {
+        bios(c, target, c->r[9]);
+        c->ret = c->r[31];
+        return;
+    }
+    if (!g_overrides.empty())
+    {
+        auto o = g_overrides.find(target);
+        if (o != g_overrides.end())
+        {
+            o->second.first(c);
+            c->ret = c->r[31];
+            return;
+        }
+    }
+    const FuncEntry *f = find(target);
+    if (!f) f = find_module(target);
+    if (f)
+    {
+        f->fn(c);
+        return;
+    }
+    std::string calls;
+    char b[16];
+    for (uint32_t k = 0; k < g_fnDepth && k < 1024; ++k) { std::snprintf(b, sizeof b, " %08x", g_fnStack[k]); calls += b; }
+    rt_log("FATAL: call or jump to %08x (no function there), from fn %08x, ra %08x, ret %08x, calls%s", target, c->fn,
+           c->r[31], c->ret, calls.c_str());
+    stop(3);
+}
+
+void rt_jump(Ctx *c, uint32_t target) { rt_call(c, target); }
+
+void rt_syscall(Ctx *c)
+{
+    // the libraries' syscall(n): a0 = 1 EnterCriticalSection, 2 ExitCriticalSection
+    switch (c->r[4])
+    {
+    case 0: break;
+    case 1:
+        c->r[2] = irq_enabled() ? 1 : 0;
+        g_sr &= ~0x401u;
+        break;
+    case 2:
+        g_sr |= 0x401u;
+        deliver_irq(c);
+        break;
+    default:
+        rt_log("syscall a0=%u at %08x", c->r[4], c->pc);
+    }
+}
+
+void rt_break(Ctx *c, uint32_t code)
+{
+    rt_log("FATAL: break %x at %08x", code, c->pc);
+    stop(4);
+}
+uint32_t rt_mfc0(Ctx *, uint32_t r) { return r == 12 ? g_sr : r == 13 ? g_cause : r == 14 ? g_epc : 0; }
+void rt_mtc0(Ctx *, uint32_t r, uint32_t v)
+{
+    if (r == 12) g_sr = v;
+    else if (r == 13) g_cause = (g_cause & ~0x300u) | (v & 0x300u);
+}
+void rt_rfe(Ctx *) { g_sr = (g_sr & ~0xFu) | ((g_sr >> 2) & 0xFu); }
+
+// ---- BIOS functions (psx-spx "BIOS Function Summary"), answered natively ------------------------------------------
+static void bios(Ctx *c, uint32_t table, uint32_t n)
+{
+    uint32_t &v0 = c->r[2];
+    const uint32_t a0 = c->r[4], a1 = c->r[5], a2 = c->r[6], a3 = c->r[7];
+    const uint32_t key = (table << 8) | n;
+    static std::set<uint32_t> seen;
+    if (seen.insert(key).second)
+        rt_log("BIOS %02X:%02X first call from fn %08x (a0 %08x a1 %08x a2 %08x)", table, n, c->fn, a0, a1, a2);
+    switch (key)
+    {
+    case 0xA013: // setjmp(buf)
+        wr32(a0 + 0, c->r[31]); wr32(a0 + 4, c->r[29]); wr32(a0 + 8, c->r[30]);
+        for (int i = 0; i < 8; ++i) wr32(a0 + 12 + 4 * i, c->r[16 + i]);
+        wr32(a0 + 44, c->r[28]);
+        v0 = 0;
+        return;
+    case 0xA014: throw LongJump{a0, a1};
+    case 0xA017: { int r = std::strcmp(guest_string(a0).c_str(), guest_string(a1).c_str()); v0 = (uint32_t)(r < 0 ? -1 : r > 0); return; }
+    case 0xA018: { int r = std::strncmp(guest_string(a0).c_str(), guest_string(a1).c_str(), a2); v0 = (uint32_t)(r < 0 ? -1 : r > 0); return; }
+    case 0xA01B: v0 = (uint32_t)guest_string(a0).size(); return;
+    case 0xA025: v0 = (a0 >= 'a' && a0 <= 'z') ? a0 - 32 : a0 & 0xFF; return;
+    case 0xA02A: for (uint32_t i = 0; i < a2; ++i) wr8(a0 + i, rd8(a1 + i)); v0 = a0; return;
+    case 0xA02E: { v0 = 0; for (uint32_t i = 0; i < a2; ++i) if ((rd8(a0 + i) & 0xFF) == (a1 & 0xFF)) { v0 = a0 + i; break; } return; }
+    case 0xA02F: g_randSeed = g_randSeed * 1103515245u + 12345u; v0 = (g_randSeed >> 16) & 0x7FFF; return;
+    case 0xA030: g_randSeed = a0; return;
+    case 0xA039: rt_log("InitHeap(%08x, %u)", a0, a1); return;
+    case 0xA03F: { std::string s = guest_printf(c, a0, 1); rt_log("printf: %s", s.c_str()); v0 = (uint32_t)s.size(); return; }
+    case 0xA044: return; // FlushCache: nothing cached here
+    case 0xA049: gp0_write(a0); return;
+    case 0xA070: case 0xA072: return; // _bu_init, _96_remove
+    case 0xB007: deliver_event(c, a0, a1); return; // DeliverEvent(class, spec)
+    // Memory card (psx-spx "BIOS Memory Card Functions"): no card is inserted. _card_info / _card_load answer
+    // with the SwCARD event EvSpTIMOUT, which is what the kernel reports for an empty slot.
+    case 0xA0AB: case 0xA0AC:
+        rt_log("card %s(port %02x): no card", n == 0xAB ? "_card_info" : "_card_load", a0);
+        deliver_event(c, 0xF4000001u, 0x0100u);
+        v0 = 1;
+        return;
+    case 0xB008: g_events.push_back({a0, a1, a2, a3, false, false}); v0 = 0xF1000000u | (uint32_t)(g_events.size() - 1); return;
+    case 0xB009: v0 = 1; return;
+    case 0xB00B: { auto &e = g_events[a0 & 0xFFFF]; v0 = e.ready ? 1 : 0; e.ready = false; return; }
+    case 0xB00C: g_events[a0 & 0xFFFF].enabled = true; v0 = 1; return;
+    case 0xB00D: g_events[a0 & 0xFFFF].enabled = false; v0 = 1; return;
+    case 0xB012: g_padBuf[0] = a0; g_padSize[0] = a1; g_padBuf[1] = a2; g_padSize[1] = a3; v0 = 1; return;
+    case 0xB013: g_padStarted = true; v0 = 1; return;
+    case 0xB017: throw ExceptionReturn{};
+    case 0xB018: g_hook = 0; return;
+    case 0xB019: g_hook = a0; rt_log("HookEntryInt(%08x): handler at %08x", a0, rd32(a0)); return;
+    case 0xB03F: rt_log("puts: %s", guest_string(a0).c_str()); return;
+    case 0xB04A: case 0xB04B: v0 = 1; return; // InitCard, StartCard
+    case 0xB05B: return;                      // ChangeClearPad
+    // The pad and card libraries patch the BIOS's B0/C0 tables. There is no BIOS: they get tables in low RAM
+    // (where the real kernel keeps them) whose entries point at zeroed RAM. The patches land there, unexecuted.
+    case 0xB056: v0 = 0x674; return; // GetC0Table
+    case 0xB057: v0 = 0x874; return; // GetB0Table
+    case 0xC002: g_irqChains[a0].push_back(a1); rt_log("SysEnqIntRP(%u, %08x)", a0, a1); v0 = 0; return;
+    case 0xC003: { auto &l = g_irqChains[a0]; l.erase(std::remove(l.begin(), l.end(), a1), l.end()); v0 = 0; return; }
+    case 0xC00A: v0 = 1; return;              // ChangeClearRCnt
+    default:
+        rt_log("FATAL: BIOS %02X:%02X not answered (from fn %08x)", table, n, c->fn);
+        stop(5);
+    }
+}
+
+void rt_register_module(const ModuleDesc *m) { modules().push_back(m); }
+
+void rt_override(uint32_t addr, Fn fn, const char *name) { g_overrides[addr] = {fn, name}; }
+
+namespace bozo::ps1
+{
+    void bind(uint32_t addr, Fn fn, const char *name)
+    {
+        if ((addr & 0x1FFFFFFFu) < 0x800000u) addr = 0x80000000u | (addr & 0x1FFFFFu);
+        rt_override(addr, fn, name);
+    }
+
+    uint64_t frames() { return g_vblanks.load(std::memory_order_relaxed); }
+
+    namespace native
+    {
+        // libpad's StartPAD: the library jumps into a fixed kernel RAM address of the real BIOS to start the pad
+        // interrupt. Natively: the pads are read each VBlank (pad_vblank).
+        void StartPAD(Ctx *c)
+        {
+            g_padStarted = true;
+            c->r[2] = 1;
+        }
+    }
+
+    namespace
+    {
+        // SYSTEM.CNF's BOOT line: "BOOT = cdrom:\NAME.EXE;1" -> NAME.EXE
+        std::string bootName()
+        {
+            std::vector<uint8_t> cnf;
+            if (!disc_read_file("SYSTEM.CNF", cnf)) return "PSX.EXE";
+            const std::string text(cnf.begin(), cnf.end());
+            const size_t at = text.find("BOOT");
+            if (at == std::string::npos) return "PSX.EXE";
+            size_t b = text.find_first_of(":\\", at);
+            while (b != std::string::npos && b < text.size() && (text[b] == ':' || text[b] == '\\')) ++b;
+            size_t e = text.find_first_of(";\r\n", b);
+            return b == std::string::npos ? "PSX.EXE" : text.substr(b, e - b);
+        }
+
+        std::vector<uint32_t> numberList(const char *text)
+        {
+            std::vector<uint32_t> out;
+            for (const char *q = text; q && *q;)
+            {
+                char *e = nullptr;
+                const unsigned long f = std::strtoul(q, &e, 10);
+                if (e == q) break;
+                out.push_back((uint32_t)f);
+                q = *e ? e + 1 : e;
+            }
+            return out;
+        }
+    }
+
+    int run(const Program &program, const Options &options)
+    {
+        g_options = &options;
+        g_table = program.table;
+        g_tableSize = program.count;
+        g_outDir = options.outDir;
+        g_frameLimit = options.frameLimit;
+        g_ticksPerFrame = options.ticksPerVBlank > 0 ? options.ticksPerVBlank : 20000;
+        if (!g_outDir.empty())
+        {
+            g_log = std::fopen((g_outDir + "/log.txt").c_str(), "w");
+            g_frames = std::fopen((g_outDir + "/frames.txt").c_str(), "w");
+            g_gpuDump = std::fopen((g_outDir + "/gp0_dump.txt").c_str(), "w");
+            if (!g_log || !g_frames || !g_gpuDump)
+            {
+                std::fprintf(stderr, "ps1: cannot write to %s\n", g_outDir.c_str());
+                return 2;
+            }
+        }
+        for (const auto &[addr, o] : g_overrides)
+            if (std::find(program.routed, program.routed + program.routedCount, addr) == program.routed + program.routedCount)
+            {
+                rt_log("FATAL: %s bound at %08x, which the lift does not route through the dispatcher (add it to --externals)",
+                       o.second, addr);
+                return 2;
+            }
+        if (!disc_open(options.cue))
+        {
+            rt_log("FATAL: cannot open the disc image %s", options.cue.c_str());
+            return 2;
+        }
+        const std::string exeName = options.exe.empty() ? bootName() : options.exe;
+        std::vector<uint8_t> exe;
+        if (!disc_read_file(exeName, exe) || exe.size() < 0x800 || std::memcmp(exe.data(), "PS-X EXE", 8) != 0)
+        {
+            rt_log("FATAL: %s not found on the disc (or not a PS-X EXE)", exeName.c_str());
+            return 2;
+        }
+        uint32_t pc, text, size;
+        std::memcpy(&pc, &exe[0x10], 4);
+        std::memcpy(&text, &exe[0x18], 4);
+        std::memcpy(&size, &exe[0x1C], 4);
+        size = std::min<uint32_t>(size, (uint32_t)exe.size() - 0x800);
+        std::memcpy(g_ram + (text & 0x1FFFFF), exe.data() + 0x800, size);
+        g_textLo = 0x80000000u | (text & 0x1FFFFFu);
+        g_textHi = g_textLo + size;
+        rt_log("%s loaded: text %08x size %08x entry %08x, %u lifted functions", exeName.c_str(), text, size, pc, g_tableSize);
+
+        for (uint32_t k = 0; k < 0x100; ++k) // kernel tables (B0 at 0x874, C0 at 0x674): entries to empty RAM
+        {
+            wr32(0x874 + 4 * k, 0x2000 + 0x80 * k);
+            if (k < 0x80) wr32(0x674 + 4 * k, 0xA000 + 0x80 * k);
+        }
+        if (const char *w = std::getenv("PS1_WATCH"))
+        {
+            unsigned lo = 0, hi = 0;
+            if (std::sscanf(w, "%x-%x", &lo, &hi) == 2 && hi > lo)
+            {
+                g_watchLo = lo & 0x1FFFFFFFu;
+                g_watchLen = hi - lo;
+                rt_log("watching stores to %08x-%08x", g_watchLo, g_watchLo + g_watchLen);
+            }
+        }
+        if (const char *b = std::getenv("PS1_BREAK")) g_breakFn = (uint32_t)std::strtoul(b, nullptr, 16);
+        for (uint32_t f : numberList(std::getenv("PS1_PNG"))) g_pngFrames.insert(f);
+        g_vramPng = std::getenv("PS1_VRAMPNG") != nullptr;
+        for (uint32_t f : numberList(std::getenv("PS1_GP0FRAMES"))) g_gpuDumpExtra.insert(f);
+        if (const char *ps = std::getenv("PS1_PAD"))
+        {
+            std::string all = ps;
+            size_t at = 0;
+            while (at < all.size())
+            {
+                size_t end = all.find(',', at);
+                if (end == std::string::npos) end = all.size();
+                unsigned from = 0, to = 0, mask = 0;
+                if (std::sscanf(all.substr(at, end - at).c_str(), "%u-%u:%x", &from, &to, &mask) == 3)
+                {
+                    g_padScript.push_back({from, to, mask});
+                    rt_log("pad script: frames %u-%u hold %04x", from, to, mask);
+                }
+                at = end + 1;
+            }
+        }
+        if (const char *t = std::getenv("PS1_IOTRACE")) g_ioTrace = (uint32_t)std::strtoul(t, nullptr, 16) & 0x1FFFFFFFu;
+        static Ctx ctx;
+        Ctx *c = &ctx;
+        g_ctx = c;
+        gte_reset();
+        c->r[29] = options.stack;
+        c->r[30] = c->r[29];
+        c->budget = g_ticksPerFrame;
+        g_sr = 0x40000000u; // COP2 usable, interrupts off: as LoadExec leaves it
+        int code = 0;
+        try
+        {
+            rt_call(c, pc);
+            rt_log("the program returned from its entry point");
+            code = 1;
+        }
+        catch (const StopRun &s)
+        {
+            code = s.code;
+        }
+        catch (const LongJump &j)
+        {
+            rt_log("FATAL: longjmp(%08x) with no setjmp frame to return to", j.buf);
+            code = 6;
+        }
+        catch (const ExceptionReturn &)
+        {
+            rt_log("FATAL: ReturnFromException outside an interrupt");
+            code = 7;
+        }
+        rt_log("stopped: code %d after %u frames, %llu checkpoints, %llu GTE ops; first draw in frame %u; in fn %08x",
+               code, g_frame, (unsigned long long)c->ticks, (unsigned long long)c->gte_ops, g_firstDrawFrame, c->fn);
+        if (g_frames) std::fclose(g_frames);
+        if (g_gpuDump) std::fclose(g_gpuDump);
+        if (g_log != stderr) std::fclose(g_log);
+        g_log = stderr;
+        g_frames = g_gpuDump = nullptr;
+        g_options = nullptr;
+        return code;
+    }
+}

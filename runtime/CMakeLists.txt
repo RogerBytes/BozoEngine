@@ -189,3 +189,8 @@ else()
   endif()
   message(STATUS "libmpeg: no FFmpeg (movies answered from a log)")
 endif()
+
+# The PS1 target (docs/ps1-target.md), opt-in.
+if(BOZO_PS1)
+  add_subdirectory(ps1)
+endif()
