@@ -27,6 +27,7 @@ extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread
 #endif
 
 #include "bozo/app/determinism.h"
+#include "bozo/app/frame_waits.h"
 #include "bozo/app/precise_sleep.h"
 
 // Native frame pacing: a game that opts in runs its own loop on real time instead of on the PS2's vblanks. Its frame
@@ -37,7 +38,10 @@ extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread
 // 95th percentile, worst, and how many went over the cap's period (frames a slower PC drops first); then the share of
 // that time the game's thread ran on a processor ("on CPU", all frames, then the frames over the period): a slow frame
 // mostly off the processor waited (for another thread, a lock, the system giving its core to another program), one on
-// it was the game's own work (spin-waits count as on it).
+// it was the game's own work (spin-waits count as on it). Then what the game's thread waited for (FrameWait: files,
+// helper threads, the renderer), in all frames and in the frames over, and the PC over the slice: its processors'
+// busy share, this process's page faults and the memory free (a slow frame off the processor with no named wait
+// waited for the system: another program on its core, or memory paged).
 // PS2X_DETERMINISTIC=1: the step returned is exactly one period of the cap (1/60 s with no cap), whatever the frame
 // took; the frame is still held to the cap, which changes nothing the game computes.
 namespace bozo::app
@@ -142,6 +146,7 @@ public:
                                             std::chrono::duration<double>(1.0 / std::max<uint32_t>(cap, 1u)));
             m_lastReturn = Clock::now();
         }
+        FrameWait::gameThread() = true;
         Clock::time_point now = Clock::now();
         Clock::time_point due{};
         if (statsWanted() && m_frames.load(std::memory_order_relaxed) != 0u)
@@ -277,6 +282,17 @@ private:
 
     void recordWork(double seconds, uint32_t cap, std::chrono::steady_clock::time_point now, double onCpu)
     {
+        const bool over = cap != 0u && seconds > 1.0 / cap;
+        // Waits of every frame, a load's too (the frames over include those longer than a step).
+        const auto &waits = FrameWait::totals();
+        for (size_t k = 0; k < FrameWait::kKinds; ++k)
+        {
+            const double waited = waits[k] - m_waitSeen[k];
+            m_waitSeen[k] = waits[k];
+            m_waitSum[k] += waited;
+            if (over)
+                m_overWaitSum[k] += waited;
+        }
         if (seconds > kMaxStepSeconds) // a load or a pause: not a frame's work
             return;
         const double ms = seconds * 1000.0;
@@ -284,7 +300,6 @@ private:
         m_workMax = std::max(m_workMax, ms);
         ++m_workHistogram[std::min<size_t>(static_cast<size_t>(ms * 4.0), kHistogramBins - 1u)];
         ++m_workFrames;
-        const bool over = cap != 0u && seconds > 1.0 / cap;
         if (over)
             ++m_workOver;
         if (onCpu >= 0.0)
@@ -298,7 +313,10 @@ private:
             }
         }
         if (m_statsSince == std::chrono::steady_clock::time_point{})
+        {
             m_statsSince = now;
+            m_system = SystemSample::now();
+        }
         if (now - m_statsSince < std::chrono::seconds(2))
             return;
         uint64_t seen = 0u;
@@ -311,9 +329,23 @@ private:
         if (m_overWall > 0.0)
             std::snprintf(share + std::strlen(share), sizeof share - std::strlen(share), ", %.0f%% in the frames over",
                           100.0 * m_overCpuSum / m_overWall);
-        std::fprintf(stderr, "[frame] %llu frames: work %.2f ms avg, %.2f p95, %.2f max; %llu over %.1f ms%s\n",
+        char waited[256] = "";
+        for (size_t k = 0; k < FrameWait::kKinds; ++k)
+            if (m_waitSum[k] >= 0.05)
+            {
+                const size_t at = std::strlen(waited);
+                std::snprintf(waited + at, sizeof waited - at, "%s %s %.1f ms (%.1f in the frames over)", at ? "," : "; waited:",
+                              FrameWait::kNames[k], m_waitSum[k], m_overWaitSum[k]);
+            }
+        const SystemSample system = SystemSample::now();
+        char pc[96] = "";
+        SystemSample::describe(m_system, system, pc, sizeof pc);
+        m_system = system;
+        std::fprintf(stderr, "[frame] %llu frames: work %.2f ms avg, %.2f p95, %.2f max; %llu over %.1f ms%s%s%s\n",
                      static_cast<unsigned long long>(m_workFrames), m_workSum / m_workFrames, (bin + 1u) / 4.0, m_workMax,
-                     static_cast<unsigned long long>(m_workOver), cap ? 1000.0 / cap : 0.0, share);
+                     static_cast<unsigned long long>(m_workOver), cap ? 1000.0 / cap : 0.0, share, waited, pc);
+        std::fill(std::begin(m_waitSum), std::end(m_waitSum), 0.0);
+        std::fill(std::begin(m_overWaitSum), std::end(m_overWaitSum), 0.0);
         m_cpuSum = m_cpuWall = m_overCpuSum = m_overWall = 0.0;
         m_workSum = m_workMax = 0.0;
         m_workFrames = m_workOver = 0u;
@@ -336,6 +368,8 @@ private:
     uint32_t m_workHistogram[kHistogramBins] = {};
     CpuMark m_returnMark{};
     double m_cpuSum = 0.0, m_cpuWall = 0.0, m_overCpuSum = 0.0, m_overWall = 0.0; // ms on the processor, ms of wall time
+    double m_waitSeen[FrameWait::kKinds] = {}, m_waitSum[FrameWait::kKinds] = {}, m_overWaitSum[FrameWait::kKinds] = {}; // ms
+    SystemSample m_system{};
 };
 }
 
