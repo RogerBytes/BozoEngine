@@ -29,6 +29,23 @@ namespace bozo::ps1
         void CdReadSync(Ctx *c);
         // libetc / libpad (runtime/ps1/runtime.cpp)
         void StartPAD(Ctx *c);
+        void VSync(Ctx *c);
+        // libgpu's driver (runtime/ps1/libgpu.cpp): the table of functions libgpu's public calls reach the hardware
+        // through. libgpu itself stays the game's code; these answer what it asks of the GPU.
+        void GpuQueue(Ctx *c);       // (func, param, size, arg): runs func(param, arg) now
+        void GpuClear(Ctx *c);       // (rect, rgb): ClearImage
+        void GpuControl(Ctx *c);     // (word): a display control command
+        void GpuControlRead(Ctx *c); // (n): the last display control command n's low byte
+        void GpuPacket(Ctx *c);      // (words, n): primitives
+        void GpuDrawList(Ctx *c);    // (list): an ordering table's primitives
+        void GpuLoadImage(Ctx *c);   // (rect, p)
+        void GpuStoreImage(Ctx *c);  // (rect, p)
+        void GpuClearList(Ctx *c);   // (ot, n): an empty ordering table
+        void GpuInfo(Ctx *c);        // (n): the GPU's information n
+        void GpuReset(Ctx *c);       // (mode)
+        void GpuSync(Ctx *c);        // (mode)
+        void GpuRunQueue(Ctx *c);    // ()
+        void GpuStatus(Ctx *c);      // ()
     }
 
     // Answers calls to `addr` (any segment's address of a function in RAM) with `fn` instead of the lifted code.

@@ -28,6 +28,7 @@ namespace
     // display (GP1)
     uint32_t g_dispX = 0, g_dispY = 0, g_dispMode = 1; // GP1(05), GP1(08)
     bool g_dispOff = true;
+    uint32_t g_info = 0; // GP1(10h)'s answer, read through GPUREAD when no image is being stored
 
     // transfers
     struct Xfer { int x, y, w, h, i; bool active; } g_load = {}, g_store = {};
@@ -383,6 +384,7 @@ void gpu_image_word(uint32_t w)
 // GPUREAD: VRAM to CPU after GP0(C0h)
 uint32_t gpu_read()
 {
+    if (!g_store.active) return g_info;
     uint32_t v = 0;
     for (int k = 0; k < 2 && g_store.active; ++k) v |= (uint32_t)*xferPixel(g_store) << (16 * k);
     return v;
@@ -397,6 +399,17 @@ void gpu_gp1(uint32_t v)
     case 0x03: g_dispOff = v & 1; break;
     case 0x05: g_dispX = v & 0x3FE; g_dispY = (v >> 10) & 0x1FF; break;
     case 0x08: g_dispMode = v & 0xFF; break;
+    case 0x10: // GPU information (psx-spx "GP1(10h)"): the drawing state as E2-E5 set it, the version
+        switch (v & 7)
+        {
+        case 2: g_info = g_twMaskX | (g_twMaskY << 5) | (g_twOffX << 10) | (g_twOffY << 15); break;
+        case 3: g_info = (uint32_t)g_clipX1 | ((uint32_t)g_clipY1 << 10); break;
+        case 4: g_info = (uint32_t)g_clipX2 | ((uint32_t)g_clipY2 << 10); break;
+        case 5: g_info = ((uint32_t)g_offX & 0x7FF) | (((uint32_t)g_offY & 0x7FF) << 11); break;
+        case 7: g_info = 2; break;
+        default: break;
+        }
+        break;
     default: break;
     }
 }
@@ -470,3 +483,5 @@ bool gpu_display_rgba(uint32_t *out, uint32_t &width, uint32_t &height)
         }
     return !g_dispOff;
 }
+
+uint32_t gpu_texpage() { return g_texpage & 0x7FF; }

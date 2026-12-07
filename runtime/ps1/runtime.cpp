@@ -40,6 +40,8 @@ namespace
     std::vector<uint32_t> g_picture(1024 * 512);
     int32_t g_ticksPerFrame = 20000;
     uint32_t g_frame = 0;
+    uint32_t g_lastVSync = 0;   // the VBlank count at the last VSync (native::VSync)
+    uint64_t g_vsyncTicks = 0;  // the checkpoints then
 
     // cop0
     uint32_t g_sr = 0, g_cause = 0, g_epc = 0;
@@ -231,7 +233,7 @@ namespace
             std::fprintf(g_gpuDump, "\n");
         }
     }
-    void gp0_write(uint32_t w)
+    void gp0_word(uint32_t w)
     {
         ++g_gs.words;
         if (g_imageWords)
@@ -264,47 +266,29 @@ namespace
         g_gp0.clear();
     }
 
+    // A GPU register (GP0, GP1, GPUREAD, GPUSTAT) or the GPU's DMA reached: libgpu's driver is answered natively, so
+    // nothing should. Counted (the run's last line) and logged the first times.
+    uint64_t g_gpuRegisterAccesses = 0;
+    void gpu_register_error(const char *what, uint32_t a, uint32_t v)
+    {
+        if (g_gpuRegisterAccesses++ >= 8) return;
+        std::string calls;
+        char b[16];
+        for (uint32_t k = g_fnDepth > 4 ? g_fnDepth - 4 : 0; k < g_fnDepth && k < 1024; ++k)
+        {
+            std::snprintf(b, sizeof b, " %08x", g_fnStack[k]);
+            calls += b;
+        }
+        rt_log("ERROR: %s %08x (value %08x) reached: libgpu's driver should answer this; calls%s", what, a, v, calls.c_str());
+    }
+
     // ---- DMA: transfers complete at once ------------------------------------------------------------------------
     void raise_irq(int bit) { g_istat |= 1u << bit; }
     void dma_start(int ch)
     {
         uint32_t &madr = g_dma[ch][0], bcr = g_dma[ch][1], &chcr = g_dma[ch][2];
-        const uint32_t mode = (chcr >> 9) & 3;
-        if (ch == 2)
-        {
-            if (mode == 2) // linked list: the ordering table
-            {
-                ++g_gs.otags;
-                uint32_t a = madr & 0x1FFFFC, guard = 0;
-                while (guard++ < 1000000)
-                {
-                    const uint32_t h = rd32(a);
-                    const uint32_t n = h >> 24;
-                    for (uint32_t i = 0; i < n; ++i) gp0_write(rd32(a + 4 + 4 * i));
-                    if (h & 0x800000) break;
-                    a = h & 0x1FFFFC;
-                }
-            }
-            else if (chcr & 1) // RAM to GPU blocks (LoadImage)
-            {
-                const uint32_t words = mode == 0 ? (bcr & 0xFFFF ? bcr & 0xFFFF : 0x10000) : (bcr & 0xFFFF) * (bcr >> 16);
-                for (uint32_t i = 0; i < words; ++i) gp0_write(rd32(madr + 4 * i));
-            }
-            else // GPU to RAM blocks (StoreImage): GPUREAD words
-            {
-                const uint32_t words = mode == 0 ? (bcr & 0xFFFF ? bcr & 0xFFFF : 0x10000) : (bcr & 0xFFFF) * (bcr >> 16);
-                for (uint32_t i = 0; i < words; ++i) wr32(madr + 4 * i, gpu_read());
-            }
-        }
-        else if (ch == 6) // OTC: clear an ordering table (entries link downwards, the last one ends the list)
-        {
-            uint32_t n = bcr & 0xFFFF ? bcr & 0xFFFF : 0x10000, a = madr & 0x1FFFFC;
-            while (n--)
-            {
-                wr32(a, n ? ((a - 4) & 0xFFFFFF) : 0xFFFFFF);
-                a -= 4;
-            }
-        }
+        if (ch == 2 || ch == 6) // the GPU's and the ordering tables': libgpu's driver is answered natively (libgpu.cpp)
+            gpu_register_error("DMA", 0x1F801080u + 16u * ch, chcr);
         else
         {
             const uint64_t key = 0x1000000000ull | ch;
@@ -441,6 +425,9 @@ namespace
     }
 } // namespace
 
+void gp0_write(uint32_t w) { gp0_word(w); }
+void gpu_note_draw_list() { ++g_gs.otags; }
+
 void rt_log(const char *fmt, ...)
 {
     va_list ap;
@@ -541,8 +528,7 @@ uint32_t io_read(uint32_t a, int size)
     else if (p >= 0x1F801080 && p < 0x1F8010F0) v = g_dma[(p - 0x1F801080) >> 4][((p & 0xF) >> 2) % 3];
     else if (p == 0x1F8010F0) v = g_dpcr;
     else if (p == 0x1F8010F4) v = g_dicr;
-    else if (p == 0x1F801810) v = gpu_read(); // GPUREAD
-    else if (p == 0x1F801814) v = g_gpustat;
+    else if (p == 0x1F801810 || p == 0x1F801814) { gpu_register_error("read", p, 0); v = p == 0x1F801814 ? g_gpustat : 0; }
     else if (p >= 0x1F801100 && p < 0x1F801130 && (p & 0xF) == 0) v = (g_rootCounter[p] += 64) & 0xFFFF;
     else if (p == 0x1F801DAE) v = g_ioMem[0x1F801DAA] & 0x3F; // SPUSTAT mirrors SPUCNT's low bits, never busy
     else
@@ -588,11 +574,9 @@ void io_write(uint32_t a, uint32_t v, int size)
         g_dicr = (g_dicr & 0x7F000000u & ~(v & 0x7F000000u)) | (v & 0x00FFFFFFu);
         return;
     }
-    if (p == 0x1F801810) { gp0_write(v); return; }
-    if (p == 0x1F801814)
+    if (p == 0x1F801810 || p == 0x1F801814)
     {
-        io_note("GP1", p, v, size);
-        gpu_gp1(v);
+        gpu_register_error("write", p, v);
         return;
     }
     io_note("write", p, v, size);
@@ -708,7 +692,7 @@ static void bios(Ctx *c, uint32_t table, uint32_t n)
     case 0xA039: rt_log("InitHeap(%08x, %u)", a0, a1); return;
     case 0xA03F: { std::string s = guest_printf(c, a0, 1); rt_log("printf: %s", s.c_str()); v0 = (uint32_t)s.size(); return; }
     case 0xA044: return; // FlushCache: nothing cached here
-    case 0xA049: gp0_write(a0); return;
+    case 0xA049: gp0_write(a0); return; // GPU_cw: one word of primitives
     case 0xA070: case 0xA072: return; // _bu_init, _96_remove
     case 0xB007: deliver_event(c, a0, a1); return; // DeliverEvent(class, spec)
     // Memory card (psx-spx "BIOS Memory Card Functions"): no card is inserted. _card_info / _card_load answer
@@ -766,6 +750,24 @@ namespace bozo::ps1
         {
             g_padStarted = true;
             c->r[2] = 1;
+        }
+
+        // libetc's VSync(mode) (psx-spx "Timers" for the line count): mode < 0 the VBlanks so far; 1 the lines since
+        // the last VSync; 0 waits for the next VBlank; n > 1 waits until n VBlanks after the last VSync (and at least
+        // the next one). A VBlank asked for here happens at once: the frame's events, the game's interrupt handlers,
+        // the picture shown (Options::onVBlank). Answers the lines since the last VSync (263 a VBlank, NTSC).
+        void VSync(Ctx *c)
+        {
+            const int32_t mode = (int32_t)c->r[4];
+            const uint64_t lines = g_ticksPerFrame > 0 ? (c->ticks - g_vsyncTicks) * 263u / (uint64_t)g_ticksPerFrame : 0;
+            if (mode < 0) { c->r[2] = g_frame; return; }
+            if (mode == 1) { c->r[2] = (uint32_t)(lines & 0xFFFF); return; }
+            const uint32_t target = mode > 0 ? g_lastVSync + (uint32_t)mode - 1 : g_lastVSync;
+            while (g_frame < target) rt_events(c);
+            rt_events(c); // and the next VBlank
+            g_lastVSync = g_frame;
+            g_vsyncTicks = c->ticks;
+            c->r[2] = (uint32_t)(lines & 0xFFFF);
         }
     }
 
@@ -914,8 +916,10 @@ namespace bozo::ps1
             rt_log("FATAL: ReturnFromException outside an interrupt");
             code = 7;
         }
-        rt_log("stopped: code %d after %u frames, %llu checkpoints, %llu GTE ops; first draw in frame %u; in fn %08x",
-               code, g_frame, (unsigned long long)c->ticks, (unsigned long long)c->gte_ops, g_firstDrawFrame, c->fn);
+        rt_log("stopped: code %d after %u frames, %llu checkpoints, %llu GTE ops; first draw in frame %u; in fn %08x; "
+               "%llu GPU register accesses",
+               code, g_frame, (unsigned long long)c->ticks, (unsigned long long)c->gte_ops, g_firstDrawFrame, c->fn,
+               (unsigned long long)g_gpuRegisterAccesses);
         if (g_frames) std::fclose(g_frames);
         if (g_gpuDump) std::fclose(g_gpuDump);
         if (g_log != stderr) std::fclose(g_log);

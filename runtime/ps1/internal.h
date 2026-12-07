@@ -25,9 +25,15 @@ uint32_t gpu_read();
 void gpu_gp1(uint32_t v);
 uint32_t gpu_vram_hash();
 bool gpu_write_png(const char *path, bool wholeVram);
+uint32_t gpu_texpage(); // the drawing mode (E1's bits 0-10, as GPUSTAT shows them)
 // The displayed area as RGBA (R low, alpha 0x80) into out (at least 1024 x 512 words): its size; false when the display
 // is off.
 bool gpu_display_rgba(uint32_t *out, uint32_t &width, uint32_t &height);
+
+// The primitive stream (runtime.cpp): words of primitives in GP0's format, split into packets (an image transfer's
+// words after its packet) for the backend, counted in the per-frame record; and an ordering table drawn
+void gp0_write(uint32_t w);
+void gpu_note_draw_list();
 
 // libcd (libcd.cpp): the drive's play position and reports, each VBlank
 void libcd_vblank();
