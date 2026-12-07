@@ -29,6 +29,34 @@ uint32_t gpu_texpage(); // the drawing mode (E1's bits 0-10, as GPUSTAT shows th
 // The displayed area as RGBA (R low, alpha 0x80) into out (at least 1024 x 512 words): its size; false when the display
 // is off.
 bool gpu_display_rgba(uint32_t *out, uint32_t &width, uint32_t &height);
+// Picture memory, 512 rows of 1024 pixels (read only), and the displayed area: false when the display is off.
+const uint16_t *gpu_vram();
+bool gpu_display_rect(int &x, int &y, int &w, int &h, bool &rgb24);
+
+// The GL picture's recorder (scene.cpp, bozo/ps1/scene.h). The soft backend calls it, when recording, before it draws
+// a primitive (with the primitive as it parsed it) and after a write that is not a primitive; and when the display moves.
+struct GpuVertex
+{
+    int x = 0, y = 0;          // picture memory pixels, the drawing offset added
+    uint8_t r = 0, g = 0, b = 0;
+    uint8_t u = 0, v = 0;
+};
+struct GpuPrimitive
+{
+    enum Kind : uint8_t { Polygon, Line, Rect } kind = Polygon;
+    bool textured = false, raw = false, semi = false, gouraud = false;
+    uint32_t page = 0;   // E1's bits 0-8 (base, semi-transparency mode, colour depth) in force for it
+    uint32_t clut = 0;   // the CLUT word (x / 16, y)
+    uint32_t window = 0; // E2's bits 0-19
+    int clip[4] = {0, 0, 1023, 511}; // the drawing area, inclusive
+    int count = 0;       // vertices: polygon 3 or 4, line 2, rect 1 (with w, h)
+    int w = 0, h = 0;
+    GpuVertex v[4];
+};
+extern bool g_sceneOn;
+void scene_primitive(const GpuPrimitive &p);
+void scene_written(int x, int y, int w, int h);
+void scene_display();
 
 // The primitive stream (runtime.cpp): words of primitives in GP0's format, split into packets (an image transfer's
 // words after its packet) for the backend, counted in the per-frame record; and an ordering table drawn

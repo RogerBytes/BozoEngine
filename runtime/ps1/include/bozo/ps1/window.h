@@ -2,7 +2,8 @@
 // Copyright (c) 2026 The Bozos (boubou666 and Arzaroth). MIT licence (see LICENSE at the repository root).
 //
 // The PS1 target in BozoEngine's window (docs/ps1-target.md section 4): the game runs on the window's game thread; each
-// VBlank its displayed picture is published (Renderer::setBackdrop, held), the frame held to 60 a second
+// VBlank its displayed picture is published, as the draws that made it at the window's resolution (bozo/ps1/scene.h)
+// or as the soft backend's 1x picture (Renderer::setBackdrop, held), the frame held to 60 a second
 // (app::FramePacer), and port 1's pad read from the PC's devices (app::DevicePad, player 1).
 #pragma once
 
@@ -21,6 +22,7 @@ namespace bozo::ps1
         uint64_t quitAfterFrames = 0; // close once the game ran this many VBlanks (0: never)
         bool paced = true;            // held to 60 VBlanks a second (off: as fast as the PC goes)
         bool sound = true;            // the game's sound on the default playback device (off: mixed, not heard)
+        bool glPicture = true;        // drawn by the renderer at its resolution (off: the soft picture at 1x, scaled)
         // Test captures (bozo::app::WindowOptions): the picture presented after each of these VBlanks, as PNG in
         // captureDir (a scratch folder), the renderer's own picture with nothing drawn over it.
         std::string captureDir;

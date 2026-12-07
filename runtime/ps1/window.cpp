@@ -3,8 +3,10 @@
 //
 // The PS1 target in BozoEngine's window (bozo/ps1/window.h).
 #include "bozo/ps1/window.h"
+#include "bozo/ps1/scene.h"
 
 #include <atomic>
+#include <cstdio>
 #include <memory>
 #include <vector>
 
@@ -51,8 +53,29 @@ namespace bozo::ps1
                 if (port) port(frames, count);
             };
         }
+        // The GL picture: what libgpu drew into the displayed area, drawn by the renderer at its own resolution.
+        setSceneRecording(window.glPicture);
+        SceneFrame scene;
+        bool sceneShown = false;
+        static constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         options.onVBlank = [&](uint64_t, const Picture &picture)
         {
+            if (takeScene(scene))
+            {
+                if (!sceneShown) renderer.clearBackdrop();
+                sceneShown = true;
+                renderer.beginFrame(scene.screen);
+                for (const SceneDraw &d : scene.draws)
+                {
+                    renderer.setClip(d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
+                    renderer.draw(d.material, kIdentity, d.vertices.data(), static_cast<uint32_t>(d.vertices.size()), d.texture);
+                }
+                renderer.clearClip();
+                renderer.endFrame();
+                pacer.frameEnd();
+                return;
+            }
+            sceneShown = false;
             // The displayed area as the screen: GS-style coordinates of the picture's own pixels.
             render::Screen screen;
             screen.originX = 0.0f;
@@ -87,6 +110,14 @@ namespace bozo::ps1
         game.framesEnded = [] { return frames(); };
         const int code = app::runWindow(windowOptions, game, &devices);
         audio.close();
+        if (window.glPicture)
+        {
+            const SceneStats stats = sceneStats();
+            std::fprintf(stderr, "[ps1] GL picture: %llu VBlanks drawn, %llu soft, %llu folds, %llu primitives, %llu page decodes\n",
+                         (unsigned long long)stats.presented, (unsigned long long)stats.soft, (unsigned long long)stats.folds,
+                         (unsigned long long)stats.primitives, (unsigned long long)stats.decodes);
+            setSceneRecording(false);
+        }
         return code;
     }
 }

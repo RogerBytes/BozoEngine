@@ -96,6 +96,37 @@ namespace
 
     struct Vtx { int x, y; float r, g, b, u, v; };
 
+    // the recorder's view of a primitive (scene.cpp): the drawing state in force
+    GpuPrimitive record(GpuPrimitive::Kind kind, uint32_t cmd)
+    {
+        GpuPrimitive p;
+        p.kind = kind;
+        p.textured = kind != GpuPrimitive::Line && (cmd & 4);
+        p.raw = p.textured && (cmd & 1);
+        p.semi = cmd & 2;
+        p.gouraud = kind != GpuPrimitive::Rect && (cmd & 0x10);
+        p.page = g_texpage & 0x1FF;
+        p.window = g_twMaskX | (g_twMaskY << 5) | (g_twOffX << 10) | (g_twOffY << 15);
+        p.clip[0] = g_clipX1;
+        p.clip[1] = g_clipY1;
+        p.clip[2] = g_clipX2;
+        p.clip[3] = g_clipY2;
+        return p;
+    }
+
+    GpuVertex vertexOf(const Vtx &v)
+    {
+        GpuVertex o;
+        o.x = v.x;
+        o.y = v.y;
+        o.r = (uint8_t)v.r;
+        o.g = (uint8_t)v.g;
+        o.b = (uint8_t)v.b;
+        o.u = (uint8_t)v.u;
+        o.v = (uint8_t)v.v;
+        return o;
+    }
+
     void triangle(const Vtx &a, const Vtx &b0, const Vtx &c0, bool textured, bool raw, bool semi, bool gouraud,
                   uint32_t page, uint32_t clut)
     {
@@ -171,6 +202,15 @@ namespace
         }
         if (textured) g_texpage = (g_texpage & ~0x9FFu) | page; // a textured polygon sets the current page
         else page = g_texpage;
+        if (g_sceneOn)
+        {
+            GpuPrimitive r = record(GpuPrimitive::Polygon, cmd);
+            r.page = page & 0x1FF;
+            r.clut = clut;
+            r.count = n;
+            for (int k = 0; k < n; ++k) r.v[k] = vertexOf(v[k]);
+            scene_primitive(r);
+        }
         triangle(v[0], v[1], v[2], textured, raw, semi, gouraud, page, clut);
         if (quad) triangle(v[1], v[2], v[3], textured, raw, semi, gouraud, page, clut);
     }
@@ -205,7 +245,18 @@ namespace
             pts.push_back({sext11(xy) + g_offX, sext11(xy >> 16) + g_offY, (float)(col & 0xFF), (float)((col >> 8) & 0xFF),
                            (float)((col >> 16) & 0xFF), 0, 0});
         }
-        for (size_t k = 1; k < pts.size(); ++k) line(pts[k - 1], pts[k], gouraud, semi);
+        for (size_t k = 1; k < pts.size(); ++k)
+        {
+            if (g_sceneOn)
+            {
+                GpuPrimitive r = record(GpuPrimitive::Line, cmd);
+                r.count = 2;
+                r.v[0] = vertexOf(pts[k - 1]);
+                r.v[1] = vertexOf(pts[k]);
+                scene_primitive(r);
+            }
+            line(pts[k - 1], pts[k], gouraud, semi);
+        }
     }
 
     void rect(const uint32_t *p)
@@ -226,6 +277,16 @@ namespace
         const int x0 = sext11(xy) + g_offX, y0 = sext11(xy >> 16) + g_offY;
         const int r = (int)(p[0] & 0xFF), g = (int)((p[0] >> 8) & 0xFF), b = (int)((p[0] >> 16) & 0xFF);
         const uint32_t semiMode = (g_texpage >> 5) & 3;
+        if (g_sceneOn)
+        {
+            GpuPrimitive rec = record(GpuPrimitive::Rect, cmd);
+            rec.clut = uv >> 16;
+            rec.count = 1;
+            rec.w = w;
+            rec.h = h;
+            rec.v[0] = {x0, y0, (uint8_t)r, (uint8_t)g, (uint8_t)b, (uint8_t)(uv & 0xFF), (uint8_t)((uv >> 8) & 0xFF)};
+            scene_primitive(rec);
+        }
         for (int dy = 0; dy < h; ++dy)
             for (int dx = 0; dx < w; ++dx)
             {
@@ -248,6 +309,7 @@ namespace
         const int w = (int)(((p[2] & 0x3FF) + 15) & ~15), h = (int)((p[2] >> 16) & 0x1FF);
         for (int dy = 0; dy < h; ++dy)
             for (int dx = 0; dx < w; ++dx) g_vram[(y + dy) & 511][(x + dx) & 1023] = c; // ignores clip and mask
+        if (g_sceneOn) scene_written(x, y, w, h);
     }
 
     void copy(const uint32_t *p)
@@ -265,6 +327,7 @@ namespace
                 if (g_checkMask && (d & 0x8000)) continue;
                 d = (uint16_t)(tmp[(size_t)y * w + x] | (g_setMask ? 0x8000 : 0));
             }
+        if (g_sceneOn) scene_written(dx, dy, w, h);
     }
 
     Xfer xferRect(const uint32_t *p)
@@ -356,7 +419,11 @@ void gpu_packet(const uint32_t *p, size_t n)
     else if (cmd >= 0x60 && cmd < 0x80) rect(p);
     else if (cmd == 0x02) fill(p);
     else if (cmd >= 0x80 && cmd < 0xA0) copy(p);
-    else if (cmd >= 0xA0 && cmd < 0xC0) g_load = xferRect(p);
+    else if (cmd >= 0xA0 && cmd < 0xC0)
+    {
+        g_load = xferRect(p);
+        if (g_sceneOn) scene_written(g_load.x, g_load.y, g_load.w, g_load.h); // its words follow before any primitive
+    }
     else if (cmd >= 0xC0 && cmd < 0xE0) g_store = xferRect(p);
     else switch (cmd)
     {
@@ -396,9 +463,9 @@ void gpu_gp1(uint32_t v)
     {
     case 0x00: g_dispOff = true; g_texpage = 0; g_load.active = g_store.active = false; break;
     case 0x01: g_load.active = false; break;
-    case 0x03: g_dispOff = v & 1; break;
-    case 0x05: g_dispX = v & 0x3FE; g_dispY = (v >> 10) & 0x1FF; break;
-    case 0x08: g_dispMode = v & 0xFF; break;
+    case 0x03: g_dispOff = v & 1; if (g_sceneOn) scene_display(); break;
+    case 0x05: g_dispX = v & 0x3FE; g_dispY = (v >> 10) & 0x1FF; if (g_sceneOn) scene_display(); break;
+    case 0x08: g_dispMode = v & 0xFF; if (g_sceneOn) scene_display(); break;
     case 0x10: // GPU information (psx-spx "GP1(10h)"): the drawing state as E2-E5 set it, the version
         switch (v & 7)
         {
@@ -485,3 +552,11 @@ bool gpu_display_rgba(uint32_t *out, uint32_t &width, uint32_t &height)
 }
 
 uint32_t gpu_texpage() { return g_texpage & 0x7FF; }
+
+const uint16_t *gpu_vram() { return &g_vram[0][0]; }
+
+bool gpu_display_rect(int &x, int &y, int &w, int &h, bool &rgb24)
+{
+    displayArea(false, x, y, w, h, rgb24);
+    return !g_dispOff;
+}

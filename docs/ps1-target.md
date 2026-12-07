@@ -24,8 +24,9 @@ the game's own calls (arguments, the memory they change, what callers expect) an
 | libcd | `runtime/ps1/libcd.cpp`, `disc.cpp` | CdInit, CdControl(F), CdSync, CdReady, CdRead(Sync), over a model of the drive's position (CD-DA play, reports) read from the player's .cue/.bin |
 | libgpu | `runtime/ps1/libgpu.cpp` | libgpu's driver: the table of functions its public calls reach the GPU through (queue, GP1, packets, ordering tables, image load/store, clear, reset, sync, status), answered natively, its primitives handed to a backend |
 | libspu | `runtime/ps1/libspu.cpp` | the functions of libspu that reach the sound processor (its set-up, transfers, the internal register setters, voice attributes, keys and their status, voice and main volumes), answered on the engine's native mixer (`bozo/audio/mixer.h`); CD-DA from the drive's play position |
-| Soft backend | `runtime/ps1/soft_gpu.cpp` | the first backend: a software rasteriser over a 1024 x 512 16-bit picture memory |
-| Presenting | `runtime/ps1/window.cpp` (BOZO_APP) | the displayed area as RGBA, published through `Renderer::setBackdrop` each VSync; the pads from `app::DevicePad`; the sound on `app::AudioDevice` |
+| Soft backend | `runtime/ps1/soft_gpu.cpp` | the first backend: a software rasteriser over a 1024 x 512 16-bit picture memory, the authority on picture memory |
+| GL picture | `runtime/ps1/scene.cpp`, `bozo/ps1/scene.h` | what libgpu draws into the displayed area, recorded as the engine renderer's draws, so the window draws it at its own resolution |
+| Presenting | `runtime/ps1/window.cpp` (BOZO_APP) | the displayed area drawn by the renderer each VSync (the GL picture), or as RGBA through `Renderer::setBackdrop`; the pads from `app::DevicePad`; the sound on `app::AudioDevice` |
 
 ## 2. Answering at the call
 
@@ -106,17 +107,46 @@ means the following.
 
 ## 4. Presenting and pacing
 
-`present.cpp` runs the game on `app::runWindow`'s game thread. At each VSync it takes the following steps.
+`window.cpp` runs the game on `app::runWindow`'s game thread. At each VSync it takes the following steps.
 
-1. It converts the displayed area of picture memory to RGBA. It uses 15-bit or 24-bit colour, as the DISPENV says.
-   Alpha is 0x80, which is opaque for the renderer.
-2. It publishes the picture with `Renderer::setBackdrop` (held, so a load keeps the last picture).
+1. It draws the displayed area with the renderer, at the window's resolution (the GL picture, below), when what is
+   shown was drawn by primitives since the window opened.
+2. Otherwise it converts the displayed area of picture memory to RGBA, in 15-bit or 24-bit colour as the DISPENV
+   says (alpha 0x80, opaque for the renderer), and publishes it with `Renderer::setBackdrop` (held, so a load keeps
+   the last picture). `WindowRun::glPicture` off always does this.
 3. It holds the frame to 60 Hz with `app::FramePacer`.
 4. It reads the pad through `libs::PadInput` (`app::DevicePad`). The bit order of `libs::PadButton` is the PS1's
    digital pad order. The pad buffer gets the PS1's active-low bytes.
 
 Headless, the same steps run without the window. A run can also write the displayed area or all of picture memory
 as PNG at given frames, to scratch folders only.
+
+### The GL picture
+
+The soft backend keeps drawing every primitive into picture memory: it stays the authority for what the game reads
+back, for textures and for the per-frame records, so a headless run and its baselines do not change. In the window,
+the recorder (`scene.cpp`) also takes each primitive as the soft backend parses it, and keeps it as a draw for the
+engine renderer:
+
+- **Display buffers.** Each area the display has shown is a buffer. A primitive drawn into a buffer is kept for it,
+  after a backdrop: the buffer's pixels before its first draw, at 1x, drawn first. When the display moves to
+  another buffer, the one it leaves starts over. At each VSync the shown buffer's draws are drawn, its screen the
+  displayed area in picture memory, at the window's size times the render scale.
+- **Writes that are not primitives** (an image load, a copy, a fill) into a buffer with draws fold them into a new
+  backdrop: what is shown then is the soft picture at 1x, until the next frame. So is a buffer drawn into while it
+  is shown, from its second VSync in a row.
+- **Positions** are picture memory pixels, the drawing offset added. A pixel's centre samples a primitive where the
+  soft backend's integer point does, so at 1x the two cover the same pixels, but for the hardware's edge rules on
+  slanted edges. Lines are drawn through the pixels' centres.
+- **Textures** are 256 x 256 pages decoded from picture memory when the primitive is drawn: the page at its colour
+  depth, through its CLUT and the texture window, colour 0 transparent (alpha test). A decode is kept while picture
+  memory under its page and CLUT is unchanged (cells of 64 x 16 pixels, stamped at each write). Each page, CLUT,
+  window and variant has its own GPU copy (`Material::tex0`). Sampling is point, as on the PS1.
+- **Semi-transparency**: B/2 + F/2, B + F, B - F and B + F/4 as the GS blend (A - B) * C + D with a fixed C. A
+  textured semi-transparent primitive is drawn twice: its texels without the semi-transparency bit opaque, then
+  those with it blended.
+- **Not reproduced**: the mask bit (set and check), dithering, the 24-bit display (shown by the soft picture), the
+  sub-pixel positions the GTE computes (vertices are whole pixels, as libgpu has them).
 
 ## 5. Order of work
 
@@ -130,9 +160,11 @@ as PNG at given frames, to scratch folders only.
 5. Done: libspu natively, and CD-DA. The first game reaches no SPU register. Its sound plays in the window, and a
    headless run can write it to a WAV file. Its game logic is unchanged: the same GTE operation count over its
    1,500-frame level run. Not yet compared with a console by ear.
-6. Later:
+6. Done: the GL picture. The first game's window draws its picture at the window's resolution. Its game state is the
+   same as with the soft picture, and the two pictures match but for resolution (scenes compared at six VBlanks
+   from the menus to the first level).
+7. Later:
    - libsnd, reverb and the SPU's IRQ (for the games that use them);
-   - the OpenGL backend for libgpu (higher resolutions);
    - the R3000A profile in bozo-recomp;
    - save states.
 
@@ -154,6 +186,15 @@ These tests run with `BOZO_PS1`.
   - a voice from an SpuVoiceAttr with every field, keyed on and off, through all four key statuses;
   - the VBlank's samples: full volume on both sides, then one side silenced, then the release;
   - libspu's note-to-pitch conversion: octaves, a semitone, the 0x3FFF limit.
+- `ps1_scene`: the GL picture's recorder over the soft backend, without a window:
+  - a buffer never drawn into, and a display turned off, left to the soft picture;
+  - a flip, a clear before the first draw (in the backdrop, not a fold), then a flat triangle, a textured
+    semi-transparent rectangle and a Gouraud semi-transparent quad: their positions, colours, texture coordinates
+    and clip;
+  - a 4-bit page decoded through its CLUT: the opaque, semi-transparent and transparent texels in each variant;
+  - the B + F and B - F modes as blends;
+  - a primitive outside every buffer not kept;
+  - an image loaded over a buffer's draws folding them into its backdrop.
 - `ps1_lifter`: the lifter run on a hand-assembled program, with the C++ it emits compiled and run. The program
   covers delay slots (a branch's and a call's), a return through a copy of `ra`, the `ra`-skip idiom, and an
   unaligned word through `lwr`/`lwl`.
