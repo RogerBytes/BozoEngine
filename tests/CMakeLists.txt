@@ -544,6 +544,13 @@ if(BOZO_PS1)
   endif()
   add_test(NAME ps1_scene COMMAND bozo-ps1-scene-tests)
   set_tests_properties(ps1_scene PROPERTIES TIMEOUT 10)
+  add_executable(bozo-ps1-movie-tests ps1/movie_tests.cpp)
+  target_link_libraries(bozo-ps1-movie-tests PRIVATE bozo_ps1)
+  if(MINGW)
+    target_link_options(bozo-ps1-movie-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_movie COMMAND bozo-ps1-movie-tests)
+  set_tests_properties(ps1_movie PROPERTIES TIMEOUT 10)
 
   set(ps1_lift_dir ${CMAKE_CURRENT_BINARY_DIR}/ps1_lift)
   add_custom_command(

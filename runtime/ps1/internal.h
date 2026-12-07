@@ -68,10 +68,15 @@ void gpu_note_draw_list();
 void libcd_vblank(Ctx *c);
 // libcd's CD-DA (libcd.cpp): up to `frames` stereo samples of the playing track for this VBlank (0 when none plays)
 size_t libcd_audio(int16_t *out, size_t frames);
+// libcd (libcd.cpp): play and streaming stopped (LoadExec)
+void libcd_stop();
+// libcd (libcd.cpp, tests): an XA-ADPCM sector decoded to the CD input, and the stereo pairs waiting there
+void libcd_xa_sector(const uint8_t *raw);
+size_t libcd_xa_pending();
 
 // libspu (libspu.cpp): the mixer from the run's start, each VBlank's samples, the frame record's digest of them, and
 // libcd's set-up of the CD's sound input (native CdInit)
-namespace bozo::ps1 { struct LibspuData; struct Options; }
+namespace bozo::ps1 { struct LibspuData; struct LibpressData; struct Options; }
 void spu_start(const bozo::ps1::LibspuData &data);
 void spu_vblank();
 uint64_t spu_audio_hash();
@@ -83,3 +88,10 @@ uint16_t spu_note_pitch(uint32_t centerNote, uint32_t centerFine, uint32_t note,
 void dma_complete(int ch);
 void rt_deliver_event(Ctx *c, uint32_t cls, uint32_t spec);
 const bozo::ps1::Options *rt_options();
+// The runtime (runtime.cpp): a pending interrupt delivered now when interrupts are on (a native's transfer that ends as
+// the call returns), and the running program's libpress data
+void rt_deliver_irq(Ctx *c);
+bozo::ps1::LibpressData rt_libpress();
+
+// libpress (libpress.cpp): the decoded words waiting for MDEC_out (tests)
+size_t mdec_pending_words();

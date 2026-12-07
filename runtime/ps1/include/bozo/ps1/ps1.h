@@ -28,8 +28,29 @@ namespace bozo::ps1
         void CdRead(Ctx *c);
         void CdReadSync(Ctx *c);
         void CdReadyCallback(Ctx *c); // (func): reports and the end of a track (AutoPause) are passed to it
+        void CdControlB(Ctx *c);      // (com, param, result): CdControl, complete when it returns
+        void CdMix(Ctx *c);           // (atv): the CD's sound into the sound processor's input
+        void CdSearchFile(Ctx *c);    // (file, name): the file's position and size from the disc's directories
+        // libcd's streaming library (runtime/ps1/libcd.cpp): STR movies' frames into the game's ring buffer, their
+        // XA-ADPCM sound to the CD input
+        void StSetRing(Ctx *c);       // (ring, sectors)
+        void StClearRing(Ctx *c);     // ()
+        void StUnSetRing(Ctx *c);     // ()
+        void StSetStream(Ctx *c);     // (mode, start frame, end frame, func1, func2)
+        void CdRead2(Ctx *c);         // (mode): ReadS from the Setloc position
+        void StGetNext(Ctx *c);       // (&data, &header): a whole frame
+        void StFreeRing(Ctx *c);      // (data)
+        void StCdInterrupt(Ctx *c);   // (): the library's sector handler (nothing to do here)
+        // libpress's driver (runtime/ps1/libpress.cpp): the functions DecDCTin, DecDCTout, DecDCTReset and
+        // DecDCTPutEnv reach the MDEC through. libpress itself (DecDCTvlc included) stays the game's code.
+        void MdecReset(Ctx *c);       // (option): 0 with libpress's default tables (LibpressData)
+        void MdecIn(Ctx *c);          // (address, words): a command and its parameters
+        void MdecOut(Ctx *c);         // (address, words): decoded words out
+        void MdecSync(Ctx *c);        // MDEC_in_sync / MDEC_out_sync (mode)
+        void MdecStatus(Ctx *c);      // (): the status word
         // libetc / libpad (runtime/ps1/runtime.cpp)
         void StartPAD(Ctx *c);
+        void StopPAD(Ctx *c);
         void VSync(Ctx *c);
         // libgpu's driver (runtime/ps1/libgpu.cpp): the table of functions libgpu's public calls reach the hardware
         // through. libgpu itself stays the game's code; these answer what it asks of the GPU.
@@ -72,6 +93,14 @@ namespace bozo::ps1
         uint32_t sampleNotes = 0;      // u16[24]: each voice's sample note (SpuVoiceAttr's sample_note)
     };
 
+    // Where the game's libpress keeps its two default commands to the MDEC (the quantisation tables and the cosine
+    // table, each a command word and 32 parameter words), which MDEC_reset(0) sends (0: none).
+    struct LibpressData
+    {
+        uint32_t quantCommand = 0;
+        uint32_t scaleCommand = 0;
+    };
+
     // The sound's rate: the PS1's sound processor's, 735 stereo samples a VBlank.
     constexpr uint32_t kAudioRate = 44100u;
 
@@ -81,12 +110,19 @@ namespace bozo::ps1
     // The lifted executable: its function table (tools/ps1/ps1_lift.py's <prefix>_table, sorted by address) and the
     // addresses its calls reach through the dispatcher (<prefix>_routed: the lift's --externals). A native bound to an
     // address the lift did not route would be bypassed by direct calls: run() refuses to start then.
+    //
+    // A disc may hold several: the one SYSTEM.CNF boots, and those it starts with the BIOS's LoadExec. Each names its
+    // file on the disc and binds its own natives; run(programs, ...) starts the first and switches at each LoadExec.
     struct Program
     {
         const FuncEntry *table = nullptr;
         unsigned count = 0;
         const uint32_t *routed = nullptr;
         unsigned routedCount = 0;
+        std::string exe;                   // its file on the disc (empty: Options::exe, or SYSTEM.CNF's BOOT)
+        void (*bind)() = nullptr;          // binds its natives when it starts (null: those bound before run)
+        const LibspuData *libspu = nullptr; // its libspu's variables (null: Options::libspu)
+        LibpressData libpress;             // its libpress's default commands
     };
 
     // What one VBlank shows: the displayed area of picture memory as RGBA (R in the low byte, alpha 0x80), rows of
@@ -124,6 +160,9 @@ namespace bozo::ps1
     // Loads the executable from the disc, runs it from its entry point until it stops (frameLimit, stop, or a fault),
     // and returns the exit code: 0 stopped as asked, otherwise a fault (the log says which).
     int run(const Program &program, const Options &options);
+    // Runs programs[0]; the BIOS's LoadExec(name, ...) loads the program whose exe is that name and starts it at its
+    // entry with the stack LoadExec gives, the kernel's state (handlers, events, interrupts) as at the start.
+    int run(const std::vector<Program> &programs, const Options &options);
 
     // The VBlanks so far (any thread).
     uint64_t frames();

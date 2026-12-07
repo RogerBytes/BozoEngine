@@ -16,12 +16,13 @@ the game's own calls (arguments, the memory they change, what callers expect) an
 
 | Layer | Where | What |
 |---|---|---|
-| Lifter | `tools/ps1/` | R3000A (MIPS I + GTE) to C++, one function per guest function. Python, moved from the proof of concept as it is. An R3000A profile in bozo-recomp comes later and is checked against this lifter's output. |
+| Lifter | `tools/ps1/` | R3000A (MIPS I + GTE) to C++, one function per guest function. Python, moved from the proof of concept as it is. `--namespace` puts a program's functions in a C++ namespace, so two programs of one disc link together (without it the output is unchanged). An R3000A profile in bozo-recomp comes later and is checked against this lifter's output. |
 | CPU runtime | `runtime/ps1/runtime.cpp`, `bozo/ps1/recomp.h` | the guest context, the memory map, the dispatcher, non-local returns, code modules loaded at run time |
-| Kernel | `runtime/ps1/runtime.cpp` | the BIOS's A0/B0/C0 functions answered natively, events, the interrupt chain, the VBlank |
+| Kernel | `runtime/ps1/runtime.cpp` | the BIOS's A0/B0/C0 functions answered natively, events, the interrupt chain, the VBlank, LoadExec as a switch between a port's programs |
 | GTE | `runtime/ps1/gte.cpp` | the geometry coprocessor's registers and commands |
 | libetc | `runtime/ps1/runtime.cpp` | VSync, the pads (StartPAD / the pad buffers) |
-| libcd | `runtime/ps1/libcd.cpp`, `disc.cpp` | CdInit, CdControl(F), CdSync, CdReady, CdRead(Sync), over a model of the drive's position (CD-DA play, reports) read from the player's .cue/.bin |
+| libcd | `runtime/ps1/libcd.cpp`, `disc.cpp` | CdInit, CdControl(F/B), CdSync, CdReady, CdRead(Sync), CdMix, CdSearchFile, over a model of the drive's position (CD-DA play, reports) read from the player's .cue/.bin; the streaming library (StSetRing, StSetStream, CdRead2, StGetNext, StFreeRing) and its XA-ADPCM audio |
+| libpress | `runtime/ps1/libpress.cpp` | libpress's driver (MDEC_reset, MDEC_in, MDEC_out, their syncs, status): the MDEC's decoding done natively |
 | libgpu | `runtime/ps1/libgpu.cpp` | libgpu's driver: the table of functions its public calls reach the GPU through (queue, GP1, packets, ordering tables, image load/store, clear, reset, sync, status), answered natively, its primitives handed to a backend |
 | libspu | `runtime/ps1/libspu.cpp` | the functions of libspu that reach the sound processor (its set-up, transfers, the internal register setters, voice attributes, keys and their status, voice and main volumes), answered on the engine's native mixer (`bozo/audio/mixer.h`); CD-DA from the drive's play position |
 | Soft backend | `runtime/ps1/soft_gpu.cpp` | the first backend: a software rasteriser over a 1024 x 512 16-bit picture memory, the authority on picture memory |
@@ -78,7 +79,27 @@ means the following.
 - **CD-DA** plays from the drive model's position: the raw sectors of the track playing (any file of the .cue), 588
   samples a sector, 735 a VBlank, at the CD volume libcd's initialisation sets. Native CdInit sets that volume, as
   libcd's reset does, and libspu's `_spu_init` turns the CD input off, so the result follows the game's
-  initialisation order.
+  initialisation order. CdMix's four attenuations apply to the CD's sound; CdInit puts them back to 0x80 (left to
+  left, right to right), as libcd's reset does.
+- **Movies: libcd's streaming, at its public calls.** StSetRing, StSetStream, CdRead2, StGetNext, StFreeRing and
+  StUnSetRing are answered natively. A read with the streaming bit moves through the file at the drive's speed (150
+  sectors a second at double speed) and puts each video sector of a frame in the library's ring, as the library lays
+  it out: a 32-byte header a slot (its first halfword the slot's state), then the slots' 2,016-byte data. StGetNext
+  hands out a whole frame; StFreeRing frees it. Audio sectors that pass the Setfilter file and channel are decoded
+  as XA-ADPCM (psx-spx "CDROM XA Audio ADPCM Compression": the four filters, 4- and 8-bit, mono and stereo, 37.8 and
+  18.9 kHz), resampled to 44.1 kHz and played as the CD input, after 3,000 stereo pairs are there.
+- **Movies: libpress, at its driver.** libpress's DecDCTin, DecDCTout and their callbacks stay the game's code; they
+  reach the MDEC only through MDEC_reset, MDEC_in, MDEC_out, their syncs and status, which are answered natively.
+  MDEC_in decodes the command it is given (psx-spx "MDEC"): the quantisation tables, or macroblocks (run-length
+  codes, zigzag order, dequantisation, the inverse DCT, YUV to RGB) to 24, 15, 8 or 4-bit pixels. MDEC_out copies
+  the next pixels and delivers DMA1's end interrupt at once, so libpress's out callback runs as on the hardware.
+  MDEC_reset(0) sends the library's two default commands; a port gives their addresses (`ps1::LibpressData`).
+- **Several programs.** A disc may start with a program that runs another through LoadExec (A0:51), a movie player
+  in front of the game for instance. A port lifts each program (the lifter's `--namespace` keeps their names apart)
+  and gives `ps1::run` the list, each with its executable's name and its bindings. LoadExec ends the running
+  program: the kernel's state (handlers, events, interrupt masks, DMA, pads, root counters, the module seen last)
+  and libcd are reset, the overrides cleared, and the named program is bound, loaded from the disc and started with
+  the stack LoadExec gives.
 - **Sound output.** Each VBlank's samples go to the port (`Options::onAudio`), to a WAV file, or to the window's sound
   device at 44.1 kHz (`app::AudioOptions::rate`; the device converts the rate). Each frame's record carries their
   digest, so the per-frame regression runs cover the sound too.
@@ -165,7 +186,10 @@ engine renderer:
 6. Done: the GL picture. The first game's window draws its picture at the window's resolution. Its game state is the
    same as with the soft picture, and the two pictures match but for resolution (scenes compared at six VBlanks
    from the menus to the first level).
-7. Later:
+7. Done: movies (libcd's streaming, XA-ADPCM, libpress's driver) and LoadExec between programs. The first game's
+   boot program plays both its movies with their sound and starts the game, which is the same as when started
+   alone (its baselines are unchanged).
+8. Later:
    - libsnd, reverb and the SPU's IRQ (for the games that use them);
    - the R3000A profile in bozo-recomp;
    - save states.
@@ -197,6 +221,11 @@ These tests run with `BOZO_PS1`.
   - the B + F and B - F modes as blends;
   - a primitive outside every buffer not kept;
   - an image loaded over a buffer's draws folding them into its backdrop.
+- `ps1_movie`: the movie natives on a guest RAM of their own:
+  - a flat macroblock in 24-bit and 15-bit output, every pixel known;
+  - a macroblock with one horizontal frequency: the ramp across its first block, the other blocks flat;
+  - an XA sector of known samples: its count, the start after 3,000 pairs, the samples and the resampling rate;
+  - CdMix silencing the CD's sound, and CdInit putting it back.
 - `ps1_lifter`: the lifter run on a hand-assembled program, with the C++ it emits compiled and run. The program
   covers delay slots (a branch's and a call's), a return through a copy of `ra`, the `ra`-skip idiom, and an
   unaligned word through `lwr`/`lwl`.

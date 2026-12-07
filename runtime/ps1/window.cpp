@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdio>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "bozo/app/audio_device.h"
@@ -21,6 +22,11 @@
 namespace bozo::ps1
 {
     int runWindowed(const Program &program, Options options, const WindowRun &window)
+    {
+        return runWindowed(std::vector<Program>{program}, std::move(options), window);
+    }
+
+    int runWindowed(const std::vector<Program> &programs, Options options, const WindowRun &window)
     {
         app::DevicePad devices;
         app::FramePacer pacer;
@@ -105,7 +111,7 @@ namespace bozo::ps1
         windowOptions.captureFrames = window.captureFrames;
         windowOptions.captureScene = !window.captureFrames.empty();
         app::Game game;
-        game.run = [&] { return run(program, options); };
+        game.run = [&] { return run(programs, options); };
         game.stop = [&] { stop.store(true); };
         game.framesEnded = [] { return frames(); };
         const int code = app::runWindow(windowOptions, game, &devices);

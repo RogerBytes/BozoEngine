@@ -27,6 +27,7 @@ uint8_t g_scratch[1024];
 namespace
 {
     struct StopRun { int code; };
+    struct ProgramSwitch { std::string name; uint32_t sp; }; // the BIOS's LoadExec
     struct ExceptionReturn {};
     struct LongJump { uint32_t buf; uint32_t value; };
 
@@ -37,6 +38,7 @@ namespace
     unsigned g_tableSize = 0;
     uint32_t g_textLo = 0, g_textHi = 0;
     const bozo::ps1::Options *g_options = nullptr;
+    bozo::ps1::LibpressData g_libpress; // the running program's
     std::atomic<uint64_t> g_vblanks{0};
     std::vector<uint32_t> g_picture(1024 * 512);
     int32_t g_ticksPerFrame = 20000;
@@ -483,6 +485,10 @@ void rt_events(Ctx *c)
     deliver_irq(c);
 }
 
+// A native's transfer just ended (libpress): its interrupt now, as the hardware would raise it while the call returns
+void rt_deliver_irq(Ctx *c) { deliver_irq(c); }
+bozo::ps1::LibpressData rt_libpress() { return g_libpress; }
+
 // ---- I/O -----------------------------------------------------------------------------------------------------------
 static Ctx *g_ctx;
 
@@ -733,8 +739,11 @@ static void bios(Ctx *c, uint32_t table, uint32_t n)
     case 0xA039: rt_log("InitHeap(%08x, %u)", a0, a1); return;
     case 0xA03F: { std::string s = guest_printf(c, a0, 1); rt_log("printf: %s", s.c_str()); v0 = (uint32_t)s.size(); return; }
     case 0xA044: return; // FlushCache: nothing cached here
+    case 0xA051: // LoadExec(name, stack base, stack offset): run() loads it and starts it
+        rt_log("LoadExec(%s, %08x, %08x)", guest_string(a0).c_str(), a1, a2);
+        throw ProgramSwitch{guest_string(a0), a1 + a2};
     case 0xA049: gp0_write(a0); return; // GPU_cw: one word of primitives
-    case 0xA070: case 0xA072: return; // _bu_init, _96_remove
+    case 0xA070: case 0xA071: case 0xA072: return; // _bu_init, _96_init, _96_remove: the kernel's own drivers
     case 0xB007: deliver_event(c, a0, a1); return; // DeliverEvent(class, spec)
     // Memory card (psx-spx "BIOS Memory Card Functions"): no card is inserted. _card_info / _card_load answer
     // with the SwCARD event EvSpTIMOUT, which is what the kernel reports for an empty slot.
@@ -769,6 +778,23 @@ static void bios(Ctx *c, uint32_t table, uint32_t n)
     }
 }
 
+// LoadExec: the kernel's state back to the start for the next program (its interrupt handlers, events, the pad buffers
+// and the DMA channels' set-up belonged to the last one)
+static void kernel_reset()
+{
+    g_hook = 0;
+    g_irqChains.clear();
+    g_events.clear();
+    g_istat = g_imask = 0;
+    g_inIrq = false;
+    g_dicr = 0;
+    for (auto &ch : g_dma) ch[0] = ch[1] = ch[2] = 0;
+    g_padStarted = false;
+    g_padBuf[0] = g_padBuf[1] = g_padSize[0] = g_padSize[1] = 0;
+    g_rootCounter.clear();
+    g_active = nullptr;
+}
+
 void rt_register_module(const ModuleDesc *m) { modules().push_back(m); }
 
 void rt_override(uint32_t addr, Fn fn, const char *name) { g_overrides[addr] = {fn, name}; }
@@ -790,6 +816,12 @@ namespace bozo::ps1
         void StartPAD(Ctx *c)
         {
             g_padStarted = true;
+            c->r[2] = 1;
+        }
+        // StopPAD: the same library's stop (through the same kernel RAM): the pads are no longer read
+        void StopPAD(Ctx *c)
+        {
+            g_padStarted = false;
             c->r[2] = 1;
         }
 
@@ -843,12 +875,13 @@ namespace bozo::ps1
         }
     }
 
-    int run(const Program &program, const Options &options)
+    int run(const Program &program, const Options &options) { return run(std::vector<Program>{program}, options); }
+
+    int run(const std::vector<Program> &programs, const Options &options)
     {
+        if (programs.empty()) return 2;
         g_options = &options;
-        spu_start(options.libspu);
-        g_table = program.table;
-        g_tableSize = program.count;
+        spu_start(programs[0].libspu ? *programs[0].libspu : options.libspu);
         g_outDir = options.outDir;
         g_frameLimit = options.frameLimit;
         g_ticksPerFrame = options.ticksPerVBlank > 0 ? options.ticksPerVBlank : 20000;
@@ -863,40 +896,54 @@ namespace bozo::ps1
                 return 2;
             }
         }
-        for (const auto &[addr, o] : g_overrides)
-            if (std::find(program.routed, program.routed + program.routedCount, addr) == program.routed + program.routedCount)
-            {
-                rt_log("FATAL: %s bound at %08x, which the lift does not route through the dispatcher (add it to --externals)",
-                       o.second, addr);
-                return 2;
-            }
         if (!disc_open(options.cue))
         {
             rt_log("FATAL: cannot open the disc image %s", options.cue.c_str());
             return 2;
         }
-        const std::string exeName = options.exe.empty() ? bootName() : options.exe;
-        std::vector<uint8_t> exe;
-        if (!disc_read_file(exeName, exe) || exe.size() < 0x800 || std::memcmp(exe.data(), "PS-X EXE", 8) != 0)
+        // A program starting: its natives bound, its file loaded from the disc; its entry point (0: it cannot start)
+        auto start = [&](const Program &program) -> uint32_t
         {
-            rt_log("FATAL: %s not found on the disc (or not a PS-X EXE)", exeName.c_str());
-            return 2;
-        }
-        uint32_t pc, text, size;
-        std::memcpy(&pc, &exe[0x10], 4);
-        std::memcpy(&text, &exe[0x18], 4);
-        std::memcpy(&size, &exe[0x1C], 4);
-        size = std::min<uint32_t>(size, (uint32_t)exe.size() - 0x800);
-        std::memcpy(g_ram + (text & 0x1FFFFF), exe.data() + 0x800, size);
-        g_textLo = 0x80000000u | (text & 0x1FFFFFu);
-        g_textHi = g_textLo + size;
-        rt_log("%s loaded: text %08x size %08x entry %08x, %u lifted functions", exeName.c_str(), text, size, pc, g_tableSize);
-
-        for (uint32_t k = 0; k < 0x100; ++k) // kernel tables (B0 at 0x874, C0 at 0x674): entries to empty RAM
-        {
-            wr32(0x874 + 4 * k, 0x2000 + 0x80 * k);
-            if (k < 0x80) wr32(0x674 + 4 * k, 0xA000 + 0x80 * k);
-        }
+            if (program.bind)
+            {
+                g_overrides.clear();
+                program.bind();
+            }
+            for (const auto &[addr, o] : g_overrides)
+                if (std::find(program.routed, program.routed + program.routedCount, addr) == program.routed + program.routedCount)
+                {
+                    rt_log("FATAL: %s bound at %08x, which the lift does not route through the dispatcher (add it to --externals)",
+                           o.second, addr);
+                    return 0;
+                }
+            g_table = program.table;
+            g_tableSize = program.count;
+            g_libpress = program.libpress;
+            const std::string exeName = !program.exe.empty() ? program.exe : !options.exe.empty() ? options.exe : bootName();
+            std::vector<uint8_t> exe;
+            if (!disc_read_file(exeName, exe) || exe.size() < 0x800 || std::memcmp(exe.data(), "PS-X EXE", 8) != 0)
+            {
+                rt_log("FATAL: %s not found on the disc (or not a PS-X EXE)", exeName.c_str());
+                return 0;
+            }
+            uint32_t pc, text, size;
+            std::memcpy(&pc, &exe[0x10], 4);
+            std::memcpy(&text, &exe[0x18], 4);
+            std::memcpy(&size, &exe[0x1C], 4);
+            size = std::min<uint32_t>(size, (uint32_t)exe.size() - 0x800);
+            std::memcpy(g_ram + (text & 0x1FFFFF), exe.data() + 0x800, size);
+            g_textLo = 0x80000000u | (text & 0x1FFFFFu);
+            g_textHi = g_textLo + size;
+            rt_log("%s loaded: text %08x size %08x entry %08x, %u lifted functions", exeName.c_str(), text, size, pc, g_tableSize);
+            for (uint32_t k = 0; k < 0x100; ++k) // kernel tables (B0 at 0x874, C0 at 0x674): entries to empty RAM
+            {
+                wr32(0x874 + 4 * k, 0x2000 + 0x80 * k);
+                if (k < 0x80) wr32(0x674 + 4 * k, 0xA000 + 0x80 * k);
+            }
+            return pc;
+        };
+        uint32_t pc = start(programs[0]);
+        if (!pc) return 2;
         if (const char *w = std::getenv("PS1_WATCH"))
         {
             unsigned lo = 0, hi = 0;
@@ -958,25 +1005,74 @@ namespace bozo::ps1
         c->budget = g_ticksPerFrame;
         g_sr = 0x40000000u; // COP2 usable, interrupts off: as LoadExec leaves it
         int code = 0;
-        try
+        while (true)
         {
-            rt_call(c, pc);
-            rt_log("the program returned from its entry point");
-            code = 1;
-        }
-        catch (const StopRun &s)
-        {
-            code = s.code;
-        }
-        catch (const LongJump &j)
-        {
-            rt_log("FATAL: longjmp(%08x) with no setjmp frame to return to", j.buf);
-            code = 6;
-        }
-        catch (const ExceptionReturn &)
-        {
-            rt_log("FATAL: ReturnFromException outside an interrupt");
-            code = 7;
+            try
+            {
+                rt_call(c, pc);
+                rt_log("the program returned from its entry point");
+                code = 1;
+            }
+            catch (const ProgramSwitch &p)
+            {
+                // LoadExec: the program of that name, from its entry, on the stack given; the kernel as at the start
+                // (the handlers, events and interrupts the last program set up were its own code's)
+                std::string name = p.name;
+                const size_t colon = name.find(':');
+                if (colon != std::string::npos) name = name.substr(colon + 1);
+                const Program *next = nullptr;
+                auto same = [](std::string a, std::string b) {
+                    auto norm = [](std::string &x) {
+                        for (char &ch : x) ch = ch == '/' ? '\\' : (char)std::toupper((unsigned char)ch);
+                        while (!x.empty() && x[0] == '\\') x.erase(0, 1);
+                        if (const size_t semi = x.find(';'); semi != std::string::npos) x.erase(semi);
+                    };
+                    norm(a);
+                    norm(b);
+                    return a == b;
+                };
+                for (const Program &q : programs)
+                    if (!q.exe.empty() && same(q.exe, name)) next = &q;
+                if (!next)
+                {
+                    rt_log("FATAL: LoadExec(%s): no lifted program of that name", p.name.c_str());
+                    code = 8;
+                    break;
+                }
+                kernel_reset();
+                libcd_stop();
+                if (next->libspu) spu_start(*next->libspu);
+                pc = start(*next);
+                if (!pc)
+                {
+                    code = 2;
+                    break;
+                }
+                const uint64_t ticks = c->ticks, gteOps = c->gte_ops;
+                std::memset(c, 0, sizeof *c);
+                c->ticks = ticks;
+                c->gte_ops = gteOps;
+                c->budget = g_ticksPerFrame;
+                c->r[29] = p.sp ? p.sp : options.stack;
+                c->r[30] = c->r[29];
+                g_sr = 0x40000000u;
+                continue;
+            }
+            catch (const StopRun &s)
+            {
+                code = s.code;
+            }
+            catch (const LongJump &j)
+            {
+                rt_log("FATAL: longjmp(%08x) with no setjmp frame to return to", j.buf);
+                code = 6;
+            }
+            catch (const ExceptionReturn &)
+            {
+                rt_log("FATAL: ReturnFromException outside an interrupt");
+                code = 7;
+            }
+            break;
         }
         rt_log("stopped: code %d after %u frames, %llu checkpoints, %llu GTE ops; first draw in frame %u; in fn %08x; "
                "%llu GPU register accesses",

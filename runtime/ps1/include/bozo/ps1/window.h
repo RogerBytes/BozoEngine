@@ -32,4 +32,6 @@ namespace bozo::ps1
     // Runs `program` as run() does (options.onVBlank, pad and stop are the window's), in the window until it closes or
     // the game stops. Returns the game's exit code (3: no window).
     int runWindowed(const Program &program, Options options, const WindowRun &window);
+    // The same for a disc's programs (run(programs, ...): the first, then each LoadExec starts).
+    int runWindowed(const std::vector<Program> &programs, Options options, const WindowRun &window);
 }

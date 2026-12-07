@@ -4,6 +4,7 @@ add_library(bozo_ps1 STATIC
   runtime.cpp
   gte.cpp
   libcd.cpp
+  libpress.cpp
   libgpu.cpp
   libspu.cpp
   disc.cpp
