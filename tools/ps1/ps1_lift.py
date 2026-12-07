@@ -57,7 +57,7 @@ def reads(i):
 
 
 class Lifter:
-    def __init__(self, img, externals=(), calls=()):
+    def __init__(self, img, externals=(), calls=(), pointers=()):
         self.img = img
         self.externals = set(externals)
         self.warn = []
@@ -74,6 +74,16 @@ class Lifter:
                 if n1.op == "jr" and n1.rs == 10 and n2.op == "addiu" and n2.rt == 9 and n2.imm == 0x13:
                     setjmp_stubs.add(i.addr)
         self.setjmp_points = {i.addr + 8 for i in img.range() if i.op == "jal" and i.target in setjmp_stubs}
+        # functions nothing names (reached through pointers built at run time): after the previous function's
+        # `jr ra; delay`, an instruction opening a stack frame (`addiu sp, sp, -N`)
+        for i in img.range():
+            if i.op == "addiu" and i.rs == 29 and i.rt == 29 and i.simm < 0 and i.addr not in starts and self.plausible(i.addr):
+                starts.add(i.addr)
+        # code pointers held in the level modules' data (callbacks into the executable): a function start where one
+        # fits (after the previous function's `jr ra; delay`), otherwise ignored (data that only looks like a pointer)
+        for t in pointers:
+            if img.contains(t) and t % 4 == 0 and t not in starts and self.plausible(t):
+                starts.add(t)
         # targets the level modules call or jump to: a function start if one fits there, else an extra entry
         for t in calls:
             if img.contains(t) and t not in starts:
@@ -463,6 +473,8 @@ def main():
     ap.add_argument("--files", type=int, default=8)
     ap.add_argument("--externals", help="file of 'ADDR name' lines answered by the runtime")
     ap.add_argument("--calls", nargs="*", default=[], help="files of hex addresses the level modules call (ps1_lift_module.py)")
+    ap.add_argument("--pointers", nargs="*", default=[],
+                    help="files of hex words in the level modules' data that may point at executable code (ps1_lift_module.py)")
     a = ap.parse_args()
     ext = []
     if a.externals:
@@ -470,10 +482,12 @@ def main():
             line = line.split("#")[0].split()
             if line:
                 ext.append(int(line[0], 16))
-    calls = set()
+    calls, pointers = set(), set()
     for fn in a.calls:
         calls |= {int(w, 16) for w in open(fn).read().split()}
-    Lifter(Image.from_exe(a.exe), ext, sorted(calls)).run(a.out, a.prefix, a.files)
+    for fn in a.pointers:
+        pointers |= {int(w, 16) for w in open(fn).read().split()}
+    Lifter(Image.from_exe(a.exe), ext, sorted(calls), sorted(pointers)).run(a.out, a.prefix, a.files)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,8 @@ which reads its game's own format: {offset: (kind, K)}, kind "word" (a 32-bit po
 half), "j" (a j/jal target field), the relocated value being base + K. The module is lifted at offset 0 and every
 relocated constant is emitted as `MB + K`, MB being the base the runtime learns when the game first calls the module
 (bozo/ps1/recomp.h, ModuleDesc). Jumps and calls the relocations do not cover are absolute: they go into the
-executable, and are written to <name>.calls for its lift (ps1_lift.py --calls).
+executable, and are written to <name>.calls for its lift (ps1_lift.py --calls). Unrelocated words that point
+into RAM go to <name>.pointers (--pointers): the lift keeps those that land on a function start.
 
   from ps1_lift_module import ModuleLifter
   ModuleLifter(name, binary, relocations).run(out_dir)
@@ -97,6 +98,17 @@ class ModuleLifter(Lifter):
                         out_calls.add(t)
         with open(os.path.join(outdir, self.name + ".calls"), "w") as fh:
             fh.write("".join(f"{t:08x}\n" for t in sorted(out_calls)))
+        # unrelocated words in the module that point into RAM: maybe code pointers into the executable (callbacks
+        # the module's data hands it), for its lift (--pointers), which keeps only those at a function start
+        out_ptrs = set()
+        for o in range(0, len(self.img.data) - 3, 4):
+            if o in self.reloc:
+                continue
+            w = struct.unpack_from("<I", self.img.data, o)[0]
+            if 0x80010000 <= w < 0x80200000:
+                out_ptrs.add(w)
+        with open(os.path.join(outdir, self.name + ".pointers"), "w") as fh:
+            fh.write("".join(f"{t:08x}\n" for t in sorted(out_ptrs)))
         rows = [(st, self.fname(st)) for st in self.starts] + [(e, self.ename(e)) for f in analysed for e in f["entries"]]
         relocated = set()
         for off, (kind, _) in self.reloc.items():
