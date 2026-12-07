@@ -15,6 +15,14 @@
 //
 // CD-DA (libcd.cpp's drive) is added to each VBlank's samples at the CD volume libcd's initialisation sets.
 //
+// The processor's registers (0x1F801C00-0x1F801FFF, psx-spx "SPU Control and Status Registers") are answered too, for
+// a libspu that writes them itself rather than through a setter a port binds: each write goes where the setter's
+// would, a read gives back what was written, or the voice's envelope, the ended voices, the status. The reverb plays
+// from its 32 registers and its work area (mBASE to the end of sound memory) on the mixer's reverb. The interrupt:
+// the IRQ address reached by a voice reading its block, a transfer writing over it, or the capture buffers' position
+// (bytes 0x0000-0x0FFF) while SPUCNT's bit 6 is set, sets SPUSTAT's bit 6 and raises interrupt 9; clearing SPUCNT's
+// bit 6 acknowledges it. Not played: pitch modulation, noise, the external input, the CD input's reverb, the mute bit.
+//
 // Register meanings, encodings and the voice attribute layout: psx-spx "Sound Processing Unit (SPU)"; the libspu
 // calls' arguments and effects as read from the game's code (docs/RECOMP_NOTES.md in the port).
 #include "bozo/audio/mixer.h"
@@ -47,7 +55,10 @@ namespace
         bool transferRead = false;     // the transfer direction: sound memory to RAM
         uint16_t cdVolume[2] = {0, 0}; // the CD input's volume (libcd's CdInit: 0x3FFF)
         bool cdOn = false;             // the CD input enabled (libcd's CdInit; _spu_init turns it off)
-        uint32_t reverbBase = 0;       // the reverb work area's start (8-byte units): kept, no reverb is played
+        uint32_t reverbBase = 0;       // the reverb work area's start (mBASE, 8-byte units)
+        uint16_t regs[0x200] = {};     // the registers as last written (0x1F801C00 on), for their read-back
+        uint32_t reverbVoices = 0;     // EON: the voices sent to the reverb
+        bool irqFlag = false;          // SPUSTAT's bit 6: the IRQ address reached since SPUCNT's bit 6 was last set
         std::vector<int16_t> frames = std::vector<int16_t>(2u * kFramesPerVBlank);
     };
     Spu *g_spu = nullptr;
@@ -59,6 +70,11 @@ namespace
             g_spu = new Spu;
             Mixer::setGaussianInterpolation(true); // the PS1's interpolation
             g_spu->mixer.setPortStream(&g_spu->cd);
+            g_spu->mixer.setCaptureAreas(0x000u, 0x800u); // the PS1's capture buffers: bytes 0x0000-0x0FFF
+            g_spu->mixer.setIrqCallback([](int) {
+                g_spu->irqFlag = true;
+                rt_raise_irq(9);
+            });
         }
         return *g_spu;
     }
@@ -75,6 +91,12 @@ namespace
     void setRegister(uint32_t index, uint16_t value)
     {
         Spu &s = spu();
+        if (index < 0x200u) s.regs[index] = value;
+        if (index >= 0xE0u && index < 0x100u) // the reverb's 32 registers: dAPF1 .. vRIN
+        {
+            s.mixer.setReverbRegister(kGroup, static_cast<int>(index - 0xE0u), value);
+            return;
+        }
         if (index < 0xC0u)
         {
             const int voice = static_cast<int>(index >> 3);
@@ -98,12 +120,41 @@ namespace
         case 0xC5: s.mixer.keyOn(kGroup, (uint32_t)value << 16); s.keyedOn |= (uint32_t)value << 16; return;
         case 0xC6: s.mixer.keyOff(kGroup, value); s.keyedOn &= ~(uint32_t)value; return;
         case 0xC7: s.mixer.keyOff(kGroup, (uint32_t)value << 16); s.keyedOn &= ~((uint32_t)value << 16); return;
-        case 0xD1: s.reverbBase = value; if (value) unanswered("the reverb work area", value); return;
+        case 0xC2: s.mixer.setEffectLevel(kGroup, 0, static_cast<int16_t>(value)); return; // vLOUT
+        case 0xC3: s.mixer.setEffectLevel(kGroup, 1, static_cast<int16_t>(value)); return; // vROUT
+        case 0xCC: case 0xCD: // EON: the voices sent to the reverb
+            s.reverbVoices = index == 0xCC ? (s.reverbVoices & 0xFF0000u) | value
+                                           : (s.reverbVoices & 0xFFFFu) | ((uint32_t)(value & 0xFFu) << 16);
+            s.mixer.setWetMask(kGroup, 0, s.reverbVoices);
+            s.mixer.setWetMask(kGroup, 1, s.reverbVoices);
+            return;
+        case 0xCE: case 0xCF: return; // ENDX: the voices' own
+        case 0xD1: // mBASE: the work area to the end of the PS1's 512 KB of sound memory
+            s.reverbBase = value;
+            s.mixer.setReverbArea(kGroup, value * 8u, 0x80000u);
+            return;
+        case 0xD2: s.mixer.setIrqAddress(kGroup, value * 8u); return;
         case 0xD3: s.transferAddress = value * 8u; return;
+        case 0xD4: // the transfer FIFO: the halfword written at the transfer address at once
+        {
+            const uint8_t bytes[2] = {static_cast<uint8_t>(value), static_cast<uint8_t>(value >> 8)};
+            s.mixer.write(s.transferAddress & 0x7FFFFu, bytes, 2);
+            s.transferAddress = (s.transferAddress + 2u) & 0x7FFFFu;
+            return;
+        }
+        case 0xD5: // SPUCNT: CD input (bit 0), interrupt enable (6; cleared: acknowledged), reverb (7)
+            s.cdOn = (value & 1u) != 0;
+            s.mixer.setEffectEnable(kGroup, (value & 0x80u) != 0);
+            s.mixer.setIrqEnabled(kGroup, (value & 0x40u) != 0);
+            if (!(value & 0x40u)) s.irqFlag = false;
+            return;
+        case 0xD6: case 0xD7: return; // the transfer control (the transfers are done at once); SPUSTAT (read only)
         case 0xD8: s.cdVolume[0] = value; return;
         case 0xD9: s.cdVolume[1] = value; return;
+        case 0xDC: case 0xDD: return; // the main volume now: the mixer's
         default:
         {
+            if (!value) return; // off: as played
             char what[48];
             std::snprintf(what, sizeof what, "register %03x", 0x1C00u + index * 2u);
             unanswered(what, value);
@@ -226,6 +277,11 @@ void spu_start(const bozo::ps1::LibspuData &data)
     s.transferRead = false;
     s.cdVolume[0] = s.cdVolume[1] = 0;
     s.cdOn = false;
+    std::fill(std::begin(s.regs), std::end(s.regs), uint16_t{0});
+    for (int side = 0; side < 2; ++side) s.mixer.setDryMask(kGroup, side, 0xFFFFFFu); // every PS1 voice reaches the output
+    s.reverbVoices = 0;
+    s.reverbBase = 0;
+    s.irqFlag = false;
 }
 
 namespace bozo::ps1::native
@@ -241,6 +297,8 @@ namespace bozo::ps1::native
         s.mixer.reset();
         s.keyedOn = 0;
         s.transferRead = false;
+        s.reverbVoices = 0;
+        s.irqFlag = false;
         s.cdOn = false; // the control word libspu leaves: the CD input off
         for (int side = 0; side < 2; ++side)
         {
@@ -266,6 +324,7 @@ namespace bozo::ps1::native
             s.mixer.keyOff(kGroup, 0xFFFFFFu);
             s.cdVolume[0] = s.cdVolume[1] = 0;
             s.transferAddress = 0x1000u;
+            s.regs[0xD3] = 0x1000u / 8u;
             if (s.data.transferAddress) wr16(s.data.transferAddress, 0x200);
         }
         rt_log("libspu: _spu_init(%u)", c->r[4]);
@@ -296,6 +355,7 @@ namespace bozo::ps1::native
             const uint32_t units = (c->r[5] >> 3) & 0xFFFFu;
             if (s.data.transferAddress) wr16(s.data.transferAddress, units);
             s.transferAddress = units * 8u;
+            s.regs[0xD3] = static_cast<uint16_t>(units);
             break;
         }
         case 1: s.transferRead = false; break;
@@ -507,7 +567,55 @@ void spu_serialize(bozo::state::Archive &a)
     Spu &s = spu();
     a.begin("libspu");
     s.mixer.serialize(a, nullptr, 0);
-    bozo::state::fields(a, s.keyedOn, s.transferAddress, s.transferRead, s.cdVolume, s.cdOn, s.reverbBase);
+    bozo::state::fields(a, s.keyedOn, s.transferAddress, s.transferRead, s.cdVolume, s.cdOn, s.reverbBase, s.regs,
+                        s.reverbVoices, s.irqFlag);
     a.end();
     if (a.loading()) s.cd.clear();
+}
+
+// A register read (index: halfwords from 0x1F801C00): what was last written (the transfer address too: the one written,
+// not the one transfers have moved on to), or the processor's own state (a voice's envelope and current volumes, the
+// ended voices, SPUSTAT).
+uint16_t spu_register_read(uint32_t index)
+{
+    Spu &s = spu();
+    index &= 0x1FFu;
+    if (index < 0xC0u && (index & 7u) == 6u) return s.mixer.envelope(kGroup, static_cast<int>(index >> 3));
+    if (index >= 0x100u && index < 0x130u) // the voices' current volumes, left and right
+        return s.mixer.currentVolume(kGroup, static_cast<int>((index - 0x100u) >> 1), static_cast<int>(index & 1u));
+    switch (index)
+    {
+    case 0xC4: case 0xC5: case 0xC6: case 0xC7: return s.regs[index]; // key on / off: as written
+    case 0xCE: return static_cast<uint16_t>(s.mixer.ended(kGroup) & 0xFFFFu);
+    case 0xCF: return static_cast<uint16_t>(s.mixer.ended(kGroup) >> 16);
+    case 0xD7: // SPUSTAT: SPUCNT's mode bits, the interrupt flag, the transfer request (SPUCNT's bit 5); never busy
+    {
+        const uint16_t control = s.regs[0xD5];
+        return static_cast<uint16_t>((control & 0x3Fu) | (s.irqFlag ? 0x40u : 0u) | ((control & 0x20u) << 2));
+    }
+    case 0xDC: return s.mixer.masterVolume(kGroup, 0);
+    case 0xDD: return s.mixer.masterVolume(kGroup, 1);
+    default: return s.regs[index];
+    }
+}
+
+void spu_register_write(uint32_t index, uint16_t value) { setRegister(index & 0x1FFu, value); }
+
+// The SPU's DMA channel (4): `words` words between RAM at madr and sound memory at the transfer address, at once.
+void spu_dma(uint32_t madr, uint32_t words, bool toSpu)
+{
+    Spu &s = spu();
+    const uint32_t bytes = words * 4u;
+    std::vector<uint8_t> data(bytes);
+    if (toSpu)
+    {
+        for (uint32_t i = 0; i < bytes; ++i) data[i] = static_cast<uint8_t>(rd8(madr + i));
+        s.mixer.write(s.transferAddress & 0x7FFFFu, data.data(), bytes);
+    }
+    else
+    {
+        s.mixer.read(s.transferAddress & 0x7FFFFu, data.data(), bytes);
+        for (uint32_t i = 0; i < bytes; ++i) wr8(madr + i, data[i]);
+    }
+    s.transferAddress = (s.transferAddress + bytes) & 0x7FFFFu;
 }

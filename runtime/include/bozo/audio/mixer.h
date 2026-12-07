@@ -94,6 +94,13 @@ namespace bozo::audio
         // Zeroes the area mode's reverb uses below end.
         void clearEffectArea(int mode, uint32_t end);
         static uint32_t effectAreaBytes(int mode);
+        // The reverb from its 32 registers instead of a mode (the PS1's SPU, psx-spx "SPU Reverb Registers"): index 0
+        // dAPF1 .. 31 vRIN, in the presets' order; its work area from start to end (bytes), the delay lines wrapping
+        // inside it, the current position back at its start (as the PS1's mBASE register sets it).
+        void setReverbRegister(int group, int index, uint16_t value);
+        void setReverbArea(int group, uint32_t start, uint32_t end);
+        // The effect return's volume as a plain signed level, no sweep (the PS1's vLOUT / vROUT).
+        void setEffectLevel(int group, int side, int16_t level);
 
         // How voices are resampled between their samples, for every mixer: 4-point Catmull-Rom (the default: nearly flat
         // up to the top) or the SPU2's own 4-point Gaussian table (setGaussianInterpolation(true): the highs rolled off
@@ -129,6 +136,9 @@ namespace bozo::audio
         void setIrqAddress(int group, uint32_t address);
         void setIrqEnabled(int group, bool enabled);
         void setIrqCallback(std::function<void(int group)> irq);
+        // The output write-back's areas, halfwords first to end, whose IRQ address the output position reaches: the
+        // SPU2's 0x400-0x2000 (the default); the PS1's capture buffers are 0x000-0x800.
+        void setCaptureAreas(uint32_t first, uint32_t end);
         // A port's stream, added to each output sample after the voices (null: none). It outlives its use here.
         void setPortStream(PortStream *stream);
         // The cores' sound data input read from sound memory while no block transfer (AutoDMA) feeds it, as the SPU2
@@ -258,6 +268,7 @@ namespace bozo::audio
         // at most one ring (about 11 ms) early or late.
         uint32_t m_outputPosition = 0;
         bool m_memoryInput = false; // setMemoryInput
+        uint32_t m_captureFirst = 0x400u, m_captureEnd = 0x2000u; // setCaptureAreas (halfwords)
         std::function<void(int group, int half)> m_inputHalf;
         std::function<void(int group)> m_irq;
         void reachIrq(uint32_t address, uint32_t bytes); // under m_mutex

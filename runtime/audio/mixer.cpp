@@ -379,6 +379,34 @@ namespace bozo::audio
         reverb.input[0] = reverb.input[1] = reverb.out[0] = reverb.out[1] = reverb.previous[0] = reverb.previous[1] = 0;
     }
 
+    void Mixer::setReverbRegister(int group, int index, uint16_t value)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        Reverb &reverb = m_groups[group].reverb;
+        reverb.mode = -1; // the settings are the registers', not a mode's
+        reverb.settings[index & 31] = value;
+    }
+
+    void Mixer::setReverbArea(int group, uint32_t start, uint32_t end)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        Reverb &reverb = m_groups[group].reverb;
+        start &= kSoundMemory - 1u;
+        end = std::clamp(end, start, kSoundMemory);
+        reverb.start = start / 2u;
+        reverb.size = (end - start) / 2u;
+        reverb.position = 0u;
+    }
+
+    void Mixer::setEffectLevel(int group, int side, int16_t level)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        Volume &v = m_groups[group].effect[side];
+        v.setting = 0u;
+        v.counter = 0u;
+        v.level = level;
+    }
+
     void Mixer::setEffectEnable(int group, bool enable)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -553,7 +581,7 @@ namespace bozo::audio
         for (const Group &group : m_groups)
         {
             const uint32_t halfword = (group.irqAddress >> 1u) & 0xFFFFFu;
-            if (!group.irqEnabled || halfword < 0x400u || halfword >= 0x2000u)
+            if (!group.irqEnabled || halfword < m_captureFirst || halfword >= m_captureEnd)
                 continue;
             // Reached once the sample at that position is made (reachOutputIrq, after each sample).
             const uint32_t left = ((halfword & 0x1FFu) - m_outputPosition) & 0x1FFu;
@@ -579,6 +607,13 @@ namespace bozo::audio
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_groups[group].irqEnabled = enabled;
+    }
+
+    void Mixer::setCaptureAreas(uint32_t first, uint32_t end)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_captureFirst = first;
+        m_captureEnd = end;
     }
 
     void Mixer::setIrqCallback(std::function<void(int group)> irq)
@@ -897,7 +932,7 @@ namespace bozo::audio
                 Reverb &reverb = group.reverb;
                 group.effect[0].tick();
                 group.effect[1].tick();
-                if (reverb.enabled && reverb.mode != 0)
+                if (reverb.enabled && reverb.mode != 0 && reverb.size != 0u)
                 {
                     int32_t send[2] = {clamp16(wet[0]), clamp16(wet[1])};
                     if ((group.mix & 0x200u) == 0u)
@@ -977,7 +1012,7 @@ namespace bozo::audio
             if (!group.irqEnabled)
                 continue;
             const uint32_t halfword = (group.irqAddress >> 1u) & 0xFFFFFu;
-            if (halfword < 0x400u || halfword >= 0x2000u || (halfword & 0x1FFu) != m_outputPosition)
+            if (halfword < m_captureFirst || halfword >= m_captureEnd || (halfword & 0x1FFu) != m_outputPosition)
                 continue;
             group.irqEnabled = false;
             if (m_irq)

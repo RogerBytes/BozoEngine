@@ -537,6 +537,13 @@ if(BOZO_PS1)
   endif()
   add_test(NAME ps1_libspu COMMAND bozo-ps1-libspu-tests)
   set_tests_properties(ps1_libspu PROPERTIES TIMEOUT 10)
+  add_executable(bozo-ps1-spu-tests ps1/spu_registers_tests.cpp)
+  target_link_libraries(bozo-ps1-spu-tests PRIVATE bozo_ps1)
+  if(MINGW)
+    target_link_options(bozo-ps1-spu-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_spu_registers COMMAND bozo-ps1-spu-tests)
+  set_tests_properties(ps1_spu_registers PROPERTIES TIMEOUT 10)
   add_executable(bozo-ps1-scene-tests ps1/scene_tests.cpp)
   target_link_libraries(bozo-ps1-scene-tests PRIVATE bozo_ps1)
   if(MINGW)
@@ -618,4 +625,24 @@ if(BOZO_PS1)
   add_test(NAME ps1_state_reload COMMAND bozo-ps1-state-tests reload ${ps1_state_dir})
   set_tests_properties(ps1_state_save PROPERTIES TIMEOUT 10 FIXTURES_SETUP ps1_state)
   set_tests_properties(ps1_state_load ps1_state_reload PROPERTIES TIMEOUT 10 FIXTURES_REQUIRED ps1_state)
+
+  # Root counter interrupts on a lifted program from a one-file disc (tests/ps1/rcnt_case.py): one to an interrupt
+  # handler in the kernel's chain, one to the kernel's timer event
+  set(ps1_rcnt_dir ${CMAKE_CURRENT_BINARY_DIR}/ps1_rcnt)
+  add_custom_command(
+    OUTPUT ${ps1_rcnt_dir}/r_00.cpp ${ps1_rcnt_dir}/r_table.cpp ${ps1_rcnt_dir}/r_funcs.h ${ps1_rcnt_dir}/case.cue
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/rcnt_case.py ${ps1_rcnt_dir}
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${ps1_rcnt_dir}/case.exe ${ps1_rcnt_dir}
+            --prefix r --files 1 --externals ${ps1_rcnt_dir}/externals.txt
+    DEPENDS ps1/rcnt_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    COMMENT "Lifting the PS1 root counter test's program")
+  add_executable(bozo-ps1-rcnt-tests ps1/rcnt_tests.cpp ${ps1_rcnt_dir}/r_00.cpp ${ps1_rcnt_dir}/r_table.cpp)
+  target_include_directories(bozo-ps1-rcnt-tests PRIVATE ${ps1_rcnt_dir})
+  target_link_libraries(bozo-ps1-rcnt-tests PRIVATE bozo_ps1)
+  target_compile_options(bozo-ps1-rcnt-tests PRIVATE -fno-strict-aliasing -fwrapv -Wno-unused-label -Wno-unused-variable)
+  if(MINGW)
+    target_link_options(bozo-ps1-rcnt-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_root_counters COMMAND bozo-ps1-rcnt-tests ${ps1_rcnt_dir})
+  set_tests_properties(ps1_root_counters PROPERTIES TIMEOUT 20)
 endif()

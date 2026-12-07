@@ -85,7 +85,22 @@ namespace
     // other I/O: remembered values
     std::map<uint32_t, uint32_t> g_ioMem;
     std::set<uint64_t> g_ioSeen;
-    std::map<uint32_t, uint32_t> g_rootCounter;
+    // Root counters 0-2 (psx-spx "Timers"). Time here is checkpoints: a VBlank every g_ticksPerFrame of them (or
+    // sooner, VSync), a counter's clock counting its units of the VBlank's 1/60 s evenly over the frame's checkpoints:
+    // the system clock (564,480 a VBlank), a counter 2's eighth of it, counter 1's lines (263) or counter 0's dots
+    // (320 pixels wide). A counter's interrupt, at its target (mode bit 4) or at 0xFFFF (bit 5; with both, the target),
+    // once or repeated (bit 6), raises its I_STAT bit (4-6) at its time: the checkpoint budget runs out there, and a
+    // VBlank first raises those the frame had left. The sync modes (bits 0-2) are not followed.
+    struct RootCounter
+    {
+        uint16_t mode = 0, target = 0;
+        uint64_t start = 0;  // the clock (checkpoints) its value was 0 at
+        uint64_t fired = 0;  // its interrupts raised since its mode was written
+        uint16_t reached = 0; // mode bits 11 / 12 since the mode was last read
+    };
+    RootCounter g_counters[3];
+    uint64_t g_vblankTicks = 0, g_vblankClock = 0; // the checkpoints and the clock at the last VBlank
+    Ctx *g_ctx = nullptr;
 
     std::map<uint32_t, std::pair<Fn, const char *>> g_overrides;
     struct ModuleOverride
@@ -330,6 +345,108 @@ namespace
 
     // ---- DMA: transfers complete at once ------------------------------------------------------------------------
     void raise_irq(int bit) { g_istat |= 1u << bit; }
+
+    // ---- root counters ----------------------------------------------------------------------------------------------
+    uint64_t clock_now(const Ctx *c) { return g_vblankClock + (c->ticks - g_vblankTicks); }
+    uint64_t counter_rate(int n, uint16_t mode) // its units a VBlank
+    {
+        const uint32_t source = (mode >> 8) & 3u;
+        if (n == 0) return (source & 1u) ? 111860u : 564480u;
+        if (n == 1) return (source & 1u) ? 263u : 564480u;
+        return (source & 2u) ? 70560u : 564480u;
+    }
+    uint64_t counter_units(int n, uint64_t clock) // units counted at clock
+    {
+        const RootCounter &rc = g_counters[n];
+        return clock <= rc.start ? 0 : (clock - rc.start) * counter_rate(n, rc.mode) / (uint64_t)g_ticksPerFrame;
+    }
+    uint64_t counter_period(const RootCounter &rc) { return (rc.mode & 8u) ? (uint64_t)rc.target + 1u : 0x10000u; }
+    // its k-th interrupt's clock (~0: none)
+    uint64_t counter_event(int n, uint64_t k)
+    {
+        const RootCounter &rc = g_counters[n];
+        if (!(rc.mode & 0x30u) || (!(rc.mode & 0x40u) && k > 0)) return ~0ull;
+        const uint64_t first = (rc.mode & 0x10u) ? rc.target : 0xFFFFu;
+        if (!(rc.mode & 0x10u) && (rc.mode & 8u) && rc.target < 0xFFFFu) return ~0ull; // reset before 0xFFFF
+        const uint64_t unit = first + k * counter_period(rc), rate = counter_rate(n, rc.mode);
+        return rc.start + (unit * (uint64_t)g_ticksPerFrame + rate - 1) / rate;
+    }
+    uint64_t next_counter_event(int &which)
+    {
+        uint64_t next = ~0ull;
+        which = -1;
+        for (int n = 0; n < 3; ++n)
+            if (const uint64_t at = counter_event(n, g_counters[n].fired); at < next)
+            {
+                next = at;
+                which = n;
+            }
+        return next;
+    }
+    // the checkpoints to the next VBlank or counter interrupt
+    void set_budget(Ctx *c)
+    {
+        const uint64_t now = clock_now(c), since = c->ticks - g_vblankTicks;
+        int64_t budget = since < (uint64_t)g_ticksPerFrame ? (int64_t)g_ticksPerFrame - (int64_t)since : 1;
+        int which;
+        const uint64_t next = next_counter_event(which);
+        if (next != ~0ull) budget = std::min<int64_t>(budget, next > now ? (int64_t)(next - now) : 1);
+        c->budget = (int32_t)std::max<int64_t>(budget, 1);
+    }
+    void deliver_irq(Ctx *c);
+    // the counters' interrupts due by clock `until`, each raised and delivered in turn (at most 256 a call: a counter
+    // faster than that has the rest dropped)
+    void fire_counters(Ctx *c, uint64_t until)
+    {
+        for (int k = 0; k < 256; ++k)
+        {
+            int n;
+            const uint64_t at = next_counter_event(n);
+            if (n < 0 || at > until) return;
+            RootCounter &rc = g_counters[n];
+            ++rc.fired;
+            rc.reached |= (rc.mode & 0x10u) ? 0x800u : 0x1000u;
+            raise_irq(4 + n);
+            deliver_irq(c);
+        }
+        for (int n = 0; n < 3; ++n) // dropped
+            while (counter_event(n, g_counters[n].fired) <= until) ++g_counters[n].fired;
+        static bool logged = false;
+        if (!logged) rt_log("root counters: more than 256 interrupts between two checks, the rest dropped (logged once)");
+        logged = true;
+    }
+    uint32_t counter_read(int n, int reg)
+    {
+        RootCounter &rc = g_counters[n];
+        if (reg == 0) return (uint32_t)((g_ctx ? counter_units(n, clock_now(g_ctx)) : 0) % counter_period(rc)) & 0xFFFFu;
+        if (reg == 2) return rc.target;
+        const uint32_t v = rc.mode | 0x400u | rc.reached; // bit 10: no interrupt request pending
+        rc.reached = 0;
+        return v;
+    }
+    void counter_write(int n, int reg, uint32_t v)
+    {
+        RootCounter &rc = g_counters[n];
+        const uint64_t now = g_ctx ? clock_now(g_ctx) : 0;
+        if (reg == 0) // the value: counted from there
+            rc.start = now - std::min<uint64_t>(now, (uint64_t)(v & 0xFFFFu) * (uint64_t)g_ticksPerFrame / counter_rate(n, rc.mode));
+        else if (reg == 1) // the mode: the value back to 0, its interrupts afresh
+        {
+            rc.mode = (uint16_t)(v & 0x3FFu);
+            rc.start = now;
+            rc.fired = 0;
+            rc.reached = 0;
+            if (rc.mode & 0x30u) rt_log("root counter %d: mode %03x target %04x (interrupts on)", n, rc.mode, rc.target);
+        }
+        else
+            rc.target = (uint16_t)(v & 0xFFFFu);
+        if (reg != 1) // the interrupts already past (at the new target or value) are not raised
+        {
+            rc.fired = 0;
+            while (counter_event(n, rc.fired) <= now) ++rc.fired;
+        }
+        if (g_ctx) set_budget(g_ctx);
+    }
 }
 
 // A channel's transfer ended (a DMA started here, or a library's transfer answered natively): its interrupt, as DICR
@@ -354,6 +471,13 @@ namespace
         uint32_t &madr = g_dma[ch][0], bcr = g_dma[ch][1], &chcr = g_dma[ch][2];
         if (ch == 2 || ch == 6) // the GPU's and the ordering tables': libgpu's driver is answered natively (libgpu.cpp)
             gpu_register_error("DMA", 0x1F801080u + 16u * ch, chcr);
+        else if (ch == 4) // the SPU's: blocks of BCR's low half in words, its high half of them (psx-spx "DMA Channels")
+        {
+            const uint32_t size = bcr & 0xFFFFu, blocks = bcr >> 16;
+            const uint32_t words = ((chcr >> 9) & 3u) == 0 ? (size ? size : 0x10000u) : size * (blocks ? blocks : 1u);
+            spu_dma(madr, words, (chcr & 1u) != 0);
+            madr += words * 4u;
+        }
         else
         {
             const uint64_t key = 0x1000000000ull | ch;
@@ -373,6 +497,17 @@ namespace
     {
         if (g_inIrq || !(g_istat & g_imask) || !irq_enabled())
             return;
+        // The kernel's own timer handlers (psx-spx "BIOS Events"): a root counter's interrupt delivers its event
+        // (class F2000000h + n, EvSpINT), and is acknowledged when an event of that class is open
+        for (int n = 0; n < 3; ++n)
+            if (g_istat & g_imask & (1u << (4 + n)))
+            {
+                const uint32_t cls = 0xF2000000u | (uint32_t)n;
+                rt_deliver_event(c, cls, 0x0002u);
+                for (const Event &e : g_events)
+                    if (e.cls == cls && e.enabled) g_istat &= ~(1u << (4 + n));
+            }
+        if (!(g_istat & g_imask)) return;
         g_inIrq = true;
         const Ctx saved = *c;
         const uint32_t savedSr = g_sr;
@@ -525,10 +660,24 @@ void rt_log(const char *fmt, ...)
     std::fflush(g_log);
 }
 
+// The budget ran out: the root counters' interrupts due, or the VBlank
 void rt_events(Ctx *c)
 {
-    c->budget = g_ticksPerFrame;
-    // one VSync per budget: the VBlank interrupt, root counters, the pad
+    if (c->ticks - g_vblankTicks < (uint64_t)g_ticksPerFrame)
+    {
+        fire_counters(c, clock_now(c));
+        set_budget(c);
+        return;
+    }
+    rt_vblank(c);
+}
+
+// A VBlank: the counters' interrupts the frame had left, then the VBlank interrupt, the pad, the frame's end
+void rt_vblank(Ctx *c)
+{
+    g_vblankClock += (uint64_t)g_ticksPerFrame;
+    fire_counters(c, g_vblankClock);
+    g_vblankTicks = c->ticks;
     raise_irq(0);
     g_gpustat ^= 0x80000000u;
     pad_vblank();
@@ -536,15 +685,16 @@ void rt_events(Ctx *c)
     spu_vblank();
     libcd_vblank(c);
     end_frame(c);
+    set_budget(c);
     deliver_irq(c);
 }
 
 // A native's transfer just ended (libpress): its interrupt now, as the hardware would raise it while the call returns
 void rt_deliver_irq(Ctx *c) { deliver_irq(c); }
+void rt_raise_irq(int bit) { raise_irq(bit); }
 bozo::ps1::LibpressData rt_libpress() { return g_libpress; }
 
 // ---- I/O -----------------------------------------------------------------------------------------------------------
-static Ctx *g_ctx;
 
 // ---- debugging: store watch (PS1_WATCH=lo-hi, or lo-hi@frame: from that frame on) ---------------------------------
 uint32_t g_watchLo = 0, g_watchLen = 0, g_watchFrom = 0;
@@ -627,8 +777,13 @@ uint32_t io_read(uint32_t a, int size)
     else if (p == 0x1F8010F0) v = g_dpcr;
     else if (p == 0x1F8010F4) v = g_dicr;
     else if (p == 0x1F801810 || p == 0x1F801814) { gpu_register_error("read", p, 0); v = p == 0x1F801814 ? g_gpustat : 0; }
-    else if (p >= 0x1F801100 && p < 0x1F801130 && (p & 0xF) == 0) v = (g_rootCounter[p] += 64) & 0xFFFF;
-    else if (p == 0x1F801DAE) v = g_ioMem[0x1F801DAA] & 0x3F; // SPUSTAT mirrors SPUCNT's low bits, never busy
+    else if (p >= 0x1F801100 && p < 0x1F801130 && (p & 0xF) < 0xC) v = counter_read((p - 0x1F801100) >> 4, (p & 0xF) >> 2);
+    else if (p >= 0x1F801C00 && p < 0x1F802000) // the SPU (libspu.cpp)
+    {
+        v = spu_register_read((p - 0x1F801C00) >> 1);
+        if (size == 4) v |= (uint32_t)spu_register_read(((p - 0x1F801C00) >> 1) + 1) << 16;
+        else if (p & 1) v >>= 8;
+    }
     else
     {
         auto it = g_ioMem.find(p);
@@ -657,6 +812,12 @@ void io_write(uint32_t a, uint32_t v, int size)
         }
     }
     if (p == 0x1F801070) { g_istat &= v; return; }
+    if (p >= 0x1F801100 && p < 0x1F801130 && (p & 0xF) < 0xC)
+    {
+        io_note("write", p, v, size);
+        counter_write((p - 0x1F801100) >> 4, (p & 0xF) >> 2, v);
+        return;
+    }
     if (p == 0x1F801074) { g_imask = v; return; }
     if (p >= 0x1F801080 && p < 0x1F8010F0)
     {
@@ -675,6 +836,19 @@ void io_write(uint32_t a, uint32_t v, int size)
     if (p == 0x1F801810 || p == 0x1F801814)
     {
         gpu_register_error("write", p, v);
+        return;
+    }
+    if (p >= 0x1F801C00 && p < 0x1F802000) // the SPU (libspu.cpp); a byte write keeps its halfword's other byte
+    {
+        io_note("write", p, v, size);
+        const uint32_t index = (p - 0x1F801C00) >> 1;
+        if (size == 1)
+        {
+            const uint32_t old = spu_register_read(index);
+            v = (p & 1) ? (old & 0xFFu) | ((v & 0xFFu) << 8) : (old & 0xFF00u) | (v & 0xFFu);
+        }
+        spu_register_write(index, (uint16_t)v);
+        if (size == 4) spu_register_write(index + 1, (uint16_t)(v >> 16));
         return;
     }
     io_note("write", p, v, size);
@@ -857,7 +1031,7 @@ static void kernel_reset()
     for (auto &ch : g_dma) ch[0] = ch[1] = ch[2] = 0;
     g_padStarted = false;
     g_padBuf[0] = g_padBuf[1] = g_padSize[0] = g_padSize[1] = 0;
-    g_rootCounter.clear();
+    for (RootCounter &rc : g_counters) rc = RootCounter{};
     g_active = nullptr;
     memcard_reset();
 }
@@ -904,7 +1078,8 @@ static void runtime_serialize(bozo::state::Archive &a, Ctx &ctx)
     a.raw(g_dma, sizeof g_dma);
     fields(a, g_dpcr, g_dicr, g_gpustat, g_gp0, g_gp0Need, g_imageWords);
     pod(a, g_gs);
-    fields(a, g_ioMem, g_rootCounter, g_firstDrawFrame);
+    fields(a, g_ioMem, g_firstDrawFrame, g_vblankTicks, g_vblankClock);
+    for (RootCounter &rc : g_counters) fields(a, rc.mode, rc.target, rc.start, rc.fired, rc.reached);
     std::string module = g_active ? g_active->name : "";
     uint32_t base = g_active ? *g_active->base : 0;
     fields(a, module, base);
@@ -1138,8 +1313,8 @@ namespace bozo::ps1
             if (mode < 0) { c->r[2] = g_frame; return; }
             if (mode == 1) { c->r[2] = (uint32_t)(lines & 0xFFFF); return; }
             const uint32_t target = mode > 0 ? g_lastVSync + (uint32_t)mode - 1 : g_lastVSync;
-            while (g_frame < target) rt_events(c);
-            rt_events(c); // and the next VBlank
+            while (g_frame < target) rt_vblank(c);
+            rt_vblank(c); // and the next VBlank
             g_lastVSync = g_frame;
             g_vsyncTicks = c->ticks;
             c->r[2] = (uint32_t)(lines & 0xFFFF);

@@ -122,3 +122,12 @@ void gpu_serialize(bozo::state::Archive &a);
 void mdec_serialize(bozo::state::Archive &a);
 void memcard_serialize(bozo::state::Archive &a);
 void scene_serialize(bozo::state::Archive &a);
+
+// The SPU's registers (libspu.cpp): index in halfwords from 0x1F801C00; its DMA channel (4), at libspu's transfer
+// address. An interrupt raised (runtime.cpp): its I_STAT bit, delivered at the next event check.
+uint16_t spu_register_read(uint32_t index);
+void spu_register_write(uint32_t index, uint16_t value);
+void spu_dma(uint32_t madr, uint32_t words, bool toSpu);
+void rt_raise_irq(int bit);
+// A VBlank now (runtime.cpp; VSync's wait): the root counters' interrupts the frame had left, then the VBlank's events
+void rt_vblank(Ctx *c);

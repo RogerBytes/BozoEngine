@@ -26,7 +26,7 @@ the game's own calls (arguments, the memory they change, what callers expect) an
 | libcd | `runtime/ps1/libcd.cpp`, `disc.cpp` | CdInit, CdControl(F/B), CdSync, CdReady, CdRead(Sync), CdMix, CdSearchFile, over a model of the drive's position (CD-DA play, reports) read from the player's .cue/.bin; the streaming library (StSetRing, StSetStream, CdRead2, StGetNext, StFreeRing) and its XA-ADPCM audio |
 | libpress | `runtime/ps1/libpress.cpp` | libpress's driver (MDEC_reset, MDEC_in, MDEC_out, their syncs, status): the MDEC's decoding done natively |
 | libgpu | `runtime/ps1/libgpu.cpp` | libgpu's driver: the table of functions its public calls reach the GPU through (queue, GP1, packets, ordering tables, image load/store, clear, reset, sync, status), answered natively, its primitives handed to a backend |
-| libspu | `runtime/ps1/libspu.cpp` | the functions of libspu that reach the sound processor (its set-up, transfers, the internal register setters, voice attributes, keys and their status, voice and main volumes), answered on the engine's native mixer (`bozo/audio/mixer.h`); CD-DA from the drive's play position |
+| libspu | `runtime/ps1/libspu.cpp` | the functions of libspu that reach the sound processor (its set-up, transfers, the internal register setters, voice attributes, keys and their status, voice and main volumes), answered on the engine's native mixer (`bozo/audio/mixer.h`); the processor's registers for the code that writes them itself (reverb, the SPU's IRQ, DMA4); CD-DA from the drive's play position |
 | Soft backend | `runtime/ps1/soft_gpu.cpp` | the first backend: a software rasteriser over a 1024 x 512 16-bit picture memory, the authority on picture memory |
 | GL picture | `runtime/ps1/scene.cpp`, `bozo/ps1/scene.h` | what libgpu draws into the displayed area, recorded as the engine renderer's draws, so the window draws it at its own resolution |
 | Presenting | `runtime/ps1/window.cpp` (BOZO_APP) | the displayed area drawn by the renderer each VSync (the GL picture), or as RGBA through `Renderer::setBackdrop`; the pads from `app::DevicePad`; the sound on `app::AudioDevice` |
@@ -78,6 +78,29 @@ means the following.
   sample. What a call sets takes effect from the next VBlank's samples. A status read sees the voices as of the last
   VBlank. A port gives the addresses of the three libspu variables these natives share with the rest of libspu
   (`ps1::LibspuData`).
+- **The sound processor's registers** (psx-spx "SPU"), for code that writes them itself: a libspu whose functions
+  are not bound, or libsnd, which stays the game's code and reaches the processor through libspu and the registers.
+  Every register at 0x1F801C00-0x1F801FFF reads back what was last written, except the ones the processor itself
+  moves: a voice's envelope (ENVX) and current volumes, the ended voices (ENDX), the main volume and SPUSTAT. They
+  act on the same mixer group as the natives:
+  - the voices' settings, key on and off, the main volume, the CD volume and SPUCNT's CD bit;
+  - transfers through the FIFO (the transfer address, then halfwords at 0x1F801DA8) and through DMA channel 4, in
+    both directions;
+  - the reverb: its 32 registers (dAPF1 to vRIN) as written, the work area from mBASE to the end of sound memory,
+    vLOUT / vROUT, EON, and SPUCNT's bit 7. The mixer runs them as written: the Room settings written register by
+    register give the same samples as the mixer's own Room mode;
+  - the SPU's IRQ: the IRQ address with SPUCNT's bit 6. A voice reading the address's block, a transfer writing over
+    it, or the capture buffers' position (bytes 0x000-0xFFF) reaching it sets SPUSTAT's bit 6 and raises interrupt 9.
+    Clearing SPUCNT's bit 6 acknowledges it;
+  - not played: noise and pitch modulation (logged once when set).
+- **Root counters** (psx-spx "Timers"). The three counters count from the checkpoints of lifted code, at the
+  VBlank's rate: 564,480 system clock cycles, 263 lines and 111,860 dots a VBlank (the system clock / 8 for counter
+  2's source). A counter's value, target and mode read back; its interrupt at the target or at 0xFFFF (mode bits 4
+  and 5, once or repeated) is raised as interrupts 4 to 6, at its time between two VBlanks: the budget of lifted code
+  ends at the next counter interrupt as at the VBlank. The kernel's own timer handlers are kept: a counter's
+  interrupt delivers its event (class F2000000h + n, EvSpINT), and is acknowledged there when such an event is
+  enabled. Otherwise it goes to the interrupt handlers the game queued (SysEnqIntRP) or its hook. More than 256
+  interrupts between two checks have the rest dropped, logged once.
 - **CD-DA** plays from the drive model's position: the raw sectors of the track playing (any file of the .cue), 588
   samples a sector, 735 a VBlank, at the CD volume libcd's initialisation sets. Native CdInit sets that volume, as
   libcd's reset does, and libspu's `_spu_init` turns the CD input off, so the result follows the game's
@@ -119,10 +142,8 @@ means the following.
   device at 44.1 kHz (`app::AudioOptions::rate`; the device converts the rate). Each frame's record carries their
   digest, so the per-frame regression runs cover the sound too.
 - **What is not answered yet** still reaches the register stand-ins left from the proof of concept. This covers the
-  interrupt and DMA controls the kernel stand-in uses, a root counter's set-up and one CD controller
-  initialisation. Reverb is not played (its work area is kept), nor are noise, pitch modulation or the SPU's IRQ;
-  the first game sets none of them besides the work area. Each register access is logged once, so the list of what remains is
-  visible in every run. A GPU, DMA2 or DMA6 access is reported as an error and counted on the run's last line: libgpu
+  interrupt and DMA controls the kernel stand-in uses and one CD controller initialisation. Each register access is
+  logged once, so the list of what remains is visible in every run. A GPU, DMA2 or DMA6 access is reported as an error and counted on the run's last line: libgpu
   is answered entirely, and the first game reaches none.
 
 ## 3. The CPU runtime
@@ -278,9 +299,11 @@ offset. The first game answers its front end's OPTIONS menu this way.
    during its boot program's movie was loaded in a new process. The 299, 200 and 1,199 VBlanks after it were the
    same as the run that saved it (RAM, picture memory, GTE, sound, checkpoints). Its baselines are unchanged.
    F5 / F7 in a shown window are not checked yet.
-10. Later:
-   - libsnd, reverb and the SPU's IRQ (for the games that use them);
-   - the R3000A profile in bozo-recomp.
+10. Done: the sound processor's registers (reverb, the SPU's IRQ, FIFO and DMA4 transfers) and the root counters'
+    interrupts, which libsnd needs for its tick. Checked by synthetic tests (below). The first game uses neither
+    libsnd nor reverb: its boot program writes some registers itself, and its runs (the baselines and the boot
+    program's 1,500 VBlanks) are unchanged. A game with libsnd is not checked yet.
+11. Later: the R3000A profile in bozo-recomp.
 
 ## 6. Tests
 
@@ -300,6 +323,14 @@ These tests run with `BOZO_PS1`.
   - a voice from an SpuVoiceAttr with every field, keyed on and off, through all four key statuses;
   - the VBlank's samples: full volume on both sides, then one side silenced, then the release;
   - libspu's note-to-pitch conversion: octaves, a semitone, the 0x3FFF limit.
+- `ps1_spu_registers`: the sound processor through its registers only, as code with no native bound reaches it:
+  - a sample written through the FIFO and read back by DMA4, and a DMA4 write read back;
+  - a voice set up and keyed on by its registers: its envelope, ENDX, its samples, its release;
+  - the reverb from its registers, work area, EON, vLOUT / vROUT and SPUCNT: each VBlank's samples the same as the
+    mixer's own Room mode, a tail after the voice's release, nothing with SPUCNT's bit 7 clear;
+  - the IRQ: reached by a voice, by a FIFO write and by the capture buffers' position; SPUSTAT's bit 6 and I_STAT's
+    bit 9, acknowledged by SPUCNT's bit 6; nothing while bit 6 is clear;
+  - SPUSTAT's mode bits.
 - `ps1_scene`: the GL picture's recorder over the soft backend, without a window:
   - a buffer never drawn into, and a display turned off, left to the soft picture;
   - a flip, a clear before the first draw (in the backdrop, not a fold), then a flat triangle, a textured
@@ -337,6 +368,11 @@ These tests run with `BOZO_PS1`.
   - a run started from that state: each VBlank after it as recorded;
   - a load asked during a run: first of a missing file, which fails and changes nothing, then of the state. The
     run goes back to VBlank 10, and each VBlank after it is as recorded.
+- `ps1_root_counters`: root counter interrupts on a hand-assembled program, lifted and run from a one-file disc
+  (`tests/ps1/rcnt_case.py`). Counter 1 counts lines to 131 and its interrupt goes to a handler the program queued
+  with SysEnqIntRP, which counts and acknowledges it. Counter 2 counts the system clock / 8 to 17,640 and its
+  interrupt goes to the kernel's timer event, whose function counts. Over 60 frames: 120 and 240 interrupts, one to
+  three and three to five each frame.
 - Later: the rasteriser's output for textured, shaded and semi-transparent primitives, and jump tables in the
   lifter's program.
 
