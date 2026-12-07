@@ -17,6 +17,7 @@
 // - Not reproduced: the mask bit (set and check), dithering, the 24-bit display (shown by the soft picture).
 #include "bozo/ps1/scene.h"
 #include "internal.h"
+#include "bozo/state.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -799,4 +800,21 @@ namespace bozo::ps1
     }
     bool widescreen() { return g_wideOn; }
     void setUiSlots(int slots) { g_uiSlots = slots; }
+}
+
+// Save states: the 2D walk and the GTE's quiet count; after a load the buffers, decoded pages and the cells' marks
+// belong to the old picture memory and start again
+void scene_serialize(bozo::state::Archive &a)
+{
+    a.begin("scene");
+    bozo::state::fields(a, g_ui, g_projSeen, g_quiet);
+    a.end();
+    if (!a.loading()) return;
+    g_buffers.clear();
+    g_decoded.clear();
+    g_shown = -1;
+    ++g_stamp;
+    for (auto &row : g_cells) for (uint64_t &cell : row) cell = g_stamp;
+    std::memset(g_narrowCell, 0, sizeof g_narrowCell);
+    if (g_sceneOn) scene_display();
 }

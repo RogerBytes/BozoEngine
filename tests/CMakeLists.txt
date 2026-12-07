@@ -595,4 +595,27 @@ if(BOZO_PS1)
   endif()
   add_test(NAME ps1_module COMMAND bozo-ps1-module-tests)
   set_tests_properties(ps1_module PROPERTIES TIMEOUT 10)
+
+  # Save states on a lifted program from a one-file disc (tests/ps1/state_case.py): saved, loaded at the start, loaded
+  # during a run. run() runs once a process: three tests, in order.
+  set(ps1_state_dir ${CMAKE_CURRENT_BINARY_DIR}/ps1_state)
+  add_custom_command(
+    OUTPUT ${ps1_state_dir}/s_00.cpp ${ps1_state_dir}/s_table.cpp ${ps1_state_dir}/s_funcs.h ${ps1_state_dir}/case.cue
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/state_case.py ${ps1_state_dir}
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${ps1_state_dir}/case.exe ${ps1_state_dir}
+            --prefix s --files 1 --externals ${ps1_state_dir}/externals.txt
+    DEPENDS ps1/state_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    COMMENT "Lifting the PS1 save state test's program")
+  add_executable(bozo-ps1-state-tests ps1/state_tests.cpp ${ps1_state_dir}/s_00.cpp ${ps1_state_dir}/s_table.cpp)
+  target_include_directories(bozo-ps1-state-tests PRIVATE ${ps1_state_dir})
+  target_link_libraries(bozo-ps1-state-tests PRIVATE bozo_ps1)
+  target_compile_options(bozo-ps1-state-tests PRIVATE -fno-strict-aliasing -fwrapv -Wno-unused-label -Wno-unused-variable)
+  if(MINGW)
+    target_link_options(bozo-ps1-state-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_state_save COMMAND bozo-ps1-state-tests save ${ps1_state_dir})
+  add_test(NAME ps1_state_load COMMAND bozo-ps1-state-tests load ${ps1_state_dir})
+  add_test(NAME ps1_state_reload COMMAND bozo-ps1-state-tests reload ${ps1_state_dir})
+  set_tests_properties(ps1_state_save PROPERTIES TIMEOUT 10 FIXTURES_SETUP ps1_state)
+  set_tests_properties(ps1_state_load ps1_state_reload PROPERTIES TIMEOUT 10 FIXTURES_REQUIRED ps1_state)
 endif()

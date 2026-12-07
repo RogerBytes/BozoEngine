@@ -12,6 +12,7 @@
 #include "bozo/ps1/ps1.h"
 #include "disc.h"
 #include "internal.h"
+#include "bozo/state.h"
 
 #include <algorithm>
 #include <cmath>
@@ -658,4 +659,21 @@ void libcd_vblank(Ctx *c)
             ready(c, 1);
         }
     }
+}
+
+// Save states: the drive, the stream and the XA decoder
+void libcd_serialize(bozo::state::Archive &a)
+{
+    using bozo::state::fields;
+    a.begin("libcd");
+    fields(a, g_pos, g_mode, g_playing, g_playSample, g_playSub, g_sectorsRead, g_reads, g_reportPending, g_report, g_dataEnd,
+           g_readyCallback, g_filterFile, g_filterChannel, g_atv);
+    Stream &s = g_stream;
+    fields(a, s.reading, s.ring, s.slots, s.startFrame, s.endFrame, s.clock, s.frame, s.count, s.seen, s.data, s.header);
+    uint64_t n = bozo::state::count(a, s.held.size());
+    if (a.loading()) s.held.resize(n);
+    for (Held &h : s.held) fields(a, h.slot, h.count, h.frame, h.taken);
+    fields(a, s.next, s.frames, s.dropped, s.audioSectors);
+    fields(a, g_xa.samples, g_xa.rate, g_xa.phase, g_xa.primed, g_xa.old, g_xa.older);
+    a.end();
 }

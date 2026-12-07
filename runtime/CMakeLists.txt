@@ -17,8 +17,10 @@ add_library(bozo_audio STATIC
   audio/mixer.cpp
   audio/port_stream.cpp
   audio/libsd.cpp
+  audio/audio_state.cpp
   audio/wav.cpp)
 target_include_directories(bozo_audio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(bozo_audio PUBLIC bozo_runtime_core) # save states' archive (audio_state.cpp)
 target_compile_options(bozo_audio PRIVATE -Wall -Wextra -ffp-contract=off)
 
 # The native libraries (bozo/libs/, docs/specs/libraries.md): the game's library calls answered natively.
@@ -26,7 +28,6 @@ add_library(bozo_libs STATIC
   native/compiled_libraries.cpp
   libs/libraries.cpp
   libs/libraries_state.cpp
-  audio/audio_state.cpp
   libs/libc.cpp
   libs/libm.cpp
   libs/gs.cpp

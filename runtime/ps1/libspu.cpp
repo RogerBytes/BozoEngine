@@ -21,6 +21,7 @@
 #include "bozo/audio/port_stream.h"
 #include "bozo/ps1/ps1.h"
 #include "internal.h"
+#include "bozo/state.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -497,4 +498,16 @@ namespace bozo::ps1::native
         s.mixer.setMasterVolume(kGroup, 0, static_cast<uint16_t>(c->r[4] & 0x7FFFu));
         s.mixer.setMasterVolume(kGroup, 1, static_cast<uint16_t>(c->r[5] & 0x7FFFu));
     }
+}
+
+// Save states: the mixer (voices, sound memory, its clock) and libspu's own settings; the CD input's queued samples
+// belong to the old state
+void spu_serialize(bozo::state::Archive &a)
+{
+    Spu &s = spu();
+    a.begin("libspu");
+    s.mixer.serialize(a, nullptr, 0);
+    bozo::state::fields(a, s.keyedOn, s.transferAddress, s.transferRead, s.cdVolume, s.cdOn, s.reverbBase);
+    a.end();
+    if (a.loading()) s.cd.clear();
 }

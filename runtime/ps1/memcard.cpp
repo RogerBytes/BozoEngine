@@ -18,6 +18,7 @@
 // once (through a temporary file), so nothing is lost when the game stops.
 #include "bozo/ps1/ps1.h"
 #include "internal.h"
+#include "bozo/state.h"
 
 #include <algorithm>
 #include <array>
@@ -451,4 +452,15 @@ bool memcard_bios(Ctx *c, uint32_t key)
     default:
         return false;
     }
+}
+
+// Save states: the open files and the directory search. The cards themselves are the player's files, not the state:
+// a load keeps them as they are.
+void memcard_serialize(bozo::state::Archive &a)
+{
+    using bozo::state::fields;
+    a.begin("memcard");
+    for (OpenFile &f : g_files) fields(a, f.used, f.slot, f.first, f.size, f.pos);
+    fields(a, g_search.slot, g_search.pattern, g_search.next);
+    a.end();
 }

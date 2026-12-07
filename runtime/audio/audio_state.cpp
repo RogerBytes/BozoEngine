@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Save states of the native mixer and libsd (bozo/state.h). Built into bozo_libs, which has the archive.
+// Save states of the native mixer and libsd (bozo/state.h). Built into bozo_audio, which links the archive.
 #include "bozo/audio/libsd.h"
 #include "bozo/audio/mixer.h"
 #include "bozo/state.h"

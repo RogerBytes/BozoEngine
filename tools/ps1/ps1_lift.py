@@ -331,6 +331,32 @@ class Lifter:
                 if d.op == "addiu" and d.rt == 31 and d.rs == 31:
                     ra_skip[x] = x + 8 + d.simm
                     labels.add(x + 8 + d.simm)
+        # Save states (docs/ps1-target.md "Save states"): a call site is a place to resume at, keyed by the ra its callee
+        # is entered with. Resuming re-enters each frame of the saved calls from the outermost: entered while
+        # g_rtResume is set, a function goes straight to the call it was in and calls the next frame again
+        # (rt_resume_call; the innermost frame's call returns the saved state), then goes on as after that call. A frame
+        # whose callee was entered with the frame's own ra left by a tail jump: it calls the next frame and returns.
+        jumps = ("j", "jal", "jr", "jalr")
+        resume = {}  # key -> (where execution goes on, whether the call checks where it returned)
+        for x in addrs:
+            if x - 4 in seen and (img.ins(x - 4).op in BRANCHES or img.ins(x - 4).op in jumps):
+                continue  # in a delay slot
+            i, d = img.ins(x), img.ins(x + 4)
+            if d.op in BRANCHES or d.op in jumps:
+                continue
+            if i.op == "jal":
+                key = ra_skip.get(x, x + 8)
+                resume.setdefault(key, (key, True))
+            elif i.op == "jalr" and i.rd == 31:
+                resume.setdefault(x + 8, (x + 8, True))
+            elif i.op in ("bltzal", "bgezal"):
+                resume.setdefault(x + 8, (x + 8, False))
+        for expect, _ in resume.values():
+            labels.add(expect)
+        f["resume"] = sorted(resume)
+        conds = " ".join(f"if (k_ == {self.aexpr(k)}) goto RS_{k:08x};" for k in sorted(resume))
+        out.insert(4, f"    if (g_rtResume) {{ const uint32_t k_ = rt_resume_key(); if (k_ == ra0_) {{ rt_resume_call(c); return; }} "
+                      f"{conds}{' ' if conds else ''}rt_resume_fail(c); return; }}")
         skip = set()
         def check(expect):  # after a call: did it return where this call expects?
             return f"if (c->ret != {self.aexpr(expect)}) {{ if (c->ret == ra0_ || rt_ret_outer(c)) return; rt_jump(c, c->ret); return; }}"
@@ -400,6 +426,9 @@ class Lifter:
         last = addrs[-1] if addrs else start
         li = img.ins(last - 4) if last - 4 >= start else None
         out.append(f"    rt_jump(c, {self.aexpr(end)}); return;")
+        for k in sorted(resume):  # resuming a saved state: the call again, then on as after it
+            expect, checked = resume[k]
+            out.append(f"RS_{k:08x}: rt_resume_call(c); {check(expect) + ' ' if checked else ''}goto L_{expect:08x};")
         out.append("}")
         # labels referenced but never emitted (delay-slot re-entry past the end): define them
         text = "\n".join(out)
@@ -453,7 +482,11 @@ class Lifter:
                f"extern const unsigned {prefix}_table_size;", f"const FuncEntry {prefix}_table[] = {{"]
         q = f"{namespace}::" if namespace else ""
         rows = [(st, f"{q}f_{st:08x}") for st in self.starts] + [(e, f"{q}e_{e:08x}") for f in analysed for e in f["entries"]]
-        tab += [f"    {{0x{a:08x}u, {n}}}," for a, n in sorted(rows)]
+        # each function's resume keys (save states): a count, then the keys
+        rk = {st: self.funcs[st]["resume"] for st in self.starts if self.funcs[st]["resume"]}
+        tab[3:3] = [f"static const uint32_t rk_{st:08x}[] = {{{len(k)}u, " + ", ".join(f"0x{x:08x}u" for x in k) + "};"
+                    for st, k in sorted(rk.items())]
+        tab += [f"    {{0x{a:08x}u, {n}, {f'rk_{a:08x}' if a in rk else 'nullptr'}}}," for a, n in sorted(rows)]
         tab += ["};", f"const unsigned {prefix}_table_size = {len(rows)};"]
         # the addresses every call reaches through the dispatcher (--externals): the natives a port may bind
         routed = sorted(self.externals)

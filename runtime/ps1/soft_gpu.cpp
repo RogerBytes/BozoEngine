@@ -8,6 +8,7 @@
 // no dithering, no texture flips for rectangles, no interlace field selection, no GPU timing, attributes
 // interpolated in floating point (exact sub-pixel rules of the hardware are not reproduced).
 #include "internal.h"
+#include "bozo/state.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -559,4 +560,17 @@ bool gpu_display_rect(int &x, int &y, int &w, int &h, bool &rgb24)
 {
     displayArea(false, x, y, w, h, rgb24);
     return !g_dispOff;
+}
+
+// Save states: picture memory, the drawing and display settings, the transfers under way
+void gpu_serialize(bozo::state::Archive &a)
+{
+    using bozo::state::fields;
+    a.begin("gpu");
+    a.raw(g_vram, sizeof g_vram);
+    fields(a, g_texpage, g_twMaskX, g_twMaskY, g_twOffX, g_twOffY, g_clipX1, g_clipY1, g_clipX2, g_clipY2, g_offX, g_offY,
+           g_setMask, g_checkMask, g_dispX, g_dispY, g_dispMode, g_dispOff, g_info);
+    bozo::state::pod(a, g_load);
+    bozo::state::pod(a, g_store);
+    a.end();
 }

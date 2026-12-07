@@ -19,6 +19,7 @@ the game's own calls (arguments, the memory they change, what callers expect) an
 | Lifter | `tools/ps1/` | R3000A (MIPS I + GTE) to C++, one function per guest function. Python, moved from the proof of concept as it is. `--namespace` puts a program's functions in a C++ namespace, so two programs of one disc link together (without it the output is unchanged). An R3000A profile in bozo-recomp comes later and is checked against this lifter's output. |
 | CPU runtime | `runtime/ps1/runtime.cpp`, `bozo/ps1/recomp.h` | the guest context, the memory map, the dispatcher, non-local returns, code modules loaded at run time |
 | Kernel | `runtime/ps1/runtime.cpp` | the BIOS's A0/B0/C0 functions answered natively, events, the interrupt chain, the VBlank, LoadExec as a switch between a port's programs |
+| Save states | `runtime/ps1/runtime.cpp`, `bozo/state.h` | the whole state saved at the end of a VSync call and loaded by entering the saved calls again (section 3) |
 | Memory cards | `runtime/ps1/memcard.cpp` | the BIOS's card and file functions on `bu00:` / `bu10:` over a raw 128 KiB card image of the player's |
 | GTE | `runtime/ps1/gte.cpp` | the geometry coprocessor's registers and commands |
 | libetc | `runtime/ps1/runtime.cpp` | VSync, the pads (StartPAD / the pad buffers) |
@@ -140,6 +141,27 @@ means the following.
   a module base. They are registered with a few identity words. The dispatcher recognises a module where the game
   first calls its entry. The lift may route some of a module's own functions through the dispatcher (its
   `externals`), so that a port can answer them.
+- **Save states.** `requestSaveState(path)` / `requestLoadState(path)` from any thread; F5 / F7 in the window, by
+  the slot F6 picks. The game thread acts at the end of a VSync call.
+  - **When.** A state is saved at the end of a VSync call made from lifted code, with no other native running
+    (a BIOS call, a bound function) and no interrupt handler. Then the host stack holds only lifted functions, each
+    stopped at a call. A save asked elsewhere waits for the next such VSync, for up to 600 VBlanks.
+  - **What.** The program running (by its file on the disc), its calls (each frame's function, the `ra` it was
+    entered with, the call it is in), the registers, RAM and scratchpad, the kernel's state (interrupts, events,
+    the pad buffers, DMA, the GPU packet), and each part's own: the GTE, libcd's drive, stream and XA decoder,
+    the mixer and libspu's settings, libgpu's read-back, picture memory and the GPU's settings, the MDEC, the
+    memory cards' open files, the GL picture's 2D walk. Then a port's own sections (`Options::stateSections`).
+    The card images are the player's files, and are not in a state.
+  - **Loading.** A load throws out of the VSync to `run()`, which puts the state back and enters the saved calls
+    again from the outermost. The lifter gives each function a resume check at its start: while a state is being
+    resumed, the function goes straight to the call it was in. The call is keyed by the `ra` its callee was
+    entered with. From there it calls the next frame. A frame whose callee was entered with the frame's own `ra`
+    left by a tail jump: it calls the next frame and returns. The innermost frame's VSync call returns the saved
+    registers, and the game goes on.
+  - **Checks at save time.** Each frame's key must be one of its function's call sites. The lift lists them in
+    the function table (`FuncEntry::resume`). A state that would not resume is not written.
+  - **Not covered.** A `jalr` that links into a register other than `ra` and then goes on is taken for a tail
+    jump. No game seen so far does this.
 
 ## 4. Presenting and pacing
 
@@ -252,10 +274,13 @@ offset. The first game answers its front end's OPTIONS menu this way.
    end OPTIONS menu, checked headless).
    Memory cards: the first game saves in its shop, loads from its title menu, and overwrites its save, checked
    headless on a card image; its baselines (no card) are unchanged.
-9. Later:
+9. Done: save states. In the first game, a state saved in its first level, in its front end (a code module) and
+   during its boot program's movie was loaded in a new process. The 299, 200 and 1,199 VBlanks after it were the
+   same as the run that saved it (RAM, picture memory, GTE, sound, checkpoints). Its baselines are unchanged.
+   F5 / F7 in a shown window are not checked yet.
+10. Later:
    - libsnd, reverb and the SPU's IRQ (for the games that use them);
-   - the R3000A profile in bozo-recomp;
-   - save states.
+   - the R3000A profile in bozo-recomp.
 
 ## 6. Tests
 
@@ -305,6 +330,13 @@ These tests run with `BOZO_PS1`.
   - the module recognised where it is called, and its external reached through the dispatcher;
   - its base known once it is called (and no base for a module not loaded);
   - a native bound with `bindModule` answering the external, and reading the base.
+- `ps1_state_save`, `ps1_state_load`, `ps1_state_reload`: save states on a hand-assembled program, lifted and run
+  from a one-file disc of its own (`tests/ps1/state_case.py`). Its VSync is three calls deep, with a tail jump
+  between, and a counter lives in a register. `run()` runs once a process, so the three tests run in order:
+  - a state saved at the VSync after VBlank 10, each VBlank's words recorded;
+  - a run started from that state: each VBlank after it as recorded;
+  - a load asked during a run: first of a missing file, which fails and changes nothing, then of the state. The
+    run goes back to VBlank 10, and each VBlank after it is as recorded.
 - Later: the rasteriser's output for textured, shaded and semi-transparent primitives, and jump tables in the
   lifter's program.
 

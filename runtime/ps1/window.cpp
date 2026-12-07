@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdio>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -138,6 +139,20 @@ namespace bozo::ps1
         game.run = [&] { return run(programs, options); };
         game.stop = [&] { stop.store(true); };
         game.framesEnded = [] { return frames(); };
+        // Save states (docs/ps1-target.md "Save states"): F6 picks the slot, F5 saves it, F7 loads it (and the Save
+        // states tab); the outcome over the game
+        game.saveState = [](int slot)
+        {
+            requestSaveState(app::stateSlotPath(slot), [slot](bool ok, const std::string &message) {
+                app::notify(ok ? "Slot " + std::to_string(slot) + ": saved" : "Save state not saved: " + message);
+            });
+        };
+        game.loadState = [](int slot)
+        {
+            requestLoadState(app::stateSlotPath(slot), [slot](bool ok, const std::string &message) {
+                app::notify(ok ? "Slot " + std::to_string(slot) + ": loaded" : "Save state not loaded: " + message);
+            });
+        };
         const int code = app::runWindow(windowOptions, game, &devices);
         audio.close();
         setWidescreen(false);

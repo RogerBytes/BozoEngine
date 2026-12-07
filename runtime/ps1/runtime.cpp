@@ -8,7 +8,11 @@
 #include "disc.h"
 #include "internal.h"
 #include "bozo/ps1/scene.h"
+#include "bozo/state.h"
 #include <atomic>
+#include <deque>
+#include <memory>
+#include <mutex>
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
@@ -22,6 +26,7 @@ uint8_t g_ram[kRamSize];
 uint32_t g_fnStack[1024];
 uint32_t g_raStack[1024];
 uint32_t g_fnDepth = 0;
+bool g_rtResume = false;
 uint8_t g_scratch[1024];
 
 namespace
@@ -30,6 +35,7 @@ namespace
     struct ProgramSwitch { std::string name; uint32_t sp; }; // the BIOS's LoadExec
     struct ExceptionReturn {};
     struct LongJump { uint32_t buf; uint32_t value; };
+    struct LoadState {}; // a save state to load: run() takes it from g_loadArchive
 
     FILE *g_log = stderr;
     std::string g_outDir;
@@ -90,6 +96,33 @@ namespace
         const char *name;
     };
     std::vector<ModuleOverride> g_moduleOverrides; // bozo::ps1::bindModule
+
+    // Save states (docs/ps1-target.md "Save states")
+    int g_nativeDepth = 0; // natives (BIOS calls, bound functions) running: a state is saved inside VSync's alone
+    struct NativeScope
+    {
+        NativeScope() { ++g_nativeDepth; }
+        ~NativeScope() { --g_nativeDepth; }
+    };
+    struct StateAsk
+    {
+        bool load = false;
+        std::string path;
+        bozo::ps1::StateDone done;
+        int tries = 0;
+    };
+    std::mutex g_stateMutex;
+    std::deque<StateAsk> g_stateAsks;
+    std::atomic<bool> g_stateAsked{false};
+    // The calls a state was saved in, outermost first: each frame's function, the ra it was entered with, and the key
+    // of the call it was in (the ra its callee was entered with; the innermost's: VSync's)
+    struct ResumeFrame { uint32_t fn, ra, key; };
+    std::vector<ResumeFrame> g_plan;
+    Ctx g_resumeCtx;                                     // the registers at the end of that VSync
+    std::unique_ptr<bozo::state::Archive> g_loadArchive; // a state read, for run() to load
+    StateAsk g_loadAsk;
+    size_t g_programIndex = 0;                           // the program running (run()'s programs)
+    const std::vector<bozo::ps1::Program> *g_programs = nullptr;
 
     std::vector<const ModuleDesc *> &modules()
     {
@@ -669,6 +702,7 @@ void rt_call(Ctx *c, uint32_t target)
 {
     if (target == 0xA0 || target == 0xB0 || target == 0xC0)
     {
+        NativeScope native;
         bios(c, target, c->r[9]);
         c->ret = c->r[31];
         return;
@@ -678,6 +712,7 @@ void rt_call(Ctx *c, uint32_t target)
         auto o = g_overrides.find(target);
         if (o != g_overrides.end())
         {
+            NativeScope native;
             o->second.first(c);
             c->ret = c->r[31];
             return;
@@ -693,6 +728,7 @@ void rt_call(Ctx *c, uint32_t target)
             for (const ModuleOverride &o : g_moduleOverrides)
                 if (o.offset == off && o.module == g_active->name)
                 {
+                    NativeScope native;
                     o.fn(c);
                     c->ret = c->r[31];
                     return;
@@ -828,6 +864,209 @@ static void kernel_reset()
 
 void rt_register_module(const ModuleDesc *m) { modules().push_back(m); }
 
+// ---- save states ------------------------------------------------------------------------------------------------------
+// A state is taken at the end of a VSync call made from lifted code, with no other native and no interrupt handler
+// running: the guest's whole state is then its registers, memory and the runtime's parts, plus the calls it is in. The
+// host stack holds only those calls (lifted functions, each at a call site), so a load unwinds the host stack, puts the
+// state back, and enters the calls again from the outermost (rt_resume_key, rt_resume_call): each goes straight to its
+// call site, the innermost's VSync call returns, and the game goes on.
+
+// does lifted function `fn` have a call whose callee is entered with ra `key`? (the active module's: by offset)
+static bool resumable(uint32_t fn, uint32_t key)
+{
+    const FuncEntry *f = find(fn);
+    uint32_t k = key;
+    if (!f && g_active && (f = find_module(fn)) != nullptr) k = phys(key) - phys(*g_active->base);
+    if (!f || !f->resume) return false;
+    for (uint32_t i = 1; i <= f->resume[0]; ++i)
+        if (f->resume[i] == k) return true;
+    return false;
+}
+
+static void runtime_serialize(bozo::state::Archive &a, Ctx &ctx)
+{
+    using bozo::state::fields;
+    using bozo::state::pod;
+    a.begin("runtime");
+    uint64_t n = bozo::state::count(a, g_plan.size());
+    if (a.loading()) g_plan.resize(n);
+    for (ResumeFrame &f : g_plan) fields(a, f.fn, f.ra, f.key);
+    pod(a, ctx);
+    a.raw(g_ram, kRamSize);
+    a.raw(g_scratch, sizeof g_scratch);
+    uint64_t vblanks = g_vblanks.load();
+    fields(a, g_frame, vblanks, g_lastVSync, g_vsyncTicks, g_sr, g_cause, g_epc, g_istat, g_imask, g_inIrq, g_hook, g_irqChains);
+    if (a.loading()) g_vblanks.store(vblanks);
+    n = bozo::state::count(a, g_events.size());
+    if (a.loading()) g_events.resize(n);
+    for (Event &e : g_events) fields(a, e.cls, e.spec, e.mode, e.func, e.enabled, e.ready);
+    fields(a, g_padBuf, g_padSize, g_padStarted, g_randSeed);
+    a.raw(g_dma, sizeof g_dma);
+    fields(a, g_dpcr, g_dicr, g_gpustat, g_gp0, g_gp0Need, g_imageWords);
+    pod(a, g_gs);
+    fields(a, g_ioMem, g_rootCounter, g_firstDrawFrame);
+    std::string module = g_active ? g_active->name : "";
+    uint32_t base = g_active ? *g_active->base : 0;
+    fields(a, module, base);
+    if (a.loading())
+    {
+        g_active = nullptr;
+        for (const ModuleDesc *m : modules())
+            if (module == m->name) g_active = m;
+        if (!module.empty() && !g_active) throw bozo::state::Error("save state: the code module " + module + " is not lifted here");
+        if (g_active) *g_active->base = base;
+    }
+    a.end();
+}
+
+// every part's state after the program's index, both ways
+static void serialize_parts(bozo::state::Archive &a, Ctx &ctx)
+{
+    runtime_serialize(a, ctx);
+    gte_serialize(a);
+    libcd_serialize(a);
+    spu_serialize(a);
+    libgpu_serialize(a);
+    gpu_serialize(a);
+    mdec_serialize(a);
+    memcard_serialize(a);
+    scene_serialize(a);
+    if (g_options && g_options->stateSections)
+        for (bozo::state::Section &sec : g_options->stateSections->all())
+        {
+            a.begin(sec.name.c_str());
+            sec.serialize(a);
+            a.end();
+        }
+}
+
+static const std::string &state_tag()
+{
+    static const std::string none = "ps1";
+    return g_options ? g_options->stateTag : none;
+}
+
+// the save, at a state point: "" when written; else why not, and whether it may work at a later VSync
+static std::string save_state(Ctx *c, uint32_t site, const std::string &path, bool &later)
+{
+    later = true;
+    if (g_nativeDepth != 1 || g_inIrq) return "the game is inside a native or an interrupt handler";
+    const uint32_t depth = g_fnDepth;
+    if (depth == 0 || depth > 1024) return "the calls are too deep";
+    std::vector<ResumeFrame> plan(depth);
+    for (uint32_t k = 0; k < depth; ++k)
+    {
+        plan[k] = {g_fnStack[k], g_raStack[k], k + 1 < depth ? g_raStack[k + 1] : site};
+        if (plan[k].key != plan[k].ra && !resumable(plan[k].fn, plan[k].key))
+        {
+            char b[96];
+            std::snprintf(b, sizeof b, "function %08x cannot be resumed at its call returning to %08x", plan[k].fn, plan[k].key);
+            return b;
+        }
+    }
+    if (g_options && g_options->stateSections)
+        for (bozo::state::Section &sec : g_options->stateSections->all())
+            if (sec.unsaveable)
+                if (std::string why = sec.unsaveable(); !why.empty()) return why;
+    later = false;
+    try
+    {
+        g_plan = std::move(plan);
+        bozo::state::Archive a;
+        std::string exe = g_programs ? (*g_programs)[g_programIndex].exe : ""; // the program, by its file on the disc
+        a.begin("program");
+        bozo::state::io(a, exe);
+        a.end();
+        serialize_parts(a, *c);
+        bozo::state::writeFile(path, state_tag(), a);
+    }
+    catch (const std::exception &e)
+    {
+        return e.what();
+    }
+    rt_log("save state: %s saved (%u calls deep)", path.c_str(), depth);
+    return "";
+}
+
+static void state_done(StateAsk &ask, bool ok, const std::string &message)
+{
+    if (!ok) rt_log("save state: %s: %s", ask.path.c_str(), message.c_str());
+    if (ask.done) ask.done(ok, message);
+}
+
+// VSync's end: the saves and loads asked for
+static void state_point(Ctx *c, uint32_t site)
+{
+    if (!g_stateAsked.load(std::memory_order_acquire)) return;
+    StateAsk ask;
+    {
+        std::lock_guard<std::mutex> lock(g_stateMutex);
+        if (g_stateAsks.empty())
+        {
+            g_stateAsked.store(false);
+            return;
+        }
+        ask = std::move(g_stateAsks.front());
+        g_stateAsks.pop_front();
+        g_stateAsked.store(!g_stateAsks.empty());
+    }
+    if (ask.load)
+    {
+        try
+        {
+            g_loadArchive = std::make_unique<bozo::state::Archive>(bozo::state::readFile(ask.path, state_tag()));
+        }
+        catch (const std::exception &e)
+        {
+            state_done(ask, false, e.what());
+            return;
+        }
+        g_loadAsk = std::move(ask);
+        throw LoadState{};
+    }
+    bool later = false;
+    const std::string why = save_state(c, site, ask.path, later);
+    if (why.empty())
+        state_done(ask, true, "saved");
+    else if (later && ++ask.tries < 600)
+    {
+        std::lock_guard<std::mutex> lock(g_stateMutex);
+        g_stateAsks.push_front(std::move(ask));
+        g_stateAsked.store(true);
+    }
+    else
+        state_done(ask, false, why);
+}
+
+uint32_t rt_resume_key()
+{
+    const uint32_t k = g_fnDepth - 1;
+    return k < g_plan.size() ? g_plan[k].key : 0;
+}
+
+void rt_resume_call(Ctx *c)
+{
+    const uint32_t k = g_fnDepth - 1;
+    if (k + 1 < g_plan.size())
+    {
+        c->r[31] = g_plan[k + 1].ra;
+        rt_call(c, g_plan[k + 1].fn);
+        return;
+    }
+    // the innermost frame: its VSync call returns, with the registers it returned with
+    *c = g_resumeCtx;
+    c->ret = c->r[31];
+    g_rtResume = false;
+    rt_log("save state: resumed (%u calls deep)", (unsigned)g_plan.size());
+}
+
+void rt_resume_fail(Ctx *c)
+{
+    const uint32_t k = g_fnDepth - 1;
+    rt_log("FATAL: save state: function %08x (frame %u) has no call returning to %08x", c->fn, k, rt_resume_key());
+    stop(10);
+}
+
 void rt_override(uint32_t addr, Fn fn, const char *name) { g_overrides[addr] = {fn, name}; }
 
 namespace bozo::ps1
@@ -857,6 +1096,20 @@ namespace bozo::ps1
 
     uint64_t frames() { return g_vblanks.load(std::memory_order_relaxed); }
 
+    void requestSaveState(const std::string &path, StateDone done)
+    {
+        std::lock_guard<std::mutex> lock(g_stateMutex);
+        g_stateAsks.push_back({false, path, std::move(done), 0});
+        g_stateAsked.store(true, std::memory_order_release);
+    }
+
+    void requestLoadState(const std::string &path, StateDone done)
+    {
+        std::lock_guard<std::mutex> lock(g_stateMutex);
+        g_stateAsks.push_back({true, path, std::move(done), 0});
+        g_stateAsked.store(true, std::memory_order_release);
+    }
+
     namespace native
     {
         // libpad's StartPAD: the library jumps into a fixed kernel RAM address of the real BIOS to start the pad
@@ -879,6 +1132,7 @@ namespace bozo::ps1
         // the picture shown (Options::onVBlank). Answers the lines since the last VSync (263 a VBlank, NTSC).
         void VSync(Ctx *c)
         {
+            const uint32_t site = c->r[31]; // where it returns: the innermost saved frame's key
             const int32_t mode = (int32_t)c->r[4];
             const uint64_t lines = g_ticksPerFrame > 0 ? (c->ticks - g_vsyncTicks) * 263u / (uint64_t)g_ticksPerFrame : 0;
             if (mode < 0) { c->r[2] = g_frame; return; }
@@ -889,6 +1143,7 @@ namespace bozo::ps1
             g_lastVSync = g_frame;
             g_vsyncTicks = c->ticks;
             c->r[2] = (uint32_t)(lines & 0xFFFF);
+            state_point(c, site);
         }
     }
 
@@ -1005,8 +1260,26 @@ namespace bozo::ps1
             }
             return pc;
         };
+        g_programIndex = 0;
+        g_programs = &programs;
         uint32_t pc = start(programs[0]);
         if (!pc) return 2;
+        g_plan.clear();
+        g_rtResume = false;
+        g_loadArchive.reset();
+        if (!options.loadState.empty())
+        {
+            try
+            {
+                g_loadArchive = std::make_unique<bozo::state::Archive>(bozo::state::readFile(options.loadState, options.stateTag));
+                g_loadAsk = StateAsk{true, options.loadState, {}, 0};
+            }
+            catch (const std::exception &e)
+            {
+                rt_log("FATAL: save state %s: %s", options.loadState.c_str(), e.what());
+                return 9;
+            }
+        }
         if (const char *w = std::getenv("PS1_WATCH"))
         {
             unsigned lo = 0, hi = 0;
@@ -1070,13 +1343,67 @@ namespace bozo::ps1
         c->budget = g_ticksPerFrame;
         g_sr = 0x40000000u; // COP2 usable, interrupts off: as LoadExec leaves it
         int code = 0;
+        // A state to load (Options::loadState, or asked at a VSync): the program it was saved in, every part's state,
+        // then its calls entered again from the outermost
+        auto load = [&]() -> bool
+        {
+            std::unique_ptr<bozo::state::Archive> archive = std::move(g_loadArchive);
+            bozo::state::Archive &a = *archive;
+            try
+            {
+                std::string exe;
+                a.begin("program");
+                bozo::state::io(a, exe);
+                a.end();
+                size_t index = programs.size();
+                for (size_t k = 0; k < programs.size(); ++k)
+                    if (programs[k].exe == exe) index = k;
+                if (index == programs.size()) throw bozo::state::Error("save state: its program (" + exe + ") is not one of this run's");
+                kernel_reset();
+                libcd_stop();
+                if (index != g_programIndex)
+                {
+                    const Program &next = programs[index];
+                    spu_start(next.libspu ? *next.libspu : options.libspu);
+                    if (!start(next)) throw bozo::state::Error("save state: its program cannot start");
+                    g_programIndex = index;
+                }
+                serialize_parts(a, g_resumeCtx);
+                if (g_plan.empty()) throw bozo::state::Error("save state: no calls to resume");
+            }
+            catch (const std::exception &e)
+            {
+                rt_log("FATAL: save state %s: %s", g_loadAsk.path.c_str(), e.what());
+                state_done(g_loadAsk, false, e.what());
+                return false;
+            }
+            g_fnDepth = 0;
+            g_nativeDepth = 0;
+            *c = g_resumeCtx;
+            c->fn = 0;
+            c->r[31] = g_plan[0].ra;
+            pc = g_plan[0].fn;
+            g_rtResume = true;
+            rt_log("save state: %s loaded at frame %u", g_loadAsk.path.c_str(), g_frame);
+            state_done(g_loadAsk, true, "loaded");
+            return true;
+        };
         while (true)
         {
+            if (g_loadArchive && !load())
+            {
+                code = 9;
+                break;
+            }
             try
             {
                 rt_call(c, pc);
                 rt_log("the program returned from its entry point");
                 code = 1;
+            }
+            catch (const LoadState &)
+            {
+                continue;
             }
             catch (const ProgramSwitch &p)
             {
@@ -1098,6 +1425,7 @@ namespace bozo::ps1
                 };
                 for (const Program &q : programs)
                     if (!q.exe.empty() && same(q.exe, name)) next = &q;
+                if (next) g_programIndex = (size_t)(next - programs.data());
                 if (!next)
                 {
                     rt_log("FATAL: LoadExec(%s): no lifted program of that name", p.name.c_str());
@@ -1153,6 +1481,7 @@ namespace bozo::ps1
         g_log = stderr;
         g_frames = g_gpuDump = nullptr;
         g_options = nullptr;
+        g_programs = nullptr;
         return code;
     }
 }

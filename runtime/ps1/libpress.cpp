@@ -10,6 +10,7 @@
 // that MDEC_out copies out; each transfer's end interrupt follows it at once.
 #include "bozo/ps1/ps1.h"
 #include "internal.h"
+#include "bozo/state.h"
 
 #include <algorithm>
 #include <cmath>
@@ -275,3 +276,12 @@ namespace bozo::ps1::native
 
 // tests: the decoder's output queue, and its counters
 size_t mdec_pending_words() { return mdec().out.size(); }
+
+// Save states: the MDEC's tables and the decoded words not yet taken
+void mdec_serialize(bozo::state::Archive &a)
+{
+    Mdec &m = mdec();
+    a.begin("mdec");
+    bozo::state::fields(a, m.quantY, m.quantC, m.out, m.macroblocks, m.commands);
+    a.end();
+}

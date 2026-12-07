@@ -8,6 +8,7 @@
 // Newton-Raphson division with its 257-entry reciprocal table (generated here from its formula). Not from any
 // emulator's source. Overflow flags of intermediate MVMVA sums are checked on each partial sum.
 #include "internal.h"
+#include "bozo/state.h"
 #include <algorithm>
 #include <cstring>
 
@@ -504,3 +505,12 @@ uint32_t gte_state_hash()
 
 void gte_set_widescreen(bool on) { g_wide = on; }
 uint64_t gte_projections() { return g_projections; }
+
+// Save states: the registers and the projections counted (the widescreen setting is the player's, not the game's)
+void gte_serialize(bozo::state::Archive &a)
+{
+    a.begin("gte");
+    bozo::state::pod(a, g);
+    bozo::state::fields(a, g_projections);
+    a.end();
+}

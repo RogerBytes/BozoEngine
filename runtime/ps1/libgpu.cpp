@@ -12,6 +12,7 @@
 // Commands", "GPU Display Control Commands (GP1)", "DMA Channels" (the linked-list format of an ordering table).
 #include "bozo/ps1/ps1.h"
 #include "internal.h"
+#include "bozo/state.h"
 
 #include <algorithm>
 #include <cstring>
@@ -203,4 +204,12 @@ namespace bozo::ps1::native
 
     // status(): the GPU's status word: ready for commands, transfers and reads
     void GpuStatus(Ctx *c) { c->r[2] = 0x1C802000u; }
+}
+
+// Save states: the GP1 read-back
+void libgpu_serialize(bozo::state::Archive &a)
+{
+    a.begin("libgpu");
+    bozo::state::fields(a, g_control);
+    a.end();
 }

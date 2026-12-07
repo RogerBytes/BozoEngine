@@ -48,6 +48,13 @@ struct FnScope
         --g_fnDepth;
     }
 };
+// Save states (runtime.cpp, docs/ps1-target.md "Save states"): while a loaded state's calls are entered again, each
+// lifted function asks for its frame's key (the ra its callee was entered with) and goes to that call, which calls the
+// next frame (the innermost: the saved state back, the call returning). A key the function does not have stops the run.
+extern bool g_rtResume;
+uint32_t rt_resume_key();
+void rt_resume_call(Ctx *c);
+void rt_resume_fail(Ctx *c);
 // after a call returned to c->ret, not where it was expected: does an enclosing frame expect c->ret? (then unwind)
 inline bool rt_ret_outer(const Ctx *c)
 {
@@ -59,6 +66,7 @@ struct FuncEntry
 {
     uint32_t addr;
     Fn fn;
+    const uint32_t *resume = nullptr; // save states: the count, then the ra values its calls' callees are entered with
 };
 
 constexpr uint32_t kRamSize = 2u * 1024u * 1024u;

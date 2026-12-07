@@ -123,8 +123,11 @@ class ModuleLifter(Lifter):
                '#pragma GCC diagnostic ignored "-Wunused-label"', f"uint32_t g_modbase_{p};", f"#define MB g_modbase_{p}"]
         src += [f"void {n}(Ctx *c);" for _, n in rows]
         src += bodies
+        rk = {st: self.funcs[st]["resume"] for st in self.starts if self.funcs[st]["resume"]}  # save states' resume keys
+        src += [f"static const uint32_t {p}rk_{st:x}[] = {{{len(k)}u, " + ", ".join(f"0x{x:x}u" for x in k) + "};"
+                for st, k in sorted(rk.items())]
         src.append(f"static const FuncEntry {p}table[] = {{")
-        src += [f"    {{0x{a:x}u, {n}}}," for a, n in sorted(rows)]
+        src += [f"    {{0x{a:x}u, {n}, {f'{p}rk_{a:x}' if a in rk else 'nullptr'}}}," for a, n in sorted(rows)]
         src.append("};")
         src.append(f"static const uint32_t {p}ident[][2] = {{" + ", ".join(f"{{0x{o:x}u, 0x{w:08x}u}}" for o, w in ident) + "};")
         routed = ""

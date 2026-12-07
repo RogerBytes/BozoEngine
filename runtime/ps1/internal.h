@@ -107,3 +107,18 @@ bozo::ps1::LibpressData rt_libpress();
 
 // libpress (libpress.cpp): the decoded words waiting for MDEC_out (tests)
 size_t mdec_pending_words();
+
+// Save states (runtime.cpp): each part's state, both ways (bozo/state.h). After a load, each also drops what it derived
+// from the old state (the GL picture's buffers and decoded pages, the CD input's queued samples).
+namespace bozo::state
+{
+    class Archive;
+}
+void gte_serialize(bozo::state::Archive &a);
+void libcd_serialize(bozo::state::Archive &a);
+void spu_serialize(bozo::state::Archive &a);
+void libgpu_serialize(bozo::state::Archive &a);
+void gpu_serialize(bozo::state::Archive &a);
+void mdec_serialize(bozo::state::Archive &a);
+void memcard_serialize(bozo::state::Archive &a);
+void scene_serialize(bozo::state::Archive &a);

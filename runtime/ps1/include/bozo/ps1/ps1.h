@@ -13,6 +13,11 @@
 
 #include "bozo/ps1/recomp.h"
 
+namespace bozo::state
+{
+    class Sections;
+}
+
 namespace bozo::ps1
 {
     // The natives a port binds (bind below) to the addresses of its game's own library functions. Each takes the
@@ -168,6 +173,12 @@ namespace bozo::ps1
         // The memory cards in slots 1 and 2: a raw 128 KiB card image each, as emulators keep them (a missing file is a
         // new card, written at the first save). Empty: no card in the slot.
         std::string memoryCard[2];
+        // Save states (requestSaveState): the game's tag in a state's header (a state of another game is refused), the
+        // port's own sections saved after the runtime's (null: none), and a state loaded before the first instruction
+        // runs (empty: none; a state that cannot be loaded stops the run, code 9).
+        std::string stateTag = "ps1";
+        state::Sections *stateSections = nullptr;
+        std::string loadState;
     };
 
     // Loads the executable from the disc, runs it from its entry point until it stops (frameLimit, stop, or a fault),
@@ -183,4 +194,12 @@ namespace bozo::ps1
 
     // The VBlanks so far (any thread).
     uint64_t frames();
+
+    // Save states (docs/ps1-target.md "Save states"), asked from any thread. The game thread saves at the end of a
+    // VSync call made from lifted code (no native between, no interrupt handler running): the next where that holds,
+    // for up to 600 VBlanks. A load happens at the next VSync: the run goes on from the state. `done` (optional) is
+    // called on the game thread with the outcome.
+    using StateDone = std::function<void(bool ok, const std::string &message)>;
+    void requestSaveState(const std::string &path, StateDone done = {});
+    void requestLoadState(const std::string &path, StateDone done = {});
 }
