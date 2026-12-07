@@ -3,7 +3,8 @@
 //
 // The PS1 target's GL picture recorder (runtime/ps1/scene.cpp) over the soft backend, without a window: display
 // buffers and flips, a buffer's backdrop, primitives as draws (positions, colours, texture coordinates, the decoded
-// page through its CLUT, the semi-transparency modes as blends), and a write that is not a primitive folding a buffer.
+// page through its CLUT, the semi-transparency modes as blends, a triangle too large for the hardware left out), and a
+// write that is not a primitive folding a buffer.
 #include "bozo/ps1/scene.h"
 
 #include <cstdio>
@@ -71,6 +72,8 @@ int main()
     packet({0xE1000000u | (2u << 5)});
     packet({0x3A0000FFu, (200u << 16) | 200u, 0x0000FF00u, (200u << 16) | 220u, 0x00FF0000u, (220u << 16) | 200u, 0x00FFFFFFu,
             (220u << 16) | 220u});
+    // A triangle 512 pixels high: the hardware draws none (nor does the soft backend), so it is not kept.
+    packet({0x20FFFFFFu, (0u << 16) | 0u, (0u << 16) | 10u, (512u << 16) | 5u});
     // Off the shown buffers: (640, 0) is no display buffer.
     for (uint32_t w : {0xE3000000u | 640u, 0xE4000000u | 959u | (239u << 10)}) packet({w});
     packet({0x20FFFFFFu, (5u << 16) | 645u, (5u << 16) | 700u, (60u << 16) | 645u});
@@ -80,7 +83,7 @@ int main()
     check(near(frame.screen.originX, 0) && near(frame.screen.originY, 0) && near(frame.screen.width, 320) &&
               near(frame.screen.height, 240), "the screen is the displayed area in picture memory");
     // backdrop, triangle, rect (plain texels), rect (semi texels), quad
-    check(frame.draws.size() == 5, "a backdrop, then the triangle, the rectangle twice, the quad (the off-buffer one not)");
+    check(frame.draws.size() == 5, "a backdrop, then the triangle, the rectangle twice, the quad (the oversized and off-buffer ones not)");
     if (frame.draws.size() == 5)
     {
         const auto &bd = frame.draws[0];
@@ -93,8 +96,8 @@ int main()
         const auto &tri = frame.draws[1];
         check(!tri.texture && tri.material.directColour && tri.material.blend == Material::Blend::Opaque && !tri.material.gsBlend,
               "a flat triangle: untextured, its colour as it is, opaque");
-        check(tri.vertices.size() == 3 && near(tri.vertices[1].x, 50) && near(tri.vertices[1].y, 10) &&
-                  (tri.vertices[2].rgba & 0xFFFFFFu) == 0x405060u, "its vertices where they were drawn, its colour on each");
+        check(tri.vertices.size() == 3 && near(tri.vertices[1].x, 50.5f) && near(tri.vertices[1].y, 10.5f) &&
+                  (tri.vertices[2].rgba & 0xFFFFFFu) == 0x405060u, "its vertices on the pixel centres it was drawn at, its colour on each");
         check(near(tri.clip[0], 0) && near(tri.clip[2], 320) && near(tri.clip[3], 240), "clipped to the drawing area (exclusive)");
 
         const auto &plain = frame.draws[2], &semi = frame.draws[3];
@@ -110,7 +113,7 @@ int main()
         check(!plain.material.gsBlend && plain.material.alphaTest, "the plain texels opaque, alpha tested");
         check(semi.material.gsBlend && semi.material.blendA == 0 && semi.material.blendB == 2 && semi.material.blendC == 2 &&
                   semi.material.blendD == 1 && semi.material.blendFix == 0x80, "mode 1, B + F: (Cs - 0) * 1 + Cd");
-        check(plain.vertices.size() == 6 && near(plain.vertices[3].x, 116) && near(plain.vertices[4].y, 101) &&
+        check(plain.vertices.size() == 6 && near(plain.vertices[3].x, 116.5f) && near(plain.vertices[4].y, 101.5f) &&
                   near(plain.vertices[4].u, 16.0f / 256.0f), "the rectangle's corners, its texture across 16 texels");
         check((plain.vertices[0].rgba & 0xFFFFFFu) == 0x808080u, "modulated by 0x80: neutral");
 
@@ -139,7 +142,7 @@ int main()
     gpu_gp1(0x03000001u); // display off
     check(!takeScene(frame), "display off: the soft picture");
     const SceneStats stats = sceneStats();
-    check(stats.primitives == 5 && stats.folds == 1 && stats.decodes == 2, "the counts: 5 primitives, 1 fold, 2 decodes");
+    check(stats.primitives == 6 && stats.folds == 1 && stats.decodes == 2, "the counts: 6 primitives seen, 1 fold, 2 decodes");
     setSceneRecording(false);
 
     if (g_failures) std::fprintf(stderr, "%d failure(s)\n", g_failures);

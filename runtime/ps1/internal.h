@@ -57,6 +57,7 @@ extern bool g_sceneOn;
 void scene_primitive(const GpuPrimitive &p);
 void scene_written(int x, int y, int w, int h);
 void scene_display();
+void scene_dump(const char *dir); // PS1_SCENEDUMP
 
 // The primitive stream (runtime.cpp): words of primitives in GP0's format, split into packets (an image transfer's
 // words after its packet) for the backend, counted in the per-frame record; and an ordering table drawn

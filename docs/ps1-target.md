@@ -135,9 +135,11 @@ engine renderer:
 - **Writes that are not primitives** (an image load, a copy, a fill) into a buffer with draws fold them into a new
   backdrop: what is shown then is the soft picture at 1x, until the next frame. So is a buffer drawn into while it
   is shown, from its second VSync in a row.
-- **Positions** are picture memory pixels, the drawing offset added. A pixel's centre samples a primitive where the
-  soft backend's integer point does, so at 1x the two cover the same pixels, but for the hardware's edge rules on
-  slanted edges. Lines are drawn through the pixels' centres.
+- **Positions** are picture memory pixels, the drawing offset added, then half a pixel right and down: the hardware
+  samples a pixel at its integer point and GL at its centre, so the shift puts the two on the same spot. At 1x they
+  then cover the same pixels and pick the same texels, but for the hardware's edge rules on slanted edges. Lines are
+  drawn through the pixels' centres. A triangle or line 1024 pixels wide or 512 high or more is not drawn, as on
+  the hardware (psx-spx "GPU Render Polygon Commands").
 - **Textures** are 256 x 256 pages decoded from picture memory when the primitive is drawn: the page at its colour
   depth, through its CLUT and the texture window, colour 0 transparent (alpha test). A decode is kept while picture
   memory under its page and CLUT is unchanged (cells of 64 x 16 pixels, stamped at each write). Each page, CLUT,

@@ -19,7 +19,10 @@
 #include "internal.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
+#include <set>
+#include <string>
 #include <unordered_map>
 
 bool g_sceneOn = false;
@@ -308,32 +311,47 @@ void scene_primitive(const GpuPrimitive &p)
     size_t n = 0;
     auto at = [&](const GpuVertex &g, float x, float y, float u, float w, bool flat)
     {
+        // The hardware samples each pixel at its integer point and GL at its centre: half a pixel to the right and
+        // down puts GL's centres on the hardware's points, so the draws line up with the backdrop and pick the same
+        // texels.
         Vertex o;
-        o.x = x;
-        o.y = y;
+        o.x = x + 0.5f;
+        o.y = y + 0.5f;
         o.u = u / 256.0f;
         o.v = w / 256.0f;
         o.rgba = colour(flat ? p.v[0] : g, p.textured, p.raw);
         return o;
     };
     const bool flat = !p.gouraud;
+    // The hardware draws no triangle 1024 pixels wide or 512 high or more, nor such a line (psx-spx "GPU Render
+    // Polygon Commands"): the soft backend skips them too.
+    auto tooLarge = [](const GpuVertex &a, const GpuVertex &b, const GpuVertex &c)
+    {
+        return std::max({a.x, b.x, c.x}) - std::min({a.x, b.x, c.x}) >= 1024 ||
+               std::max({a.y, b.y, c.y}) - std::min({a.y, b.y, c.y}) >= 512;
+    };
     if (p.kind == GpuPrimitive::Polygon)
     {
         Vertex q[4];
         for (int k = 0; k < p.count; ++k)
             q[k] = at(p.v[k], static_cast<float>(p.v[k].x), static_cast<float>(p.v[k].y), p.v[k].u, p.v[k].v, flat);
-        v[n++] = q[0];
-        v[n++] = q[1];
-        v[n++] = q[2];
-        if (p.count == 4)
+        if (!tooLarge(p.v[0], p.v[1], p.v[2]))
+        {
+            v[n++] = q[0];
+            v[n++] = q[1];
+            v[n++] = q[2];
+        }
+        if (p.count == 4 && !tooLarge(p.v[1], p.v[2], p.v[3]))
         {
             v[n++] = q[1];
             v[n++] = q[2];
             v[n++] = q[3];
         }
+        if (n == 0) return;
     }
     else if (p.kind == GpuPrimitive::Line)
     {
+        if (tooLarge(p.v[0], p.v[1], p.v[1])) return;
         for (int k = 0; k < 2; ++k)
             v[n++] = at(p.v[k], p.v[k].x + 0.5f, p.v[k].y + 0.5f, 0, 0, flat);
     }
@@ -397,6 +415,41 @@ void scene_display()
         g_buffers[static_cast<size_t>(shown)].shownFrames = 0;
         g_buffers[static_cast<size_t>(shown)].drawnShown = false;
     }
+}
+
+// PS1_SCENEDUMP (runtime.cpp): the shown buffer's draws as text and their textures as raw RGBA, into a scratch folder,
+// for checking what the renderer is given against the soft picture.
+void scene_dump(const char *dir)
+{
+    if (g_shown < 0) return;
+    const Buffer &b = g_buffers[static_cast<size_t>(g_shown)];
+    FILE *f = std::fopen((std::string(dir) + "/scene_draws.txt").c_str(), "w");
+    if (!f) return;
+    std::fprintf(f, "buffer %d %d %d %d active %d written %d draws %zu\n", b.x, b.y, b.w, b.h, b.active ? 1 : 0, b.written ? 1 : 0,
+                 b.draws.size());
+    std::set<const Texture *> saved;
+    for (const SceneDraw &d : b.draws)
+    {
+        const Material &m = d.material;
+        std::fprintf(f, "draw tex %llx textured %d direct %d lines %d blend %d gs %d %u%u%u%u fix %u atest %d clip %g %g %g %g n %zu\n",
+                     d.texture ? (unsigned long long)d.texture->key : 0ull, m.textured ? 1 : 0, m.directColour ? 1 : 0, m.lines ? 1 : 0,
+                     static_cast<int>(m.blend), m.gsBlend ? 1 : 0, m.blendA, m.blendB, m.blendC, m.blendD, m.blendFix,
+                     m.alphaTest ? 1 : 0, d.clip[0], d.clip[1], d.clip[2], d.clip[3], d.vertices.size());
+        for (const Vertex &v : d.vertices) std::fprintf(f, "  %g %g %g %g %08x\n", v.x, v.y, v.u, v.v, v.rgba);
+        if (d.texture && saved.insert(d.texture.get()).second)
+        {
+            char name[64];
+            std::snprintf(name, sizeof name, "/tex_%llx.rgba", (unsigned long long)d.texture->key);
+            if (FILE *t = std::fopen((std::string(dir) + name).c_str(), "wb"))
+            {
+                const uint32_t wh[2] = {d.texture->width, d.texture->height};
+                std::fwrite(wh, sizeof wh, 1, t);
+                std::fwrite(d.texture->rgba.data(), 4, d.texture->rgba.size(), t);
+                std::fclose(t);
+            }
+        }
+    }
+    std::fclose(f);
 }
 
 namespace bozo::ps1

@@ -7,6 +7,7 @@
 #include "bozo/ps1/ps1.h"
 #include "disc.h"
 #include "internal.h"
+#include "bozo/ps1/scene.h"
 #include <atomic>
 #include <algorithm>
 #include <cstdarg>
@@ -68,6 +69,7 @@ namespace
     uint32_t g_gpuDumpFrames = 0, g_gpuDumpHeader = 0;
     std::set<uint32_t> g_gpuDumpExtra;
     std::set<uint32_t> g_pngFrames; // PS1_PNG
+    uint32_t g_sceneDumpFrame = 0;  // PS1_SCENEDUMP
     bool g_vramPng = false;         // PS1_VRAMPNG=1
     uint32_t g_firstDrawFrame = 0;
     FILE *g_frames = nullptr;
@@ -377,6 +379,21 @@ namespace
     struct PadPress { uint32_t from, to, mask; };
     std::vector<PadPress> g_padScript;
 
+    // PS1_POKE="frame:address=value,...": a RAM word written at that frame's VBlank, before the game's handlers run (a
+    // test reaching a scene directly, e.g. a game's start-level variable). Hex address and value, decimal frame.
+    struct Poke { uint32_t frame, address, value; };
+    std::vector<Poke> g_pokes;
+
+    void poke_vblank()
+    {
+        for (const Poke &p : g_pokes)
+            if (g_frame == p.frame)
+            {
+                wr32(p.address, p.value);
+                rt_log("poke: %08x <- %08x", p.address, p.value);
+            }
+    }
+
     void pad_vblank()
     {
         uint32_t held = 0;
@@ -416,6 +433,8 @@ namespace
                 gpu_write_png((g_outDir + name).c_str(), true);
             }
         }
+        // PS1_SCENEDUMP=frame: the GL picture's draws for the shown buffer at that frame (recording on), scratch only
+        if (g_sceneDumpFrame && g_frame == g_sceneDumpFrame && !g_outDir.empty()) scene_dump(g_outDir.c_str());
         if (g_frames && (g_frame % 30 == 0 || g_frame < 3))
         {
             std::fprintf(g_frames, "  stack:");
@@ -457,6 +476,7 @@ void rt_events(Ctx *c)
     raise_irq(0);
     g_gpustat ^= 0x80000000u;
     pad_vblank();
+    poke_vblank();
     spu_vblank();
     libcd_vblank(c);
     end_frame(c);
@@ -889,6 +909,11 @@ namespace bozo::ps1
         }
         if (const char *b = std::getenv("PS1_BREAK")) g_breakFn = (uint32_t)std::strtoul(b, nullptr, 16);
         for (uint32_t f : numberList(std::getenv("PS1_PNG"))) g_pngFrames.insert(f);
+        if (const char *d = std::getenv("PS1_SCENEDUMP"))
+        {
+            g_sceneDumpFrame = (uint32_t)std::strtoul(d, nullptr, 10);
+            if (g_sceneDumpFrame) bozo::ps1::setSceneRecording(true);
+        }
         g_vramPng = std::getenv("PS1_VRAMPNG") != nullptr;
         for (uint32_t f : numberList(std::getenv("PS1_GP0FRAMES"))) g_gpuDumpExtra.insert(f);
         if (const char *ps = std::getenv("PS1_PAD"))
@@ -905,6 +930,20 @@ namespace bozo::ps1
                     g_padScript.push_back({from, to, mask});
                     rt_log("pad script: frames %u-%u hold %04x", from, to, mask);
                 }
+                at = end + 1;
+            }
+        }
+        if (const char *ps = std::getenv("PS1_POKE"))
+        {
+            std::string all = ps;
+            size_t at = 0;
+            while (at < all.size())
+            {
+                size_t end = all.find(',', at);
+                if (end == std::string::npos) end = all.size();
+                unsigned frame = 0, address = 0, value = 0;
+                if (std::sscanf(all.substr(at, end - at).c_str(), "%u:%x=%x", &frame, &address, &value) == 3)
+                    g_pokes.push_back({frame, address, value});
                 at = end + 1;
             }
         }
