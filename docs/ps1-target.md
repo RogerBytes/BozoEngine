@@ -87,7 +87,8 @@ means the following.
   it out: a 32-byte header a slot (its first halfword the slot's state), then the slots' 2,016-byte data. StGetNext
   hands out a whole frame; StFreeRing frees it. Audio sectors that pass the Setfilter file and channel are decoded
   as XA-ADPCM (psx-spx "CDROM XA Audio ADPCM Compression": the four filters, 4- and 8-bit, mono and stereo, 37.8 and
-  18.9 kHz), resampled to 44.1 kHz and played as the CD input, after 3,000 stereo pairs are there.
+  18.9 kHz), resampled to 44.1 kHz and played as the CD input, after 3,000 stereo pairs are there. A frame that
+  finds the ring full is dropped; each stream's end is logged with its frames delivered and dropped.
 - **Movies: libpress, at its driver.** libpress's DecDCTin, DecDCTout and their callbacks stay the game's code; they
   reach the MDEC only through MDEC_reset, MDEC_in, MDEC_out, their syncs and status, which are answered natively.
   MDEC_in decodes the command it is given (psx-spx "MDEC"): the quantisation tables, or macroblocks (run-length

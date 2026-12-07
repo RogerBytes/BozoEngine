@@ -163,6 +163,17 @@ namespace
                    st.header[16] | (st.header[17] << 8), st.header[18] | (st.header[19] << 8), slot);
     }
 
+    // The end of a stream (Pause, Stop, the ring given back, another read): what it delivered, in the log
+    void streamEnd()
+    {
+        Stream &st = g_stream;
+        if (st.reading)
+            rt_log("stream: ended, %llu frames into the ring, %llu dropped (the ring full), %llu audio sectors",
+                   (unsigned long long)st.frames, (unsigned long long)st.dropped, (unsigned long long)st.audioSectors);
+        st.reading = false;
+        st.frames = st.dropped = st.audioSectors = 0;
+    }
+
     // A video sector (psx-spx "CDROM File Formats": the STR header, 0x0160 0x8001, then 2016 bytes of the frame)
     void videoSector(const uint8_t *user)
     {
@@ -236,8 +247,8 @@ namespace
         uint8_t raw[2352];
         if (!disc_read_raw(g_pos, raw))
         {
-            g_stream.reading = false;
             rt_log("stream: LBA %u out of the disc, stopped", g_pos);
+            streamEnd();
             return;
         }
         ++g_pos;
@@ -269,7 +280,7 @@ namespace
             g_dataEnd = false;
             rt_log("CD-DA: Play at LBA %u = track %d (mode %02x)", g_pos, trackOf(g_pos), g_mode);
             break;
-        case 0x09: case 0x08: g_playing = false; g_stream.reading = false; break; // Pause, Stop
+        case 0x09: case 0x08: g_playing = false; streamEnd(); break; // Pause, Stop
         case 0x0E: if (param) g_mode = (uint8_t)rd8(param); break; // Setmode
         case 0x13: res(1, 1); res(2, bcd((uint32_t)disc_track_count())); break; // GetTN
         case 0x14: { // GetTD: track start (INDEX 01) as minutes, seconds; 0 = the disc's end
@@ -437,7 +448,7 @@ namespace bozo::ps1::native
     // StUnSetRing(): the stream ends (the ring is the game's again)
     void StUnSetRing(Ctx *c)
     {
-        g_stream.reading = false;
+        streamEnd();
         g_stream.held.clear();
         c->r[2] = 0;
     }
@@ -459,6 +470,7 @@ namespace bozo::ps1::native
         const uint32_t mode = c->r[4];
         g_mode = (uint8_t)mode;
         g_playing = false;
+        streamEnd();
         g_stream.reading = (mode & 0x100u) != 0;
         g_stream.clock = 0;
         g_stream.count = 0;
@@ -588,7 +600,7 @@ size_t libcd_xa_pending() { return g_xa.samples.size() / 2; }
 void libcd_stop()
 {
     g_playing = false;
-    g_stream.reading = false;
+    streamEnd();
     g_stream.held.clear();
     g_xa.samples.clear();
     g_xa.primed = false;
