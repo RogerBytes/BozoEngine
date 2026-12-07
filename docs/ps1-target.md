@@ -19,6 +19,7 @@ the game's own calls (arguments, the memory they change, what callers expect) an
 | Lifter | `tools/ps1/` | R3000A (MIPS I + GTE) to C++, one function per guest function. Python, moved from the proof of concept as it is. `--namespace` puts a program's functions in a C++ namespace, so two programs of one disc link together (without it the output is unchanged). An R3000A profile in bozo-recomp comes later and is checked against this lifter's output. |
 | CPU runtime | `runtime/ps1/runtime.cpp`, `bozo/ps1/recomp.h` | the guest context, the memory map, the dispatcher, non-local returns, code modules loaded at run time |
 | Kernel | `runtime/ps1/runtime.cpp` | the BIOS's A0/B0/C0 functions answered natively, events, the interrupt chain, the VBlank, LoadExec as a switch between a port's programs |
+| Memory cards | `runtime/ps1/memcard.cpp` | the BIOS's card and file functions on `bu00:` / `bu10:` over a raw 128 KiB card image of the player's |
 | GTE | `runtime/ps1/gte.cpp` | the geometry coprocessor's registers and commands |
 | libetc | `runtime/ps1/runtime.cpp` | VSync, the pads (StartPAD / the pad buffers) |
 | libcd | `runtime/ps1/libcd.cpp`, `disc.cpp` | CdInit, CdControl(F/B), CdSync, CdReady, CdRead(Sync), CdMix, CdSearchFile, over a model of the drive's position (CD-DA play, reports) read from the player's .cue/.bin; the streaming library (StSetRing, StSetStream, CdRead2, StGetNext, StFreeRing) and its XA-ADPCM audio |
@@ -101,6 +102,18 @@ means the following.
   program: the kernel's state (handlers, events, interrupt masks, DMA, pads, root counters, the module seen last)
   and libcd are reset, the overrides cleared, and the named program is bound, loaded from the disc and started with
   the stack LoadExec gives.
+- **Memory cards.** The BIOS's card functions are answered over a card image per slot (`Options::memoryCard`,
+  `insertMemoryCard`): a raw 128 KiB image, as emulators keep them (psx-spx "Memory Card Data Format"). A missing
+  file is a new, formatted card. Each change is written to the file at once, through a temporary file.
+  - `_card_info` and `_card_load` answer at once with the SwCARD event: EvSpIOE when a card is there, EvSpTIMOUT
+    when the slot is empty.
+  - `_card_read` and `_card_write` move one 128-byte frame and answer with the HwCARD event. `_new_card` does
+    nothing.
+  - The file functions are synchronous: `open` (FCREAT with its block count), `lseek`, `read`, `write`, `close`,
+    `firstfile` / `nextfile` (`?` and `*`), `rename`, `erase`, `format`.
+  - Not answered: the asynchronous file mode (a game waiting for the HwCARD event after `read` or `write`), and the
+    "new card" answer, which a console gives once after a card is inserted. A test run has no card unless it gives
+    one, so its frames are a console's with no card.
 - **Sound output.** Each VBlank's samples go to the port (`Options::onAudio`), to a WAV file, or to the window's sound
   device at 44.1 kHz (`app::AudioOptions::rate`; the device converts the rate). Each frame's record carries their
   digest, so the per-frame regression runs cover the sound too.
@@ -237,6 +250,8 @@ offset. The first game answers its front end's OPTIONS menu this way.
    port's own VBlank work and stop in the window. The first game's levels, title and pause were checked at 16:9
    in PNGs; its baselines are unchanged. A port may also answer a code module's function (the first game's front
    end OPTIONS menu, checked headless).
+   Memory cards: the first game saves in its shop, loads from its title menu, and overwrites its save, checked
+   headless on a card image; its baselines (no card) are unchanged.
 9. Later:
    - libsnd, reverb and the SPU's IRQ (for the games that use them);
    - the R3000A profile in bozo-recomp;
@@ -277,6 +292,14 @@ These tests run with `BOZO_PS1`.
 - `ps1_lifter`: the lifter run on a hand-assembled program, with the C++ it emits compiled and run. The program
   covers delay slots (a branch's and a call's), a return through a copy of `ra`, the `ra`-skip idiom, and an
   unaligned word through `lwr`/`lwl`.
+- `ps1_memcard`: the memory cards through the BIOS calls a game makes. The checks:
+  - no card: `_card_info` answers EvSpTIMOUT, and `open` fails;
+  - a new card: EvSpIOE, no file, nothing written to disk before a change;
+  - a file created with FCREAT, written, listed by `firstfile` (its name and size), and read back after the image
+    is read again from its file;
+  - the image's header and the directory entry's checksum;
+  - `_card_write` / `_card_read` of a frame, with the HwCARD event;
+  - `erase`, the erased block reused, and a full card refusing another file.
 - `ps1_module`: the module lifter on a hand-assembled module, linked at 0 and placed at a base of its own, whose
   entry calls one of its functions routed as an external. The checks:
   - the module recognised where it is called, and its external reached through the dispatcher;

@@ -165,6 +165,9 @@ namespace bozo::ps1
         std::function<void(const int16_t *frames, size_t count)> onAudio;
         // Set from any thread: the run ends at the next VBlank.
         std::atomic<bool> *stop = nullptr;
+        // The memory cards in slots 1 and 2: a raw 128 KiB card image each, as emulators keep them (a missing file is a
+        // new card, written at the first save). Empty: no card in the slot.
+        std::string memoryCard[2];
     };
 
     // Loads the executable from the disc, runs it from its entry point until it stops (frameLimit, stop, or a fault),
@@ -173,6 +176,10 @@ namespace bozo::ps1
     // Runs programs[0]; the BIOS's LoadExec(name, ...) loads the program whose exe is that name and starts it at its
     // entry with the stack LoadExec gives, the kernel's state (handlers, events, interrupts) as at the start.
     int run(const std::vector<Program> &programs, const Options &options);
+
+    // Puts the card image at `path` in slot 0 (slot 1) or 1 (slot 2), or takes the card out (empty path). run() does
+    // this with Options::memoryCard.
+    void insertMemoryCard(int slot, const std::string &path);
 
     // The VBlanks so far (any thread).
     uint64_t frames();

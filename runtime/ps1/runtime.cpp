@@ -755,6 +755,7 @@ static void bios(Ctx *c, uint32_t table, uint32_t n)
     static std::set<uint32_t> seen;
     if (seen.insert(key).second)
         rt_log("BIOS %02X:%02X first call from fn %08x (a0 %08x a1 %08x a2 %08x)", table, n, c->fn, a0, a1, a2);
+    if (memcard_bios(c, key)) return; // the memory cards (memcard.cpp)
     switch (key)
     {
     case 0xA013: // setjmp(buf)
@@ -781,13 +782,6 @@ static void bios(Ctx *c, uint32_t table, uint32_t n)
     case 0xA049: gp0_write(a0); return; // GPU_cw: one word of primitives
     case 0xA070: case 0xA071: case 0xA072: return; // _bu_init, _96_init, _96_remove: the kernel's own drivers
     case 0xB007: deliver_event(c, a0, a1); return; // DeliverEvent(class, spec)
-    // Memory card (psx-spx "BIOS Memory Card Functions"): no card is inserted. _card_info / _card_load answer
-    // with the SwCARD event EvSpTIMOUT, which is what the kernel reports for an empty slot.
-    case 0xA0AB: case 0xA0AC:
-        rt_log("card %s(port %02x): no card", n == 0xAB ? "_card_info" : "_card_load", a0);
-        deliver_event(c, 0xF4000001u, 0x0100u);
-        v0 = 1;
-        return;
     case 0xB008: g_events.push_back({a0, a1, a2, a3, false, false}); v0 = 0xF1000000u | (uint32_t)(g_events.size() - 1); return;
     case 0xB009: v0 = 1; return;
     case 0xB00B: { auto &e = g_events[a0 & 0xFFFF]; v0 = e.ready ? 1 : 0; e.ready = false; return; }
@@ -829,6 +823,7 @@ static void kernel_reset()
     g_padBuf[0] = g_padBuf[1] = g_padSize[0] = g_padSize[1] = 0;
     g_rootCounter.clear();
     g_active = nullptr;
+    memcard_reset();
 }
 
 void rt_register_module(const ModuleDesc *m) { modules().push_back(m); }
@@ -934,6 +929,7 @@ namespace bozo::ps1
     {
         if (programs.empty()) return 2;
         g_options = &options;
+        for (int slot = 0; slot < 2; ++slot) insertMemoryCard(slot, options.memoryCard[slot]);
         spu_start(programs[0].libspu ? *programs[0].libspu : options.libspu);
         g_outDir = options.outDir;
         g_frameLimit = options.frameLimit;

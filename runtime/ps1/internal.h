@@ -95,6 +95,10 @@ uint16_t spu_note_pitch(uint32_t centerNote, uint32_t centerFine, uint32_t note,
 // The runtime (runtime.cpp): a DMA channel's end interrupt, a kernel event delivered, the run's options
 void dma_complete(int ch);
 void rt_deliver_event(Ctx *c, uint32_t cls, uint32_t spec);
+// The memory cards (memcard.cpp): the BIOS's card and file functions (key: table << 8 | function); false for any other.
+// memcard_reset closes the open files (LoadExec).
+bool memcard_bios(Ctx *c, uint32_t key);
+void memcard_reset();
 const bozo::ps1::Options *rt_options();
 // The runtime (runtime.cpp): a pending interrupt delivered now when interrupts are on (a native's transfer that ends as
 // the call returns), and the running program's libpress data

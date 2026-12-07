@@ -7,6 +7,7 @@ add_library(bozo_ps1 STATIC
   libpress.cpp
   libgpu.cpp
   libspu.cpp
+  memcard.cpp
   disc.cpp
   soft_gpu.cpp
   scene.cpp
