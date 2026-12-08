@@ -63,7 +63,7 @@ checkers (`bozo-run`, `bozo-replay`) need zlib; `-DBOZO_BUILD_TOOLS=OFF` leaves 
 
 | Folder | What |
 |---|---|
-| `recompiler/` | `bozo-recomp`: ELF loader, function discovery, R5900 (EE) to C++ translation |
+| `recompiler/` | `bozo-recomp`: ELF loader, function discovery, R5900 (EE) to C++ translation; the R3000A (PS1) profile |
 | `runtime/ee/` | The EE kernel (threads, semaphores, interrupt handlers) and the dispatcher |
 | `runtime/libs/` | Native Sony libraries: libc/libm, pad (multitap), memory card, CD/DVD, libmpeg (FFmpeg), GS library, VU0 programs, SIF, the 989SND sound driver |
 | `runtime/native/`, `tools/native_irx/` | Strict offline library translation and native SDK host services |

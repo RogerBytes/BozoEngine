@@ -4,7 +4,8 @@ add_library(bozo_recomp_lib STATIC
   src/elf.cpp
   src/program.cpp
   src/analysis.cpp
-  src/emitter.cpp)
+  src/emitter.cpp
+  src/r3000a.cpp)
 target_include_directories(bozo_recomp_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(bozo_recomp_lib PRIVATE -Wall -Wextra)
 

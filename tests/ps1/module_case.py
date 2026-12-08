@@ -5,15 +5,19 @@
 
   python module_case.py <BozoEngine tools/ps1 dir> <out dir>
 
+It also leaves case.bin, case.relocs and case.ext there, the same module for bozo-recomp's R3000A profile
+(tests/ps1/test_r3000a_profile.py).
+
 The module is linked at 0. Its entry (offset 0) calls the function at offset 0x30 through a relocated jal, stores
 the result at 0x80001000 and returns; that function returns 5. Offset 0x30 is lifted as an external, so a port can
 answer it natively (bozo::ps1::bindModule).
 """
+import os
 import struct
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from ps1_lift_module import ModuleLifter  # noqa: E402
+from ps1_lift_module import ModuleLifter, write_relocations  # noqa: E402
 
 FUNC = 0x30
 NOP = 0
@@ -34,4 +38,8 @@ words = [
     0x24020005,                   # 34 addiu v0, zero, 5
 ]
 binary = struct.pack(f"<{len(words)}I", *words)
-ModuleLifter("case", binary, {0x08: ("j", FUNC)}, externals={FUNC}).run(sys.argv[2])
+relocations = {0x08: ("j", FUNC)}
+ModuleLifter("case", binary, relocations, externals={FUNC}).run(sys.argv[2])
+open(os.path.join(sys.argv[2], "case.bin"), "wb").write(binary)
+write_relocations(os.path.join(sys.argv[2], "case.relocs"), relocations)
+open(os.path.join(sys.argv[2], "case.ext"), "w").write(f"{FUNC:x}\n")

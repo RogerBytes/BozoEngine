@@ -645,4 +645,9 @@ if(BOZO_PS1)
   endif()
   add_test(NAME ps1_root_counters COMMAND bozo-ps1-rcnt-tests ${ps1_rcnt_dir})
   set_tests_properties(ps1_root_counters PROPERTIES TIMEOUT 20)
+
+  # bozo-recomp's R3000A profile against the Python lifter, on the four programs above: the same output
+  add_test(NAME ps1_r3000a_profile COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/test_r3000a_profile.py
+           $<TARGET_FILE:bozo-recomp> ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/ps1_r3000a)
+  set_tests_properties(ps1_r3000a_profile PROPERTIES TIMEOUT 60)
 endif()

@@ -185,7 +185,7 @@ class Lifter:
     def analyse(self, start, entries=()):
         img, end = self.img, self.next_start(start)
         visited, delay = set(), set()   # reached as ordinary flow / as a delay slot only
-        labels, work = {start, *entries}, [start, *entries]
+        labels, work = {start, *entries}, [start, *sorted(entries)]
         exits = set()
         bad = False
         while work:
@@ -432,7 +432,7 @@ class Lifter:
         out.append("}")
         # labels referenced but never emitted (delay-slot re-entry past the end): define them
         text = "\n".join(out)
-        missing = [l for l in labels if f"goto L_{l:08x}" in text and f"L_{l:08x}:" not in text]
+        missing = [l for l in sorted(labels) if f"goto L_{l:08x}" in text and f"L_{l:08x}:" not in text]
         if missing:
             text = text[:-2] + "\n" + "\n".join(f"L_{l:08x}: rt_jump(c, {self.aexpr(l)}); return;" for l in missing) + "\n}"
         if ents:
@@ -449,7 +449,7 @@ class Lifter:
                 entries[o].add(p)
         todo = set(self.starts)
         while todo:
-            for st in todo:
+            for st in sorted(todo):  # in order: the warnings come out the same each time
                 self.funcs[st] = self.analyse(st, entries[st])
             todo = set()
             for f in list(self.funcs.values()):

@@ -16,6 +16,10 @@ them go through the dispatcher instead of straight to the lifted function, and t
 
   from ps1_lift_module import ModuleLifter
   ModuleLifter(name, binary, relocations, externals=()).run(out_dir)
+
+bozo-recomp's R3000A profile lifts a module the same way (`--profile r3000a-module <binary> <out dir> --name NAME
+--relocs FILE [--externals FILE]`); write_relocations() writes its relocation file, the externals file is one hex
+offset a line.
 """
 import os
 import struct
@@ -24,6 +28,12 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 from ps1_mips import Image  # noqa: E402
 from ps1_lift import Lifter  # noqa: E402
+
+
+def write_relocations(path, reloc):
+    """The relocations as bozo-recomp's R3000A profile reads them: `OFFSET KIND K` (hex), in their order."""
+    with open(path, "w") as fh:
+        fh.write("".join(f"{off:x} {kind} {K:x}\n" for off, (kind, K) in reloc.items()))
 
 
 class ModuleLifter(Lifter):
@@ -79,7 +89,7 @@ class ModuleLifter(Lifter):
         entries = {st: set() for st in self.starts}
         todo = set(self.starts)
         while todo:
-            for st in todo:
+            for st in sorted(todo):
                 self.funcs[st] = self.analyse(st, entries[st])
             todo = set()
             for f in list(self.funcs.values()):
@@ -112,7 +122,7 @@ class ModuleLifter(Lifter):
                 out_ptrs.add(w)
         with open(os.path.join(outdir, self.name + ".pointers"), "w") as fh:
             fh.write("".join(f"{t:08x}\n" for t in sorted(out_ptrs)))
-        rows = [(st, self.fname(st)) for st in self.starts] + [(e, self.ename(e)) for f in analysed for e in f["entries"]]
+        rows = [(st, self.fname(st)) for st in self.starts] + [(e, self.ename(e)) for f in analysed for e in sorted(f["entries"])]
         relocated = set()
         for off, (kind, _) in self.reloc.items():
             relocated.add(off)

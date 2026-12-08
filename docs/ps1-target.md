@@ -16,7 +16,7 @@ the game's own calls (arguments, the memory they change, what callers expect) an
 
 | Layer | Where | What |
 |---|---|---|
-| Lifter | `tools/ps1/` | R3000A (MIPS I + GTE) to C++, one function per guest function. Python, moved from the proof of concept as it is. `--namespace` puts a program's functions in a C++ namespace, so two programs of one disc link together (without it the output is unchanged). An R3000A profile in bozo-recomp comes later and is checked against this lifter's output. |
+| Lifter | `tools/ps1/` | R3000A (MIPS I + GTE) to C++, one function per guest function. Python, moved from the proof of concept as it is. `--namespace` puts a program's functions in a C++ namespace, so two programs of one disc link together (without it the output is unchanged). bozo-recomp's R3000A profile (`recompiler/src/r3000a.cpp`, `--profile r3000a` / `r3000a-module`) does the same in C++: its output is this lifter's, line for line but the first comment. |
 | CPU runtime | `runtime/ps1/runtime.cpp`, `bozo/ps1/recomp.h` | the guest context, the memory map, the dispatcher, non-local returns, code modules loaded at run time |
 | Kernel | `runtime/ps1/runtime.cpp` | the BIOS's A0/B0/C0 functions answered natively, events, the interrupt chain, the VBlank, LoadExec as a switch between a port's programs |
 | Save states | `runtime/ps1/runtime.cpp`, `bozo/state.h` | the whole state saved at the end of a VSync call and loaded by entering the saved calls again (section 3) |
@@ -303,7 +303,11 @@ offset. The first game answers its front end's OPTIONS menu this way.
     interrupts, which libsnd needs for its tick. Checked by synthetic tests (below). The first game uses neither
     libsnd nor reverb: its boot program writes some registers itself, and its runs (the baselines and the boot
     program's 1,500 VBlanks) are unchanged. A game with libsnd is not checked yet.
-11. Later: the R3000A profile in bozo-recomp.
+11. Done: the R3000A profile in bozo-recomp. On the first game (its executable, its boot program and its 19 level
+    modules) and on the four test programs, its output is the Python lifter's, line for line but the first comment,
+    with the same summaries. The Python lifter now analyses its functions and writes its late labels and a module's
+    entries in address order (sets were iterated before); the first game's lift is unchanged. The port still lifts
+    with Python; either gives the same files.
 
 ## 6. Tests
 
@@ -373,6 +377,9 @@ These tests run with `BOZO_PS1`.
   with SysEnqIntRP, which counts and acknowledges it. Counter 2 counts the system clock / 8 to 17,640 and its
   interrupt goes to the kernel's timer event, whose function counts. Over 60 frames: 120 and 240 interrupts, one to
   three and three to five each frame.
+- `ps1_r3000a_profile`: bozo-recomp's R3000A profile and the Python lifter on the lifter's, the save state test's,
+  the root counter test's and the module test's programs: the same files, line for line but the first comment, and
+  the same summaries.
 - Later: the rasteriser's output for textured, shaded and semi-transparent primitives, and jump tables in the
   lifter's program.
 
