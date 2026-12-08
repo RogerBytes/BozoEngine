@@ -420,10 +420,16 @@ void scene_primitive(const GpuPrimitive &p)
     {
         // The hardware samples each pixel at its integer point and GL at its centre: half a pixel to the right and
         // down puts GL's centres on the hardware's points, so the draws line up with the backdrop and pick the same
-        // texels.
+        // texels. Drawn larger than 1x, pixel centres also fall right on a primitive's edges, where the texture
+        // coordinate is a whole texel: rounding then covers such a centre or not, and samples the texel past the
+        // primitive's (a line along a sprite's edge, from its neighbour in the page: the one before at the left or top,
+        // the one after at the right or bottom). 1/128 pixel up and left puts the edges between the centres of any
+        // usual scale, with every covered centre's coordinate inside the primitive's texels; at 1x the same pixels are
+        // covered and each centre sits 1/128 texel past the hardware's point, picking the same texel.
+        constexpr float kEdgeNudge = 1.0f / 128.0f;
         Vertex o;
-        o.x = x + 0.5f;
-        o.y = y + 0.5f;
+        o.x = x + 0.5f - kEdgeNudge;
+        o.y = y + 0.5f - kEdgeNudge;
         o.u = u / 256.0f;
         o.v = w / 256.0f;
         o.rgba = colour(flat ? p.v[0] : g, p.textured, p.raw);

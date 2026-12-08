@@ -38,6 +38,7 @@ namespace
     using bozo::render::Material;
 
     bool near(float a, float b) { return a > b - 1e-4f && a < b + 1e-4f; }
+    constexpr float kNudge = 1.0f / 128.0f; // scene.cpp: the draws 1/128 pixel up and left, off the centres of a larger picture
 }
 
 int main()
@@ -96,8 +97,8 @@ int main()
         const auto &tri = frame.draws[1];
         check(!tri.texture && tri.material.directColour && tri.material.blend == Material::Blend::Opaque && !tri.material.gsBlend,
               "a flat triangle: untextured, its colour as it is, opaque");
-        check(tri.vertices.size() == 3 && near(tri.vertices[1].x, 50.5f) && near(tri.vertices[1].y, 10.5f) &&
-                  (tri.vertices[2].rgba & 0xFFFFFFu) == 0x405060u, "its vertices on the pixel centres it was drawn at, its colour on each");
+        check(tri.vertices.size() == 3 && near(tri.vertices[1].x, 50.5f - kNudge) && near(tri.vertices[1].y, 10.5f - kNudge) &&
+                  (tri.vertices[2].rgba & 0xFFFFFFu) == 0x405060u, "its vertices on the pixel centres it was drawn at (1/128 up and left), its colour on each");
         check(near(tri.clip[0], 0) && near(tri.clip[2], 320) && near(tri.clip[3], 240), "clipped to the drawing area (exclusive)");
 
         const auto &plain = frame.draws[2], &semi = frame.draws[3];
@@ -113,7 +114,7 @@ int main()
         check(!plain.material.gsBlend && plain.material.alphaTest, "the plain texels opaque, alpha tested");
         check(semi.material.gsBlend && semi.material.blendA == 0 && semi.material.blendB == 2 && semi.material.blendC == 2 &&
                   semi.material.blendD == 1 && semi.material.blendFix == 0x80, "mode 1, B + F: (Cs - 0) * 1 + Cd");
-        check(plain.vertices.size() == 6 && near(plain.vertices[3].x, 116.5f) && near(plain.vertices[4].y, 101.5f) &&
+        check(plain.vertices.size() == 6 && near(plain.vertices[3].x, 116.5f - kNudge) && near(plain.vertices[4].y, 101.5f - kNudge) &&
                   near(plain.vertices[4].u, 16.0f / 256.0f), "the rectangle's corners, its texture across 16 texels");
         check((plain.vertices[0].rgba & 0xFFFFFFu) == 0x808080u, "modulated by 0x80: neutral");
 
