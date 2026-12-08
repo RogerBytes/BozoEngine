@@ -306,8 +306,8 @@ offset. The first game answers its front end's OPTIONS menu this way.
 11. Done: the R3000A profile in bozo-recomp. On the first game (its executable, its boot program and its 19 level
     modules) and on the four test programs, its output is the Python lifter's, line for line but the first comment,
     with the same summaries. The Python lifter now analyses its functions and writes its late labels and a module's
-    entries in address order (sets were iterated before); the first game's lift is unchanged. The port still lifts
-    with Python; either gives the same files.
+    entries in address order (sets were iterated before); the first game's lift is unchanged. The first game's port
+    now lifts with the profile: the same files, and its baselines and boot program run are unchanged.
 
 ## 6. Tests
 
