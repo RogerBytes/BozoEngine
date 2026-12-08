@@ -233,6 +233,11 @@ namespace bozo::libs
         }
         else
             fields(a, m.demuxResuming, m.demuxBytes);
+        // A state written before the stream callbacks' channels ends here: channel 0 for each, the SDK's usual.
+        if (a.loading() && a.sectionLeft() == 0)
+            std::fill(std::begin(m.strChannels), std::end(m.strChannels), 0u);
+        else
+            fields(a, m.strChannels);
         a.end();
 
         a.begin("sif");
