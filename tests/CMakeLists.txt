@@ -527,3 +527,135 @@ if(MINGW)
   target_link_options(bozo-state-tests PRIVATE -static)
 endif()
 add_test(NAME state COMMAND bozo-state-tests)
+
+# The PS1 target (docs/ps1-target.md section 6), with BOZO_PS1: libgpu's driver natives over the soft backend, and the
+# lifter on a hand-assembled program, its C++ compiled and run.
+if(BOZO_PS1)
+  add_executable(bozo-ps1-libgpu-tests ps1/libgpu_tests.cpp)
+  target_link_libraries(bozo-ps1-libgpu-tests PRIVATE bozo_ps1)
+  if(MINGW)
+    target_link_options(bozo-ps1-libgpu-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_libgpu COMMAND bozo-ps1-libgpu-tests)
+  set_tests_properties(ps1_libgpu PROPERTIES TIMEOUT 10)
+  add_executable(bozo-ps1-libspu-tests ps1/libspu_tests.cpp)
+  target_link_libraries(bozo-ps1-libspu-tests PRIVATE bozo_ps1)
+  if(MINGW)
+    target_link_options(bozo-ps1-libspu-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_libspu COMMAND bozo-ps1-libspu-tests)
+  set_tests_properties(ps1_libspu PROPERTIES TIMEOUT 10)
+  add_executable(bozo-ps1-spu-tests ps1/spu_registers_tests.cpp)
+  target_link_libraries(bozo-ps1-spu-tests PRIVATE bozo_ps1)
+  if(MINGW)
+    target_link_options(bozo-ps1-spu-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_spu_registers COMMAND bozo-ps1-spu-tests)
+  set_tests_properties(ps1_spu_registers PROPERTIES TIMEOUT 10)
+  add_executable(bozo-ps1-scene-tests ps1/scene_tests.cpp)
+  target_link_libraries(bozo-ps1-scene-tests PRIVATE bozo_ps1)
+  if(MINGW)
+    target_link_options(bozo-ps1-scene-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_scene COMMAND bozo-ps1-scene-tests)
+  set_tests_properties(ps1_scene PROPERTIES TIMEOUT 10)
+  add_executable(bozo-ps1-movie-tests ps1/movie_tests.cpp)
+  target_link_libraries(bozo-ps1-movie-tests PRIVATE bozo_ps1)
+  if(MINGW)
+    target_link_options(bozo-ps1-movie-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_movie COMMAND bozo-ps1-movie-tests)
+  set_tests_properties(ps1_movie PROPERTIES TIMEOUT 10)
+  add_executable(bozo-ps1-memcard-tests ps1/memcard_tests.cpp)
+  target_link_libraries(bozo-ps1-memcard-tests PRIVATE bozo_ps1)
+  if(MINGW)
+    target_link_options(bozo-ps1-memcard-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_memcard COMMAND bozo-ps1-memcard-tests ${CMAKE_CURRENT_BINARY_DIR})
+  set_tests_properties(ps1_memcard PROPERTIES TIMEOUT 10)
+
+  set(ps1_lift_dir ${CMAKE_CURRENT_BINARY_DIR}/ps1_lift)
+  add_custom_command(
+    OUTPUT ${ps1_lift_dir}/t_00.cpp ${ps1_lift_dir}/t_table.cpp ${ps1_lift_dir}/t_funcs.h
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${ps1_lift_dir}
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/lifter_case.py ${ps1_lift_dir}/case.exe
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${ps1_lift_dir}/case.exe ${ps1_lift_dir}
+            --prefix t --files 1
+    DEPENDS ps1/lifter_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    COMMENT "Lifting the PS1 lifter's test program")
+  add_executable(bozo-ps1-lifter-tests ps1/lifter_tests.cpp ${ps1_lift_dir}/t_00.cpp ${ps1_lift_dir}/t_table.cpp)
+  target_include_directories(bozo-ps1-lifter-tests PRIVATE ${ps1_lift_dir})
+  target_link_libraries(bozo-ps1-lifter-tests PRIVATE bozo_ps1)
+  target_compile_options(bozo-ps1-lifter-tests PRIVATE -fno-strict-aliasing -fwrapv -Wno-unused-label -Wno-unused-variable)
+  if(MINGW)
+    target_link_options(bozo-ps1-lifter-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_lifter COMMAND bozo-ps1-lifter-tests)
+  set_tests_properties(ps1_lifter PROPERTIES TIMEOUT 10)
+
+  # The module lifter on a hand-assembled module with one external, answered by a native (bozo::ps1::bindModule)
+  add_custom_command(
+    OUTPUT ${ps1_lift_dir}/mod_case.cpp
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${ps1_lift_dir}
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/module_case.py ${PROJECT_SOURCE_DIR}/tools/ps1
+            ${ps1_lift_dir}
+    DEPENDS ps1/module_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift_module.py
+            ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    COMMENT "Lifting the PS1 module lifter's test module")
+  add_executable(bozo-ps1-module-tests ps1/module_tests.cpp ${ps1_lift_dir}/mod_case.cpp)
+  target_link_libraries(bozo-ps1-module-tests PRIVATE bozo_ps1)
+  target_compile_options(bozo-ps1-module-tests PRIVATE -fno-strict-aliasing -fwrapv -Wno-unused-label -Wno-unused-variable)
+  if(MINGW)
+    target_link_options(bozo-ps1-module-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_module COMMAND bozo-ps1-module-tests)
+  set_tests_properties(ps1_module PROPERTIES TIMEOUT 10)
+
+  # Save states on a lifted program from a one-file disc (tests/ps1/state_case.py): saved, loaded at the start, loaded
+  # during a run. run() runs once a process: three tests, in order.
+  set(ps1_state_dir ${CMAKE_CURRENT_BINARY_DIR}/ps1_state)
+  add_custom_command(
+    OUTPUT ${ps1_state_dir}/s_00.cpp ${ps1_state_dir}/s_table.cpp ${ps1_state_dir}/s_funcs.h ${ps1_state_dir}/case.cue
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/state_case.py ${ps1_state_dir}
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${ps1_state_dir}/case.exe ${ps1_state_dir}
+            --prefix s --files 1 --externals ${ps1_state_dir}/externals.txt
+    DEPENDS ps1/state_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    COMMENT "Lifting the PS1 save state test's program")
+  add_executable(bozo-ps1-state-tests ps1/state_tests.cpp ${ps1_state_dir}/s_00.cpp ${ps1_state_dir}/s_table.cpp)
+  target_include_directories(bozo-ps1-state-tests PRIVATE ${ps1_state_dir})
+  target_link_libraries(bozo-ps1-state-tests PRIVATE bozo_ps1)
+  target_compile_options(bozo-ps1-state-tests PRIVATE -fno-strict-aliasing -fwrapv -Wno-unused-label -Wno-unused-variable)
+  if(MINGW)
+    target_link_options(bozo-ps1-state-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_state_save COMMAND bozo-ps1-state-tests save ${ps1_state_dir})
+  add_test(NAME ps1_state_load COMMAND bozo-ps1-state-tests load ${ps1_state_dir})
+  add_test(NAME ps1_state_reload COMMAND bozo-ps1-state-tests reload ${ps1_state_dir})
+  set_tests_properties(ps1_state_save PROPERTIES TIMEOUT 10 FIXTURES_SETUP ps1_state)
+  set_tests_properties(ps1_state_load ps1_state_reload PROPERTIES TIMEOUT 10 FIXTURES_REQUIRED ps1_state)
+
+  # Root counter interrupts on a lifted program from a one-file disc (tests/ps1/rcnt_case.py): one to an interrupt
+  # handler in the kernel's chain, one to the kernel's timer event
+  set(ps1_rcnt_dir ${CMAKE_CURRENT_BINARY_DIR}/ps1_rcnt)
+  add_custom_command(
+    OUTPUT ${ps1_rcnt_dir}/r_00.cpp ${ps1_rcnt_dir}/r_table.cpp ${ps1_rcnt_dir}/r_funcs.h ${ps1_rcnt_dir}/case.cue
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/rcnt_case.py ${ps1_rcnt_dir}
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${ps1_rcnt_dir}/case.exe ${ps1_rcnt_dir}
+            --prefix r --files 1 --externals ${ps1_rcnt_dir}/externals.txt
+    DEPENDS ps1/rcnt_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    COMMENT "Lifting the PS1 root counter test's program")
+  add_executable(bozo-ps1-rcnt-tests ps1/rcnt_tests.cpp ${ps1_rcnt_dir}/r_00.cpp ${ps1_rcnt_dir}/r_table.cpp)
+  target_include_directories(bozo-ps1-rcnt-tests PRIVATE ${ps1_rcnt_dir})
+  target_link_libraries(bozo-ps1-rcnt-tests PRIVATE bozo_ps1)
+  target_compile_options(bozo-ps1-rcnt-tests PRIVATE -fno-strict-aliasing -fwrapv -Wno-unused-label -Wno-unused-variable)
+  if(MINGW)
+    target_link_options(bozo-ps1-rcnt-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_root_counters COMMAND bozo-ps1-rcnt-tests ${ps1_rcnt_dir})
+  set_tests_properties(ps1_root_counters PROPERTIES TIMEOUT 20)
+
+  # bozo-recomp's R3000A profile against the Python lifter, on the four programs above: the same output
+  add_test(NAME ps1_r3000a_profile COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/test_r3000a_profile.py
+           $<TARGET_FILE:bozo-recomp> ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/ps1_r3000a)
+  set_tests_properties(ps1_r3000a_profile PROPERTIES TIMEOUT 60)
+endif()

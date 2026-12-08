@@ -10,11 +10,15 @@
 // without symbols, docs/specs/symbol-map.md), --overrides-take-jumps (an override also answers a direct jump, a branch or
 // a fall-through to its address),
 // --verbose (list the unresolved jr instructions and the extra entry points).
+//
+//   bozo-recomp --profile r3000a <exe> <out dir> ...            a PS1 executable (src/r3000a.h)
+//   bozo-recomp --profile r3000a-module <binary> <out dir> ...  a PS1 code module linked at 0
 #include "analysis.h"
 #include "decoder.h"
 #include "elf.h"
 #include "emitter.h"
 #include "program.h"
+#include "r3000a.h"
 
 #include <algorithm>
 #include <chrono>
@@ -37,7 +41,8 @@ namespace
         std::fprintf(stderr, "usage: bozo-recomp <elf> <out dir> [--prefix name] [--max-file-bytes n] [--files n]\n"
                              "                   [--externals file] [--patches file] [--entries file] [--symbols file]\n"
                              "                   [--no-elf-symbols] [--report file] [--no-comments] [--overrides-take-jumps] [--verbose]\n"
-                             "       bozo-recomp <elf> --census\n");
+                             "       bozo-recomp <elf> --census\n"
+                             "       bozo-recomp --profile r3000a <exe> <out dir> ... | --profile r3000a-module <binary> <out dir> ...\n");
         return 2;
     }
 
@@ -83,6 +88,24 @@ namespace
 
 int main(int argc, char **argv)
 {
+    // the R3000A profile (the PS1 target): bozo-recomp --profile r3000a | r3000a-module ... (src/r3000a.h)
+    if (argc >= 3 && std::strcmp(argv[1], "--profile") == 0)
+    {
+        try
+        {
+            if (std::strcmp(argv[2], "r3000a") == 0)
+                return r3000a::runExecutable(argc - 2, argv + 2);
+            if (std::strcmp(argv[2], "r3000a-module") == 0)
+                return r3000a::runModule(argc - 2, argv + 2);
+        }
+        catch (const std::exception &e)
+        {
+            std::fprintf(stderr, "bozo-recomp: %s\n", e.what());
+            return 1;
+        }
+        std::fprintf(stderr, "bozo-recomp: unknown profile %s (r3000a, r3000a-module)\n", argv[2]);
+        return 2;
+    }
     if (argc < 3)
         return usage();
     const std::string elfPath = argv[1];

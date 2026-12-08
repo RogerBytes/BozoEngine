@@ -46,6 +46,22 @@ bozo-recomp <elf> --census
 - `--verbose` lists the extra entry points and the `jr` instructions the analysis could not resolve.
 - `--no-comments` leaves out the per-instruction comment (address and disassembly): smaller files, faster builds.
 
+### The R3000A profile (PS1)
+
+```sh
+bozo-recomp --profile r3000a <exe> <out dir> [--prefix game] [--files 8] [--namespace ns] [--externals file]
+            [--calls files...] [--pointers files...]
+bozo-recomp --profile r3000a-module <binary> <out dir> --name name --relocs file [--externals file]
+```
+
+A PS-X EXE, or a code module linked at 0 with its relocations, to C++ for the PS1 runtime
+(`runtime/ps1/include/bozo/ps1/recomp.h`), as `docs/ps1-target.md` section 3 describes. The output is the Python
+lifter's (`tools/ps1/ps1_lift.py`, `ps1_lift_module.py`), line for line but the first comment; the test
+`ps1_r3000a_profile` checks it. The options are the Python lifter's: `--externals` lines `ADDR name` (an executable)
+or `OFFSET` (a module), `--calls` / `--pointers` the files a module's lift writes, `--relocs` lines `OFFSET KIND K` in
+hex (KIND word, hi, lo or j; `ps1_lift_module.write_relocations` writes them). The code is `src/r3000a.cpp`; it shares
+nothing with the R5900 path but the command line.
+
 The generated code includes `bozo/recomp.h` (`runtime/include`) and calls the functions of
 `bozo/runtime_api.h`, which the runtime provides. To check that a whole program's output compiles and links (with
 the tests' stub runtime):
@@ -65,6 +81,7 @@ cmake --build build-cc && build-cc/compile_check
 | `src/ops.def`, `src/decoder.*` | Every R5900 instruction we know (MIPS III/IV subset, MMI, COP0, the FPU, VU0 macro mode) and the decoder |
 | `src/analysis.*` | Function discovery ([spec](../docs/specs/discovery.md)): by ELF function symbols, or from the code when they cover little of it; jump tables; extra entries for jumps into another function's body |
 | `src/emitter.*` | The C++: labels and gotos inside a function, calls between functions, delay slots, likely branches, scheduler checkpoints; the header and the function table |
+| `src/r3000a.*` | The R3000A profile (PS1): PS-X EXE and module loading, the MIPS I + GTE decoder, function discovery and the C++ for the PS1 runtime |
 | `src/main.cpp` | The command line |
 
 The game's executable is input data: never commit it, or generated code made from it, to this repository.

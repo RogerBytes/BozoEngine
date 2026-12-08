@@ -23,6 +23,10 @@ option(BOZO_BUILD_TOOLS "Build the call-log and capture tools (bozo-run, bozo-re
 # (the build kit's deps/, no network).
 option(BOZO_APP "Build the real-time platform layer (bozo_app: SDL3 window, OpenGL 3.3)" OFF)
 
+# The PS1 target (docs/ps1-target.md): a second machine beside the EE, for PlayStation games. Off, nothing of it is
+# configured or built, and a PS2 port builds exactly as before.
+option(BOZO_PS1 "Build the PS1 target (bozo_ps1; with BOZO_APP, bozo_ps1_app)" OFF)
+
 add_subdirectory(recompiler)
 add_subdirectory(runtime)
 if(BOZO_BUILD_TOOLS)
