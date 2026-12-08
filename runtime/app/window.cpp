@@ -434,6 +434,11 @@ namespace bozo::app
         uint64_t statsFrames = game.framesEnded(), presents = 0, fresh = 0, over = 0, intervals = 0;
         uint64_t ratesFrames = statsFrames, ratesPresents = 0, ratesFresh = 0;
         double intervalSum = 0.0, intervalMax = 0.0, ratesIntervalSum = 0.0;
+        // The same intervals timed at the present (after the swap, and its glFinish when it waits for the refresh): when
+        // each new picture went to the screen, not when the game finished it (the line's first figures).
+        Clock::time_point lastShown{};
+        uint64_t shownIntervals = 0, shownOver = 0;
+        double shownSum = 0.0, shownMax = 0.0;
         // The whole run, from the first published frame: game frames over seconds.
         uint64_t runFirstFrames = 0;
         Clock::time_point runFirst{};
@@ -1011,20 +1016,42 @@ namespace bozo::app
                 next = (next + 1u) % 2u;
             }
 
+            // A new picture's present: timed after the swap (and the glFinish above when it ran), so on the monitor's
+            // vsync it is the refresh it went out on. The time between those is what the player saw; the line's first
+            // figures time a picture when the game published it, so they move with each frame's work on the game
+            // thread (a frame of 3 ms after one of 11: 8 ms "late" there, both shown on their refresh).
+            if (isFresh)
+            {
+                const Clock::time_point shown = Clock::now();
+                if (lastShown != Clock::time_point{})
+                {
+                    const double between = seconds(lastShown, shown);
+                    shownSum += between;
+                    shownMax = std::max(shownMax, between);
+                    shownOver += between > 0.020 ? 1u : 0u;
+                    ++shownIntervals;
+                }
+                lastShown = shown;
+            }
             if (options.stats && seconds(statsSince, now) >= 2.0)
             {
                 const double span = seconds(statsSince, now);
                 std::fprintf(stderr,
                              "[window] t=%.1f s, game frame %llu: %.2f game frames/s, %.1f presents/s, %llu new pictures; time between "
-                             "pictures %.2f ms avg, %.2f ms max, %llu over 20 ms; display %.3f ms\n",
+                             "pictures %.2f ms avg, %.2f ms max, %llu over 20 ms as finished; %.2f ms avg, %.2f ms max, %llu over "
+                             "20 ms as shown; display %.3f ms\n",
                              elapsed, static_cast<unsigned long long>(frames), (frames - statsFrames) / span, presents / span,
                              static_cast<unsigned long long>(fresh), intervals ? 1000.0 * intervalSum / intervals : 0.0,
                              1000.0 * intervalMax, static_cast<unsigned long long>(over),
+                             shownIntervals ? 1000.0 * shownSum / shownIntervals : 0.0, 1000.0 * shownMax,
+                             static_cast<unsigned long long>(shownOver),
                              FramePacer::displayPeriodUs().load(std::memory_order_relaxed) / 1000.0);
                 statsSince = now;
                 statsFrames = frames;
                 presents = fresh = over = intervals = 0;
                 intervalSum = intervalMax = 0.0;
+                shownIntervals = shownOver = 0;
+                shownSum = shownMax = 0.0;
             }
             if (options.quitAfterFrames && frames >= options.quitAfterFrames)
                 quit = true;
