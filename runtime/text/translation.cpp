@@ -18,7 +18,8 @@ namespace bozo::text
         {
             enum Kind { Object, Array, String, Other } kind = Other;
             std::string text;                                       // String: the string; Other: its spelling
-            std::vector<std::pair<std::string, Value>> members;     // Object, in order
+            std::string name;                                       // An object's member: its name
+            std::vector<Value> members;                             // Object, in order
             std::vector<Value> items;                               // Array
         };
 
@@ -85,7 +86,8 @@ namespace bozo::text
                     ++at_;
                     Value member;
                     if (!value(member, depth + 1)) return false;
-                    v.members.emplace_back(std::move(key), std::move(member));
+                    member.name = std::move(key);
+                    v.members.push_back(std::move(member));
                     space();
                     if (at_ < s_.size() && s_[at_] == ',') { ++at_; continue; }
                     if (at_ < s_.size() && s_[at_] == '}') { ++at_; return true; }
@@ -177,7 +179,7 @@ namespace bozo::text
         const Value *member(const Value &object, const std::string &name)
         {
             for (const auto &m : object.members)
-                if (m.first == name) return &m.second;
+                if (m.name == name) return &m;
             return nullptr;
         }
 
@@ -222,12 +224,12 @@ namespace bozo::text
         if (files)
             for (const auto &f : files->members)
             {
-                if (f.second.kind != Value::Object) { error = "file \"" + f.first + "\" must be an object of messages"; return false; }
-                auto &messages = t.files[f.first];
-                for (const auto &m : f.second.members)
+                if (f.kind != Value::Object) { error = "file \"" + f.name + "\" must be an object of messages"; return false; }
+                auto &messages = t.files[f.name];
+                for (const auto &m : f.members)
                 {
-                    if (m.second.kind != Value::String) { error = "message \"" + m.first + "\" of \"" + f.first + "\" must be a text in double quotes"; return false; }
-                    messages[m.first] = m.second.text;
+                    if (m.kind != Value::String) { error = "message \"" + m.name + "\" of \"" + f.name + "\" must be a text in double quotes"; return false; }
+                    messages[m.name] = m.text;
                 }
             }
         t.sources.push_back(file);
