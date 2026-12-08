@@ -287,7 +287,7 @@ override, above), the stop was deferred on the copy, and the guest code run next
 the thread's context: `leaving` 0, a cycle limit set before) ran on to cosf's or sinf's call to
 `__ieee754_rem_pio2f` (0x215268): the free story run with `TMB_PLAYER_GOD=1 TMB_KILL_ENEMIES=15` faulted at frame
 5458 ("an out-call at 0x215268 after a stop deferred inside a native out-call"). Pinned runs never use the cheat and
-are unchanged. The EE time such code charges stays on the copy (the thread's clock does not move).
+are unchanged. The EE time such code charges stays on the copy (the thread's clock does not move). An override that such code calls returns to it as well (`FreeHost::runOverride`): it neither stops nor leaves at its end, whatever thread the kernel then runs. MotoGP 4's port runs the game's EE RPC handler for NUFILE.IRX on a context of its own while every thread waits (the IOP brought up between threads), and the handler calls the port's `SignalSema`; before this, the override's end compared the kernel's running thread with none and stopped outside guest code (`StopGuest` uncaught).
 
 In a pinned run (section 4) the host says where guest code leaves: the reference's record has the transfer flag, its
 pc and its end cycle; guest code leaves at the first checkpoint at that pc once every traced call of the record was

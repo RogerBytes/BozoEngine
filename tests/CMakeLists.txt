@@ -526,6 +526,13 @@ if(MINGW)
 endif()
 add_test(NAME library_heap_queries COMMAND bozo-library-heap-queries-tests)
 set_tests_properties(library_heap_queries PROPERTIES TIMEOUT 10)
+add_executable(bozo-library-pools-tests native/library_pools_tests.cpp)
+target_link_libraries(bozo-library-pools-tests PRIVATE bozo_libs)
+if(MINGW)
+  target_link_options(bozo-library-pools-tests PRIVATE -static)
+endif()
+add_test(NAME library_pools COMMAND bozo-library-pools-tests)
+set_tests_properties(library_pools PROPERTIES TIMEOUT 10)
 
 # Save states (bozo/state.h): archives, files, a dispatcher saved and loaded.
 add_executable(bozo-state-tests runtime/state_tests.cpp)
