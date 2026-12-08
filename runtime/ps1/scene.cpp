@@ -17,6 +17,7 @@
 // - Not reproduced: the mask bit (set and check), dithering, the 24-bit display (shown by the soft picture).
 #include "bozo/ps1/scene.h"
 #include "internal.h"
+#include "bozo/render/renderer.h"
 #include "bozo/state.h"
 
 #include <algorithm>
@@ -98,8 +99,39 @@ namespace
         return t;
     }
 
-    // Decoded pages: (page, CLUT, window, variant) -> the decode and the newest stamp it saw.
-    // Variant 0: every non-zero texel; 1: those without the semi-transparency bit; 2: those with it.
+    // A page's mip levels for texture smoothing (Material::smoothFar), each texel the average of the four under it by
+    // their alpha: its alpha their coverage (0x80 all four), its colour that of its shown texels only. Averaged as they
+    // are, the transparent texels (0) would darken a cutout's edges as it gets smaller.
+    void addLevels(Texture &t)
+    {
+        const std::vector<uint32_t> *from = &t.rgba;
+        for (uint32_t w = t.width / 2, h = t.height / 2, fw = t.width; w >= 1 && h >= 1; fw = w, w /= 2, h /= 2)
+        {
+            std::vector<uint32_t> level(static_cast<size_t>(w) * h);
+            for (uint32_t y = 0; y < h; ++y)
+                for (uint32_t x = 0; x < w; ++x)
+                {
+                    uint32_t a = 0, r = 0, g = 0, b = 0;
+                    for (uint32_t k = 0; k < 4; ++k)
+                    {
+                        const uint32_t c = (*from)[static_cast<size_t>(y * 2 + k / 2) * fw + x * 2 + k % 2], ca = c >> 24;
+                        a += ca;
+                        r += (c & 0xFF) * ca;
+                        g += (c >> 8 & 0xFF) * ca;
+                        b += (c >> 16 & 0xFF) * ca;
+                    }
+                    level[static_cast<size_t>(y) * w + x] =
+                        a ? (r + a / 2) / a | (g + a / 2) / a << 8 | (b + a / 2) / a << 16 | (a + 2) / 4 << 24 : 0u;
+                }
+            t.levels.push_back(std::move(level));
+            from = &t.levels.back();
+            if (w == 1 || h == 1) break;
+        }
+    }
+
+    // Decoded pages: (page, CLUT, window, variant, levels) -> the decode and the newest stamp it saw.
+    // Variant 0: every non-zero texel; 1: those without the semi-transparency bit; 2: those with it. With levels: its
+    // mip levels made (addLevels).
     struct Decoded
     {
         std::shared_ptr<const Texture> texture;
@@ -107,7 +139,7 @@ namespace
     };
     std::unordered_map<uint64_t, Decoded> g_decoded;
 
-    std::shared_ptr<const Texture> page(uint32_t page, uint32_t clut, uint32_t window, int variant)
+    std::shared_ptr<const Texture> page(uint32_t page, uint32_t clut, uint32_t window, int variant, bool levels)
     {
         const uint32_t depth = std::min<uint32_t>((page >> 7) & 3, 2);
         const int bx = static_cast<int>(page & 15) * 64, by = static_cast<int>((page >> 4) & 1) * 256;
@@ -116,7 +148,8 @@ namespace
         uint64_t stamp = newest(bx, by, pageW, 256);
         if (depth < 2) stamp = std::max(stamp, newest(cx, cy, depth == 0 ? 16 : 256, 1));
         const uint64_t key = (static_cast<uint64_t>(page & 0x19F)) | (static_cast<uint64_t>(depth < 2 ? clut & 0x7FFF : 0) << 9) |
-                             (static_cast<uint64_t>(window & 0xFFFFF) << 24) | (static_cast<uint64_t>(variant) << 44);
+                             (static_cast<uint64_t>(window & 0xFFFFF) << 24) | (static_cast<uint64_t>(variant) << 44) |
+                             (static_cast<uint64_t>(levels) << 46);
         auto found = g_decoded.find(key);
         if (found != g_decoded.end() && found->second.stamp == stamp) return found->second.texture;
         if (g_decoded.size() > 1024) g_decoded.clear();
@@ -141,6 +174,7 @@ namespace
                 const bool shown = c != 0 && (variant == 0 || (variant == 1) == !(c & 0x8000));
                 t->rgba[static_cast<size_t>(v) * 256 + u] = shown ? rgba15(c) : 0u;
             }
+        if (levels) addLevels(*t);
         ++g_stats.decodes;
         g_decoded[key] = Decoded{t, stamp};
         return t;
@@ -337,7 +371,7 @@ namespace
                a.material.lines == m.lines && a.material.blend == m.blend && a.material.gsBlend == m.gsBlend &&
                a.material.blendA == m.blendA && a.material.blendB == m.blendB && a.material.blendC == m.blendC &&
                a.material.blendD == m.blendD && a.material.blendFix == m.blendFix && a.material.alphaTest == m.alphaTest &&
-               a.material.directColour == m.directColour;
+               a.material.directColour == m.directColour && a.material.alphaRef == m.alphaRef && a.material.smoothFar == m.smoothFar;
     }
 
     void add(Buffer &b, const Material &m, const std::shared_ptr<const Texture> &t, const float clip[4], const Vertex *v, size_t n,
@@ -407,11 +441,17 @@ void scene_primitive(const GpuPrimitive &p)
     m.directColour = !p.textured;
     m.blend = Material::Blend::Opaque;
     m.lines = p.kind == GpuPrimitive::Line;
+    // Texture smoothing on: a textured polygon's texture smoothed where it is drawn smaller than its texels (distant 3D),
+    // point sampled as before where not (near 3D, a 2D drawn at its size or larger). Its levels averaged by alpha, and
+    // the test at half: a cutout's texels drawn where they cover more than half, at any distance. Rectangles (sprites,
+    // the HUD) are never drawn smaller.
+    const bool smooth = p.textured && p.kind == GpuPrimitive::Polygon && bozo::render::Renderer::instance().textureSmoothing() > 0;
     if (p.textured)
     {
         m.alphaTest = true;
         m.alphaFunc = Material::AlphaFunc::Greater;
-        m.alphaRef = 0;
+        m.alphaRef = smooth ? 0x40 : 0;
+        m.smoothFar = smooth;
     }
 
     Vertex v[6];
@@ -499,13 +539,13 @@ void scene_primitive(const GpuPrimitive &p)
         if (p.textured && p.semi)
         {
             // its plain texels opaque, then its semi-transparent ones blended
-            add(*b, m, page(p.page, p.clut, p.window, 1), clip, v, n, ui, box);
+            add(*b, m, page(p.page, p.clut, p.window, 1, smooth), clip, v, n, ui, box);
             Material s = m;
             semiBlend(s, mode);
-            add(*b, s, page(p.page, p.clut, p.window, 2), clip, v, n, ui, box);
+            add(*b, s, page(p.page, p.clut, p.window, 2, smooth), clip, v, n, ui, box);
         }
         else if (p.textured)
-            add(*b, m, page(p.page, p.clut, p.window, 0), clip, v, n, ui, box);
+            add(*b, m, page(p.page, p.clut, p.window, 0, smooth), clip, v, n, ui, box);
         else if (p.semi)
         {
             Material s = m;

@@ -1158,9 +1158,10 @@ void main()
             const Material::Mipmap &mip = m.mipmap;
             GpuTexture &slot = textures[key];
             // Texture smoothing (Renderer::setTextureSmoothing): a draw without levels of its own samples generated ones,
-            // trilinear by the screen footprint, with anisotropic filtering past 1.
+            // trilinear by the screen footprint, with anisotropic filtering past 1 (a nearest draw: smoothFar's, where
+            // the texture is minified; the magnification filter stays point).
             const int smoothing = Renderer::instance().textureSmoothing();
-            if (mip.levels == 0u && smoothing > 0 && !m.nearest && slot.source)
+            if (mip.levels == 0u && smoothing > 0 && (!m.nearest || m.smoothFar) && slot.source)
             {
                 generateLevels(slot);
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMaxLevel, slot.levels);
