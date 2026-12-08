@@ -4,8 +4,9 @@
 // The PS1 target's GL picture recorder (runtime/ps1/scene.cpp) over the soft backend, without a window: display
 // buffers and flips, a buffer's backdrop, primitives as draws (positions, colours, texture coordinates, the decoded
 // page through its CLUT, the semi-transparency modes as blends, a triangle too large for the hardware left out), and a
-// write that is not a primitive folding a buffer.
+// write that is not a primitive folding a buffer; with texture smoothing on, a polygon smoothed where minified.
 #include "bozo/ps1/scene.h"
+#include "bozo/render/renderer.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -144,6 +145,35 @@ int main()
     check(!takeScene(frame), "display off: the soft picture");
     const SceneStats stats = sceneStats();
     check(stats.primitives == 6 && stats.folds == 1 && stats.decodes == 2, "the counts: 6 primitives seen, 1 fold, 2 decodes");
+
+    // Texture smoothing on: a textured polygon's texture gets levels averaged by alpha and is smoothed where minified
+    // (alpha test at half); a rectangle stays as it was.
+    bozo::render::Renderer::instance().setTextureSmoothing(16);
+    gpu_gp1(0x03000000u);
+    gpu_gp1(0x05000000u | (240u << 10));
+    for (uint32_t w : {0xE3000000u, 0xE4000000u | 319u | (239u << 10), 0xE5000000u}) packet({w});
+    packet({0x24808080u, (10u << 16) | 10u, (clut << 16) | 0u, (10u << 16) | 40u, (8u << 16) | 4u, (40u << 16) | 10u,
+            (4u << 8) | 0u}); // a flat textured triangle, page 8, opaque
+    packet({0xE1000000u | 8u});
+    packet({0x64808080u, (100u << 16) | 100u, (clut << 16) | 0u, (1u << 16) | 16u}); // a textured rectangle, opaque
+    gpu_gp1(0x05000000u);
+    check(takeScene(frame) && frame.draws.size() == 3, "smoothing on: a backdrop, the triangle, the rectangle");
+    if (frame.draws.size() == 3)
+    {
+        const auto &tri = frame.draws[1], &rect = frame.draws[2];
+        check(tri.material.smoothFar && tri.material.nearest && tri.material.alphaRef == 0x40,
+              "the polygon: point sampled up close, smoothed where minified, its alpha tested at half");
+        check(tri.texture && tri.texture->levels.size() == 8 && tri.texture->levels[0].size() == 128u * 128u &&
+                  tri.texture->levels[7].size() == 1u,
+              "its texture with levels 128 x 128 down to 1 x 1");
+        // texels (0, 0) red and (1, 0) blue, both opaque, (0, 1) and (1, 1) transparent: half covered, their colours
+        // averaged without the transparent ones'
+        check(tri.texture && !tri.texture->levels.empty() && tri.texture->levels[0][0] == 0x40800080u,
+              "level 1's first texel: coverage half (0x40), red and blue averaged (0x80 each), no darkening");
+        check(!rect.material.smoothFar && rect.material.alphaRef == 0 && rect.texture && rect.texture->levels.empty(),
+              "the rectangle: as before, no levels");
+    }
+    bozo::render::Renderer::instance().setTextureSmoothing(0);
     setSceneRecording(false);
 
     if (g_failures) std::fprintf(stderr, "%d failure(s)\n", g_failures);

@@ -145,6 +145,11 @@ namespace bozo::render
         static constexpr uint8_t kAuxiliaryImages = 16;
         // Point sampling (the GS's TEX1 MMAG / MMIN 0), for frame draws and overlay quads alike; bilinear otherwise.
         bool nearest = false;
+        // With nearest: point sampled where the texture is drawn as large as its texels or larger, and where it is
+        // smaller, texture smoothing's levels (Renderer::setTextureSmoothing: trilinear, anisotropic past 1) when it is
+        // on: a texture drawn texel for pixel or larger keeps its look, a distant one stops shimmering. The texture's
+        // own levels are used when it has some (so its maker can average them by its alpha).
+        bool smoothFar = false;
         // Alpha-weighted filtering (a port's choice, for a 2D picture the GS draws texel for pixel): a bilinear, unmipped
         // texture blended by its own alpha (Cs x As: an alpha or additive blend) is filtered as colour x alpha, then
         // divided by the filtered alpha. Drawn larger than the GS draws it, the texture is sampled between the texels the

@@ -147,7 +147,7 @@ namespace bozo::render
                                            static_cast<uint64_t>(m.clampU) << 27 | static_cast<uint64_t>(m.clampV) << 28 |
                                            static_cast<uint64_t>(m.fog) << 29 | static_cast<uint64_t>(m.sampleTarget) << 30 |
                                            static_cast<uint64_t>(m.fromGsContext) << 31 | static_cast<uint64_t>(m.alphaBlend) << 32 |
-                                           static_cast<uint64_t>(m.context) << 40,
+                                           static_cast<uint64_t>(m.context) << 40 | static_cast<uint64_t>(m.smoothFar) << 48,
                                        m.fogColour, textureIdentity(batch.texture), batch.count, 0u};
             h = hash::xxh64(words, sizeof(words), h);
             if (m.uvBounds[2] > m.uvBounds[0] && m.uvBounds[3] > m.uvBounds[1])
