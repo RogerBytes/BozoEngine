@@ -150,6 +150,8 @@ namespace bozo::render
         // on: a texture drawn texel for pixel or larger keeps its look, a distant one stops shimmering. The texture's
         // own levels are used when it has some (so its maker can average them by its alpha).
         bool smoothFar = false;
+        // With smoothFar, uvBounds set: the draw's texels are that rectangle of a larger texture (a PS1 primitive's in
+        // its page). Smoothed, its samples stay inside it (none of its neighbours averaged in where it is far).
         // Alpha-weighted filtering (a port's choice, for a 2D picture the GS draws texel for pixel): a bilinear, unmipped
         // texture blended by its own alpha (Cs x As: an alpha or additive blend) is filtered as colour x alpha, then
         // divided by the filtered alpha. Drawn larger than the GS draws it, the texture is sampled between the texels the
