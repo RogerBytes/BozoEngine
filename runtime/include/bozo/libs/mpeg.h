@@ -108,6 +108,10 @@ namespace bozo::libs
         };
         Callback callbacks[8];    // sceMpegAddCallback types (1: nodata)
         Callback strCallbacks[8]; // sceMpegAddStrCallback types (0: video, 2: PCM)
+        // Each type's channel: the stream the SDK keys the type's packets by (video 0xE0 + channel; PCM the private
+        // stream whose 4-byte sub-header is ff a0 00 channel). A movie may hold several (FFOP's opening: two PCM
+        // tracks, its packets alternating); only the chosen one reaches the callback, the decoder and the sound.
+        uint32_t strChannels[8] = {};
         uint32_t callbacksAdded = 0;
 
         // The demux: bytes taken from the ring so far, those not yet parsed into whole packets, the program end.

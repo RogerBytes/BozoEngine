@@ -134,6 +134,20 @@ namespace bozo::libs
         // ---- The sound stream ----
 
         uint32_t le32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<uint32_t>(p[3]) << 24); }
+        uint32_t be32(const uint8_t *p) { return (static_cast<uint32_t>(p[0]) << 24) | (p[1] << 16) | (p[2] << 8) | p[3]; }
+
+        uint8_t videoId(const MpegState &s) { return static_cast<uint8_t>(0xE0u | (s.strChannels[kStrVideo] & 0xFu)); }
+
+        // The sceMpegAddStrCallback type a packet belongs to (the SDK's keys, its table at 0x4E4B88 in FFOP's libmpeg),
+        // or -1: the chosen video stream, or the chosen PCM track (stream 0xBD, sub-header ff a0 00 channel).
+        int streamType(const MpegState &s, uint8_t id, const uint8_t *payload, size_t length)
+        {
+            if (id == videoId(s))
+                return static_cast<int>(kStrVideo);
+            if (id == 0xBD && length >= 4 && be32(payload) == (0xFFA00000u | s.strChannels[kStrPcm]))
+                return static_cast<int>(kStrPcm);
+            return -1;
+        }
 
         void sound(Libraries &l, MpegState &s, const uint8_t *payload, size_t bytes, int64_t pts)
         {
@@ -218,12 +232,13 @@ namespace bozo::libs
         // The decoder's or the sound sink's share of a stream packet.
         void take(Libraries &l, MpegState &s, uint8_t id, const uint8_t *data, size_t length, int64_t pts)
         {
-            if (id == 0xE0)
+            const int type = streamType(s, id, data, length);
+            if (type == static_cast<int>(kStrVideo))
             {
                 s.es.insert(s.es.end(), data, data + length);
                 scan(s);
             }
-            else if (id == 0xBD)
+            else if (type == static_cast<int>(kStrPcm))
                 sound(l, s, data, length, pts);
         }
 
@@ -234,7 +249,7 @@ namespace bozo::libs
                     int64_t dts)
         {
             const uint8_t *data = s.pending.data() + (at - s.pendingAt) + payload;
-            const int type = id == 0xE0 ? static_cast<int>(kStrVideo) : id == 0xBD ? static_cast<int>(kStrPcm) : -1;
+            const int type = streamType(s, id, data, length);
             const bool callback = type >= 0 && s.strCallbacks[type].set;
             if (callback && l.mpegOptions.sdkDemux)
             {
@@ -314,7 +329,7 @@ namespace bozo::libs
                 }
                 if (i + total > p.size())
                     break;
-                if (id == 0xE0 || id == 0xBD || (id >= 0xC0 && id < 0xE0))
+                if (id == 0xBD || (id >= 0xC0 && id <= 0xEF))
                 {
                     const uint8_t flags = p[i + 7];
                     const size_t payload = 9 + p[i + 8];
@@ -441,7 +456,10 @@ namespace bozo::libs
             MpegState &s = state(l);
             const uint32_t type = g.arg(1);
             if (type < 8)
+            {
                 s.strCallbacks[type] = {g.arg(3), g.arg(4), g.context()->r[28].uw[0], true};
+                s.strChannels[type] = g.arg(2);
+            }
             g.ret(0);
         }
 
@@ -767,7 +785,7 @@ namespace bozo::libs
             releaseEntry(l, s, r.a[1]);
             // The video is the decoder's from the demux: the game's own copy (its IPU input, which nothing drains
             // without an IPU) refusing it does not stop the stream.
-            if (g.context()->r[2].uw[0] != 0 || s.heldId == 0xE0)
+            if (g.context()->r[2].uw[0] != 0 || s.heldId == videoId(s))
                 take(l, s, s.heldId, s.held.data(), s.held.size(), s.heldPts);
             else
             {
