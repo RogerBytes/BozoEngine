@@ -402,7 +402,16 @@ namespace bozo::render
         int frameRate() const { return m_frameRate.load(std::memory_order_relaxed); }
         // The game's own frame rate as it publishes (its frames a second, smoothed; 0 before two frames came in a row).
         double gameFrameRate() const;
-        bool interpolating() const { return frameRate() != 0 && m_presentsAlone && !m_streamDraws && m_enabled; }
+        // At the monitor's rate on a monitor at the game's own (the window decides: within 1 %), there is nothing to draw
+        // between: each game frame is shown once on its refresh, as at the game's rate, the game's frames ending on the
+        // refreshes (FramePacer::displayPeriodUs). Interpolated instead, the game's 60 and the refreshes' drifted apart
+        // and 4 to 18 pictures in 2 s held a refresh too long at 60 game frames a second (VP2S user, 2026-12-08).
+        void setMonitorAtGameRate(bool on) { m_monitorAtGameRate.store(on, std::memory_order_relaxed); }
+        bool monitorAtGameRate() const { return m_monitorAtGameRate.load(std::memory_order_relaxed); }
+        bool interpolating() const
+        {
+            return frameRate() != 0 && !(frameRate() < 0 && monitorAtGameRate()) && m_presentsAlone && !m_streamDraws && m_enabled;
+        }
         // What the last present() drew: when, the two published frames (their serials, from = 0: none) and how far
         // between them (1: the newer as it is).
         struct PresentInfo
@@ -584,6 +593,7 @@ namespace bozo::render
         std::atomic<uint32_t> m_targetSize[Material::kAuxiliaryImages]{};
         std::atomic<uint32_t> m_sharedDepth{0};
         std::atomic<int> m_frameRate{0};
+        std::atomic<bool> m_monitorAtGameRate{false};
         uint64_t m_key = 0, m_keyBase = 0;
         bool m_hasParts = false;
         float m_camera[16] = {}, m_object[16] = {};

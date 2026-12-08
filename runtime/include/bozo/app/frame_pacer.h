@@ -128,6 +128,13 @@ public:
         static std::atomic<uint32_t> period{0};
         return period;
     }
+    // The frames a second the game's frames are held to (any thread; 0: not held, or fast forward), for the window:
+    // at the monitor's rate on a monitor at this rate, it shows each frame once on its refresh.
+    static std::atomic<uint32_t> &pacedRate() noexcept
+    {
+        static std::atomic<uint32_t> rate{0};
+        return rate;
+    }
 
     // Waits until the cap allows the next frame to start, then returns the time since the previous frame end.
     double frameEnd()
@@ -137,6 +144,7 @@ public:
         const uint32_t speed = m_paced.load(std::memory_order_relaxed) ? speedPercent().load(std::memory_order_relaxed) : 100u;
         const bool fast = speed != 100u && baseCap != 0u;
         const uint32_t cap = !fast ? baseCap : speed == 0u ? 0u : std::max<uint32_t>(1u, baseCap * speed / 100u);
+        pacedRate().store(m_paced.load(std::memory_order_relaxed) && !fast ? baseCap : 0u, std::memory_order_relaxed);
         if (m_paced.load(std::memory_order_relaxed) && takeHold())
         {
             while (takeHold())
