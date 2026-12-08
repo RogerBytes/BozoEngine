@@ -500,7 +500,7 @@ both logs.
 | `sceMpegInit()` | 0 |
 | `sceMpegCreate(mp, work, size)` | returns `work + 0x118`; 0x600 bytes from the game's heap (section 2.2), kept at `work + 0x44`; writes the sceMpeg (`mp + 0` .. `+ 7` zero: width and height, filled at the first picture; `+ 0x10` and `+ 0x28`, 16 bytes each, all ones; `+ 0x40` = work), the work area (`+ 0x1c` 0x1209f8, `+ 0x24` 0x120a08, `+ 0x80` all ones, `+ 0x94` 12 bytes all ones, `+ 0xb0` byte 1, `+ 0xd8` and `+ 0xe4` zero, `+ 0xf0` 8 bytes all ones, `+ 0x108`, `+ 0x110`, `+ 0x114` = work + 0x118, `+ 0x10c` = size - 0x118), libmpeg's static words in the ELF (0x1717bc = mp; 0x171800: nine pointers 0x171a50 ... 0x171bf0) (boot #228374 on fresh memory, #1394903 the second movie) |
 | `sceMpegAddCallback(mp, type, function, data)` | the count of callbacks set since the create (1, 2, 3, 4, 5 for TMB's types 0, 1, 2, 3, 5) |
-| `sceMpegAddStrCallback(mp, type, channel, function, data)` | 0 (types 0 video, 2 PCM; `data` is the fifth argument, in `t0`) |
+| `sceMpegAddStrCallback(mp, type, channel, function, data)` | 0 (types 0 video, 2 PCM; `data` is the fifth argument, in `t0`). The channel picks the stream as the SDK keys it: video `0xE0 + channel`, PCM the private stream 1 packets whose 4-byte sub-header is `ff a0 00 channel`. Only that stream reaches the callback, the decoder and the movie's sound; the others are skipped (FFOP's opening movie holds two PCM tracks, their packets alternating) |
 | `sceMpegReset(mp)` | the picture count `mp + 8` and the static word 0x171904 cleared; `v0` left (#1393605) |
 | `sceMpegDelete(mp)` | 0, nothing written |
 
