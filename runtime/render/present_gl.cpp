@@ -56,6 +56,10 @@ namespace bozo::render
         // range (larger is nearer on the GS), and w kept so texture coordinates interpolate in perspective and the
         // GPU clips what lies behind the camera (w <= 0: where the PS2 relies on the microprogram's clipping).
         // uUvMap: texture coordinates as given (1, 0, 1, 0), or a sampleTarget batch's GS pixels to the target copy.
+        // vUv is centroid: with anti-aliasing a pixel along an edge is drawn when some of its samples are covered, and
+        // its centre can lie outside the primitive, where the coordinate runs past the primitive's texels (a line of
+        // its neighbour in the texture along a sprite's edge); centroid takes it inside the covered samples. Without
+        // anti-aliasing it is the centre, as before.
         const char *kVertexShader = R"(#version 330
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aUv;
@@ -67,7 +71,7 @@ uniform vec4 uM[4];
 uniform vec4 uScreen;
 uniform float uDepthMax;
 uniform vec4 uUvMap;
-out vec2 vUv;
+centroid out vec2 vUv;
 // Vertex colours are screen-space Gouraud values; only ST needs perspective.
 noperspective out vec4 vCol;
 out float vFog;
@@ -149,7 +153,7 @@ void main()
         // fully), so present() composites it over the window. uTarget: the texture is the target's copy, its alpha
         // taken as the GS's 0x80 (1.0).
         const char *kFragmentShader = R"(#version 330
-in vec2 vUv;
+centroid in vec2 vUv;
 noperspective in vec4 vCol;
 in float vFog;
 noperspective in vec4 vColScreen;
@@ -385,7 +389,7 @@ void main()
         // Material::depthFromTexture: the texel's R, G, B as a 24-bit GS Z (low byte first), written as the fragment's
         // depth on the vertex shader's mapping (window depth 1 - Z / uDepthMax); the colour is masked by the draw.
         const char *kDepthImageFragmentShader = R"(#version 330
-in vec2 vUv;
+centroid in vec2 vUv;
 uniform sampler2D uTex;
 uniform float uDepthMax;
 out vec4 fragColor;
