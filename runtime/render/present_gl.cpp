@@ -167,6 +167,7 @@ uniform float uLodBias;
 uniform int uTextured;
 uniform int uDirectColour;
 uniform vec4 uUvBounds;
+uniform int uBoundsFootprint;
 uniform int uTarget;
 uniform int uAlphaTest;
 uniform int uAlphaFunc;
@@ -223,8 +224,30 @@ vec3 chainModulate(vec3 bytes)
 {
     return min(floor(bytes * uImageChainColour / 128.0), vec3(255.0));
 }
+// A smoothed draw from a rectangle of a larger texture (uBoundsFootprint: Material::smoothFar with uvBounds, a PS1
+// primitive's texels in its page): the footprint no larger than the rectangle (so the level is no coarser), and kept
+// inside it (its centre inset by half the footprint each way, the middle where the footprint is as wide), so a distant
+// primitive never averages in its neighbours in the page (a line of a lighter tile along a floor's tiles).
+vec4 boundedSample()
+{
+    vec2 size = vec2(textureSize(uTex, 0));
+    vec2 dx = dFdx(vUv), dy = dFdy(vUv);
+    vec2 lo = uUvBounds.xy * size, hi = uUvBounds.zw * size;
+    float major = max(length(dx * size), length(dy * size));
+    float limit = exp2(floor(log2(max(min(hi.x - lo.x, hi.y - lo.y), 1.0))));
+    if (major > limit) {
+        dx *= limit / major;
+        dy *= limit / major;
+    }
+    vec2 reach = 0.5 * max(vec2(1.0), (abs(dx) + abs(dy)) * size);
+    vec2 a = lo + reach, b = hi - reach;
+    vec2 t = mix(clamp(vUv * size, min(a, b), max(a, b)), 0.5 * (lo + hi), lessThan(b, a));
+    return textureGrad(uTex, t / size, dx, dy);
+}
 vec4 sampled()
 {
+    if (uBoundsFootprint != 0)
+        return boundedSample();
     vec2 uv = atlasUv(vUv);
     if (uImageChain != 0) {
         // GS lerp chain in byte units: base copy, then C = floor((S - C) * a / 128) + C per tap.
@@ -532,7 +555,7 @@ void main()
     struct Renderer::Gpu
     {
         gl::GLuint shader = 0;
-        gl::GLint locM = -1, locScreen = -1, locDepthMax = -1, locUvMap = -1, locUvBounds = -1, locDirectColour = -1, locTex = -1, locTextured = -1, locTarget = -1,
+        gl::GLint locM = -1, locScreen = -1, locDepthMax = -1, locUvMap = -1, locUvBounds = -1, locBoundsFootprint = -1, locDirectColour = -1, locTex = -1, locTextured = -1, locTarget = -1,
                   locAlphaTest = -1, locAlphaFunc = -1, locUseQ = -1, locAlphaRef = -1, locOpaque = -1, locFog = -1, locTextureFunction = -1, locTextureAlpha = -1, locFogColour = -1,
                   locLevels = -1, locLevelGain = -1, locLevelHigh = -1, locLevelLow = -1,
                   locImageRadius=-1,locImageStep=-1,locImageKernel=-1,locImageDepth=-1,locImageDepthColours=-1,locImageDepthTex=-1,
@@ -1220,6 +1243,7 @@ void main()
             locDepthMax = g.GetUniformLocation(shader, "uDepthMax");
             locUvMap = g.GetUniformLocation(shader, "uUvMap");
             locUvBounds = g.GetUniformLocation(shader, "uUvBounds");
+            locBoundsFootprint = g.GetUniformLocation(shader, "uBoundsFootprint");
             locTex = g.GetUniformLocation(shader, "uTex");
             locTextured = g.GetUniformLocation(shader, "uTextured");
             locDirectColour = g.GetUniformLocation(shader, "uDirectColour");
@@ -2810,6 +2834,9 @@ void main()
             g.Uniform1i(gpu.locDirectColour, m.directColour ? 1 : 0);
             g.Uniform1i(gpu.locFog, fog);
             g.Uniform4fv(gpu.locUvBounds, 1, m.uvBounds);
+            const bool bounded = m.smoothFar && m.uvBounds[2] > m.uvBounds[0] && m.uvBounds[3] > m.uvBounds[1] &&
+                                 Renderer::instance().textureSmoothing() > 0;
+            g.Uniform1i(gpu.locBoundsFootprint, bounded ? 1 : 0);
             g.Uniform1i(gpu.locTextureFunction, static_cast<int>(m.textureFunction));
             g.Uniform1i(gpu.locTextureAlpha, m.textureAlpha ? 1 : 0);
             g.Uniform1i(gpu.locLodMode, 0);

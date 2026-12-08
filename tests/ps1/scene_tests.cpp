@@ -154,13 +154,20 @@ int main()
     for (uint32_t w : {0xE3000000u, 0xE4000000u | 319u | (239u << 10), 0xE5000000u}) packet({w});
     packet({0x24808080u, (10u << 16) | 10u, (clut << 16) | 0u, (10u << 16) | 40u, (8u << 16) | 4u, (40u << 16) | 10u,
             (4u << 8) | 0u}); // a flat textured triangle, page 8, opaque
+    packet({0x24808080u, (10u << 16) | 50u, (clut << 16) | 16u, (10u << 16) | 80u, (8u << 16) | 20u, (40u << 16) | 50u,
+            (20u << 8) | 16u}); // the same, from other texels of the page
     packet({0xE1000000u | 8u});
     packet({0x64808080u, (100u << 16) | 100u, (clut << 16) | 0u, (1u << 16) | 16u}); // a textured rectangle, opaque
     gpu_gp1(0x05000000u);
-    check(takeScene(frame) && frame.draws.size() == 3, "smoothing on: a backdrop, the triangle, the rectangle");
-    if (frame.draws.size() == 3)
+    check(takeScene(frame) && frame.draws.size() == 4, "smoothing on: a backdrop, the two triangles apart, the rectangle");
+    if (frame.draws.size() == 4)
     {
-        const auto &tri = frame.draws[1], &rect = frame.draws[2];
+        const auto &tri = frame.draws[1], &other = frame.draws[2], &rect = frame.draws[3];
+        check(tri.material.uvBounds[0] == 0.0f && tri.material.uvBounds[1] == 0.0f && tri.material.uvBounds[2] == 5.0f / 256.0f &&
+                  tri.material.uvBounds[3] == 5.0f / 256.0f,
+              "the polygon's texels in the page: u 0..4, v 0..4 (to past the last)");
+        check(other.material.uvBounds[0] == 16.0f / 256.0f && other.material.uvBounds[3] == 21.0f / 256.0f && other.texture == tri.texture,
+              "the second polygon: the same texture, its own texels (u 16, v up to 20), a draw of its own");
         check(tri.material.smoothFar && tri.material.nearest && tri.material.alphaRef == 0x40,
               "the polygon: point sampled up close, smoothed where minified, its alpha tested at half");
         check(tri.texture && tri.texture->levels.size() == 8 && tri.texture->levels[0].size() == 128u * 128u &&
@@ -170,8 +177,9 @@ int main()
         // averaged without the transparent ones'
         check(tri.texture && !tri.texture->levels.empty() && tri.texture->levels[0][0] == 0x40800080u,
               "level 1's first texel: coverage half (0x40), red and blue averaged (0x80 each), no darkening");
-        check(!rect.material.smoothFar && rect.material.alphaRef == 0 && rect.texture && rect.texture->levels.empty(),
-              "the rectangle: as before, no levels");
+        check(!rect.material.smoothFar && rect.material.alphaRef == 0 && rect.texture && rect.texture->levels.empty() &&
+                  rect.material.uvBounds[2] == 0.0f,
+              "the rectangle: as before, no levels, no bounds");
     }
     bozo::render::Renderer::instance().setTextureSmoothing(0);
     setSceneRecording(false);

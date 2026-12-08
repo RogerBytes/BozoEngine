@@ -371,7 +371,8 @@ namespace
                a.material.lines == m.lines && a.material.blend == m.blend && a.material.gsBlend == m.gsBlend &&
                a.material.blendA == m.blendA && a.material.blendB == m.blendB && a.material.blendC == m.blendC &&
                a.material.blendD == m.blendD && a.material.blendFix == m.blendFix && a.material.alphaTest == m.alphaTest &&
-               a.material.directColour == m.directColour && a.material.alphaRef == m.alphaRef && a.material.smoothFar == m.smoothFar;
+               a.material.directColour == m.directColour && a.material.alphaRef == m.alphaRef && a.material.smoothFar == m.smoothFar &&
+               std::memcmp(a.material.uvBounds, m.uvBounds, sizeof m.uvBounds) == 0;
     }
 
     void add(Buffer &b, const Material &m, const std::shared_ptr<const Texture> &t, const float clip[4], const Vertex *v, size_t n,
@@ -452,6 +453,24 @@ void scene_primitive(const GpuPrimitive &p)
         m.alphaFunc = Material::AlphaFunc::Greater;
         m.alphaRef = smooth ? 0x40 : 0;
         m.smoothFar = smooth;
+    }
+    if (smooth)
+    {
+        // Its texels in the page (Material::uvBounds): smoothed, it averages none of its neighbours (a page holds many
+        // textures side by side, and is decoded with this primitive's CLUT): from its first texel to past its last,
+        // on the block edges a tile in the page sits on (its coordinates 0..31 cover a 32-texel tile).
+        int u0 = 255, v0 = 255, u1 = 0, v1 = 0;
+        for (int k = 0; k < p.count; ++k)
+        {
+            u0 = std::min<int>(u0, p.v[k].u);
+            v0 = std::min<int>(v0, p.v[k].v);
+            u1 = std::max<int>(u1, p.v[k].u);
+            v1 = std::max<int>(v1, p.v[k].v);
+        }
+        m.uvBounds[0] = static_cast<float>(u0) / 256.0f;
+        m.uvBounds[1] = static_cast<float>(v0) / 256.0f;
+        m.uvBounds[2] = static_cast<float>(u1 + 1) / 256.0f;
+        m.uvBounds[3] = static_cast<float>(v1 + 1) / 256.0f;
     }
 
     Vertex v[6];
