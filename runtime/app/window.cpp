@@ -417,6 +417,23 @@ namespace bozo::app
         int sequences = 0, sequenceLeft = 0, sequenceIndex = 0;
         std::ofstream sequenceLog;
         bool burst = false;
+        uint64_t burstPictures = 0; // this burst's
+        // F9 and PS2X_CAPTURE_BURST_AT: the burst on / off, said in the log and over the game (a notice, and a line at the
+        // top right while it runs: showCaptureBurst).
+        const auto toggleBurst = [&]
+        {
+            burst = !burst;
+            std::fprintf(stderr, "[window] capture burst %s (%s)\n", burst ? "on" : "off", captureDir.c_str());
+            if (burst)
+            {
+                ensureDir(captureDir);
+                burstPictures = 0;
+                notify("Capture burst on: 10 pictures a second to " + captureDir + " (F9 stops)");
+            }
+            else
+                notify("Capture burst off: " + std::to_string(burstPictures) + " pictures in " + captureDir);
+            showCaptureBurst(burst, burstPictures);
+        };
         bool screenshot = false; // F12: the next present's game picture
         CaptureWriter writer;
         // The window presents into an offscreen picture (then copied to the window when it is shown) when captures must
@@ -487,12 +504,7 @@ namespace bozo::app
                     else if (event.key.scancode == SDL_SCANCODE_F8 && sequenceLeft == 0)
                         sequenceLeft = -1; // starts at this present
                     else if (event.key.scancode == SDL_SCANCODE_F9)
-                    {
-                        burst = !burst;
-                        std::fprintf(stderr, "[window] capture burst %s (%s)\n", burst ? "on" : "off", captureDir.c_str());
-                        if (burst)
-                            ensureDir(captureDir);
-                    }
+                        toggleBurst();
                     else if (!videoSettings && (event.key.scancode == SDL_SCANCODE_F11 ||
                                                 (event.key.scancode == SDL_SCANCODE_RETURN && (event.key.mod & SDL_KMOD_ALT))))
                         SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
@@ -898,10 +910,7 @@ namespace bozo::app
             while (nextBurstAt < burstAt.size() && elapsed >= burstAt[nextBurstAt])
             {
                 ++nextBurstAt;
-                burst = !burst;
-                std::fprintf(stderr, "[window] capture burst %s (%s)\n", burst ? "on" : "off", captureDir.c_str());
-                if (burst)
-                    ensureDir(captureDir);
+                toggleBurst();
             }
             if (burst && seconds(lastBurst, now) >= 0.1)
             {
@@ -910,6 +919,7 @@ namespace bozo::app
                 char name[64];
                 std::snprintf(name, sizeof(name), "burst_%08llu.png", ms);
                 writer.capture(captureDir + "/" + name, pw, ph);
+                showCaptureBurst(true, ++burstPictures);
             }
             if (offscreen)
             {

@@ -84,6 +84,10 @@ namespace bozo::app
     std::string stateSlotSummary(int slot);
     // A short line shown over the game for a few seconds (any thread): a save state's result.
     void notify(const std::string &text);
+    // The capture burst (F9) as the window runs it (any thread): while it is on, a line at the top right says so, with
+    // the pictures it has written, so a burst started by mistake (a handheld's button mapped to F9) does not go on
+    // unseen, writing ten pictures a second and slowing the game.
+    void showCaptureBurst(bool on, uint64_t pictures);
 
     // The picture cropped to another shape (any thread, live; 0 off, the default): `aspect` (16:9 for a widescreen
     // zoom) is the shape shown, fitted into the window; the picture (WindowOptions::aspect, 4:3) fills its width and is

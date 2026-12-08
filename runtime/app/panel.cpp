@@ -44,6 +44,27 @@ namespace bozo::app
     {
         void drawNotice();
 
+        // While a capture burst runs (showCaptureBurst): at the top right, with the pictures written so far.
+        std::atomic<bool> s_burst{false};
+        std::atomic<uint64_t> s_burstPictures{0};
+        void drawCaptureBurst()
+        {
+            if (!s_burst.load(std::memory_order_relaxed))
+                return;
+            const ImGuiViewport *viewport = ImGui::GetMainViewport();
+            const float pad = 10.0f * ImGui::GetStyle().FontScaleDpi;
+            ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - pad, viewport->WorkPos.y + pad),
+                                    ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+            ImGui::SetNextWindowBgAlpha(0.55f);
+            const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                                           ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
+            if (ImGui::Begin("##capture-burst", nullptr, flags))
+                ImGui::Text("Capturing: %llu pictures (F9 stops)",
+                            static_cast<unsigned long long>(s_burstPictures.load(std::memory_order_relaxed)));
+            ImGui::End();
+        }
+
         // While the game is fast-forwarded (FramePacer::speedPercent, set by the window): its speed at the top left.
         void drawFastForward()
         {
@@ -236,6 +257,7 @@ namespace bozo::app
             m.drawOverlay();
         drawNotice();
         drawFastForward();
+        drawCaptureBurst();
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     }
@@ -269,6 +291,12 @@ namespace bozo::app
                 ImGui::TextUnformatted(text.c_str());
             ImGui::End();
         }
+    }
+
+    void showCaptureBurst(bool on, uint64_t pictures)
+    {
+        s_burstPictures.store(pictures, std::memory_order_relaxed);
+        s_burst.store(on, std::memory_order_relaxed);
     }
 
     void notify(const std::string &text)
