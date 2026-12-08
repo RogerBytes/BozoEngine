@@ -226,7 +226,9 @@ vec3 chainModulate(vec3 bytes)
 }
 // A smoothed draw from a rectangle of a larger texture (uBoundsFootprint: Material::smoothFar with uvBounds, a PS1
 // primitive's texels in its page): the footprint no larger than the rectangle (so the level is no coarser), and kept
-// inside it (its centre inset by half the footprint each way, the middle where the footprint is as wide), so a distant
+// inside it (its centre inset by the footprint each way, and by half a texel of the coarsest level trilinear reads,
+// whose texels follow the major axis and so can be far wider than the footprint along the minor one; the middle where
+// the rectangle is narrower), so a distant
 // primitive never averages in its neighbours in the page (a line of a lighter tile along a floor's tiles).
 vec4 boundedSample()
 {
@@ -239,7 +241,8 @@ vec4 boundedSample()
         dx *= limit / major;
         dy *= limit / major;
     }
-    vec2 reach = 0.5 * max(vec2(1.0), (abs(dx) + abs(dy)) * size);
+    float coarsest = exp2(ceil(log2(max(min(major, limit), 1.0))));
+    vec2 reach = max(vec2(0.5 * coarsest), (abs(dx) + abs(dy)) * size);
     vec2 a = lo + reach, b = hi - reach;
     vec2 t = mix(clamp(vUv * size, min(a, b), max(a, b)), 0.5 * (lo + hi), lessThan(b, a));
     return textureGrad(uTex, t / size, dx, dy);
