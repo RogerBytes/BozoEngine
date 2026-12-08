@@ -167,6 +167,17 @@ namespace bozo::native::irx
         };
         std::map<int32_t, EventFlag> eventFlags;
         int32_t nextEventFlag = 1;
+        // Variable (thvpool) and fixed (thfpool) memory pools: a region carved from the native heap at creation, its
+        // blocks handed out first fit by address (a fixed pool's blocks all one rounded size). A request the pool cannot
+        // satisfy at once fails (polling) or stops the run (waiting): no native task waits on a pool.
+        struct Pool
+        {
+            bool fixed = false;
+            uint32_t attr = 0, option = 0, region = 0, bytes = 0, blockBytes = 0, blocks = 0;
+            libs::Heap blocksHeap;
+        };
+        std::map<int32_t, Pool> pools;
+        int32_t nextPool = 1;
         // The RPC servers IOP code registered (sceSifRegisterRpc): kept as data so a loaded state registers them again.
         struct RpcServer
         {
@@ -835,6 +846,20 @@ namespace bozo::native::irx
         }
         if (lib == "sysclib")
         {
+            if (n == 6 || n == 7) // toupper, tolower
+            {
+                const unsigned char ch = static_cast<unsigned char>(a0);
+                ret(uint32_t(n == 6 ? std::toupper(ch) : std::tolower(ch)));
+                return;
+            }
+            if (n == 21) // strchr: the first occurrence of the character (the terminator included), else 0
+            {
+                const auto text = string(a0, 0x100000);
+                const char ch = static_cast<char>(a1);
+                const size_t at = ch ? text.find(ch) : text.size();
+                ret(at == std::string::npos ? 0u : a0 + uint32_t(at));
+                return;
+            }
             if (n == 8)
             {
                 const unsigned char ch = static_cast<unsigned char>(a0);
@@ -1034,6 +1059,102 @@ namespace bozo::native::irx
                 s.waiting.push_back(current);ret();return;
             }
         }
+        if (lib == "thvpool" || lib == "thfpool")
+        {
+            const bool fixed = lib == "thfpool";
+            if (n == 4) // CreateVpl(attr, option, size) / CreateFpl(attr, option, block size, blocks)
+            {
+                Pool pool;
+                pool.fixed = fixed;
+                pool.attr = read(a0);
+                pool.option = read(a0 + 4);
+                if (fixed)
+                {
+                    pool.blockBytes = (read(a0 + 8) + 15u) & ~15u;
+                    pool.blocks = read(a0 + 12);
+                    if (!pool.blockBytes || !pool.blocks || uint64_t(pool.blockBytes) * pool.blocks > 0x180000u)
+                    {
+                        ret(uint32_t(-427));
+                        return;
+                    }
+                    pool.bytes = pool.blockBytes * pool.blocks;
+                }
+                else
+                {
+                    pool.bytes = (read(a0 + 8) + 15u) & ~15u;
+                    if (!pool.bytes || pool.bytes > 0x180000u)
+                    {
+                        ret(uint32_t(-427));
+                        return;
+                    }
+                }
+                pool.region = heap.allocate(pool.bytes);
+                if (!pool.region)
+                {
+                    ret(uint32_t(-400));
+                    return;
+                }
+                pool.blocksHeap.reset(pool.region, pool.region + pool.bytes);
+                const int32_t id = nextPool++;
+                pools.emplace(id, std::move(pool));
+                ret(uint32_t(id));
+                return;
+            }
+            const auto found = pools.find(int32_t(a0));
+            if (found == pools.end() || found->second.fixed != fixed)
+            {
+                ret(uint32_t(fixed ? -412 : -411));
+                return;
+            }
+            auto &pool = found->second;
+            if (n == 5)
+            {
+                heap.release(pool.region);
+                pools.erase(found);
+                ret();
+                return;
+            }
+            if (n == 6 || n == 7 || n == 8) // Allocate (waits), pAllocate and ipAllocate (poll)
+            {
+                const uint32_t bytes = fixed ? pool.blockBytes : a1;
+                if (!fixed && (!bytes || bytes > pool.bytes))
+                {
+                    ret(uint32_t(-427));
+                    return;
+                }
+                const uint32_t block = pool.blocksHeap.allocate(bytes);
+                if (block)
+                {
+                    ret(block);
+                    return;
+                }
+                if (n == 6)
+                    throw std::runtime_error(std::format("native {} pool {} is exhausted ({} bytes asked); waiting on a pool "
+                                                         "is not supported",
+                                                         fixed ? "fixed" : "variable", a0, bytes));
+                ret(uint32_t(-400));
+                return;
+            }
+            if (n == 9)
+            {
+                ret(pool.blocksHeap.release(a1) ? 0u : uint32_t(-426));
+                return;
+            }
+            if (n == 11 || n == 12) // ReferVplStatus / ReferFplStatus
+            {
+                const uint32_t free = pool.blocksHeap.totalFree();
+                const uint32_t info[] = {pool.attr,
+                                         pool.option,
+                                         fixed ? pool.blockBytes : pool.bytes,
+                                         fixed ? pool.blocks : free,
+                                         fixed ? free / pool.blockBytes : 0u,
+                                         0u};
+                for (uint32_t i = 0; i < 6; ++i)
+                    write(a1 + 4 * i, info[i]);
+                ret();
+                return;
+            }
+        }
         if (lib == "thevent")
         {
             constexpr uint32_t kWaitOr = 1, kWaitMulti = 2;
@@ -1220,7 +1341,8 @@ namespace bozo::native::irx
                 ret();
                 return;
             }
-            if (n == 8)
+            // ExitThread (8) and ExitDeleteThread (9): the task ends; a deleted one keeps its id and stack as dormant.
+            if (n == 8 || n == 9)
             {
                 if (!current)
                     throw std::runtime_error("native root call attempted ExitThread");
@@ -1275,6 +1397,12 @@ namespace bozo::native::irx
             if (n == 20)
             {
                 ret(uint32_t(logicalTask()));
+                return;
+            }
+            // RotateThreadReadyQueue (16, 17 from interrupts): native tasks run cooperatively, there is no queue to rotate.
+            if (n == 16 || n == 17)
+            {
+                ret();
                 return;
             }
             if (n == 42)
@@ -1832,6 +1960,15 @@ namespace bozo::native::irx
                 ret(a0);
                 return;
             }
+            // sceSifGetNextRequest (20): a request reaches its server at once, inside the EE call (serve), so a queue
+            // never holds one; the server loop goes on to sleep, which parks it as sceSifRpcLoop does.
+            if (n == 20)
+            {
+                ret(0);
+                return;
+            }
+            if (n == 21)
+                throw std::runtime_error("native sceSifExecRequest has no queued request to run");
             if (n == 22)
             {
                 if (!current)
@@ -2218,6 +2355,8 @@ namespace bozo::native::irx
         p.timers.clear();
         p.semas.clear();
         p.eventFlags.clear();
+        p.pools.clear();
+        p.nextPool = 1;
         p.started.clear();
         p.libraries.sif.servers.clear();
         p.rpcServers.clear();
@@ -2391,6 +2530,22 @@ namespace bozo::native::irx
         }
         else
             p.freeStacks.clear();
+        // Added after "taskstacks": a state saved before it has no memory pools.
+        if (!a.loading() || a.sectionLeft())
+        {
+            a.begin("pools");
+            fields(a, p.nextPool);
+            each(p.pools, [&](Impl::Pool &pool) {
+                fields(a, pool.fixed, pool.attr, pool.option, pool.region, pool.bytes, pool.blockBytes, pool.blocks);
+                pool.blocksHeap.serialize(a);
+            });
+            a.end();
+        }
+        else
+        {
+            p.pools.clear();
+            p.nextPool = 1;
+        }
         a.end();
     }
 }

@@ -210,13 +210,16 @@ namespace bozo::host
         const ee::Thread *self = d_->currentThread();
         const int32_t selfId = self ? self->id : 0;
         const bool outer = insideDepth_ == 0;
+        // Called by guest code on a context of its own (an out-call's: a port running the game's RPC handler for an IOP
+        // module between threads): that code cannot stop or leave (kernel.md section 3b), so the override returns to it.
+        const bool own = d_->ownContext(ctx);
         ++insideDepth_;
         d_->beginOutcall(ctx);
         ctx->pc = target;
         fn(d_->runtime().memory.flat(), ctx, &d_->runtime());
         d_->endOutcall(ctx);
         --insideDepth_;
-        if (!outer)
+        if (!outer || own)
             return; // a stop deferred inside reaches the outermost override
         uint32_t pc = ctx->pc;
         const bool deferred = d_->takeDeferredStop(ctx, pc);
