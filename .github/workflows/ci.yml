@@ -21,12 +21,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
-          cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOZO_PS1=ON
           cmake --build build/ci -j 2
           ctest --test-dir build/ci --output-on-failure
       - name: Build and test (Linux)
         if: runner.os == 'Linux'
         run: |
-          cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOZO_PS1=ON
           cmake --build build/ci -j 2
           ctest --test-dir build/ci --output-on-failure

@@ -10,6 +10,26 @@
 #include <string>
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+
+// 64-bit seeks (a .bin past 2 GB): the C runtime's own on Windows, POSIX fseeko / ftello elsewhere (64-bit off_t on
+// the 64-bit hosts the engine builds for).
+static int seek64(FILE *f, int64_t offset, int whence)
+{
+#ifdef _WIN32
+    return _fseeki64(f, offset, whence);
+#else
+    return fseeko(f, static_cast<off_t>(offset), whence);
+#endif
+}
+static int64_t tell64(FILE *f)
+{
+#ifdef _WIN32
+    return _ftelli64(f);
+#else
+    return static_cast<int64_t>(ftello(f));
+#endif
+}
 
 static FILE *g_bin;
 static std::vector<std::string> g_trackFiles;
@@ -30,8 +50,8 @@ static void layout()
         t.start = lba;
         if (FILE *f = std::fopen(path.c_str(), "rb"))
         {
-            _fseeki64(f, 0, SEEK_END);
-            t.sectors = (uint32_t)((uint64_t)_ftelli64(f) / 2352);
+            seek64(f, 0, SEEK_END);
+            t.sectors = (uint32_t)((uint64_t)tell64(f) / 2352);
             std::fclose(f);
         }
         lba += t.sectors;
@@ -74,7 +94,7 @@ bool disc_read_raw(uint32_t lba, uint8_t out[2352])
         TrackFile &t = g_layout[k];
         if (lba < t.start || lba - t.start >= t.sectors) continue;
         if (!t.file) t.file = std::fopen(g_trackFiles[k].c_str(), "rb");
-        if (!t.file || _fseeki64(t.file, (int64_t)(lba - t.start) * 2352, SEEK_SET) != 0) return false;
+        if (!t.file || seek64(t.file, (int64_t)(lba - t.start) * 2352, SEEK_SET) != 0) return false;
         return std::fread(out, 1, 2352, t.file) == 2352;
     }
     return false;
@@ -167,8 +187,8 @@ uint32_t disc_track_start(size_t k)
     {
         FILE *f = std::fopen(g_trackFiles[i].c_str(), "rb");
         if (!f) return 0;
-        _fseeki64(f, 0, SEEK_END);
-        lba += (uint64_t)_ftelli64(f) / 2352;
+        seek64(f, 0, SEEK_END);
+        lba += (uint64_t)tell64(f) / 2352;
         std::fclose(f);
     }
     return (uint32_t)lba + (k >= 2 ? 150 : 0);
