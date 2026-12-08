@@ -661,6 +661,26 @@ namespace bozo::app
             // shown once as it comes (waiting a 30th of a second at most: the window stays responsive); the monitor's,
             // presented at each vsync; n a second, presented on that schedule without vsync. Above the game's, the
             // renderer draws the frames between the game's (interpolation).
+            // At the monitor's rate on a monitor at the game's own (within 1 %: 60 or 59.94 Hz for 60), each game frame
+            // once on its refresh, as at the game's rate (Renderer::setMonitorAtGameRate). The refresh asked again now
+            // and then: the window may move to another monitor.
+            {
+                static float refresh = 0.0f;
+                static uint32_t asked = 0;
+                if (asked++ % 120u == 0u)
+                {
+                    const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+                    refresh = mode ? mode->refresh_rate : 0.0f;
+                }
+                const auto game = static_cast<float>(FramePacer::pacedRate().load(std::memory_order_relaxed));
+                const bool atGame = renderer.frameRate() < 0 && game > 0.0f && refresh > 0.0f && std::fabs(refresh - game) < 0.01f * game;
+                if (renderer.monitorAtGameRate() != atGame)
+                {
+                    renderer.setMonitorAtGameRate(atGame);
+                    std::fprintf(stderr, "[window] frame rate monitor at %.2f Hz: %s\n", refresh,
+                                 atGame ? "the game's own rate, each frame on its refresh" : "frames between the game's drawn");
+                }
+            }
             const int rate = renderer.interpolating() ? renderer.frameRate() : 0;
             if (rate != swapRate)
             {
