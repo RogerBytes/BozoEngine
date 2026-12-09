@@ -50,10 +50,25 @@ struct Fixture {
         host.advanceTo((second+period(1000))*8);check(callbacks==2);
     }
 };
+// A timer started with no handler runs free: no callback, its counter read (GetTimerCounter).
+void freeRunning(){
+    static const Entry freeEntries[]={{0xf400,placeholder}};
+    static const Registration freeRegistration("free-timer",0x71af,0xf400,0x100,freeEntries,1);
+    bozo::libs::Libraries libraries;CompiledLibraries host{libraries,0x10000};uint32_t id=0;
+    host.addImage({"free-timer",0x71af,0xf400,0xf400,0x12345678,std::vector<uint8_t>(0x100),
+        {{0xf480,"timrman",4},{0xf488,"timrman",22},{0xf490,"timrman",23},{0xf498,"timrman",10}},{},false});
+    host.bindNative(0xf400,[&](Env &e){
+        const auto caller=e.cpu.gpr[31];id=call(e,0xf480,1,32,1);check(id==1);
+        check(call(e,0xf488,id,1,0,1)==0);check(call(e,0xf490,id)==0);check(call(e,0xf498,id)==0);e.cpu.pc=caller;
+    });
+    host.advanceTo(0);check(host.startImage("free-timer")==1);
+    host.advanceTo(80000); // runs on with nothing to call
+}
 }
 int main(){try{
+    freeRunning();
     for(unsigned action:{0u,1u,2u}){Fixture first(action),second(action);first.run();check(second.callbacks==0);second.run();
         first.host.reset();first.callbacks=0;first.run();}
     for(auto clock:{2u,4u}){Fixture other(0,clock,8);other.run();}
-    std::puts("native timer deadlines/next-period/stop/free/GP/reset/clock-divisor/isolation passed");return 0;
+    std::puts("native timer deadlines/next-period/stop/free/GP/reset/clock-divisor/isolation/free-running passed");return 0;
 }catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}}

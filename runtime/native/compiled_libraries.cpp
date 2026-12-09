@@ -1709,7 +1709,9 @@ namespace bozo::native::irx
             {
                 if (timer.mode) { ret(uint32_t(-154));return; }
                 if (!timer.configured) { ret(uint32_t(-155));return; }
-                if (!timer.direct || !timer.handler.function || !timer.compare)
+                // A timer with no handler set runs free: GetTimerCounter reads it, nothing is raised (a module timing
+                // itself, as MotoGP 4's LGAUD does).
+                if (timer.direct && (!timer.handler.function || !timer.compare))
                     throw std::runtime_error("native periodic timer requires a registered callback");
                 timer.mode = 1;timer.due = cycle + timer.period();++timer.revision;ret();return;
             }
