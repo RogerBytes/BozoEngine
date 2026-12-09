@@ -9,6 +9,7 @@
 #include "bozo/app/video_settings.h"
 
 #include "bozo/app/app.h"
+#include "bozo/app/recomp_launcher.h"
 #include "bozo/render/renderer.h"
 #include "bozo/render/texture_replace.h"
 
@@ -352,6 +353,8 @@ namespace bozo::app::video
             parseSize(size, settings.width, settings.height);
         if (const char *mode = std::getenv("PS2X_WINDOW_MODE"); mode && *mode)
             parseMode(mode, settings.mode);
+        else if (recompLauncher().bigPicture && settings.mode == WindowMode::Windowed)
+            settings.mode = WindowMode::Borderless;
         if (const char *scale = std::getenv("PS2X_RENDER_SCALE"); scale && *scale)
             settings.renderScale = static_cast<float>(std::atof(scale));
         if (const char *rate = std::getenv("PS2X_FRAME_RATE"); rate && *rate)

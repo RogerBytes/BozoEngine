@@ -4,6 +4,7 @@
 // The port as a PC game (bozo/app/app.h), moved from the team's ps2_app.cpp (phase4-inventory.md section 2): the
 // identity now set at run time instead of by CMake definitions. It includes <windows.h>.
 #include "bozo/app/app.h"
+#include "bozo/app/recomp_launcher.h"
 #include "bozo/render/texture_dump.h"
 
 #include <algorithm>
@@ -487,6 +488,9 @@ namespace bozo::app
             std::lock_guard<std::timed_mutex> lock(log.mutex);
             rawWrite(fileno(log.file), header.data(), header.size());
         }
+        if (const RecompLauncher &launcher = recompLauncher(); launcher.present)
+            std::fprintf(stderr, "[launcher] started by RecompLauncher %s (%s, %s pad)\n", launcher.version.c_str(),
+                         launcher.bigPicture ? "big picture" : "desktop", padStyleName(launcher.pad));
     }
 
     void flushLog()
