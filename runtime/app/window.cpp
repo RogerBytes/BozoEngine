@@ -949,6 +949,10 @@ namespace bozo::app
                 g.BlitFramebuffer(0, 0, pw, ph, 0, 0, pw, ph, render::gl::kColorBufferBit, render::gl::GLenum(0x2600) /* GL_NEAREST */);
                 g.BindFramebuffer(render::gl::kFramebuffer, 0);
             }
+            // The frame's last commands to the GPU on their own, not with the swap (a GPU hang with NVIDIA's driver:
+            // Renderer::present's flushes).
+            if (render::presentFlushes())
+                g.Flush();
             SDL_GL_SwapWindow(window);
             // On the monitor's vsync at the game's rate (no frames between, not lockstep, a shown window): the present
             // waited out (glFinish after the swap returns at the refresh it lands on), so the driver queues no frames

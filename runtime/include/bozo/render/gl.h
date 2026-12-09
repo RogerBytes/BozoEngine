@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 
 #if defined(_WIN32) && !defined(_WIN64)
 #define BOZO_GL_CALL __stdcall
@@ -99,6 +100,7 @@ namespace bozo::render::gl
     X(void, ReadPixels, (GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void *pixels))    \
     X(void, GetIntegerv, (GLenum name, GLint *data))                                                                   \
     X(void, Finish, (void))                                                                                          \
+    X(void, Flush, (void))                                                                                           \
     X(GLsync, FenceSync, (GLenum condition, GLbitfield flags))                                                       \
     X(GLenum, ClientWaitSync, (GLsync sync, GLbitfield flags, GLuint64 timeout))                                     \
     X(void, DeleteSync, (GLsync sync))                                                                               \
@@ -177,4 +179,14 @@ namespace bozo::render::gl
     using ProcLoader = void *(*)(const char *name);
     bool load(ProcLoader getProc, const char **missing = nullptr);
     bool loaded();
+}
+
+namespace bozo::render
+{
+    // The present's flushes (Renderer::present, the window before its swap): on unless BOZO_PRESENT_FLUSH=0.
+    inline bool presentFlushes()
+    {
+        static const bool on = [] { const char *v = std::getenv("BOZO_PRESENT_FLUSH"); return !(v && v[0] == '0' && v[1] == 0); }();
+        return on;
+    }
 }

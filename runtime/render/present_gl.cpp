@@ -2620,8 +2620,20 @@ void main()
                 start = end;
             }
         };
+        // The frame's commands go to the GPU in pieces: a flush before the first batch and every 256 after it (and one
+        // before the swap, in the window). Sent whole, NVIDIA's driver (595.97, RTX 5070 Ti) sometimes hung the GPU: a
+        // TDR (Display 4101, nvlddmkm 153) that reset the display driver for every GL process on the machine, the process
+        // ended in nvoglv64.dll (0xC0000409) or at a call to 0. Seen in Steambot's hidden test runs (presents not waited
+        // for), from a state's first frames on: about 1,600 batches a frame. Any wait for the GPU inside the first frames
+        // (before every batch, or every 64th) stopped it, a wait after each swap did not; with these flushes none of 40
+        // runs hung, against 5 to 10 of 15 to 20 without. Two to eight flushes a frame. BOZO_PRESENT_FLUSH=0: none.
+        const bool flushing = presentFlushes();
+        if (flushing)
+            g.Flush();
         for (size_t index = 0; index < frame->batches.size(); ++index)
         {
+            if (flushing && index != 0u && index % 256u == 0u)
+                g.Flush();
             const Batch &batch = frame->batches[index];
             const float *matrix = !s_lerped.empty() && s_lerped[index].use ? s_lerped[index].matrix : batch.matrix;
             const Material &m = batch.material;
