@@ -26,7 +26,11 @@ without writing them:
     [texture packs](docs/texture-replace.md) (PNG or BC7 DDS files drawn instead of the game's textures, made from the
     texture dump's files: `PS2X_TEXTURE_DUMP=1`);
   - the frame rate: the game's, or the monitor's with the frames between interpolated.
-- **Play:** controls and gamepads rebound in the Controls tab, multitap, fast forward, pause in the background.
+- **Play:** controls and gamepads rebound in the Controls tab (gamepad buttons named as the controller labels them),
+  multitap, fast forward, pause in the background, and Quit game in the settings window for a controller-only player.
+- **[RecompLauncher](https://recomplauncher.com):** started from its Big Picture mode, a game set to windowed opens
+  borderless full screen; the controller it reports names the buttons; the log says it started the game
+  (`bozo/app/recomp_launcher.h`, which a port's own launcher can read to start the game at once and skip its updates).
 - **[Save states](docs/save-states.md):** F5 saves, F7 loads, F6 picks a slot; a state loads in a new process too.
 - **Tools:** a frame rate counter (F3); a sampling profiler (F2, Profiler tab); ReShade's effects under the HUD
   (Windows).
