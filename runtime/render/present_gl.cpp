@@ -2575,6 +2575,11 @@ void main()
         };
         bool scissored = false;
         bool touched[Material::kAuxiliaryImages] = {};
+        // The depth lookup's copy of the frame's depth (gpu.imageDepth) holds the depth as it is now while no batch since
+        // the copy has written depth: a lookup then reads it as it is. Copied again into the texture the last draw sampled,
+        // nothing changed, NVIDIA's GPU hung (595.97, RTX 5070 Ti; Steambot's M_14_03 in the evening, two depth-lookup
+        // passes a frame: a TDR, nvlddmkm 153, in about 4 hidden test runs in 10, none in 20 with one copy).
+        bool depthImageCurrent = false, depthWrittenBefore = false;
         uint8_t drawingTarget = 0;
         bool drawingFrameDepth = false;
         // A shader-blend batch (its draw state set, the target's copy taken) drawn in parts: each part's triangles
@@ -2687,6 +2692,9 @@ void main()
             const Batch &batch = frame->batches[index];
             const float *matrix = !s_lerped.empty() && s_lerped[index].use ? s_lerped[index].matrix : batch.matrix;
             const Material &m = batch.material;
+            if (depthWrittenBefore)
+                depthImageCurrent = false;
+            depthWrittenBefore = m.depthWrite || m.depthFromTexture || m.stencilClear;
             if (m.target >= Material::kAuxiliaryImages || m.target == Material::kPreviousFrame || m.source >= Material::kAuxiliaryImages)
                 throw std::runtime_error("native render target index outside supported range");
             const bool explicitResize=m.target && m.targetWidth &&
@@ -2940,14 +2948,18 @@ void main()
                     if(gpu.imageDepthWidth!=w || gpu.imageDepthHeight!=h){
                         g.TexImage2D(gl::kTexture2D,0,gl::kDepthComponent24,w,h,0,gl::kDepthComponent,gl::kUnsignedInt,nullptr);
                         gpu.imageDepthWidth=w;gpu.imageDepthHeight=h;
+                        depthImageCurrent=false;
                     }
                     g.TexParameteri(gl::kTexture2D,gl::kTextureMinFilter,gl::kNearest);
                     g.TexParameteri(gl::kTexture2D,gl::kTextureMagFilter,gl::kNearest);
                     g.TexParameteri(gl::kTexture2D,gl::kTextureWrapS,gl::kClampToEdge);
                     g.TexParameteri(gl::kTexture2D,gl::kTextureWrapT,gl::kClampToEdge);
-                    gpu.resolve();
-                    g.CopyTexSubImage2D(gl::kTexture2D,0,0,0,0,0,w,h);
-                    g.BindFramebuffer(gl::kFramebuffer,drawingTarget?gpu.auxiliary[drawingTarget].fbo:gpu.drawFbo());
+                    if(!depthImageCurrent){
+                        gpu.resolve();
+                        g.CopyTexSubImage2D(gl::kTexture2D,0,0,0,0,0,w,h);
+                        g.BindFramebuffer(gl::kFramebuffer,drawingTarget?gpu.auxiliary[drawingTarget].fbo:gpu.drawFbo());
+                        depthImageCurrent=true;
+                    }
                     g.Uniform1i(gpu.locImageDepthTex,1);
                     g.Uniform4fv(gpu.locImageWeights,64,processing->depthWeights.data());
                 }
