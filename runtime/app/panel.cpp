@@ -524,10 +524,22 @@ namespace bozo::app
         }
         ImGui::Separator();
         if (ImGui::Button("Quit game"))
+            ImGui::OpenPopup("Quit the game?");
+        if (ImGui::BeginPopupModal("Quit the game?", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
         {
-            SDL_Event quit{};
-            quit.type = SDL_EVENT_QUIT;
-            SDL_PushEvent(&quit);
+            ImGui::TextUnformatted("Progress since the last save is lost.");
+            if (ImGui::Button("Keep playing"))
+                ImGui::CloseCurrentPopup();
+            ImGui::SetItemDefaultFocus();
+            ImGui::SameLine();
+            if (ImGui::Button("Quit"))
+            {
+                SDL_Event quit{};
+                quit.type = SDL_EVENT_QUIT;
+                SDL_PushEvent(&quit);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
         }
         ImGui::End();
     }
@@ -802,7 +814,7 @@ namespace bozo::app
                            "move the mouse over the game picture. Click a binding to remove it.");
 
         if (ImGui::BeginTable("bindings", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY,
-                              ImVec2(0.0f, ImGui::GetContentRegionAvail().y - 120.0f * unit)))
+                              ImVec2(0.0f, ImGui::GetContentRegionAvail().y - 150.0f * unit)))
         {
             ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 150.0f * unit);
             ImGui::TableSetupColumn("Bindings", ImGuiTableColumnFlags_WidthStretch);
