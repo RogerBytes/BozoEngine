@@ -648,6 +648,10 @@ namespace bozo::app
         envNote("PS2X_ANTI_ALIASING");
         ImGui::TextDisabled("The 3D's jagged edges smoothed, several samples a pixel (applies at once).");
 
+        ImGui::Checkbox("Sharp pixels", &edited.sharpPixels);
+        envNote("PS2X_SHARP_PIXELS");
+        ImGui::TextDisabled("The HUD's and menus' pixels all one size, their edges kept sharp (applies at once).");
+
         if (video::widescreenOffered())
         {
             ImGui::Checkbox("Widescreen (16:9)", &edited.widescreen);

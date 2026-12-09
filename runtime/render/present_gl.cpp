@@ -200,6 +200,7 @@ uniform float uImageChainColour;
 uniform int uGsArithmetic;
 uniform int uShaderBlend;
 uniform int uAlphaWeighted; // Material::alphaWeightedFilter: bilinear on colour x alpha (uLodMode 0)
+uniform int uSharpPixels;   // Renderer::setSharpPixels: 1 a point-sampled draw magnified evenly, 2 the same by alpha
 uniform int uTruncatedAlpha; // Renderer::setGsAlphaArithmetic: an alpha blend's source term, premultiplied, biased down
 uniform int uTruncatedAdd;  // Renderer::setGsAdditiveArithmetic: an Additive draw's Cs x As / 128, truncated
 uniform vec4 uBlendForm; // A, B, C, D
@@ -247,6 +248,62 @@ vec4 boundedSample()
     vec2 t = mix(clamp(vUv * size, min(a, b), max(a, b)), 0.5 * (lo + hi), lessThan(b, a));
     return textureGrad(uTex, t / size, dx, dy);
 }
+// The alpha test (uAlphaFunc, uAlphaRef) on a fragment's alpha, 1.0 the GS's 0x80.
+bool alphaPasses(float alpha)
+{
+    float a = floor(clamp(alpha, 0.0, 1.0) * 128.0 + 0.5), r = floor(uAlphaRef * 128.0 + 0.5);
+    return uAlphaFunc == 1 || (uAlphaFunc == 2 && a < r) || (uAlphaFunc == 3 && a <= r) || (uAlphaFunc == 4 && a == r) ||
+           (uAlphaFunc == 5 && a >= r) || (uAlphaFunc == 6 && a > r) || (uAlphaFunc == 7 && a != r);
+}
+// Sharp pixels under an alpha test: the test is the texels' (each as the fragment it would make, gVertexAlpha the
+// vertex's alpha), so a texel that fails it is left out and gCover is how much of the pixel the passing ones cover. A
+// texel's edge blended with its transparent neighbour fails a test such as >= 0x80 (a font's): tested blended, every
+// edge pixel was dropped, strokes thinned to the pixels inside them, a stroke 1.6 pixels thick could vanish.
+bool gTexelTest = false;
+float gVertexAlpha = 1.0, gCover = -1.0; // (gCover -1: no texel tested; the fragment is)
+bool texelPasses(float texelAlpha)
+{
+    float a = texelAlpha * (255.0 / 128.0);
+    return alphaPasses(uTextureFunction == 0 ? a * gVertexAlpha : uTextureFunction == 2 ? a + gVertexAlpha : a);
+}
+// Bilinear from the four texels around uv, read at their centres (the sampler's wrap or clamp, the atlas bounds, and
+// so the same under either filter); byAlpha: weighted by their alpha too (a transparent texel's colour left out).
+vec4 fourTexels(vec2 uv, bool byAlpha)
+{
+    vec2 size = vec2(textureSize(uTex, 0));
+    vec2 p = uv * size - 0.5, i = floor(p), f = p - i;
+    vec4 t00 = textureLod(uTex, atlasUv((i + vec2(0.5, 0.5)) / size), 0.0);
+    vec4 t10 = textureLod(uTex, atlasUv((i + vec2(1.5, 0.5)) / size), 0.0);
+    vec4 t01 = textureLod(uTex, atlasUv((i + vec2(0.5, 1.5)) / size), 0.0);
+    vec4 t11 = textureLod(uTex, atlasUv((i + vec2(1.5, 1.5)) / size), 0.0);
+    vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    if (gTexelTest) {
+        w *= vec4(texelPasses(t00.a), texelPasses(t10.a), texelPasses(t01.a), texelPasses(t11.a));
+        gCover = w.x + w.y + w.z + w.w;
+        if (!byAlpha) // the colour of the passing texels (the draw does not blend: its pixel is in or out)
+            w /= max(gCover, 1e-6);
+    }
+    if (!byAlpha)
+        return w.x * t00 + w.y * t10 + w.z * t01 + w.w * t11;
+    float a = dot(w, vec4(t00.a, t10.a, t01.a, t11.a));
+    vec3 weighted = w.x * t00.a * t00.rgb + w.y * t10.a * t10.rgb + w.z * t01.a * t01.rgb + w.w * t11.a * t11.rgb;
+    return vec4(a > 0.0 ? weighted / a : vec3(0.0), a);
+}
+// Renderer::setSharpPixels: each screen pixel the area-weighted mean of the texels its footprint covers, so a texel
+// magnified by a scale that is not whole is drawn as wide as the next, a single texel within, the two at its edge blended
+// by how much of the pixel each covers. Along an axis where a pixel spans a texel or more (minified), the nearest
+// texel, as point sampling gives.
+vec4 sharpSample(vec2 uv, bool byAlpha)
+{
+    vec2 size = vec2(textureSize(uTex, 0));
+    vec2 p = uv * size;
+    vec2 span = fwidth(p);
+    vec2 box = clamp(span, vec2(1e-4), vec2(1.0));
+    vec2 t = p - 0.5 * box, cell = floor(t);
+    vec2 cover = clamp((t - cell - (1.0 - box)) / box, 0.0, 1.0);
+    vec2 at = mix(cell + 0.5 + cover, floor(p) + 0.5, step(vec2(1.0), span));
+    return fourTexels(at / size, byAlpha);
+}
 vec4 sampled()
 {
     if (uBoundsFootprint != 0)
@@ -281,19 +338,10 @@ vec4 sampled()
         }
         return sum;
     }
-    if (uLodMode == 0 && uAlphaWeighted != 0) {
-        // The four texels at their centres (the sampler's wrap or clamp, the atlas bounds), weighted by their alpha.
-        vec2 size = vec2(textureSize(uTex, 0));
-        vec2 p = uv * size - 0.5, i = floor(p), f = p - i;
-        vec4 t00 = textureLod(uTex, atlasUv((i + vec2(0.5, 0.5)) / size), 0.0);
-        vec4 t10 = textureLod(uTex, atlasUv((i + vec2(1.5, 0.5)) / size), 0.0);
-        vec4 t01 = textureLod(uTex, atlasUv((i + vec2(0.5, 1.5)) / size), 0.0);
-        vec4 t11 = textureLod(uTex, atlasUv((i + vec2(1.5, 1.5)) / size), 0.0);
-        vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
-        float a = dot(w, vec4(t00.a, t10.a, t01.a, t11.a));
-        vec3 weighted = w.x * t00.a * t00.rgb + w.y * t10.a * t10.rgb + w.z * t01.a * t01.rgb + w.w * t11.a * t11.rgb;
-        return vec4(a > 0.0 ? weighted / a : vec3(0.0), a);
-    }
+    if (uLodMode == 0 && uSharpPixels != 0)
+        return sharpSample(uv, uSharpPixels == 2);
+    if (uLodMode == 0 && uAlphaWeighted != 0)
+        return fourTexels(uv, true);
     if (uLodMode == 0)
         return texture(uTex, uv);
     float lod = uLodMode == 1 ? -log2(max(abs(vQ), 1e-30)) * uLodScale + uLodBias : uLodBias;
@@ -312,6 +360,8 @@ void main()
     vec4 colour = vertex * (255.0 / 128.0);
     if (uTextured == 0 && uDirectColour != 0)
         colour.rgb = vertex.rgb;
+    gTexelTest = uAlphaTest != 0 && uSharpPixels != 0 && uTextureAlpha != 0 && uTarget == 0;
+    gVertexAlpha = colour.a;
     vec4 texel = uTextured != 0 ? sampled() * vec4(1.0, 1.0, 1.0, 255.0 / 128.0) : vec4(1.0); // GS alpha
     if(uImageDepth != 0) {
         float depth=texture(uImageDepthTex,gl_FragCoord.xy/uImageSize.xy).r;
@@ -359,9 +409,9 @@ void main()
     fragColor = clamp(fragColor, 0.0, 1.0);
     if (uAlphaTest != 0)
     {
-        float a = floor(fragColor.a * 128.0 + 0.5), r = floor(uAlphaRef * 128.0 + 0.5);
-        bool pass = uAlphaFunc == 1 || (uAlphaFunc == 2 && a < r) || (uAlphaFunc == 3 && a <= r) || (uAlphaFunc == 4 && a == r) ||
-                    (uAlphaFunc == 5 && a >= r) || (uAlphaFunc == 6 && a > r) || (uAlphaFunc == 7 && a != r);
+        // Sharp pixels (gTexelTest): tested texel by texel above; a draw blending by alpha keeps any pixel a passing
+        // texel covers (its alpha that coverage: a smooth edge), one that does not keeps those half covered or more.
+        bool pass = gTexelTest && gCover >= 0.0 ? (uSharpPixels == 2 ? gCover > 0.0 : gCover >= 0.5) : alphaPasses(fragColor.a);
         if (!pass)
             discard;
     }
@@ -565,7 +615,7 @@ void main()
                   locImageWeights=-1,locImageSize=-1,locImageAlpha=-1,locImageAlphaTex=-1,
                   locImagePalette=-1,locImagePaletteTex=-1,locImagePaletteWeights=-1,
                   locImageChain=-1,locImageChainTaps=-1,locImageChainColour=-1,locGsArithmetic=-1,
-                  locShaderBlend=-1,locAlphaWeighted=-1,locTruncatedAdd=-1,locTruncatedAlpha=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,locDate=-1,locDateTex=-1,
+                  locShaderBlend=-1,locAlphaWeighted=-1,locSharpPixels=-1,locTruncatedAdd=-1,locTruncatedAlpha=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,locDate=-1,locDateTex=-1,
                   locLodMode = -1, locLodScale = -1, locLodBias = -1;
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
@@ -1281,7 +1331,7 @@ void main()
             locImageChainTaps=g.GetUniformLocation(shader,"uImageChainTaps[0]");
             locImageChainColour=g.GetUniformLocation(shader,"uImageChainColour");
             locGsArithmetic=g.GetUniformLocation(shader,"uGsArithmetic");
-            locShaderBlend=g.GetUniformLocation(shader,"uShaderBlend");locAlphaWeighted=g.GetUniformLocation(shader,"uAlphaWeighted");locTruncatedAdd=g.GetUniformLocation(shader,"uTruncatedAdd");locTruncatedAlpha=g.GetUniformLocation(shader,"uTruncatedAlpha");locBlendForm=g.GetUniformLocation(shader,"uBlendForm");
+            locShaderBlend=g.GetUniformLocation(shader,"uShaderBlend");locAlphaWeighted=g.GetUniformLocation(shader,"uAlphaWeighted");locSharpPixels=g.GetUniformLocation(shader,"uSharpPixels");locTruncatedAdd=g.GetUniformLocation(shader,"uTruncatedAdd");locTruncatedAlpha=g.GetUniformLocation(shader,"uTruncatedAlpha");locBlendForm=g.GetUniformLocation(shader,"uBlendForm");
             locBlendFix=g.GetUniformLocation(shader,"uBlendFix");locBlendDestination=g.GetUniformLocation(shader,"uBlendDestination");
             locTextureFunction = g.GetUniformLocation(shader, "uTextureFunction");
             locTextureAlpha = g.GetUniformLocation(shader, "uTextureAlpha");
@@ -2715,6 +2765,8 @@ void main()
                                                  : m.blend == Material::Blend::Alpha || m.blend == Material::Blend::Additive;
             g.Uniform1i(gpu.locAlphaWeighted, m.alphaWeightedFilter && m.textured && batch.texture &&
                                                   m.textureAlpha && !m.nearest && blendsByAlpha && !m.imageProcessing ? 1 : 0);
+            // Renderer::setSharpPixels: set below, for a texture drawn as it is (not a frame, a level, a larger copy).
+            g.Uniform1i(gpu.locSharpPixels, 0);
             g.Uniform1i(gpu.locShaderBlend, shaderBlend ? 1 : 0);
             // Renderer::setGsAdditiveArithmetic: the additive term truncated in the shader, added as it is (ONE, ONE).
             const bool truncatedAdd = additiveOverOne || (Renderer::instance().gsAdditiveArithmetic() && !shaderBlend && !m.gsBlend &&
@@ -3037,6 +3089,13 @@ void main()
                     g.BindTexture(gl::kTexture2D, id);
                     gpu.sampleLevels(key, m);
                     g.TexParameteri(gl::kTexture2D,gl::kTextureMagFilter,m.nearest ? gl::kNearest : gl::kLinear);
+                    // Sharp pixels: a point-sampled texture without levels or a larger copy (those sample levels), its
+                    // texels read at their centres by the shader; weighted by alpha where the draw blends by it (a
+                    // transparent texel's colour, often black, would darken the edges it blends into).
+                    if (Renderer::instance().sharpPixels() && m.nearest && m.mipmap.levels == 0u && !m.imageProcessing &&
+                        !m.depthFromTexture && gpu.textures[key].shift == 0 &&
+                        !(m.smoothFar && Renderer::instance().textureSmoothing() > 0))
+                        g.Uniform1i(gpu.locSharpPixels, m.textureAlpha && blendsByAlpha ? 2 : 1);
                     g.TexParameteri(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(m.clampU ? gl::kClampToEdge : gl::kRepeat));
                     g.TexParameteri(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(m.clampV ? gl::kClampToEdge : gl::kRepeat));
                 }

@@ -512,6 +512,12 @@ namespace bozo::render
         // 1 trilinear, 2..16 trilinear with that much anisotropic filtering (as far as the GPU goes). Live.
         void setTextureSmoothing(int level) { m_textureSmoothing.store(std::clamp(level, 0, 16), std::memory_order_relaxed); }
         int textureSmoothing() const { return m_textureSmoothing.load(std::memory_order_relaxed); }
+        // Sharp pixels (a PC option, off by default): a magnified draw the GS samples point by point (Material::nearest:
+        // a HUD, menus, fonts) samples between texels only within one screen pixel of their edges, so every texel is
+        // drawn the same size at a scale that is not whole (point sampled, some took a pixel more than others) and its
+        // edges stay sharp. Within Material::uvBounds when the draw has them. Live.
+        void setSharpPixels(bool on) { m_sharpPixels.store(on, std::memory_order_relaxed); }
+        bool sharpPixels() const { return m_sharpPixels.load(std::memory_order_relaxed); }
         // GS colour arithmetic (a port's choice, off by default): scene draws compute in bytes and truncate where the GS
         // does: the filtered texel, the interpolated vertex colour, texel x colour / 128 and the fog
         // ((F x C + (255 - F) x FOG) / 256). Image passes (frame copies, filters, levels, chains) store their result
@@ -607,6 +613,7 @@ namespace bozo::render
         std::atomic<float> m_renderScale{1.0f};
         std::atomic<uint32_t> m_textureUpscale{1u};
         std::atomic<int> m_textureSmoothing{0};
+        std::atomic<bool> m_sharpPixels{false};
         std::atomic<bool> m_gsArithmetic{false};
         std::atomic<bool> m_gsAdditiveArithmetic{false};
         std::atomic<bool> m_gsAlphaArithmetic{false};
