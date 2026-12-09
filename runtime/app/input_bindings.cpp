@@ -525,6 +525,64 @@ namespace bozo::app::input
         return "?";
     }
 
+    std::string bindingLabel(const Binding &binding, PadStyle style)
+    {
+        if (binding.source != Source::GamepadButton || style == PadStyle::Unknown)
+            return bindingName(binding);
+        const bool xbox = style == PadStyle::Xbox;
+        switch (binding.code)
+        {
+        case SDL_GAMEPAD_BUTTON_SOUTH:
+            return xbox ? "pad:A" : "pad:Cross";
+        case SDL_GAMEPAD_BUTTON_EAST:
+            return xbox ? "pad:B" : "pad:Circle";
+        case SDL_GAMEPAD_BUTTON_WEST:
+            return xbox ? "pad:X" : "pad:Square";
+        case SDL_GAMEPAD_BUTTON_NORTH:
+            return xbox ? "pad:Y" : "pad:Triangle";
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+            return xbox ? "pad:LB" : "pad:L1";
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+            return xbox ? "pad:RB" : "pad:R1";
+        case kLeftTriggerButton:
+            return xbox ? "pad:LT" : "pad:L2";
+        case kRightTriggerButton:
+            return xbox ? "pad:RT" : "pad:R2";
+        case SDL_GAMEPAD_BUTTON_LEFT_STICK:
+            return xbox ? "pad:LS" : "pad:L3";
+        case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
+            return xbox ? "pad:RS" : "pad:R3";
+        default:
+            return bindingName(binding);
+        }
+    }
+
+    PadStyle padStyle(int player, int chosen)
+    {
+        int count = 0;
+        SDL_JoystickID *ids = SDL_GetGamepads(&count);
+        const int place = chosen >= 0 ? chosen : player;
+        PadStyle style = recompLauncher().pad;
+        if (ids && place >= 0 && place < count)
+            switch (SDL_GetGamepadTypeForID(ids[place]))
+            {
+            case SDL_GAMEPAD_TYPE_PS3:
+            case SDL_GAMEPAD_TYPE_PS4:
+            case SDL_GAMEPAD_TYPE_PS5:
+                style = PadStyle::PlayStation;
+                break;
+            case SDL_GAMEPAD_TYPE_XBOX360:
+            case SDL_GAMEPAD_TYPE_XBOXONE:
+                style = PadStyle::Xbox;
+                break;
+            default:
+                style = PadStyle::Unknown;
+                break;
+            }
+        SDL_free(ids);
+        return style;
+    }
+
     bool parseBinding(const std::string &text, Binding &binding)
     {
         const size_t colon = text.find(':');

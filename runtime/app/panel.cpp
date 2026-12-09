@@ -522,6 +522,25 @@ namespace bozo::app
                 }
             ImGui::EndTabBar();
         }
+        ImGui::Separator();
+        if (ImGui::Button("Quit game"))
+            ImGui::OpenPopup("Quit the game?");
+        if (ImGui::BeginPopupModal("Quit the game?", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        {
+            ImGui::TextUnformatted("Progress since the last save is lost.");
+            if (ImGui::Button("Keep playing"))
+                ImGui::CloseCurrentPopup();
+            ImGui::SetItemDefaultFocus();
+            ImGui::SameLine();
+            if (ImGui::Button("Quit"))
+            {
+                SDL_Event quit{};
+                quit.type = SDL_EVENT_QUIT;
+                SDL_PushEvent(&quit);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
         ImGui::End();
     }
 
@@ -776,6 +795,7 @@ namespace bozo::app
                 bindingAction = -1;
         }
         input::Profile &profile = config.players[controlsPlayer];
+        PadStyle style = PadStyle::Unknown;
         {
             std::lock_guard<std::mutex> lock(mutex);
             ImGui::SameLine(0.0f, 30.0f * unit);
@@ -785,6 +805,7 @@ namespace bozo::app
             ImGui::SameLine(0.0f, 30.0f * unit);
             ImGui::SetNextItemWidth(120.0f * unit);
             ImGui::SliderInt("Rumble", &profile.rumble, 0, 100, profile.rumble ? "%d%%" : "off", ImGuiSliderFlags_AlwaysClamp);
+            style = input::padStyle(controlsPlayer, profile.gamepad);
         }
         ImGui::SameLine();
         if (ImGui::SmallButton("Test"))
@@ -793,7 +814,7 @@ namespace bozo::app
                            "move the mouse over the game picture. Click a binding to remove it.");
 
         if (ImGui::BeginTable("bindings", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY,
-                              ImVec2(0.0f, ImGui::GetContentRegionAvail().y - 120.0f * unit)))
+                              ImVec2(0.0f, ImGui::GetContentRegionAvail().y - 150.0f * unit)))
         {
             ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 150.0f * unit);
             ImGui::TableSetupColumn("Bindings", ImGuiTableColumnFlags_WidthStretch);
@@ -813,7 +834,7 @@ namespace bozo::app
                         ImGui::PushID(static_cast<int>(i));
                         if (i)
                             ImGui::SameLine();
-                        if (ImGui::SmallButton(input::bindingName(list[i]).c_str()))
+                        if (ImGui::SmallButton(input::bindingLabel(list[i], style).c_str()))
                         {
                             list.erase(list.begin() + static_cast<long>(i));
                             ImGui::PopID();
