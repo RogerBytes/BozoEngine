@@ -12,6 +12,7 @@
 // for players 2-4. The window's thread evaluates the bindings (DevicePad::update) on the devices it sampled.
 #pragma once
 
+#include "bozo/app/recomp_launcher.h"
 #include "bozo/libs/pad.h"
 
 #include <cstdint>
@@ -120,6 +121,11 @@ namespace bozo::app::input
     const char *actionName(int action);   // "cross", "left_stick_up", ...
     const char *actionLabel(int action);  // "Cross", "Left stick up", ...
     std::string bindingName(const Binding &binding); // "key:SPACE", "pad:RIGHT_FACE_DOWN", "mouse:LEFT", ...
+    // For the player: bindingName, with a gamepad's face buttons and shoulders as that controller labels them
+    // ("pad:A" or "pad:Cross"; Unknown keeps bindingName).
+    std::string bindingLabel(const Binding &binding, PadStyle style);
+    // RecompLauncher's controller when it started the game, else the first gamepad plugged in (Unknown: none).
+    PadStyle padStyle();
     bool parseBinding(const std::string &text, Binding &binding);
 
     // A Controls window's capture: the binding an event is (a key, mouse button or gamepad button pressed, the wheel

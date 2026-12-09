@@ -522,6 +522,13 @@ namespace bozo::app
                 }
             ImGui::EndTabBar();
         }
+        ImGui::Separator();
+        if (ImGui::Button("Quit game"))
+        {
+            SDL_Event quit{};
+            quit.type = SDL_EVENT_QUIT;
+            SDL_PushEvent(&quit);
+        }
         ImGui::End();
     }
 
@@ -776,6 +783,7 @@ namespace bozo::app
                 bindingAction = -1;
         }
         input::Profile &profile = config.players[controlsPlayer];
+        const PadStyle style = input::padStyle();
         {
             std::lock_guard<std::mutex> lock(mutex);
             ImGui::SameLine(0.0f, 30.0f * unit);
@@ -813,7 +821,7 @@ namespace bozo::app
                         ImGui::PushID(static_cast<int>(i));
                         if (i)
                             ImGui::SameLine();
-                        if (ImGui::SmallButton(input::bindingName(list[i]).c_str()))
+                        if (ImGui::SmallButton(input::bindingLabel(list[i], style).c_str()))
                         {
                             list.erase(list.begin() + static_cast<long>(i));
                             ImGui::PopID();

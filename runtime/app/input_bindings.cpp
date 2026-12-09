@@ -525,6 +525,69 @@ namespace bozo::app::input
         return "?";
     }
 
+    std::string bindingLabel(const Binding &binding, PadStyle style)
+    {
+        if (binding.source != Source::GamepadButton || style == PadStyle::Unknown)
+            return bindingName(binding);
+        const bool xbox = style == PadStyle::Xbox;
+        switch (binding.code)
+        {
+        case SDL_GAMEPAD_BUTTON_SOUTH:
+            return xbox ? "pad:A" : "pad:Cross";
+        case SDL_GAMEPAD_BUTTON_EAST:
+            return xbox ? "pad:B" : "pad:Circle";
+        case SDL_GAMEPAD_BUTTON_WEST:
+            return xbox ? "pad:X" : "pad:Square";
+        case SDL_GAMEPAD_BUTTON_NORTH:
+            return xbox ? "pad:Y" : "pad:Triangle";
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+            return xbox ? "pad:LB" : "pad:L1";
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+            return xbox ? "pad:RB" : "pad:R1";
+        case kLeftTriggerButton:
+            return xbox ? "pad:LT" : "pad:L2";
+        case kRightTriggerButton:
+            return xbox ? "pad:RT" : "pad:R2";
+        case SDL_GAMEPAD_BUTTON_LEFT_STICK:
+            return xbox ? "pad:LS" : "pad:L3";
+        case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
+            return xbox ? "pad:RS" : "pad:R3";
+        case SDL_GAMEPAD_BUTTON_BACK:
+            return xbox ? "pad:View" : "pad:Select";
+        case SDL_GAMEPAD_BUTTON_START:
+            return xbox ? "pad:Menu" : "pad:Start";
+        default:
+            return bindingName(binding);
+        }
+    }
+
+    PadStyle padStyle()
+    {
+        if (recompLauncher().pad != PadStyle::Unknown)
+            return recompLauncher().pad;
+        int count = 0;
+        SDL_JoystickID *ids = SDL_GetGamepads(&count);
+        PadStyle style = PadStyle::Unknown;
+        if (ids && count > 0)
+            switch (SDL_GetGamepadTypeForID(ids[0]))
+            {
+            case SDL_GAMEPAD_TYPE_PS3:
+            case SDL_GAMEPAD_TYPE_PS4:
+            case SDL_GAMEPAD_TYPE_PS5:
+                style = PadStyle::PlayStation;
+                break;
+            case SDL_GAMEPAD_TYPE_XBOX360:
+            case SDL_GAMEPAD_TYPE_XBOXONE:
+            case SDL_GAMEPAD_TYPE_STANDARD:
+                style = PadStyle::Xbox;
+                break;
+            default:
+                break;
+            }
+        SDL_free(ids);
+        return style;
+    }
+
     bool parseBinding(const std::string &text, Binding &binding)
     {
         const size_t colon = text.find(':');
