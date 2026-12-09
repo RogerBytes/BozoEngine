@@ -51,6 +51,11 @@ namespace bozo::app::video
         // Texture smoothing (Renderer::setTextureSmoothing, live): 0 off (the default: as the console samples), 1 trilinear
         // levels made from the textures, 2..16 the same with that much anisotropic filtering.
         int textureSmoothing = 0;
+        // Sharp pixels (Renderer::setSharpPixels, live): the draws the game samples point by point (Material::nearest: a
+        // HUD, menus, fonts) magnified evenly, each texel as wide as the next with a blend one screen pixel wide at its
+        // edges, instead of the window's pixels each taking the nearest texel (some texels a pixel wider than others at
+        // a scale that is not whole). Off by default (sampled as the console does).
+        bool sharpPixels = false;
         // Anti-aliasing (Renderer::setAntiAliasing, live): 0 off (the default), 2, 4 or 8 samples a pixel (MSAA).
         int antiAliasing = 0;
         // Texture replacements (bozo/render/texture_replace.h): a folder of <identity>.png files; "" the user folder's

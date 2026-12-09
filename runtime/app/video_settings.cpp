@@ -156,6 +156,8 @@ namespace bozo::app::video
                     parseTextureSmoothing(value, settings.textureSmoothing);
                 else if (name == "anti_aliasing")
                     parseAntiAliasing(value, settings.antiAliasing);
+                else if (name == "sharp_pixels")
+                    parseSwitch(value, settings.sharpPixels);
                 else if (name == "texture_pack")
                     settings.texturePack = value;
                 else if (name == "pause_in_background")
@@ -364,6 +366,8 @@ namespace bozo::app::video
             parseTextureSmoothing(smoothing, settings.textureSmoothing);
         if (const char *aa = std::getenv("PS2X_ANTI_ALIASING"); aa && *aa)
             parseAntiAliasing(aa, settings.antiAliasing);
+        if (const char *sharp = std::getenv("PS2X_SHARP_PIXELS"); sharp && *sharp)
+            parseSwitch(sharp, settings.sharpPixels);
         if (const char *pause = std::getenv("PS2X_PAUSE_IN_BACKGROUND"); pause && *pause)
             parseSwitch(pause, settings.pauseInBackground);
         if (const char *wide = std::getenv("PS2X_WIDESCREEN"); wide && *wide)
@@ -388,6 +392,7 @@ namespace bozo::app::video
         render::Renderer::instance().setTextureUpscale(target.textureUpscale);
         render::Renderer::instance().setTextureSmoothing(target.textureSmoothing);
         render::Renderer::instance().setAntiAliasing(target.antiAliasing);
+        render::Renderer::instance().setSharpPixels(target.sharpPixels);
         applyTexturePack(target.texturePack);
         g_current = target;
         publish();
@@ -529,6 +534,7 @@ namespace bozo::app::video
         render::Renderer::instance().setTextureUpscale(g_edited.textureUpscale);
         render::Renderer::instance().setTextureSmoothing(g_edited.textureSmoothing);
         render::Renderer::instance().setAntiAliasing(g_edited.antiAliasing);
+        render::Renderer::instance().setSharpPixels(g_edited.sharpPixels);
         if (g_edited.texturePack != g_current.texturePack)
             applyTexturePack(g_edited.texturePack);
         g_current = g_edited;
@@ -563,7 +569,8 @@ namespace bozo::app::video
                 "# texture_smoothing: off (textures sampled as the console does), trilinear (levels made from them: distant\n"
                 "# textures stop shimmering) or 2x .. 16x (trilinear with that much anisotropic filtering;\n"
                 "# PS2X_TEXTURE_SMOOTHING). anti_aliasing: off, 2x, 4x or 8x (the 3D's edges smoothed with that many samples\n"
-                "# a pixel, MSAA; PS2X_ANTI_ALIASING). pause_in_background: on (the game held while another window has the focus or\n"
+                "# a pixel, MSAA; PS2X_ANTI_ALIASING). sharp_pixels: on (the pictures the game samples point by point, a HUD\n"
+                "# and menus, magnified evenly with sharp edges; PS2X_SHARP_PIXELS) or off (as the console). pause_in_background: on (the game held while another window has the focus or\n"
                 "# this one is minimised) or off (it runs on; PS2X_PAUSE_IN_BACKGROUND). fast_forward: the game's speed while\n"
                 "# fast forward is held (input.ini fast_forward; ` by default): 2x .. 10x or unlimited (as fast as the PC goes; PS2X_FAST_FORWARD).\n"
                 "# widescreen: on (a 16:9 picture where the game can show more at the sides; PS2X_WIDESCREEN) or off.\n"
@@ -577,6 +584,7 @@ namespace bozo::app::video
              << "texture_filter = " << render::upscaleFilterName(s.textureUpscale.filter) << "\n"
              << "texture_smoothing = " << textureSmoothingName(s.textureSmoothing) << "\n"
              << "anti_aliasing = " << antiAliasingName(s.antiAliasing) << "\n"
+             << "sharp_pixels = " << (s.sharpPixels ? "on" : "off") << "\n"
              << "pause_in_background = " << (s.pauseInBackground ? "on" : "off") << "\n"
              << "fast_forward = " << fastForwardName(s.fastForward) << "\n"
              << "widescreen = " << (s.widescreen ? "on" : "off") << "\n";
