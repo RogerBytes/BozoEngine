@@ -52,6 +52,14 @@ if(MINGW)
 endif()
 add_test(NAME frame_pacer_pause COMMAND bozo-frame-pacer-pause-tests)
 
+# RecompLauncher's variables (bozo/app/recomp_launcher.h): present only with RECOMPLAUNCHER=1, its mode and controller.
+add_executable(bozo-recomp-launcher-tests app/recomp_launcher_tests.cpp)
+target_include_directories(bozo-recomp-launcher-tests PRIVATE ${PROJECT_SOURCE_DIR}/runtime/include)
+if(MINGW)
+  target_link_options(bozo-recomp-launcher-tests PRIVATE -static)
+endif()
+add_test(NAME recomp_launcher COMMAND bozo-recomp-launcher-tests)
+
 # What a slow frame waited for (bozo/app/frame_waits.h): game-thread waits by kind, the PC's state over a slice.
 add_executable(bozo-frame-waits-tests app/frame_waits_tests.cpp)
 target_link_libraries(bozo-frame-waits-tests PRIVATE bozo_runtime_core)
