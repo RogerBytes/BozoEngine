@@ -783,7 +783,7 @@ namespace bozo::app
                 bindingAction = -1;
         }
         input::Profile &profile = config.players[controlsPlayer];
-        const PadStyle style = input::padStyle();
+        PadStyle style = PadStyle::Unknown;
         {
             std::lock_guard<std::mutex> lock(mutex);
             ImGui::SameLine(0.0f, 30.0f * unit);
@@ -793,6 +793,7 @@ namespace bozo::app
             ImGui::SameLine(0.0f, 30.0f * unit);
             ImGui::SetNextItemWidth(120.0f * unit);
             ImGui::SliderInt("Rumble", &profile.rumble, 0, 100, profile.rumble ? "%d%%" : "off", ImGuiSliderFlags_AlwaysClamp);
+            style = input::padStyle(controlsPlayer, profile.gamepad);
         }
         ImGui::SameLine();
         if (ImGui::SmallButton("Test"))

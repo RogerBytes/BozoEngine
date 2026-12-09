@@ -552,24 +552,19 @@ namespace bozo::app::input
             return xbox ? "pad:LS" : "pad:L3";
         case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
             return xbox ? "pad:RS" : "pad:R3";
-        case SDL_GAMEPAD_BUTTON_BACK:
-            return xbox ? "pad:View" : "pad:Select";
-        case SDL_GAMEPAD_BUTTON_START:
-            return xbox ? "pad:Menu" : "pad:Start";
         default:
             return bindingName(binding);
         }
     }
 
-    PadStyle padStyle()
+    PadStyle padStyle(int player, int chosen)
     {
-        if (recompLauncher().pad != PadStyle::Unknown)
-            return recompLauncher().pad;
         int count = 0;
         SDL_JoystickID *ids = SDL_GetGamepads(&count);
-        PadStyle style = PadStyle::Unknown;
-        if (ids && count > 0)
-            switch (SDL_GetGamepadTypeForID(ids[0]))
+        const int place = chosen >= 0 ? chosen : player;
+        PadStyle style = recompLauncher().pad;
+        if (ids && place >= 0 && place < count)
+            switch (SDL_GetGamepadTypeForID(ids[place]))
             {
             case SDL_GAMEPAD_TYPE_PS3:
             case SDL_GAMEPAD_TYPE_PS4:
@@ -578,10 +573,10 @@ namespace bozo::app::input
                 break;
             case SDL_GAMEPAD_TYPE_XBOX360:
             case SDL_GAMEPAD_TYPE_XBOXONE:
-            case SDL_GAMEPAD_TYPE_STANDARD:
                 style = PadStyle::Xbox;
                 break;
             default:
+                style = PadStyle::Unknown;
                 break;
             }
         SDL_free(ids);

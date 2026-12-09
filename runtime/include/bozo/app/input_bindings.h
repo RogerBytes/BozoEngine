@@ -124,8 +124,9 @@ namespace bozo::app::input
     // For the player: bindingName, with a gamepad's face buttons and shoulders as that controller labels them
     // ("pad:A" or "pad:Cross"; Unknown keeps bindingName).
     std::string bindingLabel(const Binding &binding, PadStyle style);
-    // RecompLauncher's controller when it started the game, else the first gamepad plugged in (Unknown: none).
-    PadStyle padStyle();
+    // The style of the gamepad a player gets (input.ini's choice, else the player's among those plugged in), else
+    // RecompLauncher's controller when it started the game (Unknown: neither).
+    PadStyle padStyle(int player, int chosen);
     bool parseBinding(const std::string &text, Binding &binding);
 
     // A Controls window's capture: the binding an event is (a key, mouse button or gamepad button pressed, the wheel
