@@ -3074,7 +3074,12 @@ void main()
                     gpu.copyHeight = h;
                 }
                 g.BindTexture(gl::kTexture2D, gpu.targetCopy);
-                g.TexParameteri(gl::kTexture2D,gl::kTextureMinFilter,gl::kLinear);
+                // Both filters by the material (point sampled with nearest: the GS's TEX1 MMAG / MMIN 0). The copy is
+                // shared with fromFrame draws, which set their own: left as they were, a frame-sized draw (a copy
+                // magnified, sampled by the magnification filter) took the filter of whichever draw came before it.
+                const auto filter = static_cast<gl::GLint>(m.nearest ? gl::kNearest : gl::kLinear);
+                g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, filter);
+                g.TexParameteri(gl::kTexture2D, gl::kTextureMagFilter, filter);
                 g.TexParameterf(gl::kTexture2D,gl::kTextureLodBias,0);
                 if (!drawingTarget && gpu.msSamples)
                     gpu.resolve();
