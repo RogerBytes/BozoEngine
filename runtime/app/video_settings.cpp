@@ -37,6 +37,7 @@ namespace bozo::app::video
         SDL_Window *g_window = nullptr;
         WindowMode g_lastFull = WindowMode::Borderless; // where F11 / Alt+Enter go from the window
         bool g_applyPending = false;                    // requestApply(): at the next frameUpdate, between two frames
+        bool g_bigPictureBorderless = false;            // RecompLauncher's Big Picture made a windowed game borderless
         // shared() and post(): the only state another thread touches, under this lock.
         std::mutex g_sharedLock;
         Shared g_shared;
@@ -354,7 +355,10 @@ namespace bozo::app::video
         if (const char *mode = std::getenv("PS2X_WINDOW_MODE"); mode && *mode)
             parseMode(mode, settings.mode);
         else if (recompLauncher().bigPicture && settings.mode == WindowMode::Windowed)
+        {
             settings.mode = WindowMode::Borderless;
+            g_bigPictureBorderless = true;
+        }
         if (const char *scale = std::getenv("PS2X_RENDER_SCALE"); scale && *scale)
             settings.renderScale = static_cast<float>(std::atof(scale));
         if (const char *rate = std::getenv("PS2X_FRAME_RATE"); rate && *rate)
@@ -555,7 +559,9 @@ namespace bozo::app::video
         std::ofstream file(configPath(), std::ios::trunc);
         if (!file)
             return false;
-        const Settings &s = g_edited;
+        Settings s = g_edited;
+        if (g_bigPictureBorderless && s.mode == WindowMode::Borderless)
+            s.mode = WindowMode::Windowed;
         char scale[32];
         std::snprintf(scale, sizeof(scale), "%g", s.renderScale);
         file << "# The window (the Video tab of the settings window, F2, writes this file; PS2X_WINDOW_SIZE, PS2X_WINDOW_MODE,\n"
