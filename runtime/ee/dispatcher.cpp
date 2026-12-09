@@ -526,6 +526,10 @@ namespace bozo::ee
     }
     uint32_t Dispatcher::vu0ControlRead(R5900Context *ctx, Runtime *, uint32_t reg)
     {
+        // VPU-STAT: no VU is ever running. Native VU0 microprograms finish inside the VCALLMS that starts them, and VU1's
+        // work is the port's (drawn natively when its transfer starts), so a game polling for either sees them idle.
+        if (reg == 29)
+            return 0;
         host_.fault(*this, ctx, std::format("cfc2 {} at 0x{:x}", reg, ctx->pc));
         return 0;
     }
