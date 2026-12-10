@@ -117,7 +117,8 @@ namespace bozo::host
 
         // ---- Save states (bozo/state.h) ----
         // Asked from any thread (a hotkey); done at the dispatcher's next safe point. A save waits there until the
-        // state can be saved (a movie, IOP code running); a load that fails puts the state back as it was.
+        // state can be saved (a movie, IOP code running); a load that fails puts the state back as it was, and a file that
+        // cannot be read (a quick load of an empty slot) changes nothing: the run goes on, the failure reported.
         void requestSave(const std::string &path);
         void requestLoad(const std::string &path);
         state::Sections *stateSections() override { return &sections_; }

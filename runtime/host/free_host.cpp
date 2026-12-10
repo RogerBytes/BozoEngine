@@ -826,6 +826,7 @@ namespace bozo::host
         {
             state::Archive backup;
             bool backedUp = false;
+            bool touched = false; // the file's state started to replace the running one
             try
             {
                 state::Archive file = state::readFile(load, opt_.gameTag);
@@ -834,12 +835,18 @@ namespace bozo::host
                     serializeAll(backup);
                     backedUp = true;
                 }
+                touched = true;
                 serializeAll(file);
                 report(true, std::format("loaded {} (frame {})", load, stats_.frames));
             }
             catch (const std::exception &e)
             {
-                if (backedUp)
+                if (!touched)
+                {
+                    // A missing or unreadable file (a quick load of an empty slot): nothing changed, the run goes on.
+                    report(false, e.what());
+                }
+                else if (backedUp)
                 {
                     state::Archive restore(backup.data());
                     serializeAll(restore);
