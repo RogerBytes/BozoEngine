@@ -165,6 +165,33 @@ int main()
         const auto site = sites.find({0x123450u, bozo::host::kCop0ConditionSite});
         expect(site != sites.end() && site->second[0] == 2, "BC0 is counted by site as reads of its pseudo address");
     }
+    {
+        // A quick load of an empty slot: the file is missing, nothing changed, the run goes on with a message.
+        bozo::port::Registry registry;
+        bozo::host::FreeHost host(options);
+        bozo::ee::Dispatcher d(host);
+        std::string error;
+        expect(host.setUp(d, nullptr, 0, &registry, error), "set up, loading a missing state");
+        bool reported = false, reportedOk = true;
+        host.onStateMessage = [&](bool ok, const std::string &)
+        {
+            reported = true;
+            reportedOk = ok;
+        };
+        host.requestLoad((dir / "no such slot.state").string());
+        bool ended = false;
+        try
+        {
+            d.safePoint();
+        }
+        catch (const bozo::ee::EndRun &)
+        {
+            ended = true;
+        }
+        expect(!ended, "a missing state file does not end the run");
+        expect(reported && !reportedOk, "it is reported as failed");
+        expect(host.endReason().empty(), "with no end reason");
+    }
     std::filesystem::remove_all(dir);
     if (failures == 0)
         std::printf("port hooks tests passed\n");
