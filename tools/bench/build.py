@@ -25,6 +25,7 @@ import bench_game  # noqa: E402
 import port as port_run  # noqa: E402
 
 HOME = os.path.expanduser('~')
+QUIET = False  # --quiet: a build line now and then instead of all of them
 
 
 def ssh(host, command, timeout=60, log=None):
@@ -39,7 +40,9 @@ def ssh(host, command, timeout=60, log=None):
         for line in process.stdout:
             out.write(line)
             out.flush()
-            if time.monotonic() - last > 30 or 'error' in line.lower():
+            if not QUIET:
+                print(line, end='', flush=True)  # live, as in the VM's own terminal
+            elif time.monotonic() - last > 30 or 'error' in line.lower():
                 print(f'  {line.rstrip()[:160]}', flush=True)  # a line now and then: the build is alive
                 last = time.monotonic()
         return process.wait(), ''
@@ -59,8 +62,11 @@ def main():
     parser.add_argument('--no-install', action='store_true', help='build only')
     parser.add_argument('--install', action='store_true', help='install the last build only')
     parser.add_argument('--check', action='store_true', help='check the VM and MSYS2, build nothing')
+    parser.add_argument('--quiet', action='store_true', help='a build line now and then, not all of them')
     bench_game.add_argument(parser)
     args = parser.parse_args()
+    global QUIET
+    QUIET = args.quiet
     game = bench_game.load(args.game)
     build = game.get('build')
     if not build:
