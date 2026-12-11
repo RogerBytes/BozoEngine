@@ -259,7 +259,7 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
     cache_path = os.path.join(cache_dir, route_name + '.follow.json')
     built_from = os.path.join(game_dir, 'built_from.ini')
     fingerprint = hashlib.sha256(json.dumps({
-        'bench': 3,  # bumped when the way the port follows PCSX2 changes
+        'bench': 4,  # bumped when the way the port follows PCSX2 changes (4: the engine's frames ended, not the game's)
         'plan': [[a['kind'], a['what'], a.get('held'), a['anchor'], a['delta']] for a in actions],
         'anchors': [scene for _, scene in anchors[:last_needed + 1]],
         'card': args.card or '',
@@ -531,7 +531,10 @@ def main():
             for raw in open(log, encoding='utf-8', errors='replace'):
                 m = scene_line.search(raw)
                 if m:
-                    scenes.append((int(m.group(1)), int(m.group(2), 0)))
+                    # The engine's frames ended when the port writes them (third group): the count the pad script, the
+                    # captures and the memory dumps are keyed on; else the game's own counter.
+                    ended = m.group(3) if m.re.groups >= 3 else None
+                    scenes.append((int(ended) if ended else int(m.group(1)), int(m.group(2), 0)))
         else:
             ending += f'; no log: {log} (see runner.txt in the run folder)'
         # The captures named: the port writes frame_00000N.png at the first picture it shows at or after each frame asked

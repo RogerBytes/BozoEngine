@@ -158,7 +158,8 @@ def log_lines(log_path, scenes, shots, scene_log):
             warnings[key][1] += 1
     by_shot = {}
     pattern = re.compile(scene_log)
-    marks = [(i, int(m.group(1))) for i, line in enumerate(lines) for m in [pattern.search(line)] if m]
+    marks = [(i, int(m.group(3)) if m.re.groups >= 3 and m.group(3) else int(m.group(1)))
+             for i, line in enumerate(lines) for m in [pattern.search(line)] if m]
     for shot, frame in shots.items():
         if frame is None:
             continue

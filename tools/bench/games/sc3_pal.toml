@@ -30,7 +30,9 @@ disc = "disc.iso"            # --iso, beside it
 lutris_game = ""             # the game's slug in Lutris; empty: the game whose folder holds the program
 # The port's log line for a new screen (a regular expression: the frame, then the scene), until the engine's PINE
 # server lets the bench read the port as it reads PCSX2.
-scene_log = '\[sc3:scene\] frame (\d+) scene (0x[0-9a-f]+)'
+# A third group, when the port writes it: the engine's frames ended at that screen (what the pad script, the captures
+# and the memory dumps are keyed on); the bench then uses it rather than the game's counter.
+scene_log = '\[sc3:scene\] frame (\d+) scene (0x[0-9a-f]+)(?: ended (\d+))?'
 lockstep = "--lockstep"       # the port's option for each game frame shown once (captures named by their own frame)
 
 # The port's own settings for a bench run: the game as the disc plays it (the variables win over its settings files).
