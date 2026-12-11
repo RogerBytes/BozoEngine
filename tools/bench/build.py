@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""The bench's build: the port built in the Windows VM (WinBoat, reached through SSH: the reference setup, README.md),
+by the same command as by hand, then installed into the Lutris game's folder on the host. The port tested is the
+Windows program players run, built by the same compiler as always.
+
+  python3 build.py               build (the game's [build] command), then install
+  python3 build.py --no-install  build only
+  python3 build.py --install     install the last build only
+  python3 build.py --check       the VM reached, MSYS2 found: nothing built
+
+The game's settings ([build] in games/<game>.toml) give the SSH host, MSYS2's folder, the build command (run in
+MSYS2's bash), the build's output folder in the VM and the files not to copy. The install is pulled by the host
+(scp through the same SSH): the output folder's files listed in the VM (size, time), only the ones that differ from the
+game folder's copied, times kept, nothing deleted. The build's log: runs/<game>/<date>-build/build.log.
+"""
+import argparse
+import datetime
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench_game  # noqa: E402
+import port as port_run  # noqa: E402
+
+HOME = os.path.expanduser('~')
+
+
+def ssh(host, command, timeout=60, log=None):
+    """A command run in the VM's command prompt; its exit code and its output."""
+    args = ['ssh', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=30', host, command]
+    if log is None:
+        done = subprocess.run(args, capture_output=True, text=True, timeout=timeout, errors='replace')
+        return done.returncode, done.stdout + done.stderr
+    with open(log, 'a', encoding='utf-8', errors='replace') as out:
+        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        last = time.monotonic()
+        for line in process.stdout:
+            out.write(line)
+            out.flush()
+            if time.monotonic() - last > 30 or 'error' in line.lower():
+                print(f'  {line.rstrip()[:160]}', flush=True)  # a line now and then: the build is alive
+                last = time.monotonic()
+        return process.wait(), ''
+
+
+def msys_system(host, msys2):
+    """The MSYS2 environment the toolchain is in (UCRT64, else MINGW64)."""
+    for system, folder in (('UCRT64', 'ucrt64'), ('MINGW64', 'mingw64')):
+        code, _ = ssh(host, f'if exist "{msys2}\\{folder}\\bin\\g++.exe" (exit 0) else (exit 1)')
+        if code == 0:
+            return system
+    raise SystemExit(f'no g++ in {msys2}\\ucrt64 or {msys2}\\mingw64 (MSYS2\'s toolchain)')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--no-install', action='store_true', help='build only')
+    parser.add_argument('--install', action='store_true', help='install the last build only')
+    parser.add_argument('--check', action='store_true', help='check the VM and MSYS2, build nothing')
+    bench_game.add_argument(parser)
+    args = parser.parse_args()
+    game = bench_game.load(args.game)
+    build = game.get('build')
+    if not build:
+        raise SystemExit(f'{game["path"]}: no [build] section')
+    host, msys2 = build.get('ssh_host', 'winboat'), build.get('msys2', 'C:\\msys64')
+
+    code, out = ssh(host, 'ver', timeout=20)
+    if code != 0:
+        raise SystemExit(f'the VM does not answer through SSH ({host}): {out.strip()}\n'
+                         'Is WinBoat running? A WinBoat update may have removed the SSH port from '
+                         '~/.winboat/docker-compose.yml (README.md, "The reference setup").')
+    code, _ = ssh(host, f'if exist "{msys2}\\usr\\bin\\bash.exe" (exit 0) else (exit 1)')
+    if code != 0:
+        raise SystemExit(f'MSYS2 not found in the VM: {msys2}\\usr\\bin\\bash.exe')
+    system = msys_system(host, msys2)
+    print(f'VM: {out.strip().splitlines()[-1] if out.strip() else host}, MSYS2 {system}', flush=True)
+    if args.check:
+        return
+
+    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+    run = os.path.join(game['runs'], f'{stamp}-build')
+    os.makedirs(run)
+    log = os.path.join(run, 'build.log')
+
+    if not args.install:
+        command = build['command']
+        if '"' in command:
+            raise SystemExit('[build] command: no double quotes (it goes through the VM\'s command prompt)')
+        print(f'building in the VM (about 20 minutes for a full build); the log: {log}', flush=True)
+        started = time.monotonic()
+        code, _ = ssh(host, f'set MSYSTEM={system}&& set CHERE_INVOKING=1&& "{msys2}\\usr\\bin\\bash.exe" -lc "{command}"',
+                      log=log)
+        minutes = (time.monotonic() - started) / 60
+        if code != 0:
+            raise SystemExit(f'the build failed after {minutes:.0f} min (code {code}): see {log}')
+        print(f'built in {minutes:.0f} min', flush=True)
+        if args.no_install:
+            return
+
+    # The install, pulled by the host: the output's files listed by MSYS2 in the VM (size, time), the ones that differ
+    # from the game folder's copied with scp (times kept), nothing deleted.
+    port = game['port']
+    _, _, _, config = port_run.find_game(port.get('lutris_game') or None, port['program'])
+    target = os.path.dirname(config.get('game.exe', ''))
+    output = build['output'].replace('\\', '/')
+    skip = set(build.get('skip', []))
+    code, listing = ssh(host, f'"{msys2}\\usr\\bin\\find.exe" "{output}" -type f -printf "%s %T@ %P\\n"', timeout=120)
+    if code != 0:
+        raise SystemExit(f'the build\'s output cannot be listed ({output}): {listing.strip()}')
+    changed = []
+    for line in listing.splitlines():
+        parts = line.strip().split(' ', 2)
+        if len(parts) != 3 or not parts[0].isdigit():
+            continue
+        size, mtime, name = int(parts[0]), float(parts[1]), parts[2]
+        if name in skip or os.path.basename(name) in skip:
+            continue
+        local = os.path.join(target, *name.split('/'))
+        if os.path.isfile(local) and os.path.getsize(local) == size and abs(os.path.getmtime(local) - mtime) < 2.5:
+            continue
+        changed.append((name, local))
+    with open(log, 'a', encoding='utf-8') as f:
+        f.write(f'\ninstall into {target}: {len(changed)} file(s)\n')
+        f.writelines(f'  {name}\n' for name, _ in changed)
+    for name, local in changed:
+        os.makedirs(os.path.dirname(local), exist_ok=True)
+        done = subprocess.run(['scp', '-q', '-p', '-o', 'BatchMode=yes', f'{host}:/{output}/{name}', local + '.part'],
+                              capture_output=True, text=True, errors='replace')
+        if done.returncode != 0:
+            raise SystemExit(f'the install failed on {name}: {(done.stdout + done.stderr).strip()}')
+        os.replace(local + '.part', local)
+        print(f'  installed {name}', flush=True)
+    print(f'installed into {target}: {len(changed)} file(s) changed')
+
+
+if __name__ == '__main__':
+    main()

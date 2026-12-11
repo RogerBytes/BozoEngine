@@ -39,3 +39,13 @@ SC3_TTF_FONTS = "0"
 SC3_WIDE_2D = "0"
 SC3_WIDE_ZOOM = "0"
 SC3_LANGUAGE = "fr"         # the console's language: the bench's PCSX2 BIOS is set to French (the port: English by default)
+
+# The port's build in the Windows VM (build.py; the reference setup's VM, README.md). These paths are the bench author's:
+# each one sets their own.
+[build]
+ssh_host = "winboat"            # the Host of ~/.ssh/config
+msys2 = 'C:\msys64'
+# Run in MSYS2's bash (no double quotes): the fork's branch brought up to date, then its build script.
+command = "cd /c/sc3/recomp-v2 && git fetch origin && git checkout -f rae-support && git reset --hard origin/rae-support && bash scripts/fork_build.sh"
+output = 'C:\sc3\build-rae03\SC3'   # the built game folder
+skip = ["disc.iso", "SCES_533.12", "Play SC3.cmd"]   # never copied (the disc and ELF are there already)
