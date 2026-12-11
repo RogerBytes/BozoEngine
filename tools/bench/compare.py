@@ -49,9 +49,15 @@ def main():
             diff = f'{port_lasts - lasts:+d}'
         lines.append(f'{scene:>8}  {frame:7d} {lasts if lasts is not None else "":>6}   {port_frame:7d} '
                      f'{port_lasts if port_lasts is not None else "":>6}   {diff}')
-    extra = [s for s, _ in port if s not in {p for p, _ in pcsx2}]
-    if extra:
-        lines.append('screens of the port only: ' + ', '.join(extra))
+    # The port's screens past the last one both reached: beyond the PCSX2 run (the port's loads are shorter, so it gets
+    # further in the same frames), not differences; a screen of the port's that PCSX2 skipped before its end is one.
+    last = max((n for n in range(len(port)) if port[n][0] in {p for p, _ in pcsx2}), default=-1)
+    skipped = [s for s, _ in port[:last + 1] if s not in {p for p, _ in pcsx2}]
+    beyond = [s for s, _ in port[last + 1:]]
+    if skipped:
+        lines.append('screens of the port only: ' + ', '.join(skipped))
+    if beyond:
+        lines.append('past the end of the PCSX2 run (run it further to compare them): ' + ', '.join(beyond))
     text = '\n'.join(lines)
     print(text)
     with open(os.path.join(results, 'compare.txt'), 'w', encoding='utf-8') as f:
