@@ -48,9 +48,10 @@ The bench supports one setup, the one it is developed and checked on, rather tha
    may write its `docker-compose.yml` again and drop the port: the bench then says the VM cannot be reached, and the
    two lines go back in.
 
-Known slow point of the reference setup: a full build of the port in the VM takes about 20 minutes (the translated
-game code is large). Two remedies, to come: more cores for the VM while building (WinBoat's `CPU_CORES`) and a
-compiler cache (ccache in MSYS2), so that a change rebuilds only what it touches.
+Build times: an everyday build rebuilds only what changed (about 20 seconds through `build.py`); a full build, when
+the game's code is translated again, takes about 20 minutes, bound by the VM's processor threads. The reference VM is
+given 12 of the host's 16 threads (WinBoat's `CPU_CORES: "12"` in `~/.winboat/docker-compose.yml`, then
+`docker compose up -d`): the host keeps 4, so do not build while playing.
 
 ## Files
 
