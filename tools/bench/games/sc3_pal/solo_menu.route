@@ -1,15 +1,13 @@
-# Soulcalibur III (PAL): from the boot to the Solo book. Presses that change the screen are repeated until it changes
-# (a screen takes presses only once it has loaded: sooner in the port than in PCSX2, 2026-12-11). Opening the Solo
-# book does not change the screen word (still 0x7), so that press is a plain one, after the menu has had time to load
-# in PCSX2 too.
+# Soulcalibur III (PAL): from the boot to the Solo book. Presses that change the screen are repeated until it changes,
+# and screenshots wait until the picture has come to rest (a screen loads and fades in sooner in the port than in
+# PCSX2, 2026-12-11): both runs show the same moment. Opening the Solo book does not change the screen word (still
+# 0x7): that press is a plain one, after the menu has come to rest.
 screen 0xc within 4000              # the intro film
 wait 60
 press START until change            # skips the film
 screen 0x6                          # the title screen ("press START")
-shot title
+shot title still
 press START until change            # the mode menu (0x7)
-wait 240
-shot mode_menu
+shot mode_menu still
 press CROSS 10                      # Solo (the first book)
-wait 120
-shot solo
+shot solo still

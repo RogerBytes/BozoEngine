@@ -110,6 +110,52 @@ def windows_path(path, prefix):
     return 'Z:' + path.replace('/', '\\')
 
 
+def route_shots(resolved):
+    """The screenshots a route asks of the port's run: (label, frame); a "shot ... still" asks one every
+    route.STILL_STEP frames over route.STILL_WITHIN (label~N), pick_still keeps the first that has come to rest."""
+    out = []
+    for step, frame in resolved:
+        if step[0] != 'shot':
+            continue
+        if len(step) > 2 and step[2]:
+            out += [(f'{step[1]}~{n}', frame + n * routes.STILL_STEP)
+                    for n in range(routes.STILL_WITHIN // routes.STILL_STEP + 1)]
+        else:
+            out.append((step[1], frame))
+    return out
+
+
+def pick_still(run, resolved):
+    """For each "shot ... still": the first of its screenshots nearly the same as the one before, kept as <label>.png;
+    the series moved to shots/still/. Returns a note for the run's ending ('' when all came to rest)."""
+    import shots as pictures
+    folder = os.path.join(run, 'shots')
+    notes = []
+    for step, _ in resolved:
+        if step[0] != 'shot' or len(step) < 3 or not step[2]:
+            continue
+        label = step[1]
+        series = sorted((f for f in os.listdir(folder) if f.startswith(label + '~')),
+                        key=lambda f: int(f[len(label) + 1:-4]))
+        if not series:
+            notes.append(f'{label}: no screenshot')
+            continue
+        chosen, previous = series[-1], None
+        for name in series:
+            current = pictures.prepare(os.path.join(folder, name))
+            if previous is not None and pictures.nearly_same(previous, current, routes.STILL_CLEAR):
+                chosen = name
+                break
+            previous = current
+        else:
+            notes.append(f'{label}: the picture never came to rest within {routes.STILL_WITHIN} frames')
+        shutil.copy(os.path.join(folder, chosen), os.path.join(folder, label + '.png'))
+        os.makedirs(os.path.join(folder, 'still'), exist_ok=True)
+        for name in series:
+            os.replace(os.path.join(folder, name), os.path.join(folder, 'still', name))
+    return ''.join(f'; {n}' for n in notes)
+
+
 def file_hash(path):
     digest = hashlib.sha256()
     with open(path, 'rb') as f:
@@ -309,8 +355,9 @@ def main():
         print(f'route: the presses found last time ({len(presses)}), one run to check them', flush=True)
         run, scenes, ending, card = launch(cached['end'], args.name, shots, script)
         resolved, stop = routes.resolve(steps, scenes, cached['end'])
+        ending += pick_still(run, resolved)
         found = sorted({(frame, step[1], step[2]) for step, frame in resolved if step[0] == 'press'})
-        if stop is None and found == sorted(presses) and [(st[1], fr) for st, fr in resolved if st[0] == 'shot'] == shots:
+        if stop is None and found == sorted(presses) and route_shots(resolved) == shots:
             extra = [f'route: frame {frame:6d}  {routes.describe(step)}' for step, frame in resolved]
             extra.append('route done (the presses found last time, checked)')
             write_result(run, scenes, ending, card, extra)
@@ -343,10 +390,11 @@ def main():
         write_result(run, scenes, f'route stopped: {stop}', card)
         raise SystemExit(f'route stopped: {stop}')
 
-    shots = [(step[1], frame) for step, frame in resolved if step[0] == 'shot']
-    end = max([frame for _, frame in resolved] + [0]) + 30
+    shots = route_shots(resolved)
+    end = max([frame for _, frame in shots] + [frame for _, frame in resolved] + [0]) + 30
     script = ','.join(f'{f}:{b}/{h}' for f, b, h in presses) or None
     run, scenes, ending, card = launch(end, args.name, shots, script)
+    ending += pick_still(run, resolved)
     resolved, stop = routes.resolve(steps, scenes, end)
     extra = [f'route: frame {frame:6d}  {routes.describe(step)}' for step, frame in resolved]
     extra.append('route done' if stop is None else f'route not followed to its end in the last run: {stop}')

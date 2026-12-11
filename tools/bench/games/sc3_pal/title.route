@@ -1,11 +1,8 @@
-# Soulcalibur III (PAL): from the boot to the title screen, then past it. A first route: the screens after the title
-# are still to be named (their scene words come from this route's runs), so it ends on a wait and a screenshot.
+# Soulcalibur III (PAL): from the boot to the title screen, then to the mode menu.
 screen 0xc within 4000   # the intro film (after the publisher's film and "Produced by NAMCO")
 wait 60
-press START              # skips the film
+press START until change # skips the film
 screen 0x6               # the title screen ("press START")
-wait 60
-shot title
-press START
-wait 180
-shot after_title
+shot title still
+press START until change # the mode menu (0x7)
+shot mode_menu still

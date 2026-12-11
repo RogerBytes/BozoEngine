@@ -13,6 +13,10 @@ A route is a text file, one command a line ('#' starts a comment):
                           presses only once it has loaded: sooner in the port than in PCSX2); "every N" and
                           "within N" (default 3000) after it: "press CROSS 10 until change every 20 within 600"
     shot title            a screenshot, named, in both runs
+    shot title still      the same, once the picture has stopped changing (a fade, a load, an animation coming to
+                          rest): screenshots taken one after the other until two in a row are nearly the same, the
+                          last one kept; within 600 frames (the last one taken then, noted). Both runs show the same
+                          moment that way, whatever their loads
 
 The buttons: CROSS, CIRCLE, SQUARE, TRIANGLE, L1, R1, L2, R2, L3, R3, SELECT, START, UP, DOWN, LEFT, RIGHT.
 PCSX2 follows a route live (probe.py reads the screen through PINE and presses with the virtual pad). The port has no
@@ -26,6 +30,9 @@ BUTTONS = ['CROSS', 'CIRCLE', 'SQUARE', 'TRIANGLE', 'L1', 'R1', 'L2', 'R2', 'L3'
 DEFAULT_HOLD = 6
 DEFAULT_WITHIN = 3000
 DEFAULT_EVERY = 30
+STILL_WITHIN = 600   # frames a "shot ... still" waits at most for the picture to stop changing
+STILL_STEP = 20      # frames between its screenshots in the port's run
+STILL_CLEAR = 0.02   # two pictures are "nearly the same" when less than this share of them differs clearly
 
 
 class RouteError(Exception):
@@ -34,7 +41,7 @@ class RouteError(Exception):
 
 def load(path):
     """The route's steps: ('screen', scene, within), ('wait', frames), ('press', button, held),
-    ('press_until', button, held, every, within), ('shot', name)."""
+    ('press_until', button, held, every, within), ('shot', name, still)."""
     steps = []
     for number, raw in enumerate(open(path, encoding='utf-8'), 1):
         line = raw.split('#', 1)[0].split()
@@ -74,8 +81,10 @@ def load(path):
                     if every <= held:
                         raise ValueError
                     steps.append(('press_until', button, held, every, within))
-            elif word == 'shot' and len(args) == 1 and re.fullmatch(r'[A-Za-z0-9_-]+', args[0]):
-                steps.append(('shot', args[0]))
+            elif word == 'shot' and len(args) in (1, 2) and re.fullmatch(r'[A-Za-z0-9_-]+', args[0]):
+                if len(args) == 2 and args[1].lower() != 'still':
+                    raise ValueError
+                steps.append(('shot', args[0], len(args) == 2))
             else:
                 raise ValueError
         except ValueError:
@@ -95,7 +104,7 @@ def describe(step):
         return f'press {step[1]} {step[2]}'
     if kind == 'press_until':
         return f'press {step[1]} {step[2]} until change every {step[3]} within {step[4]}'
-    return f'shot {step[1]}'
+    return f'shot {step[1]}' + (' still' if len(step) > 2 and step[2] else '')
 
 
 def resolve(steps, scenes, last_frame):
@@ -177,7 +186,7 @@ class Live:
         return self.index >= len(self.steps) and self.release is None
 
     def update(self, frame, scene):
-        """The actions due now: ('down', button), ('up', button), ('shot', name); RouteError when a screen does not
+        """The actions due now: ('down', button), ('up', button), ('shot', name), ('still', name); RouteError when a screen does not
         come (or does not change) in time."""
         actions = []
         if self.release and frame >= self.release[0]:
@@ -229,7 +238,7 @@ class Live:
                 actions.append(('down', step[1]))
                 self.release = (frame + step[2], step[1])
             elif kind == 'shot':
-                actions.append(('shot', step[1]))
+                actions.append(('still' if step[2] else 'shot', step[1]))
             at = frame if kind == 'screen' else (self.since + step[1] if kind == 'wait' else frame)
             self.done.append((step, at))
             self.index += 1

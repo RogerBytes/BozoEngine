@@ -173,6 +173,38 @@ def main():
     releases = []   # (frame, button): presses to let go of
     known = set()
 
+    def take_still(label, frame):
+        """Screenshots one after the other until two in a row are nearly the same (route.py's "shot ... still"); the
+        last one kept as <label>.png, the others removed."""
+        import shots as pictures
+        previous, index = None, 0
+        while True:
+            name = f'{label}__{index}'
+            take_shot(name, frame)
+            path = os.path.join(shots_dir, name + '.png')
+            if not os.path.isfile(path):
+                return
+            current = pictures.prepare(path)
+            if previous is not None:
+                if pictures.nearly_same(previous[1], current, routes.STILL_CLEAR):
+                    break
+            try:
+                now_frame = pine.read32(frame_word)
+            except RuntimeError:
+                now_frame = frame
+            if previous is not None and now_frame - frame > routes.STILL_WITHIN:
+                lines.append(f'screenshot {label}: the picture never came to rest within {routes.STILL_WITHIN} frames')
+                break
+            if previous is not None:
+                os.remove(previous[0])
+            previous, index = (path, current), index + 1
+        if previous is not None and os.path.exists(previous[0]):
+            os.remove(previous[0])
+        os.replace(path, os.path.join(shots_dir, label + '.png'))
+        known.add(label + '.png')
+        lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  screenshot {label}.png (still, '
+                     f'{index + 1} taken)')
+
     def take_shot(label, frame):
         """A screenshot (the pad's guide), waited for: PCSX2 names its files to the second, so a second one asked
         before the first is written would be lost. The game goes on meanwhile; the line gives the frame it was asked
@@ -249,6 +281,8 @@ def main():
                             pad.set(what, True)
                         elif action == 'up':
                             pad.set(what, False)
+                        elif action == 'still':
+                            take_still(what, frame)
                         else:
                             take_shot(what, frame)
                         lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  route: {action} {what}')

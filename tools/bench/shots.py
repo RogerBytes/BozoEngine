@@ -127,3 +127,10 @@ def compare_folders(pcsx2_dir, port_dir, out_dir):
     if only:
         lines.append('in one run only: ' + ', '.join(only))
     return lines
+
+
+def nearly_same(a, b, clear_share=0.02, mean=3.0):
+    """Two prepared pictures nearly the same: little of them differs clearly and the mean difference is small (a
+    picture at rest, give or take a sparkle)."""
+    _, _, diff, clear, _ = measure(a, b)
+    return clear < clear_share and diff < mean
