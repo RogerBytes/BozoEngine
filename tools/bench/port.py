@@ -122,6 +122,7 @@ def main():
     parser.add_argument('--timeout', type=float, default=900.0, help='seconds before the run is stopped (default 900)')
     parser.add_argument('--card', help='a .ps2 card or a port card folder to start with (default: an empty card)')
     parser.add_argument('--pad-script', help="the port's pad script (frame:BUTTON/frames lines), default none")
+    parser.add_argument('--shots', help="screenshots at these game frames (comma-separated): the run's shots/frame_N.png")
     parser.add_argument('--lutris-game', help="the game's slug in Lutris (default: the game's settings', else the game "
                                               "whose folder holds the port's program)")
     parser.add_argument('--name', default='port', help='the run folder\'s name after its date (default "port")')
@@ -168,6 +169,9 @@ def main():
     if disc:
         program_args += ['--iso', windows_path(os.path.join(game_dir, disc), prefix)]
     program_args += ['--card-dir', windows_path(os.path.join(run, 'cards'), prefix), '--quit-after', str(args.frames)]
+    if args.shots:
+        program_args += ['--capture-dir', windows_path(os.path.join(run, 'shots'), prefix),
+                         '--capture-frames', ','.join(n.strip() for n in args.shots.split(',') if n.strip())]
     if args.pad_script:
         program_args += ['--pad-script', windows_path(args.pad_script, prefix)]
     if flatpak:
@@ -180,6 +184,8 @@ def main():
         print('\n'.join(command))
         return
     os.makedirs(os.path.join(run, 'user'))
+    if args.shots:
+        os.makedirs(os.path.join(run, 'shots'))
     card = prepare_card(args.card, os.path.join(run, 'cards'))
 
     # The run's record: what was run, from what.

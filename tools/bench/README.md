@@ -19,6 +19,7 @@ published layout (`tools/memcard/ps2_memcard.py`).
 | `pine.py` | The PINE client: PCSX2's EE memory read and written, its status, the disc's serial (a Unix socket, `$XDG_RUNTIME_DIR/pcsx2.sock`). PINE has no button presses. |
 | `probe.py` | The PCSX2 run: the AppImage (`~/AppImages/pcsx2.appimage`, its own settings in `~/.config/PCSX2`, backed up once as `PCSX2.ini.bench-backup`) with PINE and fast boot on, widescreen patches and cheats off, a new memory card for the run; the disc's serial checked; each screen written with the game's frame counter. |
 | `port.py` | The port run: the game's Lutris configuration read (its program, prefix, runner, variables), the port started with umu and the runner (inside the Lutris Flatpak's sandbox, or directly for a Lutris installed without Flatpak), deterministic (`PS2X_DETERMINISTIC=1`, as fast as the PC goes), with the game's original settings, a new user folder (`PS2X_USER_DIR`) and memory card; it closes by itself at the frame asked (`--quit-after`). Only its own process group is stopped on a timeout. `--real-time` runs it on the PC's clock, as players do; `--show` prints the command. |
+| `vpad.py` | The virtual controller for PCSX2 (PINE has no button presses): a gamepad made with the kernel's uinput (`/dev/uinput`, X11 and Wayland alike), its own USB ids (1209:5343) so PCSX2 is told to see it alone (`SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT`: the player's controllers do not interfere), Linux gamepad codes that SDL maps by itself. `python3 vpad.py check` says whether the user may make it and what to set up once if not (a udev rule); `python3 vpad.py test` presses each button for 20 s. |
 | `compare.py` | The two runs side by side, screen by screen (matched on the screens' order, not on frame numbers: loads differ). |
 
 Every run has its folder in `runs/<game>/` (the card, the port's user folder and log, `run.txt`: what was run, from what);
@@ -29,7 +30,12 @@ the results go to `results/<game>/` (`pcsx2_probe.txt`, `port_probe.txt`, `compa
     python3 probe.py && python3 port.py && python3 compare.py
 
 Options common to `probe.py` and `port.py`: `--frames N` (default 3000), `--card <card.ps2 | port card folder>` (the
-same card for both; default an empty card), `--game`.
+same card for both; default an empty card), `--shots N,N` (screenshots at those game frames, in the run's `shots/`),
+`--game`. `probe.py --press FRAME:BUTTON[/FRAMES]` presses a button of the virtual pad at a game frame (held 6 frames
+by default; buttons: CROSS, CIRCLE, SQUARE, TRIANGLE, L1, R1, L2, R2, L3, R3, SELECT, START, UP, DOWN, LEFT, RIGHT).
+PCSX2's screenshot is bound to the pad's guide button (no keyboard, no focused window); its files are renamed
+`frame_N.png` (N: the frame asked), the port's are `frame_00000N.png` (its frames ended, a few more than the game's
+counter at the start).
 
 Soulcalibur III, from an empty card (2026-12-11):
 

@@ -6,6 +6,9 @@ with the game's own frame counter when it comes, to compare with the port's run 
   python3 probe.py --frames 6000   further
   python3 probe.py --card X.ps2    with a copy of this card (a .ps2, or a port card folder); default: an empty card
   python3 probe.py --game sc3_pal  the game's settings (games/*.toml; default: the only one there)
+  python3 probe.py --press 3400:START --shots 3300,3500
+                                   presses (the game's frame, the button, how many frames held: 3400:START/6), and
+                                   screenshots taken at those frames (runs/<game>/<date>-pcsx2/shots/frame_N.png)
 
 PCSX2 is the AppImage (~/AppImages/pcsx2.appimage), with its own settings (~/.config/PCSX2, apart from a Flatpak's):
 the bench's PCSX2. The probe turns on what it needs there (PINE, fast boot) after a backup (PCSX2.ini.bench-backup,
@@ -13,6 +16,10 @@ once), and turns off the widescreen patches and cheats: the game as it is. Its m
 folder (runs/<game>/<date>-pcsx2/memcards/Mcd001.ps2: empty, or the given card's saves), the same as port.py gives
 the port; PCSX2's settings point to it (its second slot off). The disc must be the game's (its serial, checked).
 The result: results/<game>/pcsx2_probe.txt.
+
+Presses and screenshots go through the bench's virtual controller (vpad.py: /dev/uinput, set up once). PCSX2 is
+told to see that pad alone (the player's controllers ignored), on its port 1, and its screenshot is bound to the pad's
+guide button: no keyboard, no focused window needed.
 """
 import argparse
 import datetime
@@ -25,6 +32,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_game  # noqa: E402
+import vpad  # noqa: E402
 from pine import Pine, DEFAULT_SLOT, STATUS_NAMES  # noqa: E402
 
 HOME = os.path.expanduser('~')
@@ -37,6 +45,45 @@ SETTINGS = {
                 'EnableWideScreenPatches': 'false', 'EnableNoInterlacingPatches': 'false',
                 'SaveStateOnShutdown': 'false'},
 }
+
+
+# PCSX2's port 1 bound to the virtual pad (SDL-0: PCSX2 sees it alone), its port 2 empty; the screenshot on its guide.
+PAD_SETTINGS = {
+    'InputSources': {'SDL': 'true'},
+    'Pad1': {'Type': 'DualShock2', 'Up': 'SDL-0/DPadUp', 'Right': 'SDL-0/DPadRight', 'Down': 'SDL-0/DPadDown',
+             'Left': 'SDL-0/DPadLeft', 'Triangle': 'SDL-0/FaceNorth', 'Circle': 'SDL-0/FaceEast',
+             'Cross': 'SDL-0/FaceSouth', 'Square': 'SDL-0/FaceWest', 'Select': 'SDL-0/Back', 'Start': 'SDL-0/Start',
+             'L1': 'SDL-0/LeftShoulder', 'L2': 'SDL-0/+LeftTrigger', 'R1': 'SDL-0/RightShoulder',
+             'R2': 'SDL-0/+RightTrigger', 'L3': 'SDL-0/LeftStick', 'R3': 'SDL-0/RightStick',
+             'LUp': 'SDL-0/-LeftY', 'LRight': 'SDL-0/+LeftX', 'LDown': 'SDL-0/+LeftY', 'LLeft': 'SDL-0/-LeftX',
+             'RUp': 'SDL-0/-RightY', 'RRight': 'SDL-0/+RightX', 'RDown': 'SDL-0/+RightY', 'RLeft': 'SDL-0/-RightX'},
+    'Pad2': {'Type': 'None'},
+    'Hotkeys': {'Screenshot': 'SDL-0/Guide'},
+}
+PAD_ENVIRONMENT = {
+    'SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT': f'0x{vpad.KIND_VENDOR:04x}/0x{vpad.KIND_PRODUCT:04x}',
+    'SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS': '1',
+}
+
+
+def parse_presses(texts):
+    """ "3400:START/6" (the game's frame, the button, frames held; 6 by default) -> sorted (frame, button, held)."""
+    out = []
+    for text in texts or []:
+        for item in text.split(','):
+            item = item.strip()
+            if not item:
+                continue
+            try:
+                frame, rest = item.split(':')
+                button, _, held = rest.partition('/')
+                button = button.upper()
+                if button not in vpad.NAMES:
+                    raise ValueError
+                out.append((int(frame), button, int(held) if held else 6))
+            except ValueError:
+                raise SystemExit(f'a press is FRAME:BUTTON or FRAME:BUTTON/FRAMES ({item}); buttons: {", ".join(vpad.NAMES)}')
+    return sorted(out)
 
 
 def set_ini(path, settings):
@@ -63,6 +110,8 @@ def main():
     parser.add_argument('--frames', type=int, default=3000, help="the game's frame to stop at (default 3000)")
     parser.add_argument('--timeout', type=float, default=600.0, help='seconds before giving up (default 600)')
     parser.add_argument('--card', help='a .ps2 card or a port card folder to start with (default: an empty card)')
+    parser.add_argument('--press', action='append', help='presses: FRAME:BUTTON[/FRAMES], comma-separated or repeated')
+    parser.add_argument('--shots', help="screenshots at these game frames (comma-separated)")
     bench_game.add_argument(parser)
     args = parser.parse_args()
     game = bench_game.load(args.game)
@@ -88,11 +137,26 @@ def main():
     settings = dict(SETTINGS)
     settings['Folders'] = {'MemoryCards': cards}
     settings['MemoryCards'] = {'Slot1_Enable': 'true', 'Slot1_Filename': 'Mcd001.ps2', 'Slot2_Enable': 'false'}
+
+    # The virtual pad, made before PCSX2 starts (it must find it), when there is something to press.
+    presses = parse_presses(args.press)
+    shots = sorted(int(n) for n in args.shots.split(',') if n.strip()) if args.shots else []
+    shots_dir = os.path.join(os.path.dirname(cards), 'shots')
+    pad, environment = None, dict(os.environ)
+    if presses or shots:
+        pad = vpad.VirtualPad()
+        settings.update(PAD_SETTINGS)
+        os.makedirs(shots_dir)
+        settings['Folders'] = {'MemoryCards': cards, 'Snapshots': shots_dir}
+        environment.update(PAD_ENVIRONMENT)
     set_ini(INI, settings)
 
     out_path = os.path.join(game['results'], 'pcsx2_probe.txt')
     pcsx2 = subprocess.Popen([APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL)
+                             stderr=subprocess.DEVNULL, env=environment)
+    releases = []   # (frame, button): presses to let go of
+    taken = []      # (frame asked, frame when pressed): screenshots waiting for their file
+    known = set()
     lines = []
     try:
         pine = Pine(timeout=60.0)
@@ -121,6 +185,29 @@ def main():
                 time.sleep(0.05)
                 continue
             polls += 1
+            # Presses and screenshots, on the game's frame counter (a press lands within a frame or so: the pad is
+            # read by PCSX2 at its own pace).
+            while presses and frame >= presses[0][0]:
+                at, button, held = presses.pop(0)
+                pad.set(button, True)
+                releases.append((frame + held, button))
+                lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  press {button} (asked {at}, {held} frames)')
+            for item in [r for r in releases if frame >= r[0]]:
+                pad.set(item[1], False)
+                releases.remove(item)
+            if shots and frame >= shots[0]:
+                pad.tap('GUIDE', 0.05)
+                taken.append((shots.pop(0), frame))
+            if taken:
+                new = sorted(f for f in os.listdir(shots_dir) if f not in known and not f.startswith('frame_'))
+                for name in new:
+                    if not taken:
+                        break
+                    asked, at = taken.pop(0)
+                    target = f'frame_{asked}.png'
+                    os.rename(os.path.join(shots_dir, name), os.path.join(shots_dir, target))
+                    lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  screenshot {target} (asked {asked})')
+                    known.add(target)
             if now != scene:
                 line = f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  scene 0x{now:x}'
                 lines.append(line)
@@ -134,7 +221,17 @@ def main():
         else:
             lines.append(f'timeout after {args.timeout:.0f} s at frame {frame}')
         pine.close()
+        if taken:
+            time.sleep(2)  # the last screenshots' files
+            for name in sorted(f for f in os.listdir(shots_dir) if not f.startswith('frame_')):
+                if taken:
+                    asked, at = taken.pop(0)
+                    os.rename(os.path.join(shots_dir, name), os.path.join(shots_dir, f'frame_{asked}.png'))
+                    lines.append(f'frame {at:6d}  screenshot frame_{asked}.png (asked {asked})')
+        lines += [f'screenshot at frame {asked} never written' for asked, _ in taken]
     finally:
+        if pad:
+            pad.close()
         pcsx2.terminate()
         try:
             pcsx2.wait(15)
