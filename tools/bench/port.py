@@ -170,6 +170,8 @@ def main():
                         help='the port on the PC\'s clock as players run it (not deterministic): to tell a difference of '
                              'the deterministic mode from one of the port')
     parser.add_argument('--route', help='a route to follow (route.py): its presses found from the port\'s screens')
+    parser.add_argument('--sound', action='store_true', help="the port's sound on (default: sent to a silent output, "
+                                                             "SDL's dummy driver: the game's sound is worked out the same)")
     parser.add_argument('--show', action='store_true', help='print the command and stop')
     bench_game.add_argument(parser)
     args = parser.parse_args()
@@ -200,6 +202,8 @@ def main():
     base_env.update({k: str(v) for k, v in port.get('env', {}).items()})
     if args.real_time:
         del base_env['PS2X_DETERMINISTIC']
+    if not args.sound:
+        base_env['SDL_AUDIO_DRIVER'] = 'dummy'
     scene_line = re.compile(port['scene_log'])
 
     def launch(frames, name, shots=(), script=None, quiet=False):
@@ -322,7 +326,7 @@ def main():
     fingerprint = hashlib.sha256(json.dumps({
         'route': open(args.route, encoding='utf-8').read(),
         'card': args.card or '',
-        'env': sorted(base_env.items()),
+        'env': sorted((k, v) for k, v in base_env.items() if k != 'SDL_AUDIO_DRIVER'),
         'program': file_hash(program_path),  # its content: a build installed again unchanged keeps the presses
         'built_from': open(built_from, encoding='utf-8', errors='replace').read() if os.path.isfile(built_from) else '',
     }, sort_keys=True).encode()).hexdigest()

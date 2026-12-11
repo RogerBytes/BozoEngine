@@ -80,6 +80,9 @@ the results go to `results/<game>/` (`pcsx2_probe.txt`, `port_probe.txt`, `compa
 
     python3 probe.py && python3 port.py && python3 compare.py
 
+Both runs are silent by default (PCSX2's output muted; the port's sound sent to SDL's dummy driver): the game's sound
+is still worked out, so nothing changes in what it does. `--sound` (also on `bench.py`) keeps it, PCSX2 at 15 %.
+
 Options common to `probe.py` and `port.py`: `--frames N` (default 3000), `--card <card.ps2 | port card folder>` (the
 same card for both; default an empty card), `--shots N,N` (screenshots at those game frames, in the run's `shots/`),
 `--game`. `probe.py --press FRAME:BUTTON[/FRAMES]` presses a button of the virtual pad at a game frame (held 6 frames

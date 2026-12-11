@@ -126,6 +126,8 @@ def main():
     parser.add_argument('--frames', type=int, help="the game's frame to stop at (default 3000; with a route, its end)")
     parser.add_argument('--timeout', type=float, default=600.0, help='seconds before giving up (default 600)')
     parser.add_argument('--card', help='a .ps2 card or a port card folder to start with (default: an empty card)')
+    parser.add_argument('--sound', action='store_true', help="PCSX2's sound on, at 15 %% (default: muted; the game's sound "
+                                                             "is worked out the same either way)")
     parser.add_argument('--press', action='append', help='presses: FRAME:BUTTON[/FRAMES], comma-separated or repeated')
     parser.add_argument('--shots', help="screenshots at these game frames (comma-separated)")
     parser.add_argument('--route', help='a route to follow (route.py); the run stops at its end, or at --frames')
@@ -158,6 +160,8 @@ def main():
     with open(os.path.join(cards, 'Mcd001.ps2'), 'wb') as f:
         f.write(memcard.build_card(saves))
     settings = dict(SETTINGS)
+    # Muted by default (the sound is still emulated: the game runs the same), at 15 % with --sound.
+    settings['SPU2/Output'] = {'OutputMuted': 'false' if args.sound else 'true', 'OutputVolume': '15' if args.sound else '100'}
     settings['Folders'] = {'MemoryCards': cards}
     settings['MemoryCards'] = {'Slot1_Enable': 'true', 'Slot1_Filename': 'Mcd001.ps2', 'Slot2_Enable': 'false'}
 

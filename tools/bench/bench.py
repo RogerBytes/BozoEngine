@@ -88,6 +88,7 @@ def main():
     parser.add_argument('--build', action='store_true', help='build and install the port first (build.py)')
     parser.add_argument('--card', help='a .ps2 card or a port card folder for both runs (default: an empty card)')
     parser.add_argument('--no-open', action='store_true', help='do not open the report in the browser at the end')
+    parser.add_argument('--sound', action='store_true', help='the sound on (PCSX2 at 15 %%; default: both muted)')
     parser.add_argument('--port-timeout', type=float, default=300.0, help='seconds before a port run is stopped (300)')
     bench_game.add_argument(parser)
     args = parser.parse_args()
@@ -100,7 +101,7 @@ def main():
     missing = [n for n in names if n not in every]
     if missing or not names:
         raise SystemExit(f'routes not found in {route_dir}: {", ".join(missing) or "none"} (there: {", ".join(every) or "none"})')
-    card_args = ['--card', args.card] if args.card else []
+    card_args = (['--card', args.card] if args.card else []) + (['--sound'] if args.sound else [])
 
     stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
     report = os.path.join(game['results'], 'report', stamp)
