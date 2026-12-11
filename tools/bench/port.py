@@ -324,6 +324,7 @@ def main():
     program_path = os.path.join(game_dir, program)
     built_from = os.path.join(game_dir, 'built_from.ini')
     fingerprint = hashlib.sha256(json.dumps({
+        'bench': 2,  # bumped when the way presses and resting frames are found changes (2: black is never at rest)
         'route': open(args.route, encoding='utf-8').read(),
         'card': args.card or '',
         'env': sorted((k, v) for k, v in base_env.items() if k != 'SDL_AUDIO_DRIVER'),

@@ -96,6 +96,15 @@ def measure(a, b):
     return total_a / n, total_b / n, total_diff / n, clear / n, diff_rows
 
 
+def save_three(base, a, b, diff_rows):
+    """The three pictures apart, at the game's size: <base>_pcsx2.png, <base>_port.png, <base>_diff.png (the report
+    shows them under their names)."""
+    w, h = a[0], a[1]
+    png.write(base + '_pcsx2.png', w, h, a[2])
+    png.write(base + '_port.png', w, h, b[2])
+    png.write(base + '_diff.png', w, h, diff_rows)
+
+
 def side_by_side(path, a, b, diff_rows):
     """PCSX2 | port | difference, at half the game's size."""
     (w, h, ra), (_, _, rb) = a, b
@@ -122,6 +131,7 @@ def compare_folders(pcsx2_dir, port_dir, out_dir):
         b = prepare(os.path.join(port_dir, name))
         bright_a, bright_b, diff, clear, diff_rows = measure(a, b)
         side_by_side(os.path.join(out_dir, name), a, b, diff_rows)
+        save_three(os.path.join(out_dir, name[:-4]), a, b, diff_rows)
         lines.append(f'{name[:-4]:<20} {bright_a:6.1f} {bright_b:6.1f} {diff:9.1f} {clear * 100:7.1f}%')
     def final(folder):  # the screenshots kept (not a still series, a dropped try or a folder)
         return {f for f in os.listdir(folder) if f.endswith('.png') and '~' not in f and '__' not in f}
@@ -131,8 +141,12 @@ def compare_folders(pcsx2_dir, port_dir, out_dir):
     return lines
 
 
+DARK = 12  # a picture darker than this on average is a black screen (a fade, a load), never "at rest"
+
+
 def nearly_same(a, b, clear_share=0.02, mean=3.0):
     """Two prepared pictures nearly the same: little of them differs clearly and the mean difference is small (a
-    picture at rest, give or take a sparkle)."""
-    _, _, diff, clear, _ = measure(a, b)
-    return clear < clear_share and diff < mean
+    picture at rest, give or take a sparkle). Two black screens in a row are not (2026-12-11: a fade's first, black
+    frames were taken for the screen at rest)."""
+    bright_a, bright_b, diff, clear, _ = measure(a, b)
+    return bright_a > DARK and bright_b > DARK and clear < clear_share and diff < mean

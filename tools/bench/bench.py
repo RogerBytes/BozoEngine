@@ -189,10 +189,11 @@ def write_html(path, game, stamp, summary, sections, seconds):
            'h1,h2{font-weight:600}table{border-collapse:collapse;margin:.5em 0}td,th{padding:.3em .8em;'
            'border-bottom:1px solid #333;text-align:left}pre{background:#0d0f12;padding:1em;overflow:auto}'
            '.badge{display:inline-block;padding:.1em .6em;border-radius:1em;color:#fff;font-size:.9em}'
-           '.known{color:#888}img{max-width:100%;border:1px solid #333;margin:.3em 0}a{color:#8ab4f8}</style></head><body>',
+           '.known{color:#888}img{max-width:100%;border:1px solid #333;margin:.3em 0}.shots td{width:33%;vertical-align:top}.shots img{width:100%}.numbers{color:#aaa;font-family:monospace}a{color:#8ab4f8}</style></head><body>',
            f'<h1>{e(game["game"]["name"])} — PCSX2 against the port</h1>',
-           f'<p>{stamp}, {len(summary)} route(s), {seconds / 60:.0f} min. Pictures: PCSX2 | port | difference (brighter: '
-           'more different).</p><table><tr><th>Route</th><th>Result</th><th>Problems</th><th>Known</th></tr>']
+           f'<p>{stamp}, {len(summary)} route(s), {seconds / 60:.0f} min. Each screenshot: PCSX2 (the reference) on the left, '
+           'the port in the middle, their difference on the right (black: the same, white: different), all at the game\'s '
+           'own size (bars cut off).</p><table><tr><th>Route</th><th>Result</th><th>Problems</th><th>Known</th></tr>']
     for name, worst, count, known in summary:
         label = SEVERITY[worst] if worst else 'no problem'
         out.append(f'<tr><td><a href="#{e(name)}">{e(name)}</a></td><td><span class="badge" '
@@ -212,8 +213,16 @@ def write_html(path, game, stamp, summary, sections, seconds):
             out.append('<h3>Screenshots</h3><pre>' + e('\n'.join(shot_lines)) + '</pre>')
             for line in shot_lines[1:]:
                 shot = line.split()[0] if line and not line.startswith('in one run') else None
-                if shot and os.path.isfile(os.path.join(os.path.dirname(path), name, 'shots', shot + '.png')):
-                    out.append(f'<p>{e(shot)}<br><img src="{e(name)}/shots/{e(shot)}.png" alt="{e(shot)}"></p>')
+                base = os.path.join(os.path.dirname(path), name, 'shots', f'{shot}_pcsx2.png') if shot else ''
+                if shot and os.path.isfile(base):
+                    cells = ''.join(f'<td><b>{label}</b><br><img src="{e(name)}/shots/{e(shot)}_{kind}.png" alt="{label}"></td>'
+                                    for kind, label in (('pcsx2', 'PCSX2 (the reference)'), ('port', 'The port'),
+                                                        ('diff', 'Difference (white: differs)')))
+                    m = re.match(r'\S+\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)%', line)
+                    numbers = (f'{m.group(4)} % of the picture differs clearly (mean difference {m.group(3)} out of 255); '
+                               f'brightness {m.group(1)} in PCSX2, {m.group(2)} in the port') if m else line
+                    out.append(f'<h4>{e(shot)}</h4><p class="numbers">{e(numbers)}</p>'
+                               f'<table class="shots"><tr>{cells}</tr></table>')
         out.append(f'<p><a href="{e(name)}/pcsx2_output.txt">PCSX2 run</a> · <a href="{e(name)}/port_output.txt">port run</a>'
                    '</p>')
     out.append('</body></html>')
