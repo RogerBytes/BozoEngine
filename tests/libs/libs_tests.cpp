@@ -448,8 +448,12 @@ void recordInput() {
                 eq("no other player while recording",other.buttons,0);
             }
     }
-    std::ifstream in(path,std::ios::binary);
-    const std::string text{std::istreambuf_iterator<char>(in),{}};
+    std::string text;
+    {
+        // Closed before the file is removed (Windows refuses to remove an open file).
+        std::ifstream in(path,std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(in),{});
+    }
     bozo::libs::ScriptInput replay;
     eq("the record is a script",replay.load(0,text,error),true);
     bool same=true;
@@ -460,7 +464,8 @@ void recordInput() {
     }
     eq("the replay gives the recorded reads",same,true);
     eq("a press held at close kept to the last frame",text.find("30:SQUARE/10")!=std::string::npos,true);
-    std::filesystem::remove(path);
+    std::error_code removed;
+    std::filesystem::remove(path,removed);
 }
 void liveScriptInput() {
     const auto path=std::filesystem::temp_directory_path()/
