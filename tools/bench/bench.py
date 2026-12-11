@@ -17,7 +17,8 @@ The problems, most serious first:
 Differences already known and explained are listed in games/<game>/known.txt (one a line: "route: text" where text is
 part of the problem's line, then "# why"): they are shown apart, greyed, instead of among the problems.
 
-The report: results/<game>/report/<date>/index.html (with each route's runs, tables and pictures beside it).
+The report: results/<game>/report/<date>/index.html (with each route's runs, tables and pictures beside it), opened in
+the browser at the end (xdg-open; --no-open not to), its link printed too.
 """
 import argparse
 import datetime
@@ -28,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -85,6 +87,7 @@ def main():
     parser.add_argument('--routes', help='the routes to run (names, comma-separated; default: all of the game\'s)')
     parser.add_argument('--build', action='store_true', help='build and install the port first (build.py)')
     parser.add_argument('--card', help='a .ps2 card or a port card folder for both runs (default: an empty card)')
+    parser.add_argument('--no-open', action='store_true', help='do not open the report in the browser at the end')
     parser.add_argument('--port-timeout', type=float, default=300.0, help='seconds before a port run is stopped (300)')
     bench_game.add_argument(parser)
     args = parser.parse_args()
@@ -163,8 +166,12 @@ def main():
         print(f'route {name}: ' + (f'{len(open_problems)} problem(s), the worst: {SEVERITY[worst]}' if worst else 'no problem'),
               flush=True)
 
-    write_html(os.path.join(report, 'index.html'), game, stamp, summary, sections, time.monotonic() - started)
-    print(f'\nthe report: {os.path.join(report, "index.html")}')
+    index = os.path.join(report, 'index.html')
+    write_html(index, game, stamp, summary, sections, time.monotonic() - started)
+    url = 'file://' + urllib.parse.quote(index)
+    print(f'\nthe report: {url}')  # a link most terminals open with a click (Ctrl+click)
+    if not args.no_open and shutil.which('xdg-open'):
+        subprocess.Popen(['xdg-open', url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # the browser
     for name, worst, count, explained in summary:
         print(f'  {name}: ' + (f'{count} problem(s), the worst: {SEVERITY[worst]}' if worst else 'no problem')
               + (f' ({explained} known)' if explained else ''))
