@@ -218,12 +218,13 @@ def follow_plan(timeline):
     return anchors, actions
 
 
-# A screenshot's moment in PCSX2 is the game's frame counter as its button goes down; the picture PCSX2 saves is not
-# that frame's (2026-12-12: the closest picture of the port was 4 frames or more before, at the edge of a -4..+16
-# window, on 6 screenshots of 7: PCSX2 shows a frame some frames after the game counted it). The port captures every
-# frame from WINDOW[0] to WINDOW[1] around the moment (name~<frame>.png), and the bench keeps the one closest to
-# PCSX2's picture (shots.align): the same picture compared, the lag measured.
-WINDOW = (-30, 30)
+# The same number of frames from a screen's start is not the same picture in both: the game counts its frames through
+# the loads a screen starts with, which take the console's time in PCSX2 and next to none in the port (2026-12-12: the
+# port's picture closest to PCSX2's was 20 to 30 frames earlier on the menus). The port captures every frame from
+# WINDOW[0] to WINDOW[1] around each moment (name~<frame>.png); follow() finds the one closest to PCSX2's picture
+# (shots.align), shifts that screenshot and what comes after it on the same screen (the memory readings, the presses)
+# by the lag found, and runs the port again: the same picture, and the memory read at the same point of the game.
+WINDOW = (-90, 30)
 
 
 def window_shots(actions, placed):
@@ -232,6 +233,28 @@ def window_shots(actions, placed):
         if a['kind'] == 'shot' and i in placed:
             out.append((a['what'], placed[i]))
             out += [(f'{a["what"]}~{placed[i] + d}', placed[i] + d) for d in range(WINDOW[0], WINDOW[1] + 1) if d]
+    return out
+
+
+def lag_corrections(actions, placed, pcsx2_shots, port_shots):
+    """{action index: frames to move it}: each screenshot whose closest port picture (shots.align) is not at its frame,
+    with what follows it on the same screen up to the next screenshot there. A lag at the window's edge moves nothing
+    (the picture may be further: the report says so)."""
+    import shots as pictures
+    lags = pictures.align(pcsx2_shots, port_shots)
+    out = {}
+    for i, a in enumerate(actions):
+        if a['kind'] != 'shot' or i not in placed or a['what'] not in lags:
+            continue
+        found = lags[a['what']]
+        if found.get('edge') or abs(found['lag']) < 1:
+            continue
+        following = [j for j, b in enumerate(actions) if b['anchor'] == a['anchor'] and b['frame'] >= a['frame'] and j >= i]
+        stop = next((j for j in following if j != i and actions[j]['kind'] == 'shot'), None)
+        for j in following:
+            if stop is not None and j >= stop:
+                break
+            out[j] = found['lag']
     return out
 
 
@@ -267,11 +290,12 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
         'program': file_hash(os.path.join(game_dir, program)),
         'built_from': open(built_from, encoding='utf-8', errors='replace').read() if os.path.isfile(built_from) else '',
     }, sort_keys=True).encode()).hexdigest()
-    placed = {}
+    placed, shift = {}, {}
     try:
         cached = json.load(open(cache_path, encoding='utf-8'))
         if cached.get('fingerprint') == fingerprint:
             placed = {int(i): f for i, f in cached['placed'].items()}
+            shift = {int(i): f for i, f in cached.get('shift', {}).items()}
             print(f'follow: the moments found last time ({len(placed)}), one run to check them', flush=True)
     except (OSError, ValueError, KeyError):
         pass
@@ -287,6 +311,8 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
     order = sorted([(anchors[k][0], 0, 'anchor', k) for k in range(last_needed + 1)] +
                    [(a['frame'], 1, 'action', i) for i, a in enumerate(actions)])
     runs = []
+    pcsx2_shots = os.path.join(timeline.get('run', ''), 'shots')
+    alignments = 0
     for attempt in range(1, 41):
         script = ','.join(f'{placed[i]}:{a["what"]}/{a["held"]}' for i, a in enumerate(actions)
                           if a['kind'] == 'press' and i in placed) or None
@@ -326,7 +352,7 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
                 pos, base = j + 1, (scenes[j][0], anchors[k][0])
             else:
                 a = actions[index]
-                at = (port_anchor.get(a['anchor'], 0) if a['anchor'] >= 0 else 0) + a['delta']
+                at = (port_anchor.get(a['anchor'], 0) if a['anchor'] >= 0 else 0) + a['delta'] + shift.get(index, 0)
                 if placed.get(index) != at:
                     for later in [i for i in placed if i >= index]:  # moved: what follows is placed again
                         del placed[later]
@@ -336,7 +362,19 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
         if divergence:
             break
         if need is None and not new:
-            break  # every moment was in this run, where PCSX2 had it: this run is the result
+            # Every moment was in this run, where PCSX2 had it. Then the pictures lined up (twice at most: the second
+            # one checks the first); the run is the result once no screenshot needs moving.
+            corrections = {} if alignments >= 2 or not os.path.isdir(pcsx2_shots) else \
+                lag_corrections(actions, placed, pcsx2_shots, os.path.join(run, 'shots'))
+            alignments += 1
+            if not corrections:
+                break
+            for j, lag in corrections.items():
+                shift[j] = shift.get(j, 0) + lag
+            print('follow: pictures lined up on PCSX2\'s: ' + ', '.join(
+                f'{actions[j]["what"]} {lag:+d}' for j, lag in corrections.items() if actions[j]['kind'] == 'shot'), flush=True)
+            horizon = 0
+            continue
         horizon = need if need is not None else 0
     else:
         divergence = 'the port could not be brought to follow PCSX2 in 40 runs'
@@ -376,6 +414,9 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
     extra = []
     for i, a in enumerate(actions):
         where = f'{a["delta"]:+d} from screen 0x{anchors[a["anchor"]][1]:x}' if a['anchor'] >= 0 else 'from the boot'
+        if shift.get(i):
+            where += f', moved {shift[i]:+d} to line the pictures up'
+
         extra.append(f'follow: frame {placed[i]:6d}  {describe_action(a)}  (PCSX2 frame {a["frame"]}, {where})'
                      if i in placed else f'follow: not reached  {describe_action(a)}  (PCSX2 frame {a["frame"]})')
     extra += notes
@@ -390,7 +431,8 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
     if not divergence:
         os.makedirs(cache_dir, exist_ok=True)
         with open(cache_path, 'w', encoding='utf-8') as f:
-            json.dump({'fingerprint': fingerprint, 'placed': {str(i): v for i, v in placed.items()}}, f, indent=1)
+            json.dump({'fingerprint': fingerprint, 'placed': {str(i): v for i, v in placed.items()},
+                       'shift': {str(i): v for i, v in shift.items()}}, f, indent=1)
     write_result(final, scenes, ending, card, extra)
 
 
