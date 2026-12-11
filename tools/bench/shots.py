@@ -123,7 +123,9 @@ def compare_folders(pcsx2_dir, port_dir, out_dir):
         bright_a, bright_b, diff, clear, diff_rows = measure(a, b)
         side_by_side(os.path.join(out_dir, name), a, b, diff_rows)
         lines.append(f'{name[:-4]:<20} {bright_a:6.1f} {bright_b:6.1f} {diff:9.1f} {clear * 100:7.1f}%')
-    only = sorted((set(os.listdir(pcsx2_dir)) ^ set(os.listdir(port_dir))))
+    def final(folder):  # the screenshots kept (not a still series, a dropped try or a folder)
+        return {f for f in os.listdir(folder) if f.endswith('.png') and '~' not in f and '__' not in f}
+    only = sorted(final(pcsx2_dir) ^ final(port_dir))
     if only:
         lines.append('in one run only: ' + ', '.join(only))
     return lines

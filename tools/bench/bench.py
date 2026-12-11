@@ -124,12 +124,12 @@ def main():
             if os.path.exists(os.path.join(game['results'], stale)):
                 os.remove(os.path.join(game['results'], stale))
         print(f'route {name}: PCSX2', flush=True)
-        run_step([sys.executable, os.path.join(HERE, 'probe.py'), '--route', route_file] + card_args + game_args,
+        pcsx2_code = run_step([sys.executable, os.path.join(HERE, 'probe.py'), '--route', route_file] + card_args + game_args,
                  os.path.join(folder, 'pcsx2_output.txt'))
         pcsx2_result = os.path.join(folder, 'pcsx2.txt')
         copy_result(os.path.join(game['results'], 'pcsx2_probe.txt'), pcsx2_result, 'PCSX2')
         print(f'route {name}: the port', flush=True)
-        run_step([sys.executable, os.path.join(HERE, 'port.py'), '--route', route_file, '--timeout', str(args.port_timeout)]
+        port_code = run_step([sys.executable, os.path.join(HERE, 'port.py'), '--route', route_file, '--timeout', str(args.port_timeout)]
                  + card_args + game_args, os.path.join(folder, 'port_output.txt'))
         port_result = os.path.join(folder, 'port.txt')
         copy_result(os.path.join(game['results'], 'port_probe.txt'), port_result, 'port')
@@ -137,6 +137,9 @@ def main():
         pcsx2_text = open(pcsx2_result, encoding='utf-8').read()
         port_text = open(port_result, encoding='utf-8').read()
         problems = run_problems(pcsx2_text, 'PCSX2') + run_problems(port_text, 'port')
+        for who, code, output in (('PCSX2', pcsx2_code, 'pcsx2_output.txt'), ('port', port_code, 'port_output.txt')):
+            if code != 0:
+                problems.append((1, f'{who}: the bench\'s run failed (code {code}): see {output}'))
         screen_lines, screen_problems = compare.compare_screens(pcsx2_result, port_result)
         problems += screen_problems
 

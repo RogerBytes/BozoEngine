@@ -89,6 +89,19 @@ def parse_presses(texts):
     return sorted(out)
 
 
+def png_whole(path):
+    """A PNG written to its end (its last chunk, IEND, there)."""
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, os.SEEK_END)
+            if f.tell() < 20:
+                return False
+            f.seek(-12, os.SEEK_END)
+            return f.read(12)[4:8] == b'IEND'
+    except OSError:
+        return False
+
+
 def set_ini(path, settings):
     """Each key set in its section (added when missing); the rest of the file as it was."""
     lines = open(path, encoding='utf-8').read().split('\n') if os.path.exists(path) else []
@@ -215,10 +228,9 @@ def main():
             new = [f for f in os.listdir(shots_dir) if f not in known and f.endswith('.png')]
             if new:
                 path = os.path.join(shots_dir, new[0])
-                size = -1
-                while os.path.getsize(path) != size:  # written whole
-                    size = os.path.getsize(path)
-                    time.sleep(0.05)
+                if not png_whole(path):  # still being written: its end (the IEND chunk) not there yet
+                    time.sleep(0.02)
+                    continue
                 os.rename(path, os.path.join(shots_dir, f'{label}.png'))
                 known.add(f'{label}.png')
                 lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  screenshot {label}.png')

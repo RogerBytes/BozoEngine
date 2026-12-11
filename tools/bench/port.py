@@ -111,49 +111,29 @@ def windows_path(path, prefix):
 
 
 def route_shots(resolved):
-    """The screenshots a route asks of the port's run: (label, frame); a "shot ... still" asks one every
-    route.STILL_STEP frames over route.STILL_WITHIN (label~N), pick_still keeps the first that has come to rest."""
-    out = []
-    for step, frame in resolved:
-        if step[0] != 'shot':
-            continue
-        if len(step) > 2 and step[2]:
-            out += [(f'{step[1]}~{n}', frame + n * routes.STILL_STEP)
-                    for n in range(routes.STILL_WITHIN // routes.STILL_STEP + 1)]
-        else:
-            out.append((step[1], frame))
-    return out
+    """The screenshots of a route's resolved steps: (label, frame) (a "shot ... still" at its resting frame)."""
+    return [(step[1], frame) for step, frame in resolved if step[0] == 'shot']
 
 
-def pick_still(run, resolved):
-    """For each "shot ... still": the first of its screenshots nearly the same as the one before, kept as <label>.png;
-    the series moved to shots/still/. Returns a note for the run's ending ('' when all came to rest)."""
+def rest_frame(folder, label, start):
+    """The resting frame of a "shot ... still" from its series (label~N.png, one every route.STILL_STEP frames from
+    start): the first picture nearly the same as the one before; (frame, note) (the last one's, with a note, when the
+    picture never came to rest). The series is moved to still/."""
     import shots as pictures
-    folder = os.path.join(run, 'shots')
-    notes = []
-    for step, _ in resolved:
-        if step[0] != 'shot' or len(step) < 3 or not step[2]:
-            continue
-        label = step[1]
-        series = sorted((f for f in os.listdir(folder) if f.startswith(label + '~')),
-                        key=lambda f: int(f[len(label) + 1:-4]))
-        if not series:
-            notes.append(f'{label}: no screenshot')
-            continue
-        chosen, previous = series[-1], None
-        for name in series:
-            current = pictures.prepare(os.path.join(folder, name))
-            if previous is not None and pictures.nearly_same(previous, current, routes.STILL_CLEAR):
-                chosen = name
-                break
-            previous = current
-        else:
-            notes.append(f'{label}: the picture never came to rest within {routes.STILL_WITHIN} frames')
-        shutil.copy(os.path.join(folder, chosen), os.path.join(folder, label + '.png'))
-        os.makedirs(os.path.join(folder, 'still'), exist_ok=True)
-        for name in series:
-            os.replace(os.path.join(folder, name), os.path.join(folder, 'still', name))
-    return ''.join(f'; {n}' for n in notes)
+    series = sorted((f for f in os.listdir(folder) if f.startswith(label + '~')), key=lambda f: int(f[len(label) + 1:-4]))
+    if not series:
+        return start, f'{label}: no screenshot of its series'
+    chosen, note, previous = series[-1], f'{label}: the picture never came to rest within {routes.STILL_WITHIN} frames', None
+    for name in series:
+        current = pictures.prepare(os.path.join(folder, name))
+        if previous is not None and pictures.nearly_same(previous, current, routes.STILL_CLEAR):
+            chosen, note = name, ''
+            break
+        previous = current
+    os.makedirs(os.path.join(folder, 'still'), exist_ok=True)
+    for name in series:
+        os.replace(os.path.join(folder, name), os.path.join(folder, 'still', name))
+    return start + int(chosen[len(label) + 1:-4]) * routes.STILL_STEP, note
 
 
 def file_hash(path):
@@ -240,7 +220,7 @@ def main():
         program_args += ['--card-dir', windows_path(os.path.join(run, 'cards'), prefix), '--quit-after', str(frames)]
         if shots:
             program_args += ['--capture-dir', windows_path(os.path.join(run, 'shots'), prefix),
-                             '--capture-frames', ','.join(str(f) for _, f in shots)]
+                             '--capture-frames', ','.join(str(f) for f in sorted({f for _, f in shots}))]
         if script:
             program_args += ['--pad-script', windows_path(os.path.join(run, 'pad_script.txt'), prefix)]
         if flatpak:
@@ -296,11 +276,15 @@ def main():
         # its frames ended then, which can be a few frames later), so they are matched in order.
         if shots:
             made = sorted(f for f in os.listdir(os.path.join(run, 'shots')) if f.startswith('frame_') and f.endswith('.png'))
-            for (label, frame), name in zip(sorted(shots, key=lambda item: item[1]), made):
-                if label != name[:-4]:
-                    os.replace(os.path.join(run, 'shots', name), os.path.join(run, 'shots', f'{label}.png'))
-            if len(made) != len(shots):
-                ending += f'; {len(made)} capture(s) for {len(shots)} asked'
+            frames = sorted({frame for _, frame in shots})  # one capture a frame, whatever the labels on it
+            by_frame = dict(zip(frames, made))
+            for label, frame in shots:
+                if frame in by_frame:
+                    shutil.copy(os.path.join(run, 'shots', by_frame[frame]), os.path.join(run, 'shots', f'{label}.png'))
+            for name in made:
+                os.remove(os.path.join(run, 'shots', name))
+            if len(made) != len(frames):
+                ending += f'; {len(made)} capture(s) for {len(frames)} asked'
         return run, scenes, ending, card
 
     def write_result(run, scenes, ending, card, extra=()):
@@ -351,11 +335,12 @@ def main():
     if cached and cached.get('fingerprint') == fingerprint:
         presses = [tuple(p) for p in cached['presses']]
         shots = [tuple(p) for p in cached['shots']]
+        rest = dict(cached.get('rest', {}))
         script = ','.join(f'{f}:{b}/{h}' for f, b, h in presses) or None
         print(f'route: the presses found last time ({len(presses)}), one run to check them', flush=True)
         run, scenes, ending, card = launch(cached['end'], args.name, shots, script)
-        resolved, stop = routes.resolve(steps, scenes, cached['end'])
-        ending += pick_still(run, resolved)
+        resolved, stop = routes.resolve(steps, scenes, cached['end'], rest)
+        ending += ''.join(f'; {n}' for n in cached.get('notes', []))
         found = sorted({(frame, step[1], step[2]) for step, frame in resolved if step[0] == 'press'})
         if stop is None and found == sorted(presses) and route_shots(resolved) == shots:
             extra = [f'route: frame {frame:6d}  {routes.describe(step)}' for step, frame in resolved]
@@ -366,14 +351,15 @@ def main():
 
     lookahead = args.frames or 3000
     presses = []  # (frame, button, held)
+    rest, notes = {}, []  # the resting frame of each "shot ... still", and what to note about them
     attempt = 0
     while True:
         attempt += 1
-        horizon = (presses[-1][0] + presses[-1][2] if presses else 0) + lookahead
+        horizon = max([p[0] + p[2] for p in presses] + list(rest.values()) + [0]) + lookahead
         script = ','.join(f'{f}:{b}/{h}' for f, b, h in presses) or None
         print(f'route: run {attempt}, {len(presses)} press(es) known, up to frame {horizon}', flush=True)
         run, scenes, ending, card = launch(horizon, f'{args.name}-route{attempt}', script=script, quiet=True)
-        resolved, stop = routes.resolve(steps, scenes, horizon)
+        resolved, stop = routes.resolve(steps, scenes, horizon, rest)
         known = {(f, b) for f, b, _ in presses}
         new = [(frame, step[1], step[2]) for step, frame in resolved
                if step[0] == 'press' and (frame, step[1]) not in known]
@@ -382,6 +368,19 @@ def main():
             continue
         if stop is None:
             break
+        if isinstance(stop, tuple) and stop[0] == 'still':
+            # A screenshot at rest: a series from its frame, in a run with only the presses before it (the ones
+            # after would disturb the picture), then the route goes on from the frame it came to rest.
+            label, start = stop[1], stop[2]
+            series = [(f'{label}~{n}', start + n * routes.STILL_STEP)
+                      for n in range(routes.STILL_WITHIN // routes.STILL_STEP + 1)]
+            attempt += 1
+            print(f'route: run {attempt}, "{label}" until its picture comes to rest', flush=True)
+            still_run, _, _, _ = launch(series[-1][1] + 30, f'{args.name}-still-{label}', series, script, quiet=True)
+            rest[label], note = rest_frame(os.path.join(still_run, 'shots'), label, start)
+            if note:
+                notes.append(note)
+            continue
         if stop == 'beyond':
             lookahead *= 2
             if lookahead > 200_000:
@@ -394,8 +393,8 @@ def main():
     end = max([frame for _, frame in shots] + [frame for _, frame in resolved] + [0]) + 30
     script = ','.join(f'{f}:{b}/{h}' for f, b, h in presses) or None
     run, scenes, ending, card = launch(end, args.name, shots, script)
-    ending += pick_still(run, resolved)
-    resolved, stop = routes.resolve(steps, scenes, end)
+    ending += ''.join(f'; {n}' for n in notes)
+    resolved, stop = routes.resolve(steps, scenes, end, rest)
     extra = [f'route: frame {frame:6d}  {routes.describe(step)}' for step, frame in resolved]
     extra.append('route done' if stop is None else f'route not followed to its end in the last run: {stop}')
     if script:
@@ -404,7 +403,8 @@ def main():
     if stop is None:
         os.makedirs(cache_dir, exist_ok=True)
         with open(cache_path, 'w', encoding='utf-8') as f:
-            json.dump({'fingerprint': fingerprint, 'presses': presses, 'shots': shots, 'end': end}, f, indent=1)
+            json.dump({'fingerprint': fingerprint, 'presses': presses, 'shots': shots, 'end': end, 'rest': rest,
+                       'notes': notes}, f, indent=1)
     write_result(run, scenes, ending, card, extra)
 
 

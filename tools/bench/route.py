@@ -107,12 +107,14 @@ def describe(step):
     return f'shot {step[1]}' + (' still' if len(step) > 2 and step[2] else '')
 
 
-def resolve(steps, scenes, last_frame):
+def resolve(steps, scenes, last_frame, rest=None):
     """The route laid on a run's screens (scenes: [(frame, scene)] in order, the run reaching last_frame): each step's
     frame, as far as the run allows. Returns (resolved, stop): resolved is [(step, frame)] for the steps placed (a
     "press until change" gives one ('press', button, held) entry per press, then its own entry at the change); stop is
-    None when the whole route is placed, else why it stopped ('beyond' when the run did not go far enough, else a
-    failure message)."""
+    None when the whole route is placed, else why it stopped ('beyond' when the run did not go far enough,
+    ('still', name, frame) for a "shot ... still" whose resting frame is not known yet, else a failure message).
+    rest: the resting frame found for each "shot ... still" (the route goes on from there, as PCSX2's live run does:
+    it waits for the picture to come to rest before the next step)."""
     def scene_at(frame):
         current = None
         for at, scene in scenes:
@@ -143,6 +145,10 @@ def resolve(steps, scenes, last_frame):
             cursor = anchor = frame
         elif kind == 'wait':
             cursor += step[1]
+        elif kind == 'shot' and len(step) > 2 and step[2]:
+            if not rest or step[1] not in rest:
+                return resolved, ('still', step[1], cursor)
+            cursor = max(cursor, rest[step[1]])
         elif kind == 'press_until':
             button, held, every, within = step[1:]
             # The screen before the press: a game takes a press in the frame it reads it, so the port's log can show
