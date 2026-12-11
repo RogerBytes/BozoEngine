@@ -9,6 +9,10 @@ run folder of its own: nothing of the everyday game is changed (its settings, it
   python3 port.py --real-time          on the PC's clock, as players run it (default: deterministic, as fast as it can)
   python3 port.py --route games/sc3_pal/main_menu.route
                                        a route (route.py): each press's frame found from the port's own screens
+  python3 port.py --follow results/sc3_pal/pcsx2_timeline.json
+                                       the PCSX2 run's moments done again in the port (bench.py's way): each press,
+                                       screenshot and memory reading at the same moment of the game, counted from the
+                                       screen it came on; where the port leaves PCSX2's way, said (DIVERGED)
   python3 port.py --show               only print what would be run
   python3 port.py --game sc3_pal       the game's settings (games/*.toml; default: the only one there)
 
@@ -176,6 +180,203 @@ def prepare_card(source, folder):
     return f'{source or "empty"} ({len(saves)} save(s))'
 
 
+TRANSIENT = 4  # a PCSX2 screen this short (frames) is not an anchor: polled through PINE, it can be missed or seen late
+
+
+def follow_plan(timeline):
+    """A PCSX2 timeline as anchors and actions. Anchors: its screens [(frame, scene)] (a screen of TRANSIENT frames or
+    fewer left out, and the same screen twice in a row then merged). Actions: [{'kind': 'press' / 'shot' / 'ram', 'what',
+    'frame', 'held' (a press), 'anchor' (the index of the screen it came on, -1 before the first), 'delta' (frames
+    since that screen began)}], in the order they happened."""
+    events = timeline.get('events', [])
+    scenes = [(e[1], e[2]) for e in events if e[0] == 'scene']
+    anchors = []
+    for i, (frame, scene) in enumerate(scenes):
+        if i + 1 < len(scenes) and scenes[i + 1][0] - frame <= TRANSIENT:
+            continue
+        if anchors and anchors[-1][1] == scene:
+            continue
+        anchors.append((frame, scene))
+    actions, held_from = [], {}
+    for e in events:
+        if e[0] == 'down':
+            held_from[e[2]] = len(actions)
+            actions.append({'kind': 'press', 'what': e[2], 'frame': e[1], 'held': None})
+        elif e[0] == 'up' and e[2] in held_from:
+            press = actions[held_from.pop(e[2])]
+            press['held'] = max(1, e[1] - press['frame'])
+        elif e[0] == 'shot':
+            actions.append({'kind': 'shot', 'what': e[2], 'frame': e[1]})
+        elif e[0] == 'ram':
+            actions.append({'kind': 'ram', 'what': e[2], 'frame': e[1]})
+    for a in actions:
+        if a['kind'] == 'press' and a['held'] is None:
+            a['held'] = routes.DEFAULT_HOLD
+        k = max((n for n, (frame, _) in enumerate(anchors) if frame <= a['frame']), default=-1)
+        a['anchor'] = k
+        a['delta'] = a['frame'] - (anchors[k][0] if k >= 0 else 0)
+    return anchors, actions
+
+
+def describe_action(a):
+    return f'press {a["what"]} {a["held"]}' if a['kind'] == 'press' else f'{a["kind"]} {a["what"]}'
+
+
+def follow(args, game, launch, write_result, base_env, game_dir, program):
+    """The PCSX2 run's moments done again in the port: each action at its screen's frame in the port plus the same
+    delta (the game's own time from that screen: loads differ, the game's time from a screen does not). The port is
+    run again whenever new presses are placed (the screens after a press only come in a run that has it), so a route
+    takes one run per screen a press leads to (a few), and one run when nothing changed since the last time (cache)."""
+    import zlib
+    timeline = json.load(open(args.follow, encoding='utf-8'))
+    anchors, actions = follow_plan(timeline)
+    if not actions:
+        raise SystemExit(f'{args.follow}: nothing to follow (no press, no screenshot)')
+    needed = {a['anchor'] for a in actions if a['anchor'] >= 0}
+    last_needed = max(needed, default=-1)
+    memory = timeline.get('memory') or None
+
+    # Where each action was placed last time, kept while nothing it depends on changed: one run then.
+    cache_dir = os.path.join(game['results'], 'route_cache')
+    route_name = os.path.splitext(os.path.basename(timeline.get('route') or 'follow'))[0]
+    cache_path = os.path.join(cache_dir, route_name + '.follow.json')
+    built_from = os.path.join(game_dir, 'built_from.ini')
+    fingerprint = hashlib.sha256(json.dumps({
+        'bench': 3,  # bumped when the way the port follows PCSX2 changes
+        'plan': [[a['kind'], a['what'], a.get('held'), a['anchor'], a['delta']] for a in actions],
+        'anchors': [scene for _, scene in anchors[:last_needed + 1]],
+        'card': args.card or '',
+        'env': sorted((k, v) for k, v in base_env.items() if k != 'PULSE_SINK'),
+        'program': file_hash(os.path.join(game_dir, program)),
+        'built_from': open(built_from, encoding='utf-8', errors='replace').read() if os.path.isfile(built_from) else '',
+    }, sort_keys=True).encode()).hexdigest()
+    placed = {}
+    try:
+        cached = json.load(open(cache_path, encoding='utf-8'))
+        if cached.get('fingerprint') == fingerprint:
+            placed = {int(i): f for i, f in cached['placed'].items()}
+            print(f'follow: the moments found last time ({len(placed)}), one run to check them', flush=True)
+    except (OSError, ValueError, KeyError):
+        pass
+
+    def horizon_for(k, base):
+        """How far a run must go to see anchor k after base (port frame, PCSX2 frame)."""
+        gap = max(0, anchors[k][0] - base[1])
+        return base[0] + max(gap * 13 // 10, gap + 1500)
+
+    first_anchor = min(needed) if needed else -1
+    horizon = 0 if placed else (horizon_for(first_anchor, (0, 0)) if first_anchor >= 0 else 600)
+    divergence, diverged_at, notes = None, None, []
+    order = sorted([(anchors[k][0], 0, 'anchor', k) for k in range(last_needed + 1)] +
+                   [(a['frame'], 1, 'action', i) for i, a in enumerate(actions)])
+    runs = []
+    for attempt in range(1, 41):
+        script = ','.join(f'{placed[i]}:{a["what"]}/{a["held"]}' for i, a in enumerate(actions)
+                          if a['kind'] == 'press' and i in placed) or None
+        shots = [(a['what'], placed[i]) for i, a in enumerate(actions) if a['kind'] == 'shot' and i in placed]
+        ram = [placed[i] for i, a in enumerate(actions) if a['kind'] == 'ram' and i in placed]
+        if placed:
+            horizon = max(horizon, max(placed[i] + actions[i].get('held', 0) for i in placed) + 30)
+        print(f'follow: run {attempt}, {len(placed)} of {len(actions)} moments placed, up to frame {horizon}', flush=True)
+        run, scenes, ending, card = launch(horizon, f'{args.name}-follow{attempt}', shots, script, quiet=True, ram=ram)
+        runs.append(run)
+        port_anchor, pos, base, new, need, notes = {}, 0, (0, 0), False, None, []
+        for _, _, kind, index in order:
+            if kind == 'anchor':
+                k = index
+                if new:  # this run did not have the presses just placed: its screens after them do not count
+                    need = horizon_for(k, base)
+                    break
+                target = anchors[k][1]
+                j = next((n for n in range(pos, len(scenes)) if scenes[n][1] == target and scenes[n][0] >= base[0]), None)
+                if j is None:
+                    if k not in needed:
+                        notes.append(f"PCSX2's screen 0x{target:x} (its frame {anchors[k][0]}) never came in the port")
+                        continue
+                    if horizon < horizon_for(k, base):
+                        need = horizon_for(k, base)
+                        break
+                    gap = anchors[k][0] - base[1]
+                    seen = ', '.join(f'0x{sc:x}@{f}' for f, sc in scenes if f >= base[0])[:300] or 'none'
+                    last = next((describe_action(actions[i]) for _, _, kd, i in reversed(order)
+                                 if kd == 'action' and i in placed and placed[i] <= base[0]), 'the boot')
+                    divergence = (f'after {last} (PCSX2 frame {base[1]}, port frame {base[0]}), PCSX2 showed screen '
+                                  f'0x{target:x} {gap} frames later; the port did not within {horizon - base[0]} frames '
+                                  f'(its screens from there: {seen})')
+                    diverged_at = base[0] + gap + 30
+                    break
+                port_anchor[k] = scenes[j][0]
+                pos, base = j + 1, (scenes[j][0], anchors[k][0])
+            else:
+                a = actions[index]
+                at = (port_anchor.get(a['anchor'], 0) if a['anchor'] >= 0 else 0) + a['delta']
+                if placed.get(index) != at:
+                    for later in [i for i in placed if i >= index]:  # moved: what follows is placed again
+                        del placed[later]
+                    placed[index] = at
+                    new = True
+                base = (at, a['frame'])
+        if divergence:
+            break
+        if need is None and not new:
+            break  # every moment was in this run, where PCSX2 had it: this run is the result
+        horizon = need if need is not None else 0
+    else:
+        divergence = 'the port could not be brought to follow PCSX2 in 40 runs'
+
+    if divergence:
+        # One more run with everything placed, and the port's picture where PCSX2's screen should have come.
+        shots = [(a['what'], placed[i]) for i, a in enumerate(actions) if a['kind'] == 'shot' and i in placed]
+        if diverged_at:
+            shots.append(('diverged', diverged_at))
+        script = ','.join(f'{placed[i]}:{a["what"]}/{a["held"]}' for i, a in enumerate(actions)
+                          if a['kind'] == 'press' and i in placed) or None
+        ram = [placed[i] for i, a in enumerate(actions) if a['kind'] == 'ram' and i in placed]
+        end = max([f for _, f in shots] + list(placed.values()) + [horizon]) + 30
+        run, scenes, ending, card = launch(end, args.name, shots, script, quiet=True, ram=ram)
+        runs.append(run)
+
+    # The memory read at each "ram" moment: the game's part (the PCSX2 run's), compressed; the 32 MiB files removed.
+    final = runs[-1]
+    for earlier in runs[:-1]:
+        shutil.rmtree(os.path.join(earlier, 'ram'), ignore_errors=True)
+    ram_dir = os.path.join(final, 'ram')
+    for i, a in enumerate(actions):
+        if a['kind'] != 'ram' or i not in placed:
+            continue
+        raw = os.path.join(ram_dir, f'ram_{placed[i]}.bin')
+        if os.path.isfile(raw) and memory:
+            with open(raw, 'rb') as f:
+                f.seek(memory['start'])
+                data = f.read(memory['end'] - memory['start'])
+            with open(os.path.join(ram_dir, a['what'] + '.bin.z'), 'wb') as f:
+                f.write(zlib.compress(data, 1))
+    if os.path.isdir(ram_dir):
+        for name in os.listdir(ram_dir):
+            if name.startswith('ram_') and name.endswith('.bin'):
+                os.remove(os.path.join(ram_dir, name))
+
+    extra = []
+    for i, a in enumerate(actions):
+        where = f'{a["delta"]:+d} from screen 0x{anchors[a["anchor"]][1]:x}' if a['anchor'] >= 0 else 'from the boot'
+        extra.append(f'follow: frame {placed[i]:6d}  {describe_action(a)}  (PCSX2 frame {a["frame"]}, {where})'
+                     if i in placed else f'follow: not reached  {describe_action(a)}  (PCSX2 frame {a["frame"]})')
+    extra += notes
+    extra.append(f'DIVERGED: {divergence}' if divergence else 'route done (PCSX2 followed)')
+    with open(os.path.join(game['results'], 'port_timeline.json'), 'w', encoding='utf-8') as f:
+        json.dump({'run': final, 'divergence': divergence or '', 'diverged_shot': 'diverged' if diverged_at else '',
+                   'memory': memory, 'ram': ram_dir if os.path.isdir(ram_dir) else '',
+                   'scenes': scenes,
+                   'placed': [{'kind': a['kind'], 'what': a['what'], 'port_frame': placed.get(i),
+                               'pcsx2_frame': a['frame'], 'anchor_scene': anchors[a['anchor']][1] if a['anchor'] >= 0 else None,
+                               'delta': a['delta']} for i, a in enumerate(actions)]}, f, indent=1)
+    if not divergence:
+        os.makedirs(cache_dir, exist_ok=True)
+        with open(cache_path, 'w', encoding='utf-8') as f:
+            json.dump({'fingerprint': fingerprint, 'placed': {str(i): v for i, v in placed.items()}}, f, indent=1)
+    write_result(final, scenes, ending, card, extra)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--frames', type=int, help="the game's frames to run (default 3000; with a route, how far past "
@@ -191,6 +392,8 @@ def main():
                         help='the port on the PC\'s clock as players run it (not deterministic): to tell a difference of '
                              'the deterministic mode from one of the port')
     parser.add_argument('--route', help='a route to follow (route.py): its presses found from the port\'s screens')
+    parser.add_argument('--follow', help="a PCSX2 run's timeline (probe.py's results/<game>/pcsx2_timeline.json) done "
+                                         "again in the port")
     parser.add_argument('--sound', action='store_true', help="the port's sound on (default: sent to a silent output of "
                                                              "the sound server: the game's sound is worked out the same)")
     parser.add_argument('--show', action='store_true', help='print the command and stop')
@@ -236,7 +439,7 @@ def main():
             base_env['PULSE_SINK'] = silent_sink['name']
     scene_line = re.compile(port['scene_log'])
 
-    def launch(frames, name, shots=(), script=None, quiet=False):
+    def launch(frames, name, shots=(), script=None, quiet=False, ram=()):
         """One run of the port: its folder, its screens [(frame, scene)], how it ended. shots: [(label, frame)]."""
         stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
         run = os.path.join(game['runs'], f'{stamp}-{name}')
@@ -257,6 +460,9 @@ def main():
                              '--capture-frames', ','.join(str(f) for f in sorted({f for _, f in shots}))]
         if script:
             program_args += ['--pad-script', windows_path(os.path.join(run, 'pad_script.txt'), prefix)]
+        if ram:  # the game's memory written at these frames (the engine's PS2X_RAM_DUMP): ram/ram_<frame>.bin
+            env['PS2X_RAM_DUMP'] = ','.join(str(f) for f in sorted(set(ram)))
+            env['PS2X_RAM_DUMP_DIR'] = windows_path(os.path.join(run, 'ram'), prefix)
         if flatpak:
             command = ['flatpak', 'run', f'--filesystem={os.path.dirname(game["runs"])}', f'--command={umu}']
             command += [f'--env={k}={v}' for k, v in env.items()] + [FLATPAK_ID] + program_args
@@ -268,6 +474,8 @@ def main():
         os.makedirs(os.path.join(run, 'user'))
         if shots:
             os.makedirs(os.path.join(run, 'shots'))
+        if ram:
+            os.makedirs(os.path.join(run, 'ram'))
         if script:
             with open(os.path.join(run, 'pad_script.txt'), 'w', encoding='utf-8') as f:
                 f.write(script + '\n')
@@ -331,6 +539,10 @@ def main():
             f.write('\n'.join(lines) + '\n')
         print('\n'.join(lines[2:]))
         print(f'written: {out}')
+
+    if args.follow:
+        follow(args, game, launch, write_result, base_env, game_dir, program)
+        return
 
     if not args.route:
         shots = [(f'frame_{int(n)}', int(n)) for n in args.shots.split(',') if n.strip()] if args.shots else []

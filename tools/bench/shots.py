@@ -120,6 +120,53 @@ def side_by_side(path, a, b, diff_rows):
     png.write(path, hw * 3, hh, rows)
 
 
+def zoom(base, a, b, diff_rows, cell=32):
+    """Where the two pictures differ most, cut out of both (and of the difference) and doubled when small:
+    <base>_zoom_pcsx2.png, _zoom_port.png, _zoom_diff.png; the box (x, y, w, h) in the game's 640x448, or None when the
+    pictures differ nowhere or nearly everywhere (the whole picture is then the zoom)."""
+    w, h = a[0], a[1]
+    cols, rows = (w + cell - 1) // cell, (h + cell - 1) // cell
+    counts = [[0] * cols for _ in range(rows)]
+    clear_level = min(255, CLEAR * 4)  # the difference picture holds each pixel's difference times four
+    total = 0
+    for y, line in enumerate(diff_rows):
+        row = counts[y // cell]
+        for x in range(0, w * 3, 3):
+            if line[x] > clear_level:
+                row[x // 3 // cell] += 1
+                total += 1
+    if total == 0 or total > w * h * 0.6:
+        return None
+    best = max((counts[r][c], r, c) for r in range(rows) for c in range(cols))
+    # The cells around the densest one that differ too (a quarter of its count or more), as one block.
+    keep, todo, threshold = set(), [(best[1], best[2])], max(1, best[0] // 4)
+    while todo:
+        r, c = todo.pop()
+        if (r, c) in keep or not (0 <= r < rows and 0 <= c < cols) or counts[r][c] < threshold:
+            continue
+        keep.add((r, c))
+        todo += [(r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)]
+    x0 = max(0, min(c for _, c in keep) * cell - cell // 2)
+    y0 = max(0, min(r for r, _ in keep) * cell - cell // 2)
+    x1 = min(w, (max(c for _, c in keep) + 1) * cell + cell // 2)
+    y1 = min(h, (max(r for r, _ in keep) + 1) * cell + cell // 2)
+    factor = 2 if (x1 - x0) <= w // 2 and (y1 - y0) <= h // 2 else 1
+    for suffix, source in (('pcsx2', a[2]), ('port', b[2]), ('diff', diff_rows)):
+        out = []
+        for y in range(y0, y1):
+            part = source[y][x0 * 3:x1 * 3]
+            if factor == 2:
+                wide = bytearray(len(part) * 2)
+                for i in range(3):
+                    wide[i::6] = part[i::3]
+                    wide[3 + i::6] = part[i::3]
+                out += [wide, bytearray(wide)]
+            else:
+                out.append(bytearray(part))
+        png.write(f'{base}_zoom_{suffix}.png', (x1 - x0) * factor, (y1 - y0) * factor, out)
+    return x0, y0, x1 - x0, y1 - y0
+
+
 def compare_folders(pcsx2_dir, port_dir, out_dir):
     """Each name in both folders compared; the table's lines."""
     os.makedirs(out_dir, exist_ok=True)
@@ -132,6 +179,10 @@ def compare_folders(pcsx2_dir, port_dir, out_dir):
         bright_a, bright_b, diff, clear, diff_rows = measure(a, b)
         side_by_side(os.path.join(out_dir, name), a, b, diff_rows)
         save_three(os.path.join(out_dir, name[:-4]), a, b, diff_rows)
+        box = zoom(os.path.join(out_dir, name[:-4]), a, b, diff_rows)
+        if box:
+            with open(os.path.join(out_dir, name[:-4] + '_zoom.txt'), 'w', encoding='utf-8') as f:
+                f.write('%d %d %d %d\n' % box)
         lines.append(f'{name[:-4]:<20} {bright_a:6.1f} {bright_b:6.1f} {diff:9.1f} {clear * 100:7.1f}%')
     def final(folder):  # the screenshots kept (not a still series, a dropped try or a folder)
         return {f for f in os.listdir(folder) if f.endswith('.png') and '~' not in f and '__' not in f}

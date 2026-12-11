@@ -1,4 +1,5 @@
-"""PINE client for PCSX2 (its IPC over a Unix socket): EE memory reads and writes, status.
+"""PINE client for PCSX2 (its IPC over a Unix socket): EE memory reads and writes, status, a block of memory read in
+batches (many reads in one message, as the protocol allows: the 32 MiB of main memory in a few seconds).
 
 PCSX2's PINE has no button presses: the bench presses through a virtual controller (later step).
 The socket is $XDG_RUNTIME_DIR/pcsx2.sock for the default slot (28011), pcsx2.sock.<slot> otherwise.
@@ -56,6 +57,28 @@ class Pine:
         if body[0] != 0:
             raise RuntimeError(f'PINE op {op} failed')
         return body[1:]
+
+    def read_block(self, address, size, batch=16384):
+        """size bytes from address (both multiples of 8), read 8 bytes at a time, `batch` reads a message (PCSX2 takes
+        messages up to 650000 bytes and answers up to 450000: 16384 reads are 81924 bytes, their answer 131077)."""
+        out = bytearray()
+        end = address + size
+        start = address
+        while start < end:
+            n = min(batch, (end - start) // 8)
+            addresses = struct.pack(f'<{n}I', *range(start, start + n * 8, 8))
+            message = bytearray(n * 5)
+            message[0::5] = bytes([READ64]) * n
+            for k in range(4):
+                message[1 + k::5] = addresses[k::4]
+            self.sock.sendall(struct.pack('<I', 4 + len(message)) + message)
+            answer = struct.unpack('<I', self._recv(4))[0]
+            body = self._recv(answer - 4)
+            if body[0] != 0 or len(body) != 1 + n * 8:
+                raise RuntimeError(f'PINE: reading {n * 8} bytes at 0x{start:x} failed')
+            out += body[1:]
+            start += n * 8
+        return bytes(out)
 
     def read32(self, address):
         return struct.unpack('<I', self._call(READ32, struct.pack('<I', address)))[0]

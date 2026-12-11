@@ -735,6 +735,40 @@ namespace bozo::host
             endReason_ = std::format("frame limit {} reached", opt_.frames);
             throw ee::EndRun{};
         }
+        // PS2X_RAM_DUMP=<frame>[,<frame>...] (the bench, tools/bench: the game's memory set beside PCSX2's at the same
+        // moment): the EE's main memory (32 MiB, laid out as on the console) written raw when each of these frames ends,
+        // to PS2X_RAM_DUMP_DIR/ram_<frame>.bin (the current folder without it).
+        static const std::vector<uint64_t> ramDumpAt = [] {
+            std::vector<uint64_t> at;
+            if (const char *e = std::getenv("PS2X_RAM_DUMP"))
+                for (const char *p = e; *p;)
+                {
+                    char *end = nullptr;
+                    const uint64_t f = std::strtoull(p, &end, 10);
+                    if (end == p)
+                        break;
+                    at.push_back(f);
+                    p = *end == ',' ? end + 1 : end;
+                }
+            std::sort(at.begin(), at.end());
+            at.erase(std::unique(at.begin(), at.end()), at.end());
+            return at;
+        }();
+        static size_t ramDumpNext = 0;
+        while (ramDumpNext < ramDumpAt.size() && stats_.frames >= ramDumpAt[ramDumpNext])
+        {
+            const uint64_t asked = ramDumpAt[ramDumpNext++];
+            const char *dir = std::getenv("PS2X_RAM_DUMP_DIR");
+            const std::string name = std::format("{}ram_{}.bin", dir && *dir ? std::string(dir) + "/" : std::string(), asked);
+            bool written = false;
+            if (std::FILE *f = std::fopen(name.c_str(), "wb"))
+            {
+                written = std::fwrite(d_->runtime().memory.ram(), 1, kRamSize, f) == kRamSize;
+                written = std::fclose(f) == 0 && written;
+            }
+            std::fprintf(stderr, "[bench] ram frame %llu (asked %llu): %s%s\n", static_cast<unsigned long long>(stats_.frames),
+                         static_cast<unsigned long long>(asked), name.c_str(), written ? "" : " NOT WRITTEN");
+        }
         if (stopRequested_.load(std::memory_order_relaxed))
         {
             endReason_ = "stopped";

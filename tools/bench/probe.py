@@ -17,7 +17,11 @@ the bench's PCSX2. The probe turns on what it needs there (PINE, fast boot) afte
 once), and turns off the widescreen patches and cheats: the game as it is. Its memory card is a new one in the run's
 folder (runs/<game>/<date>-pcsx2/memcards/Mcd001.ps2: empty, or the given card's saves), the same as port.py gives
 the port; PCSX2's settings point to it (its second slot off). The disc must be the game's (its serial, checked).
-The result: results/<game>/pcsx2_probe.txt.
+The result: results/<game>/pcsx2_probe.txt, and results/<game>/pcsx2_timeline.json: every screen, press and screenshot
+with the game's frame it happened at (port.py --follow does the same in the port at the same moments of the game), and
+the game's memory read at each screenshot (its executable's part of it: its variables, where the disc's ELF lies,
+ps2_disc.py; through PINE, twice in a row: what changes between the two reads is the game's moving data, left out when
+the memories are compared), in the run's ram/ folder.
 
 Presses and screenshots go through the bench's virtual controller (vpad.py: /dev/uinput, set up once). PCSX2 is
 told to see that pad alone (the player's controllers ignored), on its port 1, and its screenshot is bound to the pad's
@@ -25,6 +29,7 @@ guide button: no keyboard, no focused window needed.
 """
 import argparse
 import datetime
+import json
 import os
 import re
 import shutil
@@ -34,6 +39,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_game  # noqa: E402
+import ps2_disc  # noqa: E402
 import route as routes  # noqa: E402
 import vpad  # noqa: E402
 from pine import Pine, DEFAULT_SLOT, STATUS_NAMES  # noqa: E402
@@ -135,6 +141,7 @@ def main():
     parser.add_argument('--press', action='append', help='presses: FRAME:BUTTON[/FRAMES], comma-separated or repeated')
     parser.add_argument('--shots', help="screenshots at these game frames (comma-separated)")
     parser.add_argument('--route', help='a route to follow (route.py); the run stops at its end, or at --frames')
+    parser.add_argument('--no-ram', action='store_true', help="no reading of the game's memory at the screenshots")
     parser.add_argument('--stall', type=float, default=30.0,
                         help="seconds without a new game frame before the run is called stalled and stopped (default 30)")
     bench_game.add_argument(parser)
@@ -192,32 +199,50 @@ def main():
     set_ini(INI, settings)
 
     out_path = os.path.join(game['results'], 'pcsx2_probe.txt')
+    timeline_path = os.path.join(game['results'], 'pcsx2_timeline.json')
+    if os.path.exists(timeline_path):
+        os.remove(timeline_path)
+    ram_dir = os.path.join(os.path.dirname(cards), 'ram')
+    memory = None
+    if not args.no_ram:
+        try:
+            memory = ps2_disc.game_memory(iso)
+        except (OSError, ValueError) as e:
+            print(f'note: the game\'s memory will not be read ({e})', flush=True)
+    # The run's events with the game's frame of each: ['scene', frame, scene], ['down' / 'up', frame, button],
+    # ['shot', frame, name], ['ram', frame, name, frame at the end of the reading].
+    events = []
+    finished = False
     pcsx2 = subprocess.Popen([APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, env=environment)
     releases = []   # (frame, button): presses to let go of
     known = set()
 
-    def take_still(label, frame):
-        """Screenshots one after the other until two in a row are nearly the same (route.py's "shot ... still"); the
-        last one kept as <label>.png, the others removed."""
+    def take_still(label):
+        """Screenshots one after the other until two in a row are nearly the same (route.py's "shot ... still"), within
+        route.STILL_WITHIN of the game's frames from the first one (PCSX2 runs on while a screenshot is written: at its
+        full speed, a few hundred frames a screenshot); the last one kept as <label>.png, the others removed. Its frame,
+        or None."""
         import shots as pictures
-        previous, index = None, 0
+        previous, index, first = None, 0, None
         while True:
             name = f'{label}__{index}'
-            take_shot(name, frame)
+            at = take_shot(name)
             path = os.path.join(shots_dir, name + '.png')
-            if not os.path.isfile(path):
-                return
+            if at is None or not os.path.isfile(path):
+                return None
+            first = at if first is None else first
             current = pictures.prepare(path)
-            if previous is not None:
-                if pictures.nearly_same(previous[1], current, routes.STILL_CLEAR):
-                    break
+            if previous is not None and pictures.nearly_same(previous[1], current, routes.STILL_CLEAR):
+                break
             try:
                 now_frame = pine.read32(frame_word)
             except RuntimeError:
-                now_frame = frame
-            if previous is not None and (index >= 7 or (args.normal_speed and now_frame - frame > routes.STILL_WITHIN)):
-                lines.append(f'screenshot {label}: the picture never came to rest ({index + 1} screenshots, frames {frame} to {now_frame})')
+                now_frame = at
+            # The next one would come about as long after this one as this one took: past the limit, this one is kept.
+            if index >= 7 or now_frame - first + (now_frame - at) > routes.STILL_WITHIN:
+                lines.append(f'screenshot {label}: the picture never came to rest ({index + 1} screenshots, frames '
+                             f'{first} to {at})')
                 break
             if previous is not None:
                 os.remove(previous[0])
@@ -226,14 +251,20 @@ def main():
             os.remove(previous[0])
         os.replace(path, os.path.join(shots_dir, label + '.png'))
         known.add(label + '.png')
-        lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  screenshot {label}.png (still, '
-                     f'{index + 1} taken)')
+        lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  screenshot {label}.png (still, {index + 1} taken)')
+        return at
 
-    def take_shot(label, frame):
+    def take_shot(label):
         """A screenshot (the pad's guide), waited for: PCSX2 names its files to the second, so a second one asked
-        before the first is written would be lost. The game goes on meanwhile; the line gives the frame it was asked
-        at. Up to 3 s, else noted as missing."""
-        pad.tap('GUIDE', 0.05)
+        before the first is written would be lost. The game goes on meanwhile; the frame read as the button goes down
+        is the screenshot's (PCSX2 takes it at the next picture). Up to 3 s, else noted as missing. Its frame, or None."""
+        pad.set('GUIDE', True)
+        try:
+            at = pine.read32(frame_word)
+        except RuntimeError:
+            at = frame
+        time.sleep(0.05)
+        pad.set('GUIDE', False)
         deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline:
             new = [f for f in os.listdir(shots_dir) if f not in known and f.endswith('.png')]
@@ -244,10 +275,41 @@ def main():
                     continue
                 os.rename(path, os.path.join(shots_dir, f'{label}.png'))
                 known.add(f'{label}.png')
-                lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  screenshot {label}.png')
-                return
+                lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  screenshot {label}.png')
+                return at
             time.sleep(0.01)
-        lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  screenshot {label} never written')
+        lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  screenshot {label} never written')
+        return None
+
+    def read_memory(label):
+        """The game's main memory, twice in a row (label_a, label_b), compressed in the run's ram/ folder. The game runs
+        on during a reading (PINE cannot pause PCSX2): what differs between the two is moving data."""
+        import zlib
+        nonlocal pine, memory
+        if memory is None:
+            return
+        os.makedirs(ram_dir, exist_ok=True)
+        for part in 'ab':
+            try:
+                began = pine.read32(frame_word)
+                data = pine.read_block(memory['start'], memory['end'] - memory['start'])
+                ended = pine.read32(frame_word)
+            except (RuntimeError, ConnectionError, OSError) as e:
+                # Not read: no more readings this run, and PINE's connection made again (a refused message may have
+                # left it out of step).
+                lines.append(f'memory {label}: not read ({e}); no more readings this run')
+                memory = None
+                try:
+                    pine.close()
+                except OSError:
+                    pass
+                pine = Pine(timeout=10.0)
+                return
+            with open(os.path.join(ram_dir, f'{label}_{part}.bin.z'), 'wb') as f:
+                f.write(zlib.compress(data, 1))
+            events.append(['ram', began, f'{label}_{part}', ended, memory['start']])
+            lines.append(f'{time.monotonic() - start:8.2f} s  frame {began:6d}  memory {label}_{part} (to frame {ended})')
+
     lines = []
     try:
         pine = Pine(timeout=60.0)
@@ -285,29 +347,43 @@ def main():
                              f'{args.stall:.0f} s (scene 0x{now:x})')
                 print(lines[-1], flush=True)
                 break
+            if now != scene:
+                line = f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  scene 0x{now:x}'
+                lines.append(line)
+                print(line, flush=True)
+                scene = now
+                events.append(['scene', frame, now])
             # Presses and screenshots, on the game's frame counter (a press lands within a frame or so: the pad is
             # read by PCSX2 at its own pace).
             while presses and frame >= presses[0][0]:
                 at, button, held = presses.pop(0)
                 pad.set(button, True)
+                events.append(['down', frame, button])
                 releases.append((frame + held, button))
                 lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  press {button} (asked {at}, {held} frames)')
             for item in [r for r in releases if frame >= r[0]]:
                 pad.set(item[1], False)
+                events.append(['up', frame, item[1]])
                 releases.remove(item)
             if shots and frame >= shots[0]:
-                take_shot(f'frame_{shots.pop(0)}', frame)
+                name = f'frame_{shots.pop(0)}'
+                at = take_shot(name)
+                if at is not None:
+                    events.append(['shot', at, name])
             if live:
                 try:
                     for action, what in live.update(frame, now):
                         if action == 'down':
                             pad.set(what, True)
+                            events.append(['down', frame, what])
                         elif action == 'up':
                             pad.set(what, False)
-                        elif action == 'still':
-                            take_still(what, frame)
+                            events.append(['up', frame, what])
                         else:
-                            take_shot(what, frame)
+                            at = take_still(what) if action == 'still' else take_shot(what)
+                            if at is not None:
+                                events.append(['shot', at, what])
+                                read_memory(what)
                         lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  route: {action} {what}')
                 except routes.RouteError as e:
                     lines.append(f'route stopped: {e}')
@@ -316,12 +392,8 @@ def main():
                     break
                 if live.finished():
                     lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  route done')
+                    finished = True
                     break
-            if now != scene:
-                line = f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  scene 0x{now:x}'
-                lines.append(line)
-                print(line, flush=True)
-                scene = now
             if frame >= args.frames:
                 lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  stop ({polls} reads, '
                              f'status {STATUS_NAMES.get(pine.status(), "?")})')
@@ -340,6 +412,9 @@ def main():
             pcsx2.kill()
         with open(out_path, 'w', encoding='utf-8') as f:
             f.write('\n'.join(lines) + '\n')
+        with open(timeline_path, 'w', encoding='utf-8') as f:
+            json.dump({'run': os.path.dirname(cards), 'route': args.route or '', 'complete': finished,
+                       'ram': ram_dir if os.path.isdir(ram_dir) else '', 'memory': memory, 'events': events}, f, indent=0)
         print(f'written: {out_path}')
 
 

@@ -21,7 +21,8 @@ A route is a text file, one command a line ('#' starts a comment):
 The buttons: CROSS, CIRCLE, SQUARE, TRIANGLE, L1, R1, L2, R2, L3, R3, SELECT, START, UP, DOWN, LEFT, RIGHT.
 PCSX2 follows a route live (probe.py reads the screen through PINE and presses with the virtual pad). The port has no
 live reading yet: port.py finds each press's frame from the port's own log, run again after each new press
-(deterministic: the frames before a press are the same every time), then writes the port's pad script.
+(deterministic: the frames before a press are the same every time), then writes the port's pad script. bench.py does
+not use that search: the port follows what PCSX2 did (port.py --follow), so both show the same moments of the game.
 """
 import re
 
