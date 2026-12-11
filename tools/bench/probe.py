@@ -167,8 +167,28 @@ def main():
     pcsx2 = subprocess.Popen([APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, env=environment)
     releases = []   # (frame, button): presses to let go of
-    taken = []      # (name, frame when taken): screenshots waiting for their file
     known = set()
+
+    def take_shot(label, frame):
+        """A screenshot (the pad's guide), waited for: PCSX2 names its files to the second, so a second one asked
+        before the first is written would be lost. The game goes on meanwhile; the line gives the frame it was asked
+        at. Up to 3 s, else noted as missing."""
+        pad.tap('GUIDE', 0.05)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            new = [f for f in os.listdir(shots_dir) if f not in known and f.endswith('.png')]
+            if new:
+                path = os.path.join(shots_dir, new[0])
+                size = -1
+                while os.path.getsize(path) != size:  # written whole
+                    size = os.path.getsize(path)
+                    time.sleep(0.05)
+                os.rename(path, os.path.join(shots_dir, f'{label}.png'))
+                known.add(f'{label}.png')
+                lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  screenshot {label}.png')
+                return
+            time.sleep(0.01)
+        lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  screenshot {label} never written')
     lines = []
     try:
         pine = Pine(timeout=60.0)
@@ -208,8 +228,7 @@ def main():
                 pad.set(item[1], False)
                 releases.remove(item)
             if shots and frame >= shots[0]:
-                pad.tap('GUIDE', 0.05)
-                taken.append((f'frame_{shots.pop(0)}', frame))
+                take_shot(f'frame_{shots.pop(0)}', frame)
             if live:
                 try:
                     for action, what in live.update(frame, now):
@@ -218,27 +237,16 @@ def main():
                         elif action == 'up':
                             pad.set(what, False)
                         else:
-                            pad.tap('GUIDE', 0.05)
-                            taken.append((what, frame))
+                            take_shot(what, frame)
                         lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  route: {action} {what}')
                 except routes.RouteError as e:
                     lines.append(f'route stopped: {e}')
                     print(lines[-1], flush=True)
                     live = None
                     break
-                if live.finished() and not taken:
+                if live.finished():
                     lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  route done')
                     break
-            if taken:
-                new = sorted(f for f in os.listdir(shots_dir) if f not in known)
-                for name in new:
-                    if not taken:
-                        break
-                    label, at = taken.pop(0)
-                    target = f'{label}.png'
-                    os.rename(os.path.join(shots_dir, name), os.path.join(shots_dir, target))
-                    lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  screenshot {target}')
-                    known.add(target)
             if now != scene:
                 line = f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  scene 0x{now:x}'
                 lines.append(line)
@@ -252,14 +260,6 @@ def main():
         else:
             lines.append(f'timeout after {args.timeout:.0f} s at frame {frame}')
         pine.close()
-        if taken:
-            time.sleep(2)  # the last screenshots' files
-            for name in sorted(f for f in os.listdir(shots_dir) if f not in known):
-                if taken:
-                    label, at = taken.pop(0)
-                    os.rename(os.path.join(shots_dir, name), os.path.join(shots_dir, f'{label}.png'))
-                    lines.append(f'frame {at:6d}  screenshot {label}.png')
-        lines += [f'screenshot {label} never written' for label, _ in taken]
     finally:
         if pad:
             pad.close()

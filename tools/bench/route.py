@@ -116,6 +116,7 @@ class Live:
         self.since = None     # the frame the current step started at
         self.release = None   # (frame, button) of a press being held
         self.done = []        # (step, frame)
+        self.ended = None     # the frame the last step ended at
 
     def finished(self):
         return self.index >= len(self.steps) and self.release is None
@@ -130,7 +131,9 @@ class Live:
         while self.index < len(self.steps) and self.release is None:
             step = self.steps[self.index]
             if self.since is None:
-                self.since = frame
+                # A step starts where the last one ended (as resolve() lays them out), not when it is first looked at:
+                # a screenshot that took a moment does not push the following waits back.
+                self.since = self.ended if self.ended is not None else frame
             kind = step[0]
             if kind == 'screen':
                 if scene != step[1]:
@@ -145,7 +148,9 @@ class Live:
                 self.release = (frame + step[2], step[1])
             elif kind == 'shot':
                 actions.append(('shot', step[1]))
-            self.done.append((step, frame))
+            at = frame if kind == 'screen' else (self.since + step[1] if kind == 'wait' else frame)
+            self.done.append((step, at))
             self.index += 1
             self.since = None
+            self.ended = at + step[2] if kind == 'press' else at
         return actions
