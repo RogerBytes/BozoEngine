@@ -26,7 +26,12 @@ without writing them:
     [texture packs](docs/texture-replace.md) (PNG or BC7 DDS files drawn instead of the game's textures, made from the
     texture dump's files: `PS2X_TEXTURE_DUMP=1`);
   - the frame rate: the game's, or the monitor's with the frames between interpolated.
-- **Play:** controls and gamepads rebound in the Controls tab (gamepad buttons named as the controller labels them),
+- **A settings window made for a controller** (F2, or the gamepad's middle button): the game dimmed behind a panel,
+  its sections on the left (LB / RB step through them), each setting a row saying what it does, switches and side by
+  side choices instead of drop-down lists; `PS2X_UI_FONT` picks its font (the system's interface font by default).
+  `bozo-panel-preview` (`tests/app/panel_preview.cpp`) draws it without a game, as a PNG.
+- **Play:** controls and gamepads rebound in the Controls tab, the controller's and the keyboard and mouse's apart
+  (gamepad buttons named as the controller labels them),
   multitap, fast forward, pause in the background, and Quit game in the settings window for a controller-only player.
 - **[RecompLauncher](https://recomplauncher.com):** started from its Big Picture mode, a game set to windowed opens
   borderless full screen; the controller it reports names the buttons; the log says it started the game
@@ -34,7 +39,8 @@ without writing them:
 - **[Save states](docs/save-states.md):** F5 saves, F7 loads, F6 picks a slot; a state loads in a new process too.
 - **Tools:** a frame rate counter (F3); a sampling profiler (F2, Profiler tab); ReShade's effects under the HUD
   (Windows).
-- **Its own tabs** beside Controls and Video (`bozo/app/settings_tabs.h`): cheats, a port's own options.
+- **Its own tabs** beside Controls and Video (`bozo/app/settings_tabs.h`): cheats, a port's own options, drawn with
+  the window's rows (`ui::toggleRow`, `ui::choiceRow`, `ui::sliderRow`, `ui::beginRow` / `ui::endRow`) to look like it.
 - **Its saves, settings and logs** in a user folder (`%APPDATA%\<port>`, `~/.local/share/<port>`), with a crash
   report (Windows) and message boxes instead of a silent exit.
 
