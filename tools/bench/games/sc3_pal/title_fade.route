@@ -1,0 +1,35 @@
+# Soulcalibur III (PAL): the title screen's fade-in, shot every 10 frames from its first frame, then START. Made for the
+# first difference the bench found (2026-12-11): 60 frames after the title came, START opened the mode menu in the
+# port but not in PCSX2, whose picture was still fading in.
+screen 0xc within 4000   # the intro film
+wait 60
+press START              # skips the film
+screen 0x6               # the title screen
+shot t000
+wait 10
+shot t010
+wait 10
+shot t020
+wait 10
+shot t030
+wait 10
+shot t040
+wait 10
+shot t050
+wait 10
+shot t060
+wait 10
+shot t070
+wait 10
+shot t080
+wait 10
+shot t090
+wait 10
+shot t100
+wait 10
+shot t110
+wait 10
+shot t120
+press START              # 120 frames after the title came
+wait 120
+shot after_title

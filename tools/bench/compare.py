@@ -5,6 +5,9 @@ order; each screen's length (frames until the next one) is what is compared.
 
   python3 compare.py                 the table, also written to results/<game>/compare.txt
   python3 compare.py --game sc3_pal  the game's settings (games/*.toml; default: the only one there)
+  python3 compare.py --shots         also the screenshots of the same name (shots.py), from the last PCSX2 run and
+                                     the last port run that have some: results/<game>/shots.txt, and the pictures side
+                                     by side in results/<game>/shots/
 """
 import argparse
 import os
@@ -26,8 +29,11 @@ def screens(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--shots', action='store_true', help='also compare the screenshots of the same name')
     bench_game.add_argument(parser)
-    results = bench_game.load(parser.parse_args().game)['results']
+    args = parser.parse_args()
+    game = bench_game.load(args.game)
+    results = game['results']
     for name in ('pcsx2_probe.txt', 'port_probe.txt'):
         if not os.path.isfile(os.path.join(results, name)):
             raise SystemExit(f'not found: {os.path.join(results, name)} (run probe.py and port.py first)')
@@ -62,6 +68,39 @@ def main():
     print(text)
     with open(os.path.join(results, 'compare.txt'), 'w', encoding='utf-8') as f:
         f.write(text + '\n')
+    if args.shots:
+        compare_shots(game)
+
+
+def last_run_with_shots(runs, kind):
+    """The newest run folder of this kind (pcsx2, or the port's final run: not its route searches) holding shots."""
+    if not os.path.isdir(runs):
+        return None
+    for name in sorted(os.listdir(runs), reverse=True):
+        if kind == 'pcsx2' and not name.endswith('-pcsx2'):
+            continue
+        if kind == 'port' and (name.endswith('-pcsx2') or name.endswith('-build') or '-route' in name):
+            continue
+        shots_dir = os.path.join(runs, name, 'shots')
+        if os.path.isdir(shots_dir) and any(f.endswith('.png') for f in os.listdir(shots_dir)):
+            return os.path.join(runs, name)
+    return None
+
+
+def compare_shots(game):
+    import shots
+    pcsx2 = last_run_with_shots(game['runs'], 'pcsx2')
+    port = last_run_with_shots(game['runs'], 'port')
+    if not pcsx2 or not port:
+        raise SystemExit('screenshots: a PCSX2 run and a port run with shots are needed (a route with "shot" steps)')
+    out = os.path.join(game['results'], 'shots')
+    lines = [f'PCSX2: {os.path.basename(pcsx2)}', f'port:  {os.path.basename(port)}']
+    lines += shots.compare_folders(os.path.join(pcsx2, 'shots'), os.path.join(port, 'shots'), out)
+    text = '\n'.join(lines)
+    print('\n' + text)
+    with open(os.path.join(game['results'], 'shots.txt'), 'w', encoding='utf-8') as f:
+        f.write(text + '\n')
+    print(f'the pictures side by side (PCSX2, port, difference): {out}')
 
 
 if __name__ == '__main__':
