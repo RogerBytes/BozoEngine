@@ -1,0 +1,16 @@
+# Soulcalibur III (PAL): the boot's screens, no button pressed. Plain pictures (the logos, "Produced by NAMCO") and the
+# two films, each taken well into its screen: where the port's picture is brighter than PCSX2's (2026-12-11: x1.3 to
+# x1.6 on the title and the menus), these tell a difference of the whole display (these too) from one of the 3D, the
+# blending and the menus' effects (these the same).
+screen 0x1d within 2000             # the logos
+wait 150
+shot logos
+screen 0x1e                         # the publisher's film
+wait 600
+shot publisher_film
+screen 0x31                         # "Produced by NAMCO"
+wait 150
+shot produced_by
+screen 0xc                          # the intro film
+wait 600
+shot intro_film
