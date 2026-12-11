@@ -17,7 +17,8 @@
 #   ps2_memcard.py check  <card.ps2>                                 the card read whole, every page's ECC checked
 #   ps2_memcard.py selftest                                          builds, reads back and compares sample cards
 #
-# A card's dates are the console's clock, Japan time (UTC+9); a folder's are its files' modification times.
+# A card's dates are the console's clock, Japan time (UTC+9); a folder's are its files' modification times. The same
+# saves give the same card bytes as the engine's runtime/libs/mc_image.cpp (the settings window's Memory cards tab).
 """Moves saves between a PS2 memory card image (.ps2) and a BozoEngine port's memory card folder."""
 
 import argparse
@@ -270,7 +271,9 @@ def build_card(saves):
         for i in range(count):
             clusters[ALLOC_OFFSET + first + i][:] = data[i * CLUSTER:(i + 1) * CLUSTER].ljust(CLUSTER, b"\0")
 
-    root = Entry("", children=list(saves))
+    # The root's dates: the latest save's (the same saves give the same bytes, the engine's mc_image.cpp included).
+    latest = max((s.modified for s in saves), default=None)
+    root = Entry("", children=list(saves), created=latest, modified=latest)
     root_count = len(root.children) + 2
     root_first = allocate(b"\0" * (root_count * 512))
     write_dir(root, 0, ROOT_PARENT_MODE, root_first)
@@ -315,7 +318,8 @@ def _when(path):
 def read_folder(folder, only=None):
     def walk(path):
         out = []
-        for name in sorted(os.listdir(path)):
+        # In the order the engine's card lists them (McCard on a Linux host: write time, then name).
+        for name in sorted(os.listdir(path), key=lambda n: (os.stat(os.path.join(path, n)).st_mtime_ns, n)):
             full = os.path.join(path, name)
             if os.path.isdir(full):
                 out.append(Entry(name, children=walk(full), created=_when(full), modified=_when(full)))
