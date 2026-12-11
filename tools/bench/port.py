@@ -299,8 +299,8 @@ def main():
         print(f'route: the presses found last time ({len(presses)}), one run to check them', flush=True)
         run, scenes, ending, card = launch(cached['end'], args.name, shots, script)
         resolved, stop = routes.resolve(steps, scenes, cached['end'])
-        found = [(frame, step[1], step[2]) for step, frame in resolved if step[0] == 'press']
-        if stop is None and found == presses and [(st[1], fr) for st, fr in resolved if st[0] == 'shot'] == shots:
+        found = sorted({(frame, step[1], step[2]) for step, frame in resolved if step[0] == 'press'})
+        if stop is None and found == sorted(presses) and [(st[1], fr) for st, fr in resolved if st[0] == 'shot'] == shots:
             extra = [f'route: frame {frame:6d}  {routes.describe(step)}' for step, frame in resolved]
             extra.append('route done (the presses found last time, checked)')
             write_result(run, scenes, ending, card, extra)

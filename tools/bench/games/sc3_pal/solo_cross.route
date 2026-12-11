@@ -1,0 +1,19 @@
+# Soulcalibur III (PAL): does the mode menu take CROSS in PCSX2? (2026-12-11: CROSS 240 frames after the menu came
+# opened the Solo book in the port, not in PCSX2.) Ten seconds on the menu first, then CROSS three times, a screenshot
+# after each.
+screen 0xc within 4000
+wait 60
+press START until change
+screen 0x6
+press START until change
+wait 600
+shot menu_10s
+press CROSS 10
+wait 120
+shot cross1
+press CROSS 10
+wait 120
+shot cross2
+press CROSS 10
+wait 120
+shot cross3
