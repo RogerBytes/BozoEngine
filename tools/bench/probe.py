@@ -44,6 +44,9 @@ INI = os.path.join(HOME, '.config', 'PCSX2', 'inis', 'PCSX2.ini')
 
 SETTINGS = {
     'UI': {'StartPaused': 'false', 'PauseOnFocusLoss': 'false', 'ConfirmShutdown': 'false'},
+    # As fast as the PC goes (no speed limit, no vsync): the game is the same, PCSX2 counts its own time.
+    'Framerate': {'NominalScalar': '0'},
+    'EmuCore/GS': {'VsyncEnable': 'false'},
     'EmuCore': {'EnablePINE': 'true', 'PINESlot': str(DEFAULT_SLOT), 'EnableFastBoot': 'true', 'EnableCheats': 'false',
                 'EnableWideScreenPatches': 'false', 'EnableNoInterlacingPatches': 'false',
                 'SaveStateOnShutdown': 'false'},
@@ -126,6 +129,7 @@ def main():
     parser.add_argument('--frames', type=int, help="the game's frame to stop at (default 3000; with a route, its end)")
     parser.add_argument('--timeout', type=float, default=600.0, help='seconds before giving up (default 600)')
     parser.add_argument('--card', help='a .ps2 card or a port card folder to start with (default: an empty card)')
+    parser.add_argument('--normal-speed', action='store_true', help="PCSX2 at the console's speed (default: no limit)")
     parser.add_argument('--sound', action='store_true', help="PCSX2's sound on, at 15 %% (default: muted; the game's sound "
                                                              "is worked out the same either way)")
     parser.add_argument('--press', action='append', help='presses: FRAME:BUTTON[/FRAMES], comma-separated or repeated')
@@ -160,6 +164,9 @@ def main():
     with open(os.path.join(cards, 'Mcd001.ps2'), 'wb') as f:
         f.write(memcard.build_card(saves))
     settings = dict(SETTINGS)
+    if args.normal_speed:
+        settings['Framerate'] = {'NominalScalar': '1'}
+        settings['EmuCore/GS'] = {'VsyncEnable': 'true'}
     # Muted by default (the sound is still emulated: the game runs the same), at 15 % with --sound.
     settings['SPU2/Output'] = {'OutputMuted': 'false' if args.sound else 'true', 'OutputVolume': '15' if args.sound else '100'}
     settings['Folders'] = {'MemoryCards': cards}
@@ -209,8 +216,8 @@ def main():
                 now_frame = pine.read32(frame_word)
             except RuntimeError:
                 now_frame = frame
-            if previous is not None and now_frame - frame > routes.STILL_WITHIN:
-                lines.append(f'screenshot {label}: the picture never came to rest within {routes.STILL_WITHIN} frames')
+            if previous is not None and (index >= 7 or (args.normal_speed and now_frame - frame > routes.STILL_WITHIN)):
+                lines.append(f'screenshot {label}: the picture never came to rest ({index + 1} screenshots, frames {frame} to {now_frame})')
                 break
             if previous is not None:
                 os.remove(previous[0])

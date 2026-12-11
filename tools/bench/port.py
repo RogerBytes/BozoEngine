@@ -52,6 +52,7 @@ SETTINGS = {
     'PS2X_PAUSE_IN_BACKGROUND': '0',
     'PS2X_RENDER_SCALE': '1',
     'PS2X_TEXTURE_UPSCALE': 'off',
+    'PS2X_WINDOW_SIZE': '640x480',  # the game's own size: smaller screenshots, written faster (the picture is the same)
     'WINEDEBUG': '-all',
     'UMU_RUNTIME_UPDATE': '0',      # no update check before each run
 }
