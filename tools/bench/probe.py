@@ -116,6 +116,8 @@ def main():
     parser.add_argument('--press', action='append', help='presses: FRAME:BUTTON[/FRAMES], comma-separated or repeated')
     parser.add_argument('--shots', help="screenshots at these game frames (comma-separated)")
     parser.add_argument('--route', help='a route to follow (route.py); the run stops at its end, or at --frames')
+    parser.add_argument('--stall', type=float, default=30.0,
+                        help="seconds without a new game frame before the run is called stalled and stopped (default 30)")
     bench_game.add_argument(parser)
     args = parser.parse_args()
     game = bench_game.load(args.game)
@@ -197,9 +199,10 @@ def main():
         serial = None
         start = time.monotonic()
         scene, frame, polls = None, 0, 0
+        last_frame, last_change = None, time.monotonic()
         while time.monotonic() - start < args.timeout:
             if pcsx2.poll() is not None:
-                lines.append('PCSX2 closed before the end')
+                lines.append(f'PCSX2 CLOSED before the end (code {pcsx2.returncode})')
                 break
             if serial is None:
                 try:  # the disc's serial, once PCSX2 has it running (asked too early, PINE says no)
@@ -217,6 +220,14 @@ def main():
                 time.sleep(0.05)
                 continue
             polls += 1
+            # The watchdog: the game's frame counter stuck (a hang, a crash PCSX2 survives) ends the run.
+            if frame != last_frame:
+                last_frame, last_change = frame, time.monotonic()
+            elif time.monotonic() - last_change > args.stall:
+                lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  STALLED: no new frame for '
+                             f'{args.stall:.0f} s (scene 0x{now:x})')
+                print(lines[-1], flush=True)
+                break
             # Presses and screenshots, on the game's frame counter (a press lands within a frame or so: the pad is
             # read by PCSX2 at its own pace).
             while presses and frame >= presses[0][0]:

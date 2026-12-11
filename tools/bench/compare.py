@@ -27,18 +27,11 @@ def screens(path):
     return out
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--shots', action='store_true', help='also compare the screenshots of the same name')
-    bench_game.add_argument(parser)
-    args = parser.parse_args()
-    game = bench_game.load(args.game)
-    results = game['results']
-    for name in ('pcsx2_probe.txt', 'port_probe.txt'):
-        if not os.path.isfile(os.path.join(results, name)):
-            raise SystemExit(f'not found: {os.path.join(results, name)} (run probe.py and port.py first)')
-    pcsx2 = screens(os.path.join(results, 'pcsx2_probe.txt'))
-    port = screens(os.path.join(results, 'port_probe.txt'))
+def compare_screens(pcsx2_path, port_path):
+    """The two runs' screens side by side; (the table's lines, the problems: [(severity, text)])."""
+    pcsx2 = screens(pcsx2_path)
+    port = screens(port_path)
+    problems = []
     lines = [f'{"screen":>8}  {"PCSX2":>7} {"lasts":>6}   {"port":>7} {"lasts":>6}   difference']
     j = 0
     for i, (scene, frame) in enumerate(pcsx2):
@@ -46,6 +39,7 @@ def main():
         lasts = pcsx2[i + 1][1] - frame if i + 1 < len(pcsx2) else None
         if k is None:
             lines.append(f'{scene:>8}  {frame:7d} {lasts if lasts is not None else "":>6}   {"missing":>7}')
+            problems.append((2, f'screen {scene} (PCSX2, frame {frame}) never came in the port'))
             continue
         j = k + 1
         port_frame = port[k][1]
@@ -62,8 +56,23 @@ def main():
     beyond = [s for s, _ in port[last + 1:]]
     if skipped:
         lines.append('screens of the port only: ' + ', '.join(skipped))
+        problems.append((2, 'screens of the port only (PCSX2 never showed them): ' + ', '.join(skipped)))
     if beyond:
         lines.append('past the end of the PCSX2 run (run it further to compare them): ' + ', '.join(beyond))
+    return lines, problems
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--shots', action='store_true', help='also compare the screenshots of the same name')
+    bench_game.add_argument(parser)
+    args = parser.parse_args()
+    game = bench_game.load(args.game)
+    results = game['results']
+    for name in ('pcsx2_probe.txt', 'port_probe.txt'):
+        if not os.path.isfile(os.path.join(results, name)):
+            raise SystemExit(f'not found: {os.path.join(results, name)} (run probe.py and port.py first)')
+    lines, _ = compare_screens(os.path.join(results, 'pcsx2_probe.txt'), os.path.join(results, 'port_probe.txt'))
     text = '\n'.join(lines)
     print(text)
     with open(os.path.join(results, 'compare.txt'), 'w', encoding='utf-8') as f:

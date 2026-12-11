@@ -66,6 +66,7 @@ given 12 of the host's 16 threads (WinBoat's `CPU_CORES: "12"` in `~/.winboat/do
 | `route.py` | Routes: where to go in a game, written once for both runs and anchored on the game's screens (`screen 0x6`, `wait 30`, `press START`, `press START until change` — pressed again every 30 frames until the screen changes, for screens that take presses only once loaded, later in PCSX2 than in the port —, `shot title`; see the file's top). PCSX2 follows a route live (`probe.py --route`). The port, which cannot be read live yet, finds each press's frame from its own log: `port.py --route` runs it again after each new press (deterministic, so the frames before a press do not change), then a last run takes the screenshots; the port's pad script for the route is kept (`results/<game>/port_route_pad_script.txt`), and the presses found are kept in `results/<game>/route_cache/<route>.json` with a fingerprint of what they depend on (the route, the card, the port's program, `built_from.ini` and settings): while it matches, the next `port.py --route` is a single run that checks them. Routes live beside the game's settings: `games/<game>/*.route`. |
 | `build.py` | The port built in the VM through SSH (the game's `[build]`: the same command as by hand, in MSYS2's bash), then installed into the Lutris game's folder: the build's files listed in the VM, the ones that differ copied back with scp (times kept, nothing deleted, the disc and ELF skipped). `--check` only checks the VM and MSYS2; `--no-install`, `--install`. The log: `runs/<game>/<date>-build/build.log`. |
 | `shots.py`, `png.py` | The screenshots of the same name compared (`compare.py --shots`): the black bars cut off (the port letterboxes a 16:9 picture, PCSX2 shows 4:3), both scaled to the game's 640x448, then each one's mean brightness, the mean difference (0-255) and the share of the picture that differs clearly, with a picture of the three side by side (PCSX2, port, difference). Pillow when installed, else the standard library (`png.py`: PNG read and written with zlib). |
+| `bench.py` | The bench in one command: for each of a game's routes (`games/<game>/*.route`, or `--routes a,b`), the PCSX2 run, the port's run, both compared (screens and screenshots), then a report to open in a browser, `results/<game>/report/<date>/index.html`: each route with its problems, most serious first (1 a crash, a stall, a timeout or a route not followed; 2 screens that differ; 3 a screenshot that differs clearly, more than half its picture; 4 somewhat, more than a fifth), its screens table and its pictures side by side. `--build` builds and installs the port first. The watchdog: a stalled run (PCSX2's frame counter stuck for `--stall` seconds, 30), a crash (PCSX2 closed, the port's exit code not 0) or a timeout is noted and the bench goes on with the next route. Differences already explained go in `games/<game>/known.txt` (`route: part of the problem's line  # why`): shown apart, greyed. |
 | `compare.py` | The two runs side by side, screen by screen (matched on the screens' order, not on frame numbers: loads differ). |
 
 Every run has its folder in `runs/<game>/` (the card, the port's user folder and log, `run.txt`: what was run, from what);
@@ -86,6 +87,10 @@ counter at the start).
 A route in both:
 
     python3 probe.py --route games/sc3_pal/title.route && python3 port.py --route games/sc3_pal/title.route
+
+Every route, built first, with the report:
+
+    python3 bench.py --build
 
 Soulcalibur III, `games/sc3_pal/title.route` (2026-12-11): both followed it to the end. The port: START at its frame
 3033 skips the film (the title, 0x6, at 3039), START at 3099 opens the mode menu (0x7); its pad script
