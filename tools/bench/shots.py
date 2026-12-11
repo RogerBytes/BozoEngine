@@ -75,8 +75,51 @@ def prepare(path):
     return scale(*crop_bars(*load(path)))
 
 
+SHIFT = 1  # pixels: how far a picture may sit from the other and still be the same
+
+
 def measure(a, b):
-    """Mean brightness of each, mean difference (0-255), share of clearly different pixels (0-1), the difference rows."""
+    """Mean brightness of each, mean difference (0-255), share of clearly different pixels (0-1), the difference rows.
+    A pixel's difference is the smallest one with the other picture moved by up to SHIFT pixels each way (both ways
+    round): PCSX2 and the port place and filter the game's picture a pixel or so apart, which otherwise lit up every
+    edge of the picture as a difference (2026-12-11: half of a menu "differing" that was the same). With Pillow; the
+    plain pixel-by-pixel comparison without it."""
+    if Image is not None:
+        return _measure_shifted(a, b)
+    return _measure_plain(a, b)
+
+
+def _measure_shifted(a, b):
+    from PIL import ImageChops, ImageStat
+    w, h = a[0], a[1]
+    image_a = Image.frombytes('RGB', (w, h), b''.join(bytes(r) for r in a[2]))
+    image_b = Image.frombytes('RGB', (w, h), b''.join(bytes(r) for r in b[2]))
+
+    def channel_max(image):
+        r, g, b_ = image.split()
+        return ImageChops.lighter(ImageChops.lighter(r, g), b_)
+
+    def closest(x, y):
+        best = None
+        for dx in range(-SHIFT, SHIFT + 1):
+            for dy in range(-SHIFT, SHIFT + 1):
+                d = channel_max(ImageChops.difference(x, ImageChops.offset(y, dx, dy)))
+                best = d if best is None else ImageChops.darker(best, d)
+        return best
+
+    d = ImageChops.lighter(closest(image_a, image_b), closest(image_b, image_a))
+    histogram = d.histogram()
+    n = w * h
+    total_diff = sum(v * c for v, c in enumerate(histogram))
+    clear = sum(histogram[CLEAR + 1:])
+    bright_a = ImageStat.Stat(image_a.split()[1]).mean[0]
+    bright_b = ImageStat.Stat(image_b.split()[1]).mean[0]
+    shown = d.point(lambda v: min(255, v * 4)).convert('RGB').tobytes()
+    diff_rows = [bytearray(shown[y * w * 3:(y + 1) * w * 3]) for y in range(h)]
+    return bright_a, bright_b, total_diff / n, clear / n, diff_rows
+
+
+def _measure_plain(a, b):
     (w, h, ra), (_, _, rb) = a, b
     total_a = total_b = total_diff = clear = 0
     diff_rows = []
@@ -167,12 +210,33 @@ def zoom(base, a, b, diff_rows, cell=32):
     return x0, y0, x1 - x0, y1 - y0
 
 
+def colour_gain(a, b):
+    """How much brighter the port's picture is than PCSX2's (the ratio of their means, red, green, blue), and the share
+    that still differs clearly once the port's is brought to PCSX2's brightness (a picture brighter everywhere, or one
+    that differs in places). None without Pillow."""
+    if Image is None:
+        return None
+    from PIL import ImageStat
+    w, h = a[0], a[1]
+    image_a = Image.frombytes('RGB', (w, h), b''.join(bytes(r) for r in a[2]))
+    image_b = Image.frombytes('RGB', (w, h), b''.join(bytes(r) for r in b[2]))
+    means_a, means_b = ImageStat.Stat(image_a).mean, ImageStat.Stat(image_b).mean
+    gains = [mb / ma if ma > 1 else 1.0 for ma, mb in zip(means_a, means_b)]
+    scaled = Image.merge('RGB', [c.point(lambda v, g=g: min(255, int(v / g + 0.5)) if g > 0 else v)
+                                 for c, g in zip(image_b.split(), gains)])
+    data = scaled.tobytes()
+    _, _, _, clear, _ = measure(a, (w, h, [bytearray(data[y * w * 3:(y + 1) * w * 3]) for y in range(h)]))
+    return gains, clear
+
+
 def compare_folders(pcsx2_dir, port_dir, out_dir):
     """Each name in both folders compared; the table's lines."""
     os.makedirs(out_dir, exist_ok=True)
     names = sorted(set(os.listdir(pcsx2_dir)) & set(os.listdir(port_dir)))
     names = [n for n in names if n.endswith('.png')]
-    lines = [f'{"shot":<20} {"PCSX2":>6} {"port":>6} {"mean diff":>9} {"differs":>8}   (brightness and difference: 0-255)']
+    lines = [f'{"shot":<20} {"PCSX2":>6} {"port":>6} {"mean diff":>9} {"differs":>8}   {"port brighter (R G B)":<22} '
+             f'{"differs then":>12}   (brightness and difference: 0-255; "then": once the port\'s picture is brought to '
+             f'PCSX2\'s brightness)']
     for name in names:
         a = prepare(os.path.join(pcsx2_dir, name))
         b = prepare(os.path.join(port_dir, name))
@@ -183,7 +247,9 @@ def compare_folders(pcsx2_dir, port_dir, out_dir):
         if box:
             with open(os.path.join(out_dir, name[:-4] + '_zoom.txt'), 'w', encoding='utf-8') as f:
                 f.write('%d %d %d %d\n' % box)
-        lines.append(f'{name[:-4]:<20} {bright_a:6.1f} {bright_b:6.1f} {diff:9.1f} {clear * 100:7.1f}%')
+        gain = colour_gain(a, b)
+        extra = (f'   x{gain[0][0]:.2f} x{gain[0][1]:.2f} x{gain[0][2]:.2f}{"":<4} {gain[1] * 100:11.1f}%') if gain else ''
+        lines.append(f'{name[:-4]:<20} {bright_a:6.1f} {bright_b:6.1f} {diff:9.1f} {clear * 100:7.1f}%{extra}')
     def final(folder):  # the screenshots kept (not a still series, a dropped try or a folder)
         return {f for f in os.listdir(folder) if f.endswith('.png') and '~' not in f and '__' not in f}
     only = sorted(final(pcsx2_dir) ^ final(port_dir))

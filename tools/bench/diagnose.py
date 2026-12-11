@@ -39,8 +39,18 @@ def section_of(memory, address):
     return '?'
 
 
+POINTERS = (0x00080000, 0x02000000)  # a word in this range, a multiple of 4: an address in the console's memory
+
+
+def pointer_like(value):
+    return POINTERS[0] <= value < POINTERS[1] and value % 4 == 0
+
+
 def memory_diff(memory, pcsx2_dir, port_dir, label, names=None):
-    """{'runs': [(address, length, pcsx2 bytes, port bytes)], 'differ': bytes, 'moving': bytes, 'size'} or a note."""
+    """{'runs': [(address, length, pcsx2 bytes, port bytes)], 'differ': bytes, 'moving': bytes, 'pointers': words,
+    'size'} or a note. A word whose two values are addresses (or one an address, the other 0) is left out and counted:
+    where a thing was put in memory differs between PCSX2 and the port (the port's libraries are its own), not what
+    the game holds."""
     pa, pb = _load(os.path.join(pcsx2_dir, f'{label}_a.bin.z')), _load(os.path.join(pcsx2_dir, f'{label}_b.bin.z'))
     qa, qb = _load(os.path.join(port_dir, f'{label}_a.bin.z')), _load(os.path.join(port_dir, f'{label}_b.bin.z'))
     missing = [who for who, data in (('PCSX2', pa), ('PCSX2', pb), ('port', qa), ('port', qb)) if data is None]
@@ -65,10 +75,39 @@ def memory_diff(memory, pcsx2_dir, port_dir, label, names=None):
             else:
                 current = [i, i + 1]
                 runs.append(current)
-    out = []
+    # Addresses left out, word by word (a run cut where they were).
+    pointers, kept, differ = 0, [], 0
     for first, last in runs:
-        out.append((start + first, last - first, pa[first:last], qa[first:last]))
-    return {'runs': out, 'differ': differ, 'moving': moving, 'size': size}
+        piece = None
+        word = first & ~3
+        while word < last:
+            if word + 4 <= size:
+                va, vb = int.from_bytes(pa[word:word + 4], 'little'), int.from_bytes(qa[word:word + 4], 'little')
+                is_pointer = (pointer_like(va) and (pointer_like(vb) or vb == 0)) or (pointer_like(vb) and va == 0)
+            else:
+                is_pointer = False
+            lo, hi = max(word, first), min(word + 4, last)
+            if is_pointer:
+                pointers += 1
+                if piece:
+                    kept.append(piece)
+                    piece = None
+            else:
+                for i in range(lo, hi):
+                    if pa[i] != qa[i]:
+                        differ += 1
+                        if piece and i - piece[1] <= GAP:
+                            piece[1] = i + 1
+                        elif piece:
+                            kept.append(piece)
+                            piece = [i, i + 1]
+                        else:
+                            piece = [i, i + 1]
+            word += 4
+        if piece:
+            kept.append(piece)
+    out = [(start + first, last - first, pa[first:last], qa[first:last]) for first, last in kept]
+    return {'runs': out, 'differ': differ, 'moving': moving, 'pointers': pointers, 'size': size}
 
 
 def describe_run(memory, run, names):
@@ -91,12 +130,12 @@ def memory_lines(memory, diff, names):
     if isinstance(diff, str):
         return [diff]
     if not diff['runs']:
-        return [f'the same: {diff["size"]} bytes compared, {diff["moving"]} moving left out']
+        return [f'the same: {diff["size"]} bytes compared, {diff["moving"]} moving and {diff.get("pointers", 0)} addresses left out']
     sections = {}
     for run in diff['runs']:
         sections[section_of(memory, run[0])] = sections.get(section_of(memory, run[0]), 0) + run[1]
     lines = [f'{diff["differ"]} bytes differ in {len(diff["runs"])} place(s) ({diff["size"]} compared, {diff["moving"]} '
-             f'moving left out); by section: ' + ', '.join(f'{k} {v} B' for k, v in sorted(sections.items(), key=lambda x: -x[1]))]
+             f'moving and {diff.get("pointers", 0)} addresses left out); by section: ' + ', '.join(f'{k} {v} B' for k, v in sorted(sections.items(), key=lambda x: -x[1]))]
     # The small ones first (a variable is a few bytes; a buffer, many), then by address.
     ordered = sorted(diff['runs'], key=lambda r: (r[1] > 16, r[0]))
     lines += [describe_run(memory, run, names) for run in ordered[:SHOWN]]
@@ -159,6 +198,16 @@ def diagnose(pcsx2_timeline, port_timeline, shot_lines, scene_log, names=None):
             differing.append((m.group(1), float(m.group(5))))
     order = [p['what'] for p in port_timeline.get('placed', []) if p['kind'] == 'shot']
     differing.sort(key=lambda d: order.index(d[0]) if d[0] in order else len(order))
+    gains = []
+    for line in shot_lines[1:]:
+        m = re.search(r'x([\d.]+) x([\d.]+) x([\d.]+)\s+([\d.]+)%', line)
+        if m:
+            gains.append(sum(float(m.group(k)) for k in (1, 2, 3)) / 3)
+    out['brightness'] = ''
+    if len(gains) >= 2 and (all(g > 1.1 for g in gains) or all(g < 0.9 for g in gains)):
+        out['brightness'] = (f'the port\'s picture is {"brighter" if gains[0] > 1 else "darker"} than PCSX2\'s on every '
+                             f'screenshot (x{min(gains):.2f} to x{max(gains):.2f}): a difference of the whole picture '
+                             '(colours, blending, a brightness setting), see "differs then" for what remains once matched')
     if out['divergence']:
         out['first'] = 'the port left PCSX2\'s way: ' + out['divergence']
     elif differing:
@@ -171,6 +220,8 @@ def diagnose(pcsx2_timeline, port_timeline, shot_lines, scene_log, names=None):
             f'; memory: {memory_note}' if memory_note else '')
     else:
         out['first'] = 'none: every screenshot is the same (within 2 %)'
+    if out['brightness']:
+        out['first'] = out['brightness'] + '. ' + out['first']
     return out
 
 
