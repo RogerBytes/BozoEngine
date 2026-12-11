@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Bozos (boubou666 and Arzaroth). MIT licence (see LICENSE at the repository root).
 //
-// The settings window (F2) and the frame rate counter (F3) (bozo/app/panel.h).
+// The settings window (F2) and the frame rate counter (F3) (bozo/app/panel.h). The window's look (2026-12: sections on
+// the left, settings as rows, Controls split between the controller and the keyboard and mouse) is
+// bozo/app/settings_tabs.h's.
 // - The host (ImGui's context and backends, the keys, the tab bar, the counter) is written fresh for BozoEngine: the
 //   fork's panel host lived in a file that cannot move (phase4-inventory.md section 2.2).
 // - The Settings window's Video and Controls tabs are moved from the team's lines of the fork's ps2_debug_panel.cpp
@@ -28,6 +30,8 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +40,7 @@
 #include <mutex>
 #include <numeric>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace bozo::app
@@ -91,6 +96,141 @@ namespace bozo::app
         }
     }
 
+    namespace
+    {
+        bool isPadBinding(const input::Binding &binding)
+        {
+            return binding.source == input::Source::GamepadButton || binding.source == input::Source::GamepadAxis;
+        }
+
+        // The system's interface font (Segoe UI on Windows; Noto Sans, DejaVu Sans, Liberation Sans or Cantarell on
+        // Linux), else ImGui's own; PS2X_UI_FONT=<.ttf / .otf> picks one, PS2X_UI_FONT=default ImGui's.
+        void loadFont()
+        {
+            ImGuiIO &io = ImGui::GetIO();
+            constexpr float kSize = 17.0f;
+            std::vector<std::string> candidates;
+            const char *chosen = std::getenv("PS2X_UI_FONT");
+            if (chosen && std::string(chosen) == "default")
+            {
+                io.Fonts->AddFontDefault();
+                return;
+            }
+            if (chosen && *chosen)
+                candidates.emplace_back(chosen);
+#ifdef _WIN32
+            const char *root = std::getenv("SystemRoot");
+            candidates.push_back(std::string(root && *root ? root : "C:\\Windows") + "\\Fonts\\segoeui.ttf");
+#else
+            for (const char *path : {"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+                                     "/usr/share/fonts/google-noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                                     "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+                                     "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+                                     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                                     "/usr/share/fonts/cantarell/Cantarell-VF.otf"})
+                candidates.emplace_back(path);
+#endif
+            for (const std::string &path : candidates)
+            {
+                std::error_code ec;
+                if (std::filesystem::is_regular_file(path, ec) && io.Fonts->AddFontFromFileTTF(path.c_str(), kSize))
+                {
+                    ImGui::GetStyle().FontSizeBase = kSize;
+                    return;
+                }
+            }
+            io.Fonts->AddFontDefault();
+        }
+
+        // A binding as the player reads it: "Space", "A", "Mouse left", "Left stick right" (bindingLabel without its
+        // "key:" / "pad:" part, the words in sentence case).
+        std::string bindingText(const input::Binding &binding, PadStyle style)
+        {
+            using input::Source;
+            switch (binding.source)
+            {
+            case Source::MouseWheel:
+                return binding.direction > 0 ? "Wheel up" : "Wheel down";
+            case Source::MouseMove:
+                return binding.code == 0 ? (binding.direction > 0 ? "Mouse right" : "Mouse left")
+                                         : (binding.direction > 0 ? "Mouse down" : "Mouse up");
+            case Source::GamepadAxis:
+            {
+                static const char *kAxes[][2] = {{"Left stick left", "Left stick right"}, {"Left stick up", "Left stick down"},
+                                                 {"Right stick left", "Right stick right"}, {"Right stick up", "Right stick down"},
+                                                 {"Left trigger", "Left trigger"}, {"Right trigger", "Right trigger"}};
+                if (binding.code >= 0 && binding.code < 6)
+                    return kAxes[binding.code][binding.direction > 0 ? 1 : 0];
+                break;
+            }
+            case Source::GamepadButton:
+                switch (binding.code)
+                {
+                case SDL_GAMEPAD_BUTTON_DPAD_UP:
+                    return "D-pad up";
+                case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
+                    return "D-pad down";
+                case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
+                    return "D-pad left";
+                case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
+                    return "D-pad right";
+                case SDL_GAMEPAD_BUTTON_BACK:
+                    return style == PadStyle::PlayStation ? "Share" : "View";
+                case SDL_GAMEPAD_BUTTON_START:
+                    return style == PadStyle::PlayStation ? "Options" : "Menu";
+                case SDL_GAMEPAD_BUTTON_GUIDE:
+                    return "Guide";
+                case SDL_GAMEPAD_BUTTON_TOUCHPAD:
+                    return "Touchpad";
+                default:
+                    break;
+                }
+                break;
+            default:
+                break;
+            }
+            std::string text = input::bindingLabel(binding, style == PadStyle::Unknown ? PadStyle::Xbox : style);
+            if (const size_t colon = text.find(':'); colon != std::string::npos)
+                text.erase(0, colon + 1);
+            if (binding.source == Source::MouseButton)
+                text = "Mouse " + text;
+            // A gamepad's names, a letter and F1-F24 stay as they are ("A", "LB", "F5"); the others in sentence case
+            // ("LEFT_SHIFT": "Left shift"), the keypad's as Numpad ("KP_0": "Numpad 0").
+            if (text.rfind("KP_", 0) == 0)
+                text.replace(0, 3, "NUMPAD_");
+            const bool keep = binding.source == Source::GamepadButton || text.size() == 1 ||
+                              (text.size() <= 3 && text[0] == 'F' && std::isdigit(static_cast<unsigned char>(text[1])));
+            if (!keep)
+            {
+                for (size_t i = 1; i < text.size(); ++i)
+                    text[i] = text[i] == '_' ? ' ' : static_cast<char>(std::tolower(static_cast<unsigned char>(text[i])));
+                if (!text.empty())
+                    text[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(text[0])));
+            }
+            return text;
+        }
+
+        // A hint in the footer: its key drawn as a cap (not a button: the gamepad's focus skips it), then what it does.
+        void hint(const char *key, const char *what)
+        {
+            const ui::Palette &p = ui::palette();
+            const float u = ImGui::GetStyle().FontScaleDpi;
+            ImDrawList *draw = ImGui::GetWindowDrawList();
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const ImVec2 size = ImGui::CalcTextSize(key);
+            const float height = ImGui::GetTextLineHeight() + 4.0f * u;
+            const float width = std::max(size.x + 12.0f * u, height);
+            draw->AddRectFilled(at, ImVec2(at.x + width, at.y + height), p.border, 5.0f * u);
+            draw->AddText(ImVec2(at.x + (width - size.x) * 0.5f, at.y + (height - size.y) * 0.5f), p.text, key);
+            ImGui::Dummy(ImVec2(width, height));
+            ImGui::SameLine(0.0f, 6.0f * u);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f * u);
+            ImGui::TextDisabled("%s", what);
+            ImGui::SameLine(0.0f, 16.0f * u);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 2.0f * u);
+        }
+    }
+
     struct Panel::Impl
     {
         SDL_Window *window = nullptr;
@@ -100,13 +240,18 @@ namespace bozo::app
         bool overlay = false;  // F3
         std::string openTab;   // PS2X_SETTINGS_OPEN's tab, selected once
         std::string iniPath;   // imgui.ini (ImGui keeps the pointer)
+        std::string section;   // the settings window's section shown ("Video", "Controls", a port's tab)
         int controlsPlayer = 0;
-        int bindingAction = -1; // the action an Add waits an input for (-1: none)
+        bool controlsKeyboard = false; // Controls shows the keyboard and mouse (else the controller)
+        bool controlsPicked = false;   // controlsKeyboard chosen (else: the keyboard when no controller is plugged in)
+        int bindingAction = -1; // the action an Add waits an input for (-1: none), on controlsKeyboard's device
         double gameFps = 0.0, presentFps = 0.0, frameMs = 0.0;
 
         void drawSettings();
         void drawVideoTab();
+        void drawVideoFooter();
         void drawControlsTab();
+        void drawControlsFooter();
         void drawOverlay();
     };
 
@@ -127,12 +272,10 @@ namespace bozo::app
         const std::filesystem::path &user = userDirectory();
         m.iniPath = (user.empty() ? std::filesystem::path("imgui.ini") : user / "imgui.ini").string();
         io.IniFilename = m.iniPath.c_str();
-        ImGui::StyleColorsDark();
-        // The monitor's scale (a 4K screen at 150 %: the panel at 150 %).
+        // The monitor's scale (a 4K screen at 150 %: the panel at 150 %), the system's interface font, the look's style.
         const float scale = std::clamp(SDL_GetWindowDisplayScale(window), 1.0f, 4.0f);
-        ImGuiStyle &style = ImGui::GetStyle();
-        style.ScaleAllSizes(scale);
-        style.FontScaleDpi = scale;
+        loadFont();
+        ui::applyStyle(scale);
         if (!ImGui_ImplSDL3_InitForOpenGL(window, glContext) || !ImGui_ImplOpenGL3_Init("#version 330"))
         {
             std::fprintf(stderr, "[panel] ImGui's SDL3 / OpenGL 3 backends could not start: no settings window\n");
@@ -188,7 +331,9 @@ namespace bozo::app
         if (m.settings && m.bindingAction >= 0)
         {
             input::Binding binding;
-            if (input::bindingFromEvent(event, binding))
+            // Only the device the Controls section shows: a key pressed on the controller's page (or a button on the
+            // keyboard's) is not bound, the wait goes on.
+            if (input::bindingFromEvent(event, binding) && isPadBinding(binding) != m.controlsKeyboard)
             {
                 const bool mouse = binding.source == input::Source::MouseButton || binding.source == input::Source::MouseWheel ||
                                    binding.source == input::Source::MouseMove;
@@ -473,65 +618,229 @@ namespace bozo::app
     }
 
     // ---- F2: the settings window ----
+    //
+    // The game dimmed behind a panel in the middle: the sections listed on the left (Video, Controls, the port's own
+    // tabs, Quit game at the bottom), the section's settings on the right as rows (bozo/app/settings_tabs.h's look), a
+    // footer with the gamepad's or the keyboard's hints and the section's buttons. LB / RB step through the sections.
 
     void Panel::Impl::drawSettings()
     {
-        const float unit = ImGui::GetStyle().FontScaleDpi;
-        ImGui::SetNextWindowSize(ImVec2(640.0f * unit, 600.0f * unit), ImGuiCond_FirstUseEver);
+        const float u = ImGui::GetStyle().FontScaleDpi;
+        const ui::Palette &p = ui::palette();
+        const ImGuiViewport *viewport = ImGui::GetMainViewport();
+        ImGui::GetBackgroundDrawList(const_cast<ImGuiViewport *>(viewport))
+            ->AddRectFilled(viewport->Pos, ImVec2(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y),
+                            IM_COL32(4, 6, 10, 165));
+        const ImVec2 size(std::min(1000.0f * u, viewport->WorkSize.x * 0.94f), std::min(700.0f * u, viewport->WorkSize.y * 0.92f));
+        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f, viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+                                ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(size, ImGuiCond_Always);
         if (focusSettings)
         {
             ImGui::SetNextWindowFocus();
             focusSettings = false;
         }
-        if (!ImGui::Begin("Settings (F2)", &settings))
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                       ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                                       ImGuiWindowFlags_NoScrollWithMouse;
+        const bool shown = ImGui::Begin("Settings##bozo", &settings, flags);
+        ImGui::PopStyleVar();
+        if (!shown)
         {
             ImGui::End();
             return;
         }
+
+        // The sections: the window's own, then the port's (bozo::app::ui::registerTab).
+        const std::vector<ui::Tab> portTabs = ui::tabs();
+        std::vector<std::string> sections = {"Video", "Controls"};
+        for (const ui::Tab &tab : portTabs)
+            sections.push_back(tab.name);
+        // PS2X_SETTINGS_OPEN's section, once ("Controls/Keyboard" or "Controls/Controller": that page of Controls).
+        if (!openTab.empty())
+        {
+            std::string name = openTab;
+            if (const size_t slash = name.find('/'); slash != std::string::npos)
+            {
+                controlsKeyboard = name.compare(slash + 1, std::string::npos, "Keyboard") == 0;
+                controlsPicked = true;
+                name.resize(slash);
+            }
+            if (std::find(sections.begin(), sections.end(), name) != sections.end())
+                section = name;
+            openTab.clear();
+        }
+        if (std::find(sections.begin(), sections.end(), section) == sections.end())
+            section = sections.front();
+        const auto select = [&](const std::string &name)
+        {
+            if (name != section)
+                bindingAction = -1;
+            section = name;
+        };
+        // LB / RB: the previous / next section (not while a control is held or a popup is open).
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive() &&
+            !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && bindingAction < 0)
+        {
+            const auto at = std::find(sections.begin(), sections.end(), section) - sections.begin();
+            const auto count = static_cast<long>(sections.size());
+            if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false))
+                select(sections[static_cast<size_t>((at + count - 1) % count)]);
+            else if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false))
+                select(sections[static_cast<size_t>((at + 1) % count)]);
+        }
         if (!settings)
             bindingAction = -1;
-        if (ImGui::BeginTabBar("settings-tabs"))
+
+        const ImVec2 origin = ImGui::GetWindowPos();
+        ImDrawList *windowDraw = ImGui::GetWindowDrawList();
+        const float navWidth = 200.0f * u;
+        const float rounding = ImGui::GetStyle().WindowRounding;
+        windowDraw->AddRectFilled(origin, ImVec2(origin.x + navWidth, origin.y + size.y), p.nav, rounding, ImDrawFlags_RoundCornersLeft);
+        windowDraw->AddLine(ImVec2(origin.x + navWidth, origin.y), ImVec2(origin.x + navWidth, origin.y + size.y), p.border);
+
+        // ---- The sections' list ----
+        bool askQuit = false;
+        ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
+        ImGui::BeginChild("##sections", ImVec2(navWidth, size.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
         {
-            // PS2X_SETTINGS_OPEN's tab, selected once.
-            const auto flags = [this](const char *name)
+            ImDrawList *draw = ImGui::GetWindowDrawList();
+            const auto item = [&](const char *name, bool selected, uint32_t colour)
             {
-                if (openTab.empty() || openTab != name)
-                    return ImGuiTabItemFlags_None;
-                openTab.clear();
-                return ImGuiTabItemFlags_SetSelected;
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                const ImVec2 box(navWidth - 20.0f * u, ImGui::GetFrameHeight() + 8.0f * u);
+                const bool pressed = ImGui::InvisibleButton(name, box);
+                const bool hovered = ImGui::IsItemHovered();
+                if (selected || hovered)
+                    draw->AddRectFilled(at, ImVec2(at.x + box.x, at.y + box.y), selected ? p.accentSoft : p.cardHover, 8.0f * u);
+                if (selected)
+                    draw->AddRectFilled(ImVec2(at.x, at.y + 8.0f * u), ImVec2(at.x + 3.0f * u, at.y + box.y - 8.0f * u), p.accent, 2.0f * u);
+                const ImVec2 text = ImGui::CalcTextSize(name);
+                draw->AddText(ImVec2(at.x + 14.0f * u, at.y + (box.y - text.y) * 0.5f), selected ? p.text : colour, name);
+                return pressed;
             };
-            if (ImGui::BeginTabItem("Controls", nullptr, flags("Controls")))
+            ImGui::SetCursorPos(ImVec2(18.0f * u, 20.0f * u));
+            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
+            ImGui::TextUnformatted("Settings");
+            ImGui::PopFont();
+            ImGui::Dummy(ImVec2(0.0f, 6.0f * u));
+            for (const std::string &name : sections)
             {
-                drawControlsTab();
-                ImGui::EndTabItem();
+                ImGui::SetCursorPosX(10.0f * u);
+                if (item(name.c_str(), name == section, p.dim))
+                    select(name);
             }
-            else
-                bindingAction = -1;
-            if (ImGui::BeginTabItem("Video", nullptr, flags("Video")))
-            {
-                drawVideoTab();
-                ImGui::EndTabItem();
-            }
-            // The port's own tabs (bozo::app::ui::registerTab).
-            for (const ui::Tab &tab : ui::tabs())
-                if (ImGui::BeginTabItem(tab.name.c_str(), nullptr, flags(tab.name.c_str())))
-                {
-                    if (tab.draw)
-                        tab.draw();
-                    ImGui::EndTabItem();
-                }
-            ImGui::EndTabBar();
+            ImGui::SetCursorPos(ImVec2(10.0f * u, size.y - ImGui::GetFrameHeight() - 26.0f * u));
+            if (item("Quit game", false, IM_COL32(0xe0, 0x7a, 0x6e, 0xff)))
+                askQuit = true;
         }
-        ImGui::Separator();
-        if (ImGui::Button("Quit game"))
-            ImGui::OpenPopup("Quit the game?");
-        if (ImGui::BeginPopupModal("Quit the game?", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        ImGui::EndChild();
+
+        // ---- The section ----
+        const float footerHeight = ImGui::GetFrameHeight() + 26.0f * u;
+        const float contentX = navWidth + 24.0f * u;
+        const float contentWidth = size.x - contentX - 16.0f * u;
+        ImGui::SetCursorPos(ImVec2(contentX, 20.0f * u));
+        ImGui::BeginGroup();
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.35f);
+        ImGui::TextUnformatted(section.c_str());
+        ImGui::PopFont();
+        if (section == "Video")
         {
-            ImGui::TextUnformatted("Progress since the last save is lost.");
-            if (ImGui::Button("Keep playing"))
+            const video::Settings &current = video::current();
+            ImGui::TextDisabled("Now %d x %d, %s, render scale %d%%, frame rate %s", current.width, current.height,
+                                video::modeName(current.mode), static_cast<int>(std::lround(current.renderScale * 100.0f)),
+                                video::frameRateName(current.frameRate).c_str());
+        }
+        else if (section == "Controls")
+        {
+            // The player, at the title's right.
+            static const char *kPlayers[] = {"Player 1", "Player 2", "Player 3", "Player 4"};
+            const float width = 360.0f * u;
+            const float close = ImGui::GetFrameHeight() + 22.0f * u;
+            ImGui::SetCursorScreenPos(ImVec2(origin.x + size.x - close - width, origin.y + 22.0f * u));
+            int player = controlsPlayer;
+            if (ui::choice("##player", &player, kPlayers, input::kPlayers, width))
+            {
+                controlsPlayer = player;
+                bindingAction = -1;
+            }
+        }
+        ImGui::EndGroup();
+        const float bodyTop0 = ImGui::GetCursorPosY();
+        // Close, at the top right (F2, or the gamepad's settings button, too).
+        {
+            const float side = ImGui::GetFrameHeight();
+            ImGui::SetCursorPos(ImVec2(size.x - side - 14.0f * u, 14.0f * u));
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            if (ImGui::InvisibleButton("##close", ImVec2(side, side)))
+                settings = false;
+            ImGui::SetItemTooltip("Close (F2)");
+            const bool hovered = ImGui::IsItemHovered();
+            if (hovered)
+                windowDraw->AddRectFilled(at, ImVec2(at.x + side, at.y + side), p.cardHover, 8.0f * u);
+            const float r = side * 0.22f;
+            const ImVec2 c(at.x + side * 0.5f, at.y + side * 0.5f);
+            const uint32_t colour = hovered ? p.text : p.dim;
+            windowDraw->AddLine(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), colour, 1.6f * u);
+            windowDraw->AddLine(ImVec2(c.x - r, c.y + r), ImVec2(c.x + r, c.y - r), colour, 1.6f * u);
+        }
+        const float bodyTop = bodyTop0 + 8.0f * u;
+        ImGui::SetCursorPos(ImVec2(contentX, bodyTop));
+        ImGui::BeginChild("##body", ImVec2(contentWidth, size.y - bodyTop - footerHeight - 4.0f * u), ImGuiChildFlags_NavFlattened);
+        ImGui::PushItemWidth(-FLT_MIN);
+        if (section == "Video")
+            drawVideoTab();
+        else if (section == "Controls")
+            drawControlsTab();
+        else
+            for (const ui::Tab &tab : portTabs)
+                if (tab.name == section && tab.draw)
+                    tab.draw();
+        ImGui::PopItemWidth();
+        ImGui::Dummy(ImVec2(0.0f, 8.0f * u));
+        ImGui::EndChild();
+
+        // ---- The footer: the hints, the section's buttons ----
+        const ImVec2 footer(origin.x + navWidth + 1.0f, origin.y + size.y - footerHeight);
+        windowDraw->AddRectFilled(footer, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(0x13, 0x18, 0x21, 0xff), rounding,
+                                  ImDrawFlags_RoundCornersBottomRight);
+        windowDraw->AddLine(footer, ImVec2(origin.x + size.x, footer.y), p.border);
+        ImGui::SetCursorScreenPos(ImVec2(footer.x + 22.0f * u, footer.y + (footerHeight - ImGui::GetTextLineHeight() - 4.0f * u) * 0.5f));
+        if (SDL_HasGamepad())
+        {
+            hint("LB / RB", "Section");
+            hint("A", "Select");
+            hint("Guide", "Close");
+        }
+        else
+            hint("F2", "Close");
+        ImGui::NewLine();
+        ImGui::SetCursorScreenPos(ImVec2(footer.x, footer.y + (footerHeight - ImGui::GetFrameHeight()) * 0.5f));
+        if (section == "Video")
+            drawVideoFooter();
+        else if (section == "Controls")
+            drawControlsFooter();
+
+        if (askQuit)
+            ImGui::OpenPopup("Quit the game?");
+        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f, viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+                                ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f * u, 20.0f * u));
+        if (ImGui::BeginPopupModal("Quit the game?", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar))
+        {
+            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.2f);
+            ImGui::TextUnformatted("Quit the game?");
+            ImGui::PopFont();
+            ImGui::TextDisabled("Progress since the last save is lost.");
+            ImGui::Dummy(ImVec2(0.0f, 6.0f * u));
+            if (ui::button("Keep playing"))
                 ImGui::CloseCurrentPopup();
             ImGui::SetItemDefaultFocus();
             ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.70f, 0.25f, 0.22f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.80f, 0.30f, 0.26f, 1.0f));
             if (ImGui::Button("Quit"))
             {
                 SDL_Event quit{};
@@ -539,167 +848,181 @@ namespace bozo::app
                 SDL_PushEvent(&quit);
                 ImGui::CloseCurrentPopup();
             }
+            ImGui::PopStyleColor(2);
             ImGui::EndPopup();
         }
+        ImGui::PopStyleVar();
         ImGui::End();
+    }
+
+    namespace
+    {
+        // The section's buttons, right-aligned on the footer's line (the cursor at its left end).
+        void footerButtons(std::initializer_list<std::pair<const char *, bool>> buttons, int &pressed)
+        {
+            const ImGuiStyle &style = ImGui::GetStyle();
+            float width = 0.0f;
+            for (const auto &[label, primary] : buttons)
+                width += ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f + style.ItemSpacing.x;
+            const float right = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - 18.0f * style.FontScaleDpi;
+            ImGui::SetCursorScreenPos(ImVec2(right - width + style.ItemSpacing.x, ImGui::GetCursorScreenPos().y));
+            int index = 0;
+            pressed = -1;
+            for (const auto &[label, primary] : buttons)
+            {
+                if (index)
+                    ImGui::SameLine();
+                if (ui::button(label, primary))
+                    pressed = index;
+                ++index;
+            }
+        }
+
+        // What an environment variable set at launch says about a setting (it wins over video.ini at the next launch).
+        std::string withEnv(std::string text, const char *name)
+        {
+            if (const char *value = std::getenv(name); value && *value)
+                text += std::string(text.empty() ? "" : " ") + "(" + name + "=" + value + " at launch)";
+            return text;
+        }
+
+        // A choice among values: the names shown, the value's index (-1 when it is none of them).
+        template <typename T, size_t N>
+        int indexOf(const T (&values)[N], T value)
+        {
+            for (size_t i = 0; i < N; ++i)
+                if (values[i] == value)
+                    return static_cast<int>(i);
+            return -1;
+        }
     }
 
     void Panel::Impl::drawVideoTab()
     {
         video::Settings &edited = video::edited();
-        const video::Settings &current = video::current();
-        const float unit = ImGui::GetStyle().FontScaleDpi;
-        // What the environment sets wins over video.ini at the next launch too.
-        const auto envNote = [](const char *name)
-        {
-            if (const char *value = std::getenv(name); value && *value)
-            {
-                ImGui::SameLine();
-                ImGui::TextDisabled("(%s=%s at launch)", name, value);
-            }
-        };
 
-        ImGui::SeparatorText("Display");
-        static const char *kModes[] = {"Windowed", "Fullscreen", "Borderless window"};
-        int mode = static_cast<int>(edited.mode);
-        ImGui::SetNextItemWidth(240.0f * unit);
-        if (ImGui::Combo("Mode", &mode, kModes, IM_ARRAYSIZE(kModes)))
-            edited.mode = static_cast<video::WindowMode>(mode);
-        envNote("PS2X_WINDOW_MODE");
-
-        const std::vector<std::pair<int, int>> sizes = video::resolutions();
-        const auto [monitorWidth, monitorHeight] = video::monitorSize();
-        const auto label = [&](int width, int height)
+        ui::heading("Display");
         {
-            const int divisor = std::gcd(width, height);
-            int ratioW = divisor ? width / divisor : 0, ratioH = divisor ? height / divisor : 0;
-            if (ratioW == 8 && ratioH == 5)
-                ratioW = 16, ratioH = 10;
-            std::string text = std::to_string(width) + " x " + std::to_string(height);
-            if (ratioW != 0 && ratioW <= 21 && ratioH <= 10)
-                text += "  (" + std::to_string(ratioW) + ":" + std::to_string(ratioH) + ")";
-            else if (std::abs(width * 9 - height * 16) < width / 50)
-                text += "  (16:9)";
-            if (width == monitorWidth && height == monitorHeight)
-                text += "  monitor";
-            return text;
-        };
-        const bool borderless = edited.mode == video::WindowMode::Borderless;
-        ImGui::BeginDisabled(borderless);
-        ImGui::SetNextItemWidth(240.0f * unit);
-        if (ImGui::BeginCombo("Resolution", label(edited.width, edited.height).c_str()))
-        {
-            for (const auto &[width, height] : sizes)
-            {
-                const bool selected = width == edited.width && height == edited.height;
-                if (ImGui::Selectable(label(width, height).c_str(), selected))
-                    edited.width = width, edited.height = height;
-                if (selected)
-                    ImGui::SetItemDefaultFocus();
-            }
-            ImGui::EndCombo();
+            static const char *kModes[] = {"Window", "Fullscreen", "Borderless"};
+            int mode = static_cast<int>(edited.mode);
+            if (ui::choiceRow("Mode", withEnv("F11 or Alt+Enter also switches.", "PS2X_WINDOW_MODE").c_str(), &mode, kModes, 3))
+                edited.mode = static_cast<video::WindowMode>(mode);
         }
-        ImGui::EndDisabled();
-        envNote("PS2X_WINDOW_SIZE");
-        if (borderless)
-            ImGui::TextDisabled("Borderless covers the monitor (%d x %d); the resolution is the window's when it leaves.", monitorWidth,
-                                monitorHeight);
-        else if (edited.mode == video::WindowMode::Fullscreen)
-            ImGui::TextDisabled("Fullscreen sets the monitor to this resolution.");
-        else
-            ImGui::TextDisabled("The window can also be resized with the mouse.");
+        {
+            const std::vector<std::pair<int, int>> sizes = video::resolutions();
+            const auto [monitorWidth, monitorHeight] = video::monitorSize();
+            std::vector<std::pair<int, int>> list = sizes;
+            if (std::find(list.begin(), list.end(), std::make_pair(edited.width, edited.height)) == list.end())
+                list.insert(list.begin(), {edited.width, edited.height});
+            std::vector<std::string> names;
+            std::vector<const char *> pointers;
+            int index = 0;
+            for (size_t i = 0; i < list.size(); ++i)
+            {
+                const auto [width, height] = list[i];
+                const int divisor = std::gcd(width, height);
+                int ratioW = divisor ? width / divisor : 0, ratioH = divisor ? height / divisor : 0;
+                if (ratioW == 8 && ratioH == 5)
+                    ratioW = 16, ratioH = 10;
+                std::string text = std::to_string(width) + " x " + std::to_string(height);
+                if (ratioW != 0 && ratioW <= 21 && ratioH <= 10)
+                    text += "  " + std::to_string(ratioW) + ":" + std::to_string(ratioH);
+                else if (std::abs(width * 9 - height * 16) < width / 50)
+                    text += "  16:9";
+                names.push_back(text);
+                if (width == edited.width && height == edited.height)
+                    index = static_cast<int>(i);
+            }
+            for (const std::string &name : names)
+                pointers.push_back(name.c_str());
+            const bool borderless = edited.mode == video::WindowMode::Borderless;
+            std::string note = borderless ? "Borderless covers the monitor (" + std::to_string(monitorWidth) + " x " +
+                                                std::to_string(monitorHeight) + "); this is the window's size when it leaves."
+                               : edited.mode == video::WindowMode::Fullscreen ? "The monitor is set to this resolution."
+                                                                              : "The window can also be resized with the mouse.";
+            ImGui::BeginDisabled(borderless);
+            if (ui::choiceRow("Resolution", withEnv(note, "PS2X_WINDOW_SIZE").c_str(), &index, pointers.data(), static_cast<int>(pointers.size())))
+                std::tie(edited.width, edited.height) = list[static_cast<size_t>(index)];
+            ImGui::EndDisabled();
+        }
+        {
+            // The game's rate (as it publishes: 60, or 30 for a game that waits two fields a frame), or the monitor's
+            // with the frames between the game's interpolated (a set rate, from video.ini or PS2X_FRAME_RATE, offered too).
+            const video::Settings &current = video::current();
+            const int refresh = video::monitorRefresh();
+            const double measured = render::Renderer::instance().gameFrameRate();
+            const int gameRate = measured > 0.0 ? static_cast<int>(std::lround(measured)) : 0;
+            std::vector<std::pair<int, std::string>> rates = {
+                {0, gameRate > 0 ? "Game's (" + std::to_string(gameRate) + ")" : std::string("Game's")},
+                {-1, refresh > 0 ? "Monitor's (" + std::to_string(refresh) + ")" : std::string("Monitor's")}};
+            for (const int set : {current.frameRate, edited.frameRate})
+                if (set > 0 && std::none_of(rates.begin(), rates.end(), [&](const auto &r) { return r.first == set; }))
+                    rates.emplace_back(set, std::to_string(set));
+            std::vector<const char *> names;
+            int index = 0;
+            for (size_t i = 0; i < rates.size(); ++i)
+            {
+                names.push_back(rates[i].second.c_str());
+                if (rates[i].first == edited.frameRate)
+                    index = static_cast<int>(i);
+            }
+            const std::string note = "Above the game's rate, the frames between its own are drawn: smoother on a fast monitor, one "
+                                     "frame (" + std::to_string(gameRate > 0 ? static_cast<int>(std::lround(1000.0 / gameRate)) : 17) +
+                                     " ms) more input lag. Experimental.";
+            if (ui::choiceRow("Frame rate", withEnv(note, "PS2X_FRAME_RATE").c_str(), &index, names.data(), static_cast<int>(names.size())))
+                edited.frameRate = rates[static_cast<size_t>(index)].first;
+        }
+        ui::toggleRow("Pause in the background", withEnv("The game holds while another window has the focus.", "PS2X_PAUSE_IN_BACKGROUND").c_str(),
+                      &edited.pauseInBackground);
 
-        ImGui::SeparatorText("Rendering");
-        static const float kScales[] = {0.5f, 0.75f, 1.0f, 1.5f, 2.0f};
-        static const char *kScaleNames[] = {"50%", "75%", "100% (the window's)", "150%", "200% (supersampled)"};
-        int scaleIndex = 2;
-        for (int i = 0; i < IM_ARRAYSIZE(kScales); ++i)
-            if (std::fabs(edited.renderScale - kScales[i]) < 0.01f)
-                scaleIndex = i;
-        ImGui::SetNextItemWidth(240.0f * unit);
-        if (ImGui::Combo("Render scale", &scaleIndex, kScaleNames, IM_ARRAYSIZE(kScaleNames)))
-            edited.renderScale = kScales[scaleIndex];
-        envNote("PS2X_RENDER_SCALE");
-        ImGui::TextDisabled("The 3D against the window's resolution (applies at once).");
-
-        static const uint8_t kUpscales[] = {1, 2, 4};
-        static const char *kUpscaleNames[] = {"Off (the game's textures)", "2x", "4x"};
-        int upscaleIndex = 0;
-        for (int i = 0; i < IM_ARRAYSIZE(kUpscales); ++i)
-            if (edited.textureUpscale.factor == kUpscales[i])
-                upscaleIndex = i;
-        ImGui::SetNextItemWidth(240.0f * unit);
-        if (ImGui::Combo("Texture upscaling", &upscaleIndex, kUpscaleNames, IM_ARRAYSIZE(kUpscaleNames)))
-            edited.textureUpscale.factor = kUpscales[upscaleIndex];
-        envNote("PS2X_TEXTURE_UPSCALE");
-        static const char *kFilterNames[] = {"Edge-directed (sharp edges)", "Smooth (bicubic)"};
-        int filterIndex = edited.textureUpscale.filter == render::UpscaleFilter::Smooth ? 1 : 0;
-        ImGui::BeginDisabled(!edited.textureUpscale.on());
-        ImGui::SetNextItemWidth(240.0f * unit);
-        if (ImGui::Combo("Upscaling filter", &filterIndex, kFilterNames, IM_ARRAYSIZE(kFilterNames)))
-            edited.textureUpscale.filter = filterIndex == 1 ? render::UpscaleFilter::Smooth : render::UpscaleFilter::Edge;
-        ImGui::EndDisabled();
-        envNote("PS2X_TEXTURE_FILTER");
-        ImGui::TextDisabled("The game's textures redrawn 2 or 4 times as large (applies at once; made in the background).");
-
-        static const int kSmoothings[] = {0, 1, 2, 4, 8, 16};
-        static const char *kSmoothingNames[] = {"Off (as the console)", "Trilinear", "Anisotropic 2x", "Anisotropic 4x",
-                                                "Anisotropic 8x", "Anisotropic 16x"};
-        int smoothingIndex = 0;
-        for (int i = 0; i < IM_ARRAYSIZE(kSmoothings); ++i)
-            if (edited.textureSmoothing == kSmoothings[i])
-                smoothingIndex = i;
-        ImGui::SetNextItemWidth(240.0f * unit);
-        if (ImGui::Combo("Texture smoothing", &smoothingIndex, kSmoothingNames, IM_ARRAYSIZE(kSmoothingNames)))
-            edited.textureSmoothing = kSmoothings[smoothingIndex];
-        envNote("PS2X_TEXTURE_SMOOTHING");
-        ImGui::TextDisabled("Distant textures without the shimmer: smaller copies made from each (applies at once).");
-
-        static const int kAntiAliasings[] = {0, 2, 4, 8};
-        static const char *kAntiAliasingNames[] = {"Off (as the console)", "2x MSAA", "4x MSAA", "8x MSAA"};
-        int antiAliasingIndex = 0;
-        for (int i = 0; i < IM_ARRAYSIZE(kAntiAliasings); ++i)
-            if (edited.antiAliasing == kAntiAliasings[i])
-                antiAliasingIndex = i;
-        ImGui::SetNextItemWidth(240.0f * unit);
-        if (ImGui::Combo("Anti-aliasing", &antiAliasingIndex, kAntiAliasingNames, IM_ARRAYSIZE(kAntiAliasingNames)))
-            edited.antiAliasing = kAntiAliasings[antiAliasingIndex];
-        envNote("PS2X_ANTI_ALIASING");
-        ImGui::TextDisabled("The 3D's jagged edges smoothed, several samples a pixel (applies at once).");
-
-        ImGui::Checkbox("Sharp pixels", &edited.sharpPixels);
-        envNote("PS2X_SHARP_PIXELS");
-        ImGui::TextDisabled("The HUD's and menus' pixels all one size, their edges kept sharp (applies at once).");
-
+        ui::heading("Rendering");
+        {
+            static const float kScales[] = {0.5f, 0.75f, 1.0f, 1.5f, 2.0f};
+            static const char *kNames[] = {"50%", "75%", "100%", "150%", "200%"};
+            int index = 2;
+            for (int i = 0; i < IM_ARRAYSIZE(kScales); ++i)
+                if (std::fabs(edited.renderScale - kScales[i]) < 0.01f)
+                    index = i;
+            if (ui::choiceRow("Render scale", withEnv("The 3D's resolution against the window's; 200% supersamples.", "PS2X_RENDER_SCALE").c_str(),
+                              &index, kNames, IM_ARRAYSIZE(kNames)))
+                edited.renderScale = kScales[index];
+        }
+        {
+            static const int kSamples[] = {0, 2, 4, 8};
+            static const char *kNames[] = {"Off", "2x", "4x", "8x"};
+            int index = std::max(0, indexOf(kSamples, edited.antiAliasing));
+            if (ui::choiceRow("Anti-aliasing", withEnv("Smooths the 3D's jagged edges (MSAA).", "PS2X_ANTI_ALIASING").c_str(), &index, kNames,
+                              IM_ARRAYSIZE(kNames)))
+                edited.antiAliasing = kSamples[index];
+        }
+        {
+            static const int kLevels[] = {0, 1, 2, 4, 8, 16};
+            static const char *kNames[] = {"Off (as the console)", "Trilinear", "Anisotropic 2x", "Anisotropic 4x", "Anisotropic 8x",
+                                           "Anisotropic 16x"};
+            int index = std::max(0, indexOf(kLevels, edited.textureSmoothing));
+            if (ui::choiceRow("Texture smoothing", withEnv("Distant textures without the shimmer.", "PS2X_TEXTURE_SMOOTHING").c_str(), &index,
+                              kNames, IM_ARRAYSIZE(kNames)))
+                edited.textureSmoothing = kLevels[index];
+        }
+        {
+            static const uint8_t kFactors[] = {1, 2, 4};
+            static const char *kNames[] = {"Off", "2x", "4x"};
+            int index = std::max(0, indexOf(kFactors, edited.textureUpscale.factor));
+            if (ui::choiceRow("Texture upscaling", withEnv("The game's textures redrawn larger, in the background.", "PS2X_TEXTURE_UPSCALE").c_str(),
+                              &index, kNames, IM_ARRAYSIZE(kNames)))
+                edited.textureUpscale.factor = kFactors[index];
+            static const char *kFilters[] = {"Sharp edges", "Smooth"};
+            int filter = edited.textureUpscale.filter == render::UpscaleFilter::Smooth ? 1 : 0;
+            ImGui::BeginDisabled(!edited.textureUpscale.on());
+            if (ui::choiceRow("Upscaling filter", withEnv("", "PS2X_TEXTURE_FILTER").c_str(), &filter, kFilters, 2))
+                edited.textureUpscale.filter = filter == 1 ? render::UpscaleFilter::Smooth : render::UpscaleFilter::Edge;
+            ImGui::EndDisabled();
+        }
+        ui::toggleRow("Sharp pixels", withEnv("The HUD's and menus' pixels all one size, their edges sharp.", "PS2X_SHARP_PIXELS").c_str(),
+                      &edited.sharpPixels);
         if (video::widescreenOffered())
-        {
-            ImGui::Checkbox("Widescreen (16:9)", &edited.widescreen);
-            envNote("PS2X_WIDESCREEN");
-            ImGui::TextDisabled("More of the scene at the sides where the game can show it; the HUD stays in the middle.");
-        }
-
-        ImGui::Checkbox("Pause in the background", &edited.pauseInBackground);
-        envNote("PS2X_PAUSE_IN_BACKGROUND");
-        ImGui::TextDisabled("The game holds while another window has the focus or this one is minimised.");
-
-        static const int kFastForwards[] = {200, 300, 400, 0};
-        static const char *kFastForwardNames[] = {"2x", "3x", "4x", "Unlimited (as fast as the PC goes)"};
-        int fastIndex = -1;
-        for (int i = 0; i < IM_ARRAYSIZE(kFastForwards); ++i)
-            if (edited.fastForward == kFastForwards[i])
-                fastIndex = i;
-        const std::string fastLabel = fastIndex >= 0 ? kFastForwardNames[fastIndex] : video::fastForwardName(edited.fastForward);
-        ImGui::SetNextItemWidth(240.0f * unit);
-        if (ImGui::BeginCombo("Fast forward", fastLabel.c_str()))
-        {
-            for (int i = 0; i < IM_ARRAYSIZE(kFastForwards); ++i)
-                if (ImGui::Selectable(kFastForwardNames[i], i == fastIndex))
-                    edited.fastForward = kFastForwards[i];
-            ImGui::EndCombo();
-        }
-        envNote("PS2X_FAST_FORWARD");
-        ImGui::TextDisabled("The game's speed while Fast forward is held (` by default, the Controls tab binds it).");
-
+            ui::toggleRow("Widescreen", withEnv("16:9: more of the scene at the sides where the game can show it.", "PS2X_WIDESCREEN").c_str(),
+                          &edited.widescreen);
         // The player's texture pack (docs/texture-replace.md), when there is one: on or off (texture_pack = off).
         {
             static std::string s_lastOn; // a set folder (video.ini, PS2X_TEXTURE_PACK) given back when turned on again
@@ -710,173 +1033,229 @@ namespace bozo::app
             if (!folder.empty())
             {
                 bool use = on;
-                if (ImGui::Checkbox("Texture pack", &use))
+                if (ui::toggleRow("Texture pack", withEnv("Your replacement textures, from " + folder + ".", "PS2X_TEXTURE_PACK").c_str(), &use))
                     edited.texturePack = use ? s_lastOn : "off";
-                envNote("PS2X_TEXTURE_PACK");
-                ImGui::TextDisabled("Your own replacement textures, in %s (applies at once; over texture upscaling).", folder.c_str());
             }
         }
 
-        // The window's frame rate: the game's (as it publishes: 60, or 30 for a game that waits two fields a frame), or the
-        // monitor's with the frames between the game's interpolated (a set rate, from video.ini or PS2X_FRAME_RATE, is
-        // offered as it is).
-        const int refresh = video::monitorRefresh();
-        const double measured = render::Renderer::instance().gameFrameRate();
-        const int gameRate = measured > 0.0 ? static_cast<int>(std::lround(measured)) : 0;
-        const std::string gameRateText = gameRate > 0 ? std::to_string(gameRate) : std::string("Its own rate");
-        std::vector<std::pair<int, std::string>> rates = {{0, gameRateText + " (the game's)"},
-                                                          {-1, "Match the monitor (" + std::to_string(refresh) + " Hz), smoothed (experimental)"}};
-        for (const int set : {current.frameRate, edited.frameRate})
-            if (set > 0 && std::none_of(rates.begin(), rates.end(), [&](const auto &r) { return r.first == set; }))
-                rates.emplace_back(set, std::to_string(set) + " a second, smoothed (no vsync, experimental)");
-        int rateIndex = 0;
-        for (size_t i = 0; i < rates.size(); ++i)
-            if (rates[i].first == edited.frameRate)
-                rateIndex = static_cast<int>(i);
-        ImGui::SetNextItemWidth(240.0f * unit);
-        if (ImGui::BeginCombo("Frame rate", rates[static_cast<size_t>(rateIndex)].second.c_str()))
+        ui::heading("Game speed");
         {
-            for (size_t i = 0; i < rates.size(); ++i)
-                if (ImGui::Selectable(rates[i].second.c_str(), static_cast<int>(i) == rateIndex))
-                    edited.frameRate = rates[i].first;
-            ImGui::EndCombo();
+            std::vector<int> speeds = {200, 300, 400, 0};
+            std::vector<std::string> names = {"2x", "3x", "4x", "Unlimited"};
+            if (std::find(speeds.begin(), speeds.end(), edited.fastForward) == speeds.end())
+            {
+                speeds.push_back(edited.fastForward);
+                names.push_back(video::fastForwardName(edited.fastForward));
+            }
+            std::vector<const char *> pointers;
+            for (const std::string &name : names)
+                pointers.push_back(name.c_str());
+            int index = static_cast<int>(std::find(speeds.begin(), speeds.end(), edited.fastForward) - speeds.begin());
+            if (ui::choiceRow("Fast forward", withEnv("The game's speed while Fast forward is held (` by default).", "PS2X_FAST_FORWARD").c_str(),
+                              &index, pointers.data(), static_cast<int>(pointers.size())))
+                edited.fastForward = speeds[static_cast<size_t>(index)];
         }
-        envNote("PS2X_FRAME_RATE");
-        if (gameRate > 0)
-            ImGui::TextDisabled("The game runs at %d. Above that, each frame is drawn between the game's two latest:", gameRate);
-        else
-            ImGui::TextDisabled("Above the game's own rate, each frame is drawn between the game's two latest:");
-        ImGui::TextDisabled("smoother on a high-refresh monitor, one game frame (%d ms) more input lag. Applies at once.",
-                            gameRate > 0 ? static_cast<int>(std::lround(1000.0 / gameRate)) : 17);
-        ImGui::TextDisabled("Experimental: what a port does not track between frames still moves at the game's rate.");
-        ImGui::TextDisabled("The picture keeps its 4:3, centred with bars, whatever the window's shape.");
+    }
 
-        ImGui::Separator();
-        const auto [windowWidth, windowHeight] = video::windowSize();
-        ImGui::Text("Now: %d x %d, %s, render scale %d%%, frame rate %s, textures %s; window %d x %d", current.width,
-                    current.height, video::modeName(current.mode), static_cast<int>(std::lround(current.renderScale * 100.0f)),
-                    video::frameRateName(current.frameRate).c_str(), render::upscaleFactorName(current.textureUpscale.factor),
-                    windowWidth, windowHeight);
-        static std::string s_status;
-        if (ImGui::Button("Apply"))
+    void Panel::Impl::drawVideoFooter()
+    {
+        int pressed = -1;
+        footerButtons({{"Revert", false}, {"Apply", false}, {"Apply and save", true}}, pressed);
+        if (pressed == 0)
+        {
+            video::edited() = video::current();
+            notify("Video settings reverted");
+        }
+        else if (pressed == 1)
         {
             video::requestApply();
-            s_status = "applied (not saved)";
+            notify("Video settings applied (not saved)");
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Apply and save"))
+        else if (pressed == 2)
         {
             video::requestApply();
-            s_status = video::save() ? "saved to " + video::configPath() : "could not write " + video::configPath();
+            notify(video::save() ? "Video settings saved to " + video::configPath() : "Could not write " + video::configPath());
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Revert"))
-        {
-            edited = current;
-            s_status.clear();
-        }
-        ImGui::TextUnformatted(s_status.c_str());
-        ImGui::TextDisabled("F11 or Alt+Enter switches between the window and full screen.");
     }
 
     void Panel::Impl::drawControlsTab()
     {
         input::Config &config = input::config();
         std::mutex &mutex = input::configMutex();
-        const float unit = ImGui::GetStyle().FontScaleDpi;
-
-        for (int player = 0; player < input::kPlayers; ++player)
-        {
-            if (player)
-                ImGui::SameLine();
-            char name[16];
-            std::snprintf(name, sizeof(name), "Player %d", player + 1);
-            if (ImGui::RadioButton(name, &controlsPlayer, player))
-                bindingAction = -1;
-        }
+        const float u = ImGui::GetStyle().FontScaleDpi;
+        const ui::Palette &p = ui::palette();
         input::Profile &profile = config.players[controlsPlayer];
+
+        // The player's controller, if one is plugged in (its place among them: input.ini's choice, else the player's).
+        int gamepad = -1;
         PadStyle style = PadStyle::Unknown;
         {
             std::lock_guard<std::mutex> lock(mutex);
-            ImGui::SameLine(0.0f, 30.0f * unit);
-            ImGui::SetNextItemWidth(90.0f * unit);
-            ImGui::InputInt("Gamepad (-1: auto)", &profile.gamepad);
-            profile.gamepad = std::clamp(profile.gamepad, -1, 3);
-            ImGui::SameLine(0.0f, 30.0f * unit);
-            ImGui::SetNextItemWidth(120.0f * unit);
-            ImGui::SliderInt("Rumble", &profile.rumble, 0, 100, profile.rumble ? "%d%%" : "off", ImGuiSliderFlags_AlwaysClamp);
+            gamepad = profile.gamepad;
             style = input::padStyle(controlsPlayer, profile.gamepad);
         }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Test"))
-            input::testRumble(controlsPlayer);
-        ImGui::TextWrapped("Add: then press a key or a gamepad button, push a stick or trigger, or click, roll the wheel or "
-                           "move the mouse over the game picture. Click a binding to remove it.");
-
-        if (ImGui::BeginTable("bindings", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY,
-                              ImVec2(0.0f, ImGui::GetContentRegionAvail().y - 150.0f * unit)))
+        std::string padName;
         {
-            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 150.0f * unit);
-            ImGui::TableSetupColumn("Bindings", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 70.0f * unit);
-            for (int action = 0; action < input::ActionCount; ++action)
+            int count = 0;
+            SDL_JoystickID *ids = SDL_GetGamepads(&count);
+            const int place = gamepad >= 0 ? gamepad : controlsPlayer;
+            if (ids && place < count)
+                if (const char *name = SDL_GetGamepadNameForID(ids[place]))
+                    padName = name;
+            SDL_free(ids);
+        }
+        if (!controlsPicked)
+        {
+            controlsKeyboard = padName.empty();
+            controlsPicked = true;
+        }
+
+        // The device: two halves, the shown one filled.
+        {
+            const float width = ImGui::GetContentRegionAvail().x;
+            const float height = ImGui::GetFrameHeight() + 12.0f * u;
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            ImDrawList *draw = ImGui::GetWindowDrawList();
+            draw->AddRectFilled(at, ImVec2(at.x + width, at.y + height), p.nav, 10.0f * u);
+            const char *names[] = {"Controller", "Keyboard and mouse"};
+            for (int i = 0; i < 2; ++i)
+            {
+                const ImVec2 min(at.x + 4.0f * u + i * (width * 0.5f), at.y + 4.0f * u);
+                const ImVec2 max(at.x + (i + 1) * (width * 0.5f) - (i ? 4.0f * u : 2.0f * u), at.y + height - 4.0f * u);
+                ImGui::SetCursorScreenPos(min);
+                ImGui::PushID(i);
+                if (ImGui::InvisibleButton("##device", ImVec2(max.x - min.x, max.y - min.y)) && controlsKeyboard != (i == 1))
+                {
+                    controlsKeyboard = i == 1;
+                    bindingAction = -1;
+                }
+                ImGui::PopID();
+                const bool selected = controlsKeyboard == (i == 1);
+                const bool hovered = ImGui::IsItemHovered();
+                if (selected || hovered)
+                    draw->AddRectFilled(min, max, selected ? (hovered ? p.accentHover : p.accent) : p.cardHover, 8.0f * u);
+                const ImVec2 text = ImGui::CalcTextSize(names[i]);
+                draw->AddText(ImVec2((min.x + max.x - text.x) * 0.5f, (min.y + max.y - text.y) * 0.5f), selected ? IM_COL32_WHITE : p.dim, names[i]);
+            }
+            ImGui::SetCursorScreenPos(at);
+            ImGui::Dummy(ImVec2(width, height));
+        }
+
+        if (!controlsKeyboard)
+        {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 4.0f * u);
+            if (padName.empty())
+                ImGui::TextDisabled("No controller plugged in for player %d.", controlsPlayer + 1);
+            else
+                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(p.good), "%s", padName.c_str());
+
+            ui::heading("Controller");
+            {
+                static const char *kPads[] = {"Automatic", "1", "2", "3", "4"};
+                int index = gamepad + 1;
+                if (ui::choiceRow("Controller used", "Automatic: player n's is the nth plugged in.", &index, kPads, IM_ARRAYSIZE(kPads)))
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    profile.gamepad = std::clamp(index - 1, -1, 3);
+                }
+            }
+            {
+                ui::beginRow("Rumble", "How strongly it vibrates when the game asks.");
+                const float test = ImGui::CalcTextSize("Test").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                ImGui::SetNextItemWidth(ui::rowWidth() - test - ImGui::GetStyle().ItemSpacing.x);
+                bool focused;
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    ImGui::SliderInt("##rumble", &profile.rumble, 0, 100, profile.rumble ? "%d%%" : "Off", ImGuiSliderFlags_AlwaysClamp);
+                    focused = ImGui::IsItemFocused();
+                }
+                ImGui::SameLine();
+                if (ui::button("Test"))
+                    input::testRumble(controlsPlayer);
+                ui::endRow(focused);
+            }
+        }
+        else
+        {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 4.0f * u);
+            ImGui::TextDisabled("For a mouse binding, click, roll the wheel or move the mouse outside this panel.");
+        }
+
+        // The bindings of the device shown: each action's as key caps (one clicked is removed), + waits for a new one.
+        const auto group = [&](const char *title, int first, int end)
+        {
+            ui::heading(title);
+            for (int action = first; action < end; ++action)
             {
                 ImGui::PushID(action);
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(input::actionLabel(action));
-                ImGui::TableNextColumn();
+                ui::beginRow(input::actionLabel(action), nullptr);
+                const float left = ImGui::GetCursorScreenPos().x;
+                const float right = left + ui::rowWidth();
+                bool focused = false;
+                const auto place = [&](const std::string &text)
+                {
+                    // On the same line while it fits, else on the next.
+                    const float width = std::max(ImGui::CalcTextSize(text.c_str()).x + 16.0f * u, 26.0f * u);
+                    if (ImGui::GetCursorScreenPos().x > left && ImGui::GetCursorScreenPos().x + width > right)
+                        ImGui::SetCursorScreenPos(ImVec2(left, ImGui::GetCursorScreenPos().y + ImGui::GetFrameHeight() + 2.0f * u));
+                };
                 {
                     std::lock_guard<std::mutex> lock(mutex);
                     std::vector<input::Binding> &list = profile.actions[action];
                     for (size_t i = 0; i < list.size(); ++i)
                     {
+                        if (isPadBinding(list[i]) == controlsKeyboard)
+                            continue;
+                        const std::string text = bindingText(list[i], style);
+                        place(text);
                         ImGui::PushID(static_cast<int>(i));
-                        if (i)
-                            ImGui::SameLine();
-                        if (ImGui::SmallButton(input::bindingLabel(list[i], style).c_str()))
+                        const ImVec2 at = ImGui::GetCursorScreenPos();
+                        const bool removed = ui::keyCap(text.c_str());
+                        focused |= ImGui::IsItemFocused();
+                        ImGui::SetItemTooltip("Remove");
+                        ImGui::PopID();
+                        if (removed)
                         {
                             list.erase(list.begin() + static_cast<long>(i));
-                            ImGui::PopID();
                             break;
                         }
-                        ImGui::PopID();
+                        ImGui::SetCursorScreenPos(ImVec2(ImGui::GetItemRectMax().x + 6.0f * u, at.y));
                     }
                 }
-                ImGui::TableNextColumn();
-                if (bindingAction == action)
-                {
-                    if (ImGui::SmallButton("Cancel"))
-                        bindingAction = -1;
-                }
-                else if (ImGui::SmallButton("Add"))
-                    bindingAction = action; // the next input event (Panel::handleEvent)
+                const char *add = bindingAction == action ? (controlsKeyboard ? "Press a key..." : "Press a button...") : "+";
+                place(add);
+                if (ui::keyCap(add, bindingAction == action))
+                    bindingAction = bindingAction == action ? -1 : action; // the next input event (Panel::handleEvent)
+                focused |= ImGui::IsItemFocused();
+                ImGui::SetItemTooltip(bindingAction == action ? "Cancel" : "Add a binding");
+                ui::endRow(focused);
                 ImGui::PopID();
             }
-            ImGui::EndTable();
-        }
+        };
+        group("Buttons", input::Up, input::LeftStickLeft);
+        group("Sticks", input::LeftStickLeft, input::kFirstWindowAction);
+        group("Window", input::kFirstWindowAction, input::ActionCount);
 
-        ImGui::SeparatorText("Mouse");
+        if (controlsKeyboard)
         {
+            ui::heading("Mouse");
             std::lock_guard<std::mutex> lock(mutex);
-            ImGui::SetNextItemWidth(200.0f * unit);
-            ImGui::SliderFloat("Sensitivity", &config.mouse.sensitivity, 0.1f, 5.0f, "%.2f");
-            ImGui::SameLine();
-            ImGui::Checkbox("Invert Y", &config.mouse.invertY);
-            ImGui::SameLine();
-            ImGui::Checkbox("Capture the cursor while playing", &config.mouse.capture);
+            ui::sliderRow("Sensitivity", "How far the mouse's speed pushes a stick it is bound to.", &config.mouse.sensitivity, 0.1f, 5.0f, "%.2f");
+            ui::toggleRow("Invert Y", nullptr, &config.mouse.invertY);
+            ui::toggleRow("Capture the cursor while playing", "Hidden and held in the window; F2 gives it back.", &config.mouse.capture);
         }
-        ImGui::Separator();
-        static std::string s_status;
-        if (ImGui::Button("Save"))
-            s_status = input::save() ? "saved to " + input::configPath() : "could not write " + input::configPath();
-        ImGui::SameLine();
-        if (ImGui::Button("Reset to defaults"))
+    }
+
+    void Panel::Impl::drawControlsFooter()
+    {
+        int pressed = -1;
+        footerButtons({{"Reset to defaults", false}, {"Save", true}}, pressed);
+        if (pressed == 0)
         {
             input::resetToDefaults();
-            s_status = "defaults (not saved yet)";
+            notify("Controls reset to the defaults (not saved)");
         }
-        ImGui::SameLine();
-        ImGui::TextUnformatted(s_status.c_str());
+        else if (pressed == 1)
+            notify(input::save() ? "Controls saved to " + input::configPath() : "Could not write " + input::configPath());
     }
 }
