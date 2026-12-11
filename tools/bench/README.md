@@ -10,6 +10,48 @@ Nothing here comes from PCSX2 or any other emulator or GPL tool: PCSX2 is driven
 protocol (`pine.py`, written from the protocol's description), the memory cards are written from the card format's
 published layout (`tools/memcard/ps2_memcard.py`).
 
+## The reference setup
+
+The bench supports one setup, the one it is developed and checked on, rather than every possible one:
+
+- **The bench (comparing PCSX2 with a port: runs, routes, screenshots):** Linux (X11 or Wayland), Python 3.11 or
+  later, the port installed in Lutris with a Proton runner (GE-Proton, through umu; Lutris as a Flatpak or not), PCSX2
+  as the AppImage at `~/AppImages/pcsx2.appimage` with a BIOS of the player's own.
+- **The automatic loop (building the port, then testing it, with nobody at the keyboard):** in addition, the port's
+  Windows build in a WinBoat VM (Windows 11 in Docker, `dockur/windows`) with MSYS2, reached from the host through
+  SSH. The port tested is the Windows program players run, built by the same compiler as always.
+
+### Setting it up
+
+1. **Python, Lutris, the port, PCSX2.** The port installed and started once from Lutris; PCSX2's AppImage started
+   once (its first-run wizard: the BIOS, then quit), so `~/.config/PCSX2/inis/PCSX2.ini` exists. `probe.py` keeps a
+   copy of that file as `PCSX2.ini.bench-backup` before changing it: this PCSX2 is the bench's.
+2. **The game's settings:** a `games/<game>.toml` (see `games/sc3_pal.toml`), with the disc's path for PCSX2 and,
+   if the port's settings follow the console's language, the language of the BIOS used.
+3. **The virtual controller:** `python3 vpad.py check`. Many systems already let the user at the screen make input
+   devices (`/dev/uinput`); if not, it prints the one-time commands (load the `uinput` module at boot, a udev rule with
+   `TAG+="uaccess"`).
+4. **The VM, for the automatic loop only** (not verified end to end yet):
+   - in the VM, *Settings > System > Optional features > View features*, add **OpenSSH Server**; in `services.msc`,
+     *OpenSSH SSH Server*: startup type *Automatic*, then *Start*;
+   - on the host, a key for the bench: `ssh-keygen -t ed25519 -f ~/.ssh/winboat_bench -N ""`;
+   - in the VM, from an administrator command prompt, the public key installed (the host's home folder is shared with
+     the VM as `\\host.lan\Data`): copied to `C:\ProgramData\ssh\administrators_authorized_keys` (an administrator
+     account; then `icacls <file> /inheritance:r /grant *S-1-5-32-544:F /grant *S-1-5-18:F`) and to
+     `C:\Users\<user>\.ssh\authorized_keys`;
+   - on the host, WinBoat's VM given an SSH port: in `~/.winboat/docker-compose.yml`, `USER_PORTS: "7148,22"` (the
+     ports forwarded into Windows) and `- 127.0.0.1:2222:22` under `ports`, then `docker compose up -d` in that folder;
+   - on the host, `~/.ssh/config`: a `Host winboat` with `HostName 127.0.0.1`, `Port 2222`, the user and
+     `IdentityFile ~/.ssh/winboat_bench`; `ssh winboat ver` must print Windows's version without a password.
+
+   Security: the port is bound to 127.0.0.1 (the host alone, never the network), the login is by key. A WinBoat update
+   may write its `docker-compose.yml` again and drop the port: the bench then says the VM cannot be reached, and the
+   two lines go back in.
+
+Known slow point of the reference setup: a full build of the port in the VM takes about 20 minutes (the translated
+game code is large). Two remedies, to come: more cores for the VM while building (WinBoat's `CPU_CORES`) and a
+compiler cache (ccache in MSYS2), so that a change rebuilds only what it touches.
+
 ## Files
 
 | File | What it does |
@@ -41,6 +83,14 @@ counter at the start).
 A route in both:
 
     python3 probe.py --route games/sc3_pal/title.route && python3 port.py --route games/sc3_pal/title.route
+
+Soulcalibur III, `games/sc3_pal/title.route` (2026-12-11): both followed it to the end. The port: START at its frame
+3033 skips the film (the title, 0x6, at 3039), START at 3099 opens the mode menu (0x7); its pad script
+`3033:START/6,3099:START/6`. PCSX2: START at 3337 skips the film (0x6 at 3348), but START at 3408, 60 frames after the
+title came, left it on the title: its screenshot there is still fading in (mean brightness 18 against 60 in the
+port's). A first difference to look into: the title's fade-in and when it takes START. The pictures differ in shape
+too: the port, the game's 16:9 setting being on by default, letterboxes a 16:9 picture (1280×960 window), PCSX2 shows
+the game's picture as 4:3 (903×677): comparing pictures will crop the bars and bring both to the game's own size.
 
 The port's pad script is keyed on its frames ended, the game's screens on the game's own frame counter: a few frames
 apart at most (the port's first screen comes at its frame 3, PCSX2's at 0), so a route's waits leave a margin.
