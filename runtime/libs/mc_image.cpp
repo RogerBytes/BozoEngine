@@ -123,8 +123,23 @@ namespace bozo::libs::mcimage
 
         void setFileDate(const fs::path &p, const McDate &d)
         {
+#ifdef _WIN32
+            // A folder's too (the C library's time setting opens files only): FILE_FLAG_BACKUP_SEMANTICS.
+            const HANDLE h = CreateFileW(p.wstring().c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                         nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+            if (h == INVALID_HANDLE_VALUE)
+                return;
+            // 100 ns units since 1601-01-01.
+            const uint64_t ticks = (uint64_t(toSys(d).time_since_epoch().count()) + 11644473600ull) * 10000000ull;
+            FILETIME written;
+            written.dwLowDateTime = DWORD(ticks);
+            written.dwHighDateTime = DWORD(ticks >> 32);
+            SetFileTime(h, nullptr, nullptr, &written);
+            CloseHandle(h);
+#else
             std::error_code ec;
             fs::last_write_time(p, std::chrono::file_clock::from_sys(toSys(d)), ec);
+#endif
         }
 
         // As McCard orders a kept card's files: the creation time where the host keeps one, else the write time.
