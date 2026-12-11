@@ -24,6 +24,8 @@ Modern start-up, no quick saves, no HD movies, no modern fonts). The engine's ar
 """
 import argparse
 import datetime
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -271,6 +273,40 @@ def main():
         raise SystemExit(str(e))
     if args.real_time:
         raise SystemExit('a route needs the deterministic mode (no --real-time)')
+    # The presses found last time, kept while nothing they depend on changed (the route, the card, the port's program
+    # and settings): one run then instead of one a press.
+    cache_dir = os.path.join(game['results'], 'route_cache')
+    cache_path = os.path.join(cache_dir, os.path.splitext(os.path.basename(args.route))[0] + '.json')
+    program_path = os.path.join(game_dir, program)
+    built_from = os.path.join(game_dir, 'built_from.ini')
+    fingerprint = hashlib.sha256(json.dumps({
+        'route': open(args.route, encoding='utf-8').read(),
+        'card': args.card or '',
+        'env': sorted(base_env.items()),
+        'program': [os.path.getsize(program_path), int(os.path.getmtime(program_path))],
+        'built_from': open(built_from, encoding='utf-8', errors='replace').read() if os.path.isfile(built_from) else '',
+    }, sort_keys=True).encode()).hexdigest()
+    cached = None
+    if os.path.isfile(cache_path):
+        try:
+            cached = json.load(open(cache_path, encoding='utf-8'))
+        except ValueError:
+            cached = None
+    if cached and cached.get('fingerprint') == fingerprint:
+        presses = [tuple(p) for p in cached['presses']]
+        shots = [tuple(p) for p in cached['shots']]
+        script = ','.join(f'{f}:{b}/{h}' for f, b, h in presses) or None
+        print(f'route: the presses found last time ({len(presses)}), one run to check them', flush=True)
+        run, scenes, ending, card = launch(cached['end'], args.name, shots, script)
+        resolved, stop = routes.resolve(steps, scenes, cached['end'])
+        found = [(frame, step[1], step[2]) for step, frame in resolved if step[0] == 'press']
+        if stop is None and found == presses and [(st[1], fr) for st, fr in resolved if st[0] == 'shot'] == shots:
+            extra = [f'route: frame {frame:6d}  {routes.describe(step)}' for step, frame in resolved]
+            extra.append('route done (the presses found last time, checked)')
+            write_result(run, scenes, ending, card, extra)
+            return
+        print('route: the game no longer goes the same way, searching again', flush=True)
+
     lookahead = args.frames or 3000
     presses = []  # (frame, button, held)
     attempt = 0
@@ -307,6 +343,10 @@ def main():
     if script:
         with open(os.path.join(game['results'], 'port_route_pad_script.txt'), 'w', encoding='utf-8') as f:
             f.write(script + '\n')
+    if stop is None:
+        os.makedirs(cache_dir, exist_ok=True)
+        with open(cache_path, 'w', encoding='utf-8') as f:
+            json.dump({'fingerprint': fingerprint, 'presses': presses, 'shots': shots, 'end': end}, f, indent=1)
     write_result(run, scenes, ending, card, extra)
 
 
