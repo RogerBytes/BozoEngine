@@ -1,0 +1,15 @@
+# Soulcalibur III (PAL): does the title screen take the virtual pad's presses? (2026-12-11: in PCSX2, START at the
+# title did nothing, 60 and 192 frames after it came, while START skipped the intro film.) Long presses, well after
+# the title's fade-in, START first, then CROSS.
+screen 0xc within 4000   # the intro film
+wait 60
+press START              # skips the film
+screen 0x6               # the title screen
+wait 240
+shot title
+press START 30
+wait 120
+shot after_start
+press CROSS 30
+wait 120
+shot after_cross
