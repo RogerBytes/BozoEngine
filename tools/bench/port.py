@@ -218,6 +218,21 @@ def follow_plan(timeline):
     return anchors, actions
 
 
+# A screenshot's moment in PCSX2 is when its button went down; PCSX2 takes it a few frames later (its input, then the
+# next picture). The port captures every frame from WINDOW[0] to WINDOW[1] around the moment (name~<frame>.png), and
+# the bench keeps the one closest to PCSX2's picture (shots.align): the same picture compared, the lag measured.
+WINDOW = (-4, 16)
+
+
+def window_shots(actions, placed):
+    out = []
+    for i, a in enumerate(actions):
+        if a['kind'] == 'shot' and i in placed:
+            out.append((a['what'], placed[i]))
+            out += [(f'{a["what"]}~{placed[i] + d}', placed[i] + d) for d in range(WINDOW[0], WINDOW[1] + 1) if d]
+    return out
+
+
 def describe_action(a):
     return f'press {a["what"]} {a["held"]}' if a['kind'] == 'press' else f'{a["kind"]} {a["what"]}'
 
@@ -273,7 +288,7 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
     for attempt in range(1, 41):
         script = ','.join(f'{placed[i]}:{a["what"]}/{a["held"]}' for i, a in enumerate(actions)
                           if a['kind'] == 'press' and i in placed) or None
-        shots = [(a['what'], placed[i]) for i, a in enumerate(actions) if a['kind'] == 'shot' and i in placed]
+        shots = window_shots(actions, placed)
         ram = [placed[i] for i, a in enumerate(actions) if a['kind'] == 'ram' and i in placed]
         if placed:
             horizon = max(horizon, max(placed[i] + actions[i].get('held', 0) for i in placed) + 30)
@@ -326,7 +341,7 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
 
     if divergence:
         # One more run with everything placed, and the port's picture where PCSX2's screen should have come.
-        shots = [(a['what'], placed[i]) for i, a in enumerate(actions) if a['kind'] == 'shot' and i in placed]
+        shots = window_shots(actions, placed)
         if diverged_at:
             shots.append(('diverged', diverged_at))
         script = ','.join(f'{placed[i]}:{a["what"]}/{a["held"]}' for i, a in enumerate(actions)
@@ -458,6 +473,9 @@ def main():
         if shots:
             program_args += ['--capture-dir', windows_path(os.path.join(run, 'shots'), prefix),
                              '--capture-frames', ','.join(str(f) for f in sorted({f for _, f in shots}))]
+            # Each game frame shown once, a capture named by its picture's own frame ([port] lockstep: the port's option).
+            if port.get('lockstep'):
+                program_args.append(port['lockstep'])
         if script:
             program_args += ['--pad-script', windows_path(os.path.join(run, 'pad_script.txt'), prefix)]
         if ram:  # the game's memory written at these frames (the engine's PS2X_RAM_DUMP): ram/ram_<frame>.bin
@@ -514,19 +532,25 @@ def main():
                     scenes.append((int(m.group(1)), int(m.group(2), 0)))
         else:
             ending += f'; no log: {log} (see runner.txt in the run folder)'
-        # The captures named: the port writes frame_00000N.png at the first picture it shows after each frame asked (N:
-        # its frames ended then, which can be a few frames later), so they are matched in order.
+        # The captures named: the port writes frame_00000N.png at the first picture it shows at or after each frame asked
+        # (N: that picture's frame, in lockstep). Each label takes the first one at or after its frame; the frames they
+        # show are kept in shots/frames.json (label: frame).
         if shots:
-            made = sorted(f for f in os.listdir(os.path.join(run, 'shots')) if f.startswith('frame_') and f.endswith('.png'))
-            frames = sorted({frame for _, frame in shots})  # one capture a frame, whatever the labels on it
-            by_frame = dict(zip(frames, made))
+            made = sorted((int(f[6:-4]), f) for f in os.listdir(os.path.join(run, 'shots'))
+                          if f.startswith('frame_') and f.endswith('.png') and f[6:-4].isdigit())
+            shown = {}
             for label, frame in shots:
-                if frame in by_frame:
-                    shutil.copy(os.path.join(run, 'shots', by_frame[frame]), os.path.join(run, 'shots', f'{label}.png'))
-            for name in made:
+                hit = next(((n, f) for n, f in made if n >= frame), None)
+                if hit:
+                    shutil.copy(os.path.join(run, 'shots', hit[1]), os.path.join(run, 'shots', f'{label}.png'))
+                    shown[label] = hit[0]
+            for _, name in made:
                 os.remove(os.path.join(run, 'shots', name))
-            if len(made) != len(frames):
-                ending += f'; {len(made)} capture(s) for {len(frames)} asked'
+            with open(os.path.join(run, 'shots', 'frames.json'), 'w', encoding='utf-8') as f:
+                json.dump(shown, f, indent=0)
+            missing = [label for label, _ in shots if label not in shown and '~' not in label]
+            if missing:
+                ending += f'; no capture for {", ".join(missing)}'
         return run, scenes, ending, card
 
     def write_result(run, scenes, ending, card, extra=()):

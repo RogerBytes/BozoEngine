@@ -165,13 +165,16 @@ def main():
         problems += screen_problems
 
         # The screenshots: from the two runs' folders (PCSX2's on its card line, the port's on its first line).
-        shot_lines = []
+        shot_lines, aligned = [], {}
         m_pcsx2 = re.search(r'^card .*?: (.+)/memcards$', pcsx2_text, re.M)
         m_port = re.match(r'port \S+ (\S+)', port_text)
         if m_pcsx2 and m_port:
             pcsx2_shots = os.path.join(m_pcsx2.group(1), 'shots')
             port_shots = os.path.join(game['runs'], m_port.group(1), 'shots')
             if os.path.isdir(pcsx2_shots) and os.path.isdir(port_shots):
+                # The port's capture closest to PCSX2's among the frames around each moment (PCSX2 takes its screenshot a
+                # few frames after its button goes down): the same picture compared, the lag measured.
+                aligned = shots.align(pcsx2_shots, port_shots)
                 shot_lines = shots.compare_folders(pcsx2_shots, port_shots, os.path.join(folder, 'shots'))
                 for line in shot_lines[1:]:
                     m = re.match(r'(\S+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)%', line)
@@ -194,7 +197,7 @@ def main():
         anchors = game['anchors']
         names = {anchors['frame']: 'the frame counter ([anchors] frame)', anchors['scene']: 'the screen ([anchors] scene)'}
         diagnosis = diagnose.diagnose(load_json(pcsx2_timeline), load_json(port_timeline), shot_lines,
-                                      game['port']['scene_log'], names)
+                                      game['port']['scene_log'], names, aligned)
         run_txt = ''
         if m_port:
             run_file = os.path.join(game['runs'], m_port.group(1), 'run.txt')
@@ -284,6 +287,9 @@ def write_html(path, game, stamp, summary, sections, seconds):
             if info.get('screen') is not None:
                 when = (f'PCSX2 frame {info["pcsx2_frame"]}, port frame {info["port_frame"]}: {info["delta"]} frames '
                         f'into screen 0x{info["screen"]:x}. ')
+            if info.get('lag') is not None:
+                when += (f'The port\'s closest picture: its frame {info["chosen"]}, {info["lag"]:+d} from the moment '
+                         f'(PCSX2\'s screenshot taken that many frames after its button). ')
             cells = ''.join(f'<td><b>{label}</b><br><img src="{e(name)}/shots/{e(shot)}_{kind}.png" alt="{label}"></td>'
                             for kind, label in labels)
             out.append(f'<h3>{e(shot)}</h3><p class="numbers">{e(when + numbers)}</p><table class="shots"><tr>{cells}</tr></table>')

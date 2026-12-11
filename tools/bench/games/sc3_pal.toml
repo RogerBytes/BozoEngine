@@ -31,6 +31,7 @@ lutris_game = ""             # the game's slug in Lutris; empty: the game whose 
 # The port's log line for a new screen (a regular expression: the frame, then the scene), until the engine's PINE
 # server lets the bench read the port as it reads PCSX2.
 scene_log = '\[sc3:scene\] frame (\d+) scene (0x[0-9a-f]+)'
+lockstep = "--lockstep"       # the port's option for each game frame shown once (captures named by their own frame)
 
 # The port's own settings for a bench run: the game as the disc plays it (the variables win over its settings files).
 # The engine's (PS2X_...) are the bench's, in port.py.

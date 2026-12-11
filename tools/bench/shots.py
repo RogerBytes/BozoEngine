@@ -229,6 +229,35 @@ def colour_gain(a, b):
     return gains, clear
 
 
+def align(pcsx2_dir, port_dir):
+    """Each PCSX2 screenshot given the port's capture closest to it among the frames captured around its moment
+    (port.py's name~<frame>.png): copied as the port's <name>.png. {name: {'asked', 'chosen', 'lag', 'mean'}} (lag: how
+    many frames after its moment PCSX2's picture was taken), also written to the port's shots/aligned.json."""
+    import json
+    frames_path = os.path.join(port_dir, 'frames.json')
+    frames = json.load(open(frames_path, encoding='utf-8')) if os.path.isfile(frames_path) else {}
+    out = {}
+    for name in sorted(f[:-4] for f in os.listdir(pcsx2_dir) if f.endswith('.png') and '~' not in f and '__' not in f):
+        candidates = [f[:-4] for f in os.listdir(port_dir) if f.startswith(name + '~') and f.endswith('.png')]
+        if not candidates or not os.path.isfile(os.path.join(port_dir, name + '.png')):
+            continue
+        reference = prepare(os.path.join(pcsx2_dir, name + '.png'))
+        scored = []
+        for label in candidates + [name]:
+            _, _, mean, _, _ = measure(reference, prepare(os.path.join(port_dir, label + '.png')))
+            scored.append((mean, frames.get(label, 0), label))
+        mean, chosen, label = min(scored)
+        asked = frames.get(name, 0)
+        if label != name:
+            import shutil
+            shutil.copy(os.path.join(port_dir, name + '.png'), os.path.join(port_dir, name + '~asked.png'))
+            shutil.copy(os.path.join(port_dir, label + '.png'), os.path.join(port_dir, name + '.png'))
+        out[name] = {'asked': asked, 'chosen': chosen, 'lag': chosen - asked, 'mean': round(mean, 2)}
+    with open(os.path.join(port_dir, 'aligned.json'), 'w', encoding='utf-8') as f:
+        json.dump(out, f, indent=1)
+    return out
+
+
 def compare_folders(pcsx2_dir, port_dir, out_dir):
     """Each name in both folders compared; the table's lines."""
     os.makedirs(out_dir, exist_ok=True)
