@@ -234,11 +234,15 @@ def main():
                     scenes.append((int(m.group(1)), int(m.group(2), 0)))
         else:
             ending += f'; no log: {log} (see runner.txt in the run folder)'
-        # The captures named: the port writes frame_00000N.png (N: its frames ended).
-        for label, frame in shots:
-            made = os.path.join(run, 'shots', f'frame_{frame:06d}.png')
-            if os.path.isfile(made) and label != f'frame_{frame}':
-                os.replace(made, os.path.join(run, 'shots', f'{label}.png'))
+        # The captures named: the port writes frame_00000N.png at the first picture it shows after each frame asked (N:
+        # its frames ended then, which can be a few frames later), so they are matched in order.
+        if shots:
+            made = sorted(f for f in os.listdir(os.path.join(run, 'shots')) if f.startswith('frame_') and f.endswith('.png'))
+            for (label, frame), name in zip(sorted(shots, key=lambda item: item[1]), made):
+                if label != name[:-4]:
+                    os.replace(os.path.join(run, 'shots', name), os.path.join(run, 'shots', f'{label}.png'))
+            if len(made) != len(shots):
+                ending += f'; {len(made)} capture(s) for {len(shots)} asked'
         return run, scenes, ending, card
 
     def write_result(run, scenes, ending, card, extra=()):
