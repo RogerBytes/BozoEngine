@@ -1,0 +1,40 @@
+# The bench's settings for one game: what is the game's own (its disc, where it keeps its screen and frame counter, the
+# port's program and its original settings). Everything else (PCSX2's driving, the port's launch, the comparison) is the
+# bench's, the same for every game. A port keeps its file in its own repository; this one is the example.
+#
+# Soulcalibur III, PAL disc (SCES-53312), as the Resurrected Arcade Edition 0.3 mod has it.
+
+[game]
+name = "Soulcalibur III (PAL, R-AE 0.3)"
+key = "sc3_pal"          # the results' and runs' folder name
+serial = "SCES-53312"    # what PCSX2 reports for the disc (a run on another disc stops)
+
+[pcsx2]
+iso = "~/Jeux/roms/ps2/SoulCalibur III Arcade Edition PS2 PAL v0.3.iso"
+
+# The game's own words in its memory (EE addresses): the anchors runs are matched on.
+[anchors]
+frame = 0x473E08   # the game's frame counter (sc3_addresses.txt: FrameNumber)
+scene = 0x4F3808   # the screen it is on (sc3_addresses.txt: Scene)
+
+[port]
+program = "sc3.exe"          # in the Lutris game's folder
+elf = "SCES_533.12"          # --elf, beside it
+disc = "disc.iso"            # --iso, beside it
+lutris_game = ""             # the game's slug in Lutris; empty: the game whose folder holds the program
+# The port's log line for a new screen (a regular expression: the frame, then the scene), until the engine's PINE
+# server lets the bench read the port as it reads PCSX2.
+scene_log = '\[sc3:scene\] frame (\d+) scene (0x[0-9a-f]+)'
+
+# The port's own settings for a bench run: the game as the disc plays it (the variables win over its settings files).
+# The engine's (PS2X_...) are the bench's, in port.py.
+[port.env]
+SC3_TRACE_SCENE = "1"       # writes scene_log's lines
+SC3_TEXTURE_CACHE_GB = "2"
+SC3_MODERN_START = "0"
+SC3_LOGO_FILM = "1"         # the publisher's film (THX), which the port skips by default
+SC3_QUICK_SAVES = "0"
+SC3_MOVIE_PACK = "0"
+SC3_TTF_FONTS = "0"
+SC3_WIDE_2D = "0"
+SC3_WIDE_ZOOM = "0"
