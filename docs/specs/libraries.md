@@ -324,7 +324,8 @@ Native: `sceMcInit`, `sceMcGetInfo`, `sceMcGetDir`, `sceMcSync`; and, not checke
 
 Two PS2 memory cards (ports 1 and 2, slot 0), formatted (`McCard`, `bozo/libs/mc.h`), each backed by a host folder
 (`<dir>/mc0`, `<dir>/mc1`: a card's folders and files as host folders and files, loaded at the first card call and
-written as they change) or by memory alone (`bozo-run`'s default: a fresh, empty card every run, as the reference's
+written as they change) (`tools/memcard/ps2_memcard.py` moves saves between such a folder and an 8 MB card
+image, `.ps2` with its ECC as PCSX2 keeps its cards, both ways) or by memory alone (`bozo-run`'s default: a fresh, empty card every run, as the reference's
 test user folder; `--card-dir <dir>` for host files). Every operation finishes inside its call; `sceMcSync` hands its
 result over.
 
