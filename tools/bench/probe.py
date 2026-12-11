@@ -50,9 +50,11 @@ INI = os.path.join(HOME, '.config', 'PCSX2', 'inis', 'PCSX2.ini')
 
 SETTINGS = {
     'UI': {'StartPaused': 'false', 'PauseOnFocusLoss': 'false', 'ConfirmShutdown': 'false'},
-    # As fast as the PC goes (no speed limit, no vsync): the game is the same, PCSX2 counts its own time.
-    'Framerate': {'NominalScalar': '0'},
-    'EmuCore/GS': {'VsyncEnable': 'false'},
+    # At the console's speed: a press or a screenshot lands within a frame or two of when it is asked. Without the speed
+    # limit (--fast), PCSX2 runs several frames ahead of its input and screenshots: a screenshot asked at a frame was
+    # taken tens of frames later (2026-12-11: the Solo book already open on a screenshot asked as CROSS was let go).
+    'Framerate': {'NominalScalar': '1'},
+    'EmuCore/GS': {'VsyncEnable': 'true'},
     'EmuCore': {'EnablePINE': 'true', 'PINESlot': str(DEFAULT_SLOT), 'EnableFastBoot': 'true', 'EnableCheats': 'false',
                 'EnableWideScreenPatches': 'false', 'EnableNoInterlacingPatches': 'false',
                 'SaveStateOnShutdown': 'false'},
@@ -135,7 +137,8 @@ def main():
     parser.add_argument('--frames', type=int, help="the game's frame to stop at (default 3000; with a route, its end)")
     parser.add_argument('--timeout', type=float, default=600.0, help='seconds before giving up (default 600)')
     parser.add_argument('--card', help='a .ps2 card or a port card folder to start with (default: an empty card)')
-    parser.add_argument('--normal-speed', action='store_true', help="PCSX2 at the console's speed (default: no limit)")
+    parser.add_argument('--fast', action='store_true', help="PCSX2 without its speed limit (default: the console's speed; "
+                                                            "presses and screenshots then land late: a plain boot only)")
     parser.add_argument('--sound', action='store_true', help="PCSX2's sound on, at 15 %% (default: muted; the game's sound "
                                                              "is worked out the same either way)")
     parser.add_argument('--press', action='append', help='presses: FRAME:BUTTON[/FRAMES], comma-separated or repeated')
@@ -171,9 +174,9 @@ def main():
     with open(os.path.join(cards, 'Mcd001.ps2'), 'wb') as f:
         f.write(memcard.build_card(saves))
     settings = dict(SETTINGS)
-    if args.normal_speed:
-        settings['Framerate'] = {'NominalScalar': '1'}
-        settings['EmuCore/GS'] = {'VsyncEnable': 'true'}
+    if args.fast:
+        settings['Framerate'] = {'NominalScalar': '0'}
+        settings['EmuCore/GS'] = {'VsyncEnable': 'false'}
     # Muted by default (the sound is still emulated: the game runs the same), at 15 % with --sound.
     settings['SPU2/Output'] = {'OutputMuted': 'false' if args.sound else 'true', 'OutputVolume': '15' if args.sound else '100'}
     settings['Folders'] = {'MemoryCards': cards}

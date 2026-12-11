@@ -44,6 +44,7 @@ SC3_MOVIE_PACK = "0"
 SC3_TTF_FONTS = "0"
 SC3_WIDE_2D = "0"
 SC3_WIDE_ZOOM = "0"
+SC3_BUTTONS = "game"         # the game's own button icons (the port puts HD ones by default: they differ from PCSX2's)
 SC3_LANGUAGE = "fr"         # the console's language: the bench's PCSX2 BIOS is set to French (the port: English by default)
 
 # The port's build in the Windows VM (build.py; the reference setup's VM, README.md). These paths are the bench author's:

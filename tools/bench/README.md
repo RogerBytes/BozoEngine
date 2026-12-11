@@ -82,9 +82,10 @@ the results go to `results/<game>/` (`pcsx2_probe.txt`, `port_probe.txt`, `compa
 
     python3 probe.py && python3 port.py && python3 compare.py
 
-Both runs go as fast as the PC allows: the port in its deterministic mode (several hundred frames a second), PCSX2
-without its speed limit or vsync (`[Framerate] NominalScalar = 0`; `probe.py --normal-speed` for the console's speed).
-The game does the same either way: each counts its own time. The port's window is the game's size (640x480), so its
+The port goes as fast as the PC allows, in its deterministic mode (several hundred frames a second). PCSX2 runs at the
+console's speed: without its limit (`probe.py --fast`, `[Framerate] NominalScalar = 0`), it runs ahead of its own input
+and screenshots, and a screenshot asked at a frame was taken tens of frames later (2026-12-11: the Solo book already
+open on a screenshot asked as CROSS was let go). The game does the same either way: each counts its own time. The port's window is the game's size (640x480), so its
 screenshots are written faster.
 
 Both runs are silent by default (PCSX2's output muted; the port's sound sent to a silent output of the sound server,
