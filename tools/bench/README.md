@@ -85,7 +85,8 @@ without its speed limit or vsync (`[Framerate] NominalScalar = 0`; `probe.py --n
 The game does the same either way: each counts its own time. The port's window is the game's size (640x480), so its
 screenshots are written faster.
 
-Both runs are silent by default (PCSX2's output muted; the port's sound sent to SDL's dummy driver): the game's sound
+Both runs are silent by default (PCSX2's output muted; the port's sound sent to a silent output of the sound server,
+a null sink made with `pactl` for the run and removed after it, through `PULSE_SINK`): the game's sound
 is still worked out, so nothing changes in what it does. `--sound` (also on `bench.py`) keeps it, PCSX2 at 15 %.
 
 Options common to `probe.py` and `port.py`: `--frames N` (default 3000), `--card <card.ps2 | port card folder>` (the

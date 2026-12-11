@@ -137,6 +137,26 @@ def rest_frame(folder, label, start):
     return start + int(chosen[len(label) + 1:-4]) * routes.STILL_STEP, note
 
 
+SILENT_SINK = 'bozo_bench_silent'
+
+
+def silent_output():
+    """A silent output on the sound server (PipeWire or PulseAudio, through pactl): {'name', 'module'}, the module
+    set when it was made here (removed at the end), None without pactl."""
+    if not shutil.which('pactl'):
+        print('note: no pactl, the port is not muted', flush=True)
+        return None
+    sinks = subprocess.run(['pactl', 'list', 'short', 'sinks'], capture_output=True, text=True).stdout
+    if any(line.split('\t')[1:2] == [SILENT_SINK] for line in sinks.splitlines()):
+        return {'name': SILENT_SINK, 'module': None}
+    made = subprocess.run(['pactl', 'load-module', 'module-null-sink', f'sink_name={SILENT_SINK}',
+                           'sink_properties=device.description=BozoEngine-bench-silent'], capture_output=True, text=True)
+    if made.returncode != 0:
+        print(f'note: the silent output could not be made ({made.stderr.strip()}), the port is not muted', flush=True)
+        return None
+    return {'name': SILENT_SINK, 'module': made.stdout.strip()}
+
+
 def file_hash(path):
     digest = hashlib.sha256()
     with open(path, 'rb') as f:
@@ -171,8 +191,8 @@ def main():
                         help='the port on the PC\'s clock as players run it (not deterministic): to tell a difference of '
                              'the deterministic mode from one of the port')
     parser.add_argument('--route', help='a route to follow (route.py): its presses found from the port\'s screens')
-    parser.add_argument('--sound', action='store_true', help="the port's sound on (default: sent to a silent output, "
-                                                             "SDL's dummy driver: the game's sound is worked out the same)")
+    parser.add_argument('--sound', action='store_true', help="the port's sound on (default: sent to a silent output of "
+                                                             "the sound server: the game's sound is worked out the same)")
     parser.add_argument('--show', action='store_true', help='print the command and stop')
     bench_game.add_argument(parser)
     args = parser.parse_args()
@@ -203,8 +223,17 @@ def main():
     base_env.update({k: str(v) for k, v in port.get('env', {}).items()})
     if args.real_time:
         del base_env['PS2X_DETERMINISTIC']
+    # Silent by default: the port's sound sent to a silent output of the sound server (a "null sink", made for the
+    # bench and removed after it; PULSE_SINK sends a program there). SDL's dummy driver did nothing under Proton (tried),
+    # so the sound is still worked out by the game and the port the same way, only nobody hears it.
+    silent_sink = None
     if not args.sound:
-        base_env['SDL_AUDIO_DRIVER'] = 'dummy'
+        silent_sink = silent_output()
+        if silent_sink and silent_sink['module']:
+            import atexit
+            atexit.register(lambda: subprocess.run(['pactl', 'unload-module', silent_sink['module']], capture_output=True))
+        if silent_sink:
+            base_env['PULSE_SINK'] = silent_sink['name']
     scene_line = re.compile(port['scene_log'])
 
     def launch(frames, name, shots=(), script=None, quiet=False):
@@ -328,7 +357,7 @@ def main():
         'bench': 2,  # bumped when the way presses and resting frames are found changes (2: black is never at rest)
         'route': open(args.route, encoding='utf-8').read(),
         'card': args.card or '',
-        'env': sorted((k, v) for k, v in base_env.items() if k != 'SDL_AUDIO_DRIVER'),
+        'env': sorted((k, v) for k, v in base_env.items() if k != 'PULSE_SINK'),
         'program': file_hash(program_path),  # its content: a build installed again unchanged keeps the presses
         'built_from': open(built_from, encoding='utf-8', errors='replace').read() if os.path.isfile(built_from) else '',
     }, sort_keys=True).encode()).hexdigest()
