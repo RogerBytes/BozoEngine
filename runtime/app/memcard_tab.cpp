@@ -25,6 +25,15 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace bozo::app
 {
@@ -102,6 +111,47 @@ namespace bozo::app
             return text;
         }
 
+        // The folder a dialog opens in: the last one a card file was picked in, else PCSX2's cards folder where one
+        // is found (a dialog cannot open a hidden folder itself: Wine's shows none). Under Wine (Proton), the Linux
+        // home is reached through its drive (WINEHOMEDIR: "\\??\\Z:\\home\\<user>").
+        std::string g_lastFolder; // (the window's thread)
+
+        std::string startFolder()
+        {
+            if (!g_lastFolder.empty())
+                return g_lastFolder;
+            std::vector<fs::path> homes;
+            if (const char *home = std::getenv("HOME"); home && *home)
+                homes.emplace_back(home);
+#ifdef _WIN32
+            if (const char *wine = std::getenv("WINEHOMEDIR"); wine && *wine)
+            {
+                std::string path = wine;
+                if (path.rfind("\\??\\", 0) == 0)
+                    path.erase(0, 4);
+                homes.insert(homes.begin(), fs::path(path));
+            }
+            if (const char *home = std::getenv("HOME"); home && *home == '/') // a Linux home seen from Wine: drive Z:
+                homes.push_back(fs::path("Z:" + std::string(home)));
+            if (const char *profile = std::getenv("USERPROFILE"); profile && *profile)
+                homes.emplace_back(fs::path(profile) / "Documents");
+#endif
+            std::vector<fs::path> candidates;
+            if (const char *config = std::getenv("XDG_CONFIG_HOME"); config && *config)
+                candidates.push_back(fs::path(config) / "PCSX2" / "memcards");
+            for (const fs::path &home : homes)
+            {
+                candidates.push_back(home / ".config" / "PCSX2" / "memcards");                       // Linux (AppImage, packages)
+                candidates.push_back(home / ".var" / "app" / "net.pcsx2.PCSX2" / "config" / "PCSX2" / "memcards"); // Flatpak
+                candidates.push_back(home / "PCSX2" / "memcards");                                   // Windows (Documents)
+            }
+            std::error_code ec;
+            for (const fs::path &c : candidates)
+                if (fs::is_directory(c, ec))
+                    return c.string();
+            return {};
+        }
+
         bool dialogsOff()
         {
             const char *quiet = std::getenv("PS2X_NO_DIALOGS");
@@ -160,6 +210,8 @@ namespace bozo::app
             if (picked.card >= 0)
             {
                 g_dialogOpen = false;
+                if (!picked.failed && !picked.path.empty())
+                    g_lastFolder = fs::path(picked.path).parent_path().string();
                 if (picked.failed)
                 {
                     status = "The file dialog could not open: " + picked.path;
@@ -196,11 +248,16 @@ namespace bozo::app
                             throw mci::CardError(fs::path(picked.path).filename().string() + " holds no saves");
                         importCard = picked.card;
                         importPath = picked.path;
-                        // This game's saves ticked (the code its folders carry: "BESCES-53312SC3"), the others not.
+                        // Ticked: this game's saves (the code its folders carry: "BESCES-53312SC3") and the ones the port's
+                        // card has already (a save of another version of the game it plays); the others not.
                         const std::string code = mci::productCode(identity().bootElf);
                         ticked.assign(importSaves.size(), 0);
                         for (size_t i = 0; i < importSaves.size(); ++i)
-                            ticked[i] = !code.empty() && importSaves[i].name.find(code) != std::string::npos;
+                        {
+                            std::error_code ec;
+                            ticked[i] = (!code.empty() && importSaves[i].name.find(code) != std::string::npos) ||
+                                        fs::exists(folder(picked.card) / importSaves[i].name, ec);
+                        }
                         ImGui::OpenPopup("Import saves");
                         status.clear();
                     }
@@ -229,14 +286,18 @@ namespace bozo::app
                 if (ui::button("Import from a card file..."))
                 {
                     g_dialogOpen = true;
-                    SDL_ShowOpenFileDialog(dialogDone, reinterpret_cast<void *>(intptr_t(c)), nullptr, kFilters, 2, nullptr, false);
+                    const std::string start = startFolder();
+                    SDL_ShowOpenFileDialog(dialogDone, reinterpret_cast<void *>(intptr_t(c)), nullptr, kFilters, 2,
+                                           start.empty() ? nullptr : start.c_str(), false);
                 }
                 ImGui::SameLine();
                 ImGui::BeginDisabled(cards[c].saves.empty());
                 if (ui::button("Export to a card file..."))
                 {
                     g_dialogOpen = true;
-                    SDL_ShowSaveFileDialog(dialogDone, reinterpret_cast<void *>(intptr_t(c | 2)), nullptr, kFilters, 2, nullptr);
+                    const std::string start = startFolder();
+                    SDL_ShowSaveFileDialog(dialogDone, reinterpret_cast<void *>(intptr_t(c | 2)), nullptr, kFilters, 2,
+                                           start.empty() ? nullptr : start.c_str());
                 }
                 ImGui::EndDisabled();
                 ImGui::EndDisabled();
@@ -275,7 +336,7 @@ namespace bozo::app
                     any |= on;
                 }
                 ImGui::Spacing();
-                ImGui::TextWrapped("The game closes, then the saves are copied in; start it again to play with them.%s",
+                ImGui::TextWrapped("Importing closes the game first, then copies the ticked saves to the card; start the game again afterwards.%s",
                                    replaces ? " A replaced save is kept in a backup folder beside the card's folder." : "");
                 ImGui::Spacing();
                 ImGui::BeginDisabled(!any);
