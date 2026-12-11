@@ -9,6 +9,12 @@ name = "Soulcalibur III (PAL, R-AE 0.3)"
 key = "sc3_pal"          # the results' and runs' folder name
 serial = "SCES-53312"    # what PCSX2 reports for the disc (a run on another disc stops)
 
+# The card both runs start from when none is given (--card), relative to the bench's folder: a save of the game made
+# in PCSX2 with the screen set to 4:3 (R-AE starts in 16:9 on an empty card, and the port's 16:9 widens the 3D with its
+# widescreen patch, which the bench's PCSX2 has not: the pictures would not compare). Each one makes their own.
+[bench]
+card = "cards/sc3_pal_4x3.ps2"
+
 [pcsx2]
 iso = "~/Jeux/roms/ps2/SoulCalibur III Arcade Edition PS2 PAL v0.3.iso"
 

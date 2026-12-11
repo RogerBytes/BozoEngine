@@ -34,6 +34,9 @@ def load(name=None):
                 raise SystemExit(f'{path}: [{section}] {key} missing')
     if 'iso' in game.get('pcsx2', {}):
         game['pcsx2']['iso'] = os.path.expanduser(game['pcsx2']['iso'])
+    # The card both runs start from when none is given (--card): [bench] card, relative to the bench's folder.
+    card = game.get('bench', {}).get('card', '')
+    game['card'] = os.path.join(HERE, os.path.expanduser(card)) if card else None
     game['path'] = path
     key = game['game']['key']
     game['runs'] = os.path.join(HERE, 'runs', key)

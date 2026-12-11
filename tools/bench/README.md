@@ -28,10 +28,14 @@ The bench supports one setup, the one it is developed and checked on, rather tha
    copy of that file as `PCSX2.ini.bench-backup` before changing it: this PCSX2 is the bench's.
 2. **The game's settings:** a `games/<game>.toml` (see `games/sc3_pal.toml`), with the disc's path for PCSX2 and,
    if the port's settings follow the console's language, the language of the BIOS used.
-3. **The virtual controller:** `python3 vpad.py check`. Many systems already let the user at the screen make input
+3. **The bench's card** (`[bench] card`, in `cards/`, not in the repository: a save of one's own): a save made once in
+   PCSX2 with the game set the way both runs must show it (for SC3, the screen in 4:3: R-AE starts in 16:9 on an empty
+   card, and the port's 16:9 widens the 3D with its widescreen patch, which the bench's PCSX2 has not). Both runs then
+   start from a copy of it.
+4. **The virtual controller:** `python3 vpad.py check`. Many systems already let the user at the screen make input
    devices (`/dev/uinput`); if not, it prints the one-time commands (load the `uinput` module at boot, a udev rule with
    `TAG+="uaccess"`).
-4. **The VM, for the automatic loop only** (not verified end to end yet):
+5. **The VM, for the automatic loop only** (not verified end to end yet):
    - in the VM, *Settings > System > Optional features > View features*, add **OpenSSH Server**; in `services.msc`,
      *OpenSSH SSH Server*: startup type *Automatic*, then *Start*;
    - on the host, a key for the bench: `ssh-keygen -t ed25519 -f ~/.ssh/winboat_bench -N ""`;

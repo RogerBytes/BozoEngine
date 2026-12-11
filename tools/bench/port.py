@@ -110,6 +110,14 @@ def windows_path(path, prefix):
     return 'Z:' + path.replace('/', '\\')
 
 
+def file_hash(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1 << 20), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def prepare_card(source, folder):
     """The run's card (folder/mc0): empty, or the saves of a .ps2 card or of a port card folder."""
     mc0 = os.path.join(folder, 'mc0')
@@ -140,6 +148,8 @@ def main():
     bench_game.add_argument(parser)
     args = parser.parse_args()
     game = bench_game.load(args.game)
+    if args.card is None and game['card']:
+        args.card = game['card']
     port = game['port']
     program, elf, disc = port['program'], port.get('elf', ''), port.get('disc', '')
 
@@ -283,7 +293,7 @@ def main():
         'route': open(args.route, encoding='utf-8').read(),
         'card': args.card or '',
         'env': sorted(base_env.items()),
-        'program': [os.path.getsize(program_path), int(os.path.getmtime(program_path))],
+        'program': file_hash(program_path),  # its content: a build installed again unchanged keeps the presses
         'built_from': open(built_from, encoding='utf-8', errors='replace').read() if os.path.isfile(built_from) else '',
     }, sort_keys=True).encode()).hexdigest()
     cached = None

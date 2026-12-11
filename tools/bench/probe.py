@@ -121,6 +121,8 @@ def main():
     bench_game.add_argument(parser)
     args = parser.parse_args()
     game = bench_game.load(args.game)
+    if args.card is None and game['card']:
+        args.card = game['card']
     if args.frames is None:
         args.frames = 1_000_000 if args.route else 3000
     iso = game.get('pcsx2', {}).get('iso', '')
