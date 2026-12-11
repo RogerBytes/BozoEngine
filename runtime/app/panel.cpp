@@ -210,8 +210,9 @@ namespace bozo::app
             return text;
         }
 
-        // A hint in the footer: its key drawn as a cap (not a button: the gamepad's focus skips it), then what it does.
-        void hint(const char *key, const char *what)
+        // A hint in the footer: its key drawn as a cap (not a button: the gamepad's focus skips it), then what it does;
+        // left out when it would reach `limit` (the section's buttons).
+        void hint(const char *key, const char *what, float limit)
         {
             const ui::Palette &p = ui::palette();
             const float u = ImGui::GetStyle().FontScaleDpi;
@@ -220,6 +221,8 @@ namespace bozo::app
             const ImVec2 size = ImGui::CalcTextSize(key);
             const float height = ImGui::GetTextLineHeight() + 4.0f * u;
             const float width = std::max(size.x + 12.0f * u, height);
+            if (at.x + width + 6.0f * u + ImGui::CalcTextSize(what).x + 16.0f * u > limit)
+                return;
             draw->AddRectFilled(at, ImVec2(at.x + width, at.y + height), p.border, 5.0f * u);
             draw->AddText(ImVec2(at.x + (width - size.x) * 0.5f, at.y + (height - size.y) * 0.5f), p.text, key);
             ImGui::Dummy(ImVec2(width, height));
@@ -623,6 +626,28 @@ namespace bozo::app
     // tabs, Quit game at the bottom), the section's settings on the right as rows (bozo/app/settings_tabs.h's look), a
     // footer with the gamepad's or the keyboard's hints and the section's buttons. LB / RB step through the sections.
 
+    namespace
+    {
+        // The section's footer buttons (drawVideoFooter's, drawControlsFooter's): their labels, the primary one last.
+        std::vector<const char *> footerLabels(const std::string &section)
+        {
+            if (section == "Video")
+                return {"Revert", "Apply", "Apply and save"};
+            if (section == "Controls")
+                return {"Reset to defaults", "Save"};
+            return {};
+        }
+
+        float footerButtonsWidth(const std::string &section)
+        {
+            const ImGuiStyle &style = ImGui::GetStyle();
+            float width = 0.0f;
+            for (const char *label : footerLabels(section))
+                width += ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f + style.ItemSpacing.x;
+            return width;
+        }
+    }
+
     void Panel::Impl::drawSettings()
     {
         const float u = ImGui::GetStyle().FontScaleDpi;
@@ -697,7 +722,10 @@ namespace bozo::app
         ImDrawList *windowDraw = ImGui::GetWindowDrawList();
         const float navWidth = 200.0f * u;
         const float rounding = ImGui::GetStyle().WindowRounding;
-        windowDraw->AddRectFilled(origin, ImVec2(origin.x + navWidth, origin.y + size.y), p.nav, rounding, ImDrawFlags_RoundCornersLeft);
+        // Inside the window's border (its line stays whole, the corners follow it).
+        const float border = ImGui::GetStyle().WindowBorderSize;
+        windowDraw->AddRectFilled(ImVec2(origin.x + border, origin.y + border), ImVec2(origin.x + navWidth, origin.y + size.y - border), p.nav,
+                                  rounding - border, ImDrawFlags_RoundCornersLeft);
         windowDraw->AddLine(ImVec2(origin.x + navWidth, origin.y), ImVec2(origin.x + navWidth, origin.y + size.y), p.border);
 
         // ---- The sections' list ----
@@ -712,10 +740,16 @@ namespace bozo::app
                 const ImVec2 box(navWidth - 20.0f * u, ImGui::GetFrameHeight() + 8.0f * u);
                 const bool pressed = ImGui::InvisibleButton(name, box);
                 const bool hovered = ImGui::IsItemHovered();
-                if (selected || hovered)
-                    draw->AddRectFilled(at, ImVec2(at.x + box.x, at.y + box.y), selected ? p.accentSoft : p.cardHover, 8.0f * u);
+                // The selected one: its whole left edge in the accent, following its rounded corners (the accent's item,
+                // then the soft fill over all of it but that edge).
                 if (selected)
-                    draw->AddRectFilled(ImVec2(at.x, at.y + 8.0f * u), ImVec2(at.x + 3.0f * u, at.y + box.y - 8.0f * u), p.accent, 2.0f * u);
+                {
+                    draw->AddRectFilled(at, ImVec2(at.x + box.x, at.y + box.y), p.accent, 8.0f * u);
+                    draw->AddRectFilled(ImVec2(at.x + 3.0f * u, at.y), ImVec2(at.x + box.x, at.y + box.y), p.accentSoft, 8.0f * u,
+                                        ImDrawFlags_RoundCornersRight);
+                }
+                else if (hovered)
+                    draw->AddRectFilled(at, ImVec2(at.x + box.x, at.y + box.y), p.cardHover, 8.0f * u);
                 const ImVec2 text = ImGui::CalcTextSize(name);
                 draw->AddText(ImVec2(at.x + 14.0f * u, at.y + (box.y - text.y) * 0.5f), selected ? p.text : colour, name);
                 return pressed;
@@ -804,18 +838,20 @@ namespace bozo::app
 
         // ---- The footer: the hints, the section's buttons ----
         const ImVec2 footer(origin.x + navWidth + 1.0f, origin.y + size.y - footerHeight);
-        windowDraw->AddRectFilled(footer, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(0x13, 0x18, 0x21, 0xff), rounding,
-                                  ImDrawFlags_RoundCornersBottomRight);
+        windowDraw->AddRectFilled(footer, ImVec2(origin.x + size.x - border, origin.y + size.y - border), IM_COL32(0x13, 0x18, 0x21, 0xff),
+                                  rounding - border, ImDrawFlags_RoundCornersBottomRight);
         windowDraw->AddLine(footer, ImVec2(origin.x + size.x, footer.y), p.border);
         ImGui::SetCursorScreenPos(ImVec2(footer.x + 22.0f * u, footer.y + (footerHeight - ImGui::GetTextLineHeight() - 4.0f * u) * 0.5f));
+        const float buttons = footerButtonsWidth(section);
+        const float limit = origin.x + size.x - 18.0f * u - buttons - 12.0f * u;
         if (SDL_HasGamepad())
         {
-            hint("LB / RB", "Section");
-            hint("A", "Select");
-            hint("Guide", "Close");
+            hint("LB / RB", "Section", limit);
+            hint("A", "Select", limit);
+            hint("Guide", "Close", limit);
         }
         else
-            hint("F2", "Close");
+            hint("F2", "Close", limit);
         ImGui::NewLine();
         ImGui::SetCursorScreenPos(ImVec2(footer.x, footer.y + (footerHeight - ImGui::GetFrameHeight()) * 0.5f));
         if (section == "Video")
