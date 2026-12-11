@@ -186,6 +186,7 @@ def diagnose(pcsx2_timeline, port_timeline, shot_lines, scene_log, names=None, a
                 'delta': p.get('delta'), 'memory': []}
         if aligned and name in aligned:
             info['lag'], info['chosen'] = aligned[name]['lag'], aligned[name]['chosen']
+            info['edge'] = aligned[name].get('edge', False)
         if memory and pcsx2_ram and port_ram and p['port_frame'] is not None:
             info['memory'] = memory_lines(memory, memory_diff(memory, pcsx2_ram, port_ram, name, names), names)
         out['shots'][name] = info
@@ -246,7 +247,8 @@ def bug_report(game_name, route, run_text, problems, diagnosis, shot_lines, fold
             out.append(f'PCSX2 frame {info["pcsx2_frame"]}, port frame {info["port_frame"]}: '
                        f'{info["delta"]} frames into screen 0x{info["screen"]:x}.')
         if info.get('lag') is not None:
-            out.append(f'The port\'s closest picture: its frame {info["chosen"]}, {info["lag"]:+d} from the moment.')
+            out.append(f'The port\'s closest picture: its frame {info["chosen"]}, {info["lag"]:+d} from the moment' +
+                       (' (at the edge of the frames captured: the same picture may be further, not compared)' if info.get('edge') else '.'))
         pictures = [f'shots/{name}_{k}.png' for k in ('pcsx2', 'port', 'diff')]
         if os.path.isfile(os.path.join(folder, 'shots', f'{name}_zoom_pcsx2.png')):
             pictures += [f'shots/{name}_zoom_{k}.png' for k in ('pcsx2', 'port', 'diff')]

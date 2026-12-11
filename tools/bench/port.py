@@ -218,10 +218,12 @@ def follow_plan(timeline):
     return anchors, actions
 
 
-# A screenshot's moment in PCSX2 is when its button went down; PCSX2 takes it a few frames later (its input, then the
-# next picture). The port captures every frame from WINDOW[0] to WINDOW[1] around the moment (name~<frame>.png), and
-# the bench keeps the one closest to PCSX2's picture (shots.align): the same picture compared, the lag measured.
-WINDOW = (-4, 16)
+# A screenshot's moment in PCSX2 is the game's frame counter as its button goes down; the picture PCSX2 saves is not
+# that frame's (2026-12-12: the closest picture of the port was 4 frames or more before, at the edge of a -4..+16
+# window, on 6 screenshots of 7: PCSX2 shows a frame some frames after the game counted it). The port captures every
+# frame from WINDOW[0] to WINDOW[1] around the moment (name~<frame>.png), and the bench keeps the one closest to
+# PCSX2's picture (shots.align): the same picture compared, the lag measured.
+WINDOW = (-30, 30)
 
 
 def window_shots(actions, placed):

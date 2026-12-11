@@ -242,17 +242,30 @@ def align(pcsx2_dir, port_dir):
         if not candidates or not os.path.isfile(os.path.join(port_dir, name + '.png')):
             continue
         reference = prepare(os.path.join(pcsx2_dir, name + '.png'))
-        scored = []
-        for label in candidates + [name]:
-            _, _, mean, _, _ = measure(reference, prepare(os.path.join(port_dir, label + '.png')))
-            scored.append((mean, frames.get(label, 0), label))
-        mean, chosen, label = min(scored)
+        # Every fourth frame first, then the frames around the closest one.
+        ordered = sorted(candidates + [name], key=lambda l: frames.get(l, 0))
+        scores = {}
+
+        def score(label):
+            if label not in scores:
+                _, _, mean, _, _ = measure(reference, prepare(os.path.join(port_dir, label + '.png')))
+                scores[label] = mean
+            return scores[label]
+        for label in ordered[::4]:
+            score(label)
+        best = min(scores, key=scores.get)
+        at = ordered.index(best)
+        for label in ordered[max(0, at - 3):at + 4]:
+            score(label)
+        label = min(scores, key=scores.get)
+        mean, chosen = scores[label], frames.get(label, 0)
         asked = frames.get(name, 0)
+        edge = label in (ordered[0], ordered[-1])
         if label != name:
             import shutil
             shutil.copy(os.path.join(port_dir, name + '.png'), os.path.join(port_dir, name + '~asked.png'))
             shutil.copy(os.path.join(port_dir, label + '.png'), os.path.join(port_dir, name + '.png'))
-        out[name] = {'asked': asked, 'chosen': chosen, 'lag': chosen - asked, 'mean': round(mean, 2)}
+        out[name] = {'asked': asked, 'chosen': chosen, 'lag': chosen - asked, 'mean': round(mean, 2), 'edge': edge}
     with open(os.path.join(port_dir, 'aligned.json'), 'w', encoding='utf-8') as f:
         json.dump(out, f, indent=1)
     return out

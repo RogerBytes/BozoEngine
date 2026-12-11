@@ -289,7 +289,8 @@ def write_html(path, game, stamp, summary, sections, seconds):
                         f'into screen 0x{info["screen"]:x}. ')
             if info.get('lag') is not None:
                 when += (f'The port\'s closest picture: its frame {info["chosen"]}, {info["lag"]:+d} from the moment '
-                         f'(PCSX2\'s screenshot taken that many frames after its button). ')
+                         f'(PCSX2\'s picture that many frames from the game\'s count as its button went down)'
+                         + ('; AT THE EDGE of the frames captured: the same picture may be further, not compared. ' if info.get('edge') else '. '))
             cells = ''.join(f'<td><b>{label}</b><br><img src="{e(name)}/shots/{e(shot)}_{kind}.png" alt="{label}"></td>'
                             for kind, label in labels)
             out.append(f'<h3>{e(shot)}</h3><p class="numbers">{e(when + numbers)}</p><table class="shots"><tr>{cells}</tr></table>')
