@@ -364,9 +364,11 @@ emulator's or other tool's code):
 
 The settings window's **Memory cards** tab (F2, `runtime/app/memcard_tab.cpp`, shown when the port sets
 `Game::memoryCards` to its card folder) lists each card's saves with two buttons, the files picked in the system's own
-dialogs (SDL's: Windows', and on Linux the desktop portal's or zenity's, X11 or Wayland). *Import from a card file*
-lists the file's saves, this game's ticked (the boot ELF's product code in the save's name: `SCES_533.12` ticks
-`BESCES-53312SC3`), says which replace the port's, and on confirmation closes the game and imports once its thread has
+dialogs (SDL's: Windows', and on Linux the desktop portal's or zenity's, X11 or Wayland), opened in the folder last
+used, else PCSX2's cards folder where one is found (`~/.config/PCSX2/memcards`, the Flatpak's, `Documents\PCSX2\memcards`;
+under Wine the Linux home through drive Z:, `WINEHOMEDIR`): a dialog cannot reach a hidden folder itself. *Import from a card file*
+lists the file's saves, ticked: this game's (the boot ELF's product code in the save's name: `SCES_533.12` ticks
+`BESCES-53312SC3`) and the ones the port's card has already, says which replace the port's, and on confirmation closes the game and imports once its thread has
 ended (the game holds its card in memory and writes it back as it saves: a save replaced under it could be written
 over), then a message box says what was done. *Export to a card file* writes at once. `tools/memcard/ps2_memcard.py`
 does the same from a terminal (`list`, `check`, `import`, `export`, `selftest`; the test bench's); both build the same
