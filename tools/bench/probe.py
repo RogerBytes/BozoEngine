@@ -9,6 +9,8 @@ with the game's own frame counter when it comes, to compare with the port's run 
   python3 probe.py --press 3400:START --shots 3300,3500
                                    presses (the game's frame, the button, how many frames held: 3400:START/6), and
                                    screenshots taken at those frames (runs/<game>/<date>-pcsx2/shots/frame_N.png)
+  python3 probe.py --route games/sc3_pal/main_menu.route
+                                   a route followed live (route.py): its presses and named screenshots
 
 PCSX2 is the AppImage (~/AppImages/pcsx2.appimage), with its own settings (~/.config/PCSX2, apart from a Flatpak's):
 the bench's PCSX2. The probe turns on what it needs there (PINE, fast boot) after a backup (PCSX2.ini.bench-backup,
@@ -32,6 +34,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_game  # noqa: E402
+import route as routes  # noqa: E402
 import vpad  # noqa: E402
 from pine import Pine, DEFAULT_SLOT, STATUS_NAMES  # noqa: E402
 
@@ -107,14 +110,17 @@ def set_ini(path, settings):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--frames', type=int, default=3000, help="the game's frame to stop at (default 3000)")
+    parser.add_argument('--frames', type=int, help="the game's frame to stop at (default 3000; with a route, its end)")
     parser.add_argument('--timeout', type=float, default=600.0, help='seconds before giving up (default 600)')
     parser.add_argument('--card', help='a .ps2 card or a port card folder to start with (default: an empty card)')
     parser.add_argument('--press', action='append', help='presses: FRAME:BUTTON[/FRAMES], comma-separated or repeated')
     parser.add_argument('--shots', help="screenshots at these game frames (comma-separated)")
+    parser.add_argument('--route', help='a route to follow (route.py); the run stops at its end, or at --frames')
     bench_game.add_argument(parser)
     args = parser.parse_args()
     game = bench_game.load(args.game)
+    if args.frames is None:
+        args.frames = 1_000_000 if args.route else 3000
     iso = game.get('pcsx2', {}).get('iso', '')
     frame_word, scene_word = game['anchors']['frame'], game['anchors']['scene']
 
@@ -143,7 +149,13 @@ def main():
     shots = sorted(int(n) for n in args.shots.split(',') if n.strip()) if args.shots else []
     shots_dir = os.path.join(os.path.dirname(cards), 'shots')
     pad, environment = None, dict(os.environ)
-    if presses or shots:
+    live = None
+    if args.route:
+        try:
+            live = routes.Live(routes.load(args.route))
+        except routes.RouteError as e:
+            raise SystemExit(str(e))
+    if presses or shots or live:
         pad = vpad.VirtualPad()
         settings.update(PAD_SETTINGS)
         os.makedirs(shots_dir)
@@ -155,7 +167,7 @@ def main():
     pcsx2 = subprocess.Popen([APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, env=environment)
     releases = []   # (frame, button): presses to let go of
-    taken = []      # (frame asked, frame when pressed): screenshots waiting for their file
+    taken = []      # (name, frame when taken): screenshots waiting for their file
     known = set()
     lines = []
     try:
@@ -197,16 +209,35 @@ def main():
                 releases.remove(item)
             if shots and frame >= shots[0]:
                 pad.tap('GUIDE', 0.05)
-                taken.append((shots.pop(0), frame))
+                taken.append((f'frame_{shots.pop(0)}', frame))
+            if live:
+                try:
+                    for action, what in live.update(frame, now):
+                        if action == 'down':
+                            pad.set(what, True)
+                        elif action == 'up':
+                            pad.set(what, False)
+                        else:
+                            pad.tap('GUIDE', 0.05)
+                            taken.append((what, frame))
+                        lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  route: {action} {what}')
+                except routes.RouteError as e:
+                    lines.append(f'route stopped: {e}')
+                    print(lines[-1], flush=True)
+                    live = None
+                    break
+                if live.finished() and not taken:
+                    lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  route done')
+                    break
             if taken:
-                new = sorted(f for f in os.listdir(shots_dir) if f not in known and not f.startswith('frame_'))
+                new = sorted(f for f in os.listdir(shots_dir) if f not in known)
                 for name in new:
                     if not taken:
                         break
-                    asked, at = taken.pop(0)
-                    target = f'frame_{asked}.png'
+                    label, at = taken.pop(0)
+                    target = f'{label}.png'
                     os.rename(os.path.join(shots_dir, name), os.path.join(shots_dir, target))
-                    lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  screenshot {target} (asked {asked})')
+                    lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  screenshot {target}')
                     known.add(target)
             if now != scene:
                 line = f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  scene 0x{now:x}'
@@ -223,12 +254,12 @@ def main():
         pine.close()
         if taken:
             time.sleep(2)  # the last screenshots' files
-            for name in sorted(f for f in os.listdir(shots_dir) if not f.startswith('frame_')):
+            for name in sorted(f for f in os.listdir(shots_dir) if f not in known):
                 if taken:
-                    asked, at = taken.pop(0)
-                    os.rename(os.path.join(shots_dir, name), os.path.join(shots_dir, f'frame_{asked}.png'))
-                    lines.append(f'frame {at:6d}  screenshot frame_{asked}.png (asked {asked})')
-        lines += [f'screenshot at frame {asked} never written' for asked, _ in taken]
+                    label, at = taken.pop(0)
+                    os.rename(os.path.join(shots_dir, name), os.path.join(shots_dir, f'{label}.png'))
+                    lines.append(f'frame {at:6d}  screenshot {label}.png')
+        lines += [f'screenshot {label} never written' for label, _ in taken]
     finally:
         if pad:
             pad.close()

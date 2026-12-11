@@ -7,6 +7,8 @@ run folder of its own: nothing of the everyday game is changed (its settings, it
   python3 port.py --frames 5000        further
   python3 port.py --card my_card.ps2   with a copy of this card's saves (a PCSX2 .ps2 card, or a port card folder)
   python3 port.py --real-time          on the PC's clock, as players run it (default: deterministic, as fast as it can)
+  python3 port.py --route games/sc3_pal/main_menu.route
+                                       a route (route.py): each press's frame found from the port's own screens
   python3 port.py --show               only print what would be run
   python3 port.py --game sc3_pal       the game's settings (games/*.toml; default: the only one there)
 
@@ -33,6 +35,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bench_game  # noqa: E402
+import route as routes  # noqa: E402
 
 HOME = os.path.expanduser('~')
 FLATPAK_ID = 'net.lutris.Lutris'
@@ -118,7 +121,8 @@ def prepare_card(source, folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--frames', type=int, default=3000, help="the game's frames to run (default 3000)")
+    parser.add_argument('--frames', type=int, help="the game's frames to run (default 3000; with a route, how far past "
+                                                    "the last press to look for the next screen)")
     parser.add_argument('--timeout', type=float, default=900.0, help='seconds before the run is stopped (default 900)')
     parser.add_argument('--card', help='a .ps2 card or a port card folder to start with (default: an empty card)')
     parser.add_argument('--pad-script', help="the port's pad script (frame:BUTTON/frames lines), default none")
@@ -129,6 +133,7 @@ def main():
     parser.add_argument('--real-time', action='store_true',
                         help='the port on the PC\'s clock as players run it (not deterministic): to tell a difference of '
                              'the deterministic mode from one of the port')
+    parser.add_argument('--route', help='a route to follow (route.py): its presses found from the port\'s screens')
     parser.add_argument('--show', action='store_true', help='print the command and stop')
     bench_game.add_argument(parser)
     args = parser.parse_args()
@@ -151,84 +156,154 @@ def main():
         if not os.path.exists(path):
             raise SystemExit(f'not found: {what}: {path}')
 
-    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
-    run = os.path.join(game['runs'], f'{stamp}-{args.name}')
-    results = game['results']
-    log = os.path.join(run, 'port.log')
-    env = {k[len('system.env.'):]: v for k, v in config.items() if k.startswith('system.env.')}
-    env.update({'WINEPREFIX': prefix, 'PROTONPATH': runner, 'GAMEID': env.get('GAMEID', 'umu-default')})
-    env.update(SETTINGS)
-    env.update({k: str(v) for k, v in port.get('env', {}).items()})
+    base_env = {k[len('system.env.'):]: v for k, v in config.items() if k.startswith('system.env.')}
+    base_env.update({'WINEPREFIX': prefix, 'PROTONPATH': runner, 'GAMEID': base_env.get('GAMEID', 'umu-default')})
+    base_env.update(SETTINGS)
+    base_env.update({k: str(v) for k, v in port.get('env', {}).items()})
     if args.real_time:
-        del env['PS2X_DETERMINISTIC']
-    env['PS2X_USER_DIR'] = windows_path(os.path.join(run, 'user'), prefix)
-    env['PS2X_LOG_FILE'] = windows_path(log, prefix)
-    program_args = [os.path.join(game_dir, program)]
-    if elf:
-        program_args += ['--elf', windows_path(os.path.join(game_dir, elf), prefix)]
-    if disc:
-        program_args += ['--iso', windows_path(os.path.join(game_dir, disc), prefix)]
-    program_args += ['--card-dir', windows_path(os.path.join(run, 'cards'), prefix), '--quit-after', str(args.frames)]
-    if args.shots:
-        program_args += ['--capture-dir', windows_path(os.path.join(run, 'shots'), prefix),
-                         '--capture-frames', ','.join(n.strip() for n in args.shots.split(',') if n.strip())]
-    if args.pad_script:
-        program_args += ['--pad-script', windows_path(args.pad_script, prefix)]
-    if flatpak:
-        command = ['flatpak', 'run', f'--filesystem={os.path.dirname(game["runs"])}', f'--command={umu}']
-        command += [f'--env={k}={v}' for k, v in env.items()] + [FLATPAK_ID] + program_args
-    else:
-        command = [umu] + program_args
-
-    if args.show:
-        print('\n'.join(command))
-        return
-    os.makedirs(os.path.join(run, 'user'))
-    if args.shots:
-        os.makedirs(os.path.join(run, 'shots'))
-    card = prepare_card(args.card, os.path.join(run, 'cards'))
-
-    # The run's record: what was run, from what.
-    built = os.path.join(game_dir, 'built_from.ini')
-    with open(os.path.join(run, 'run.txt'), 'w', encoding='utf-8') as f:
-        f.write(f'date {stamp}\ngame {game["path"]}\nlutris {config_path}\nprefix {prefix}\nrunner {runner_version}\n'
-                f'card {card}\nframes {args.frames}\n')
-        f.writelines(f'env {k}={v}\n' for k, v in env.items())
-        if os.path.isfile(built):
-            f.write('\n' + open(built, encoding='utf-8', errors='replace').read())
-
-    print(f'{game["game"]["name"]}: {game_dir}\nthe run: {run}\ncard: {card}\nup to frame {args.frames} (closes by itself)',
-          flush=True)
-    started = time.monotonic()
-    process = subprocess.Popen(command, env=None if flatpak else {**os.environ, **env}, stdout=subprocess.DEVNULL,
-                               stderr=open(os.path.join(run, 'runner.txt'), 'w'), start_new_session=True)
-    try:
-        process.wait(args.timeout)
-        ending = f'closed by itself after {time.monotonic() - started:.0f} s (code {process.returncode})'
-    except subprocess.TimeoutExpired:
-        # Only this run's processes (its own process group): other games keep running.
-        os.killpg(process.pid, signal.SIGTERM)
-        try:
-            process.wait(20)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-        ending = f'stopped after {args.timeout:.0f} s (timeout)'
-
-    lines = [f'port {runner_version} {os.path.basename(run)}', f'card {card}']
+        del base_env['PS2X_DETERMINISTIC']
     scene_line = re.compile(port['scene_log'])
-    if os.path.isfile(log):
-        for raw in open(log, encoding='utf-8', errors='replace'):
-            m = scene_line.search(raw)
-            if m:
-                lines.append(f'frame {int(m.group(1)):6d}  scene 0x{int(m.group(2), 0):x}')
-    else:
-        lines.append(f'no log: {log} (see runner.txt in the run folder)')
-    lines.append(ending)
-    out = os.path.join(results, 'port_probe.txt')
-    with open(out, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(lines) + '\n')
-    print('\n'.join(lines[1:]))
-    print(f'written: {out}')
+
+    def launch(frames, name, shots=(), script=None, quiet=False):
+        """One run of the port: its folder, its screens [(frame, scene)], how it ended. shots: [(label, frame)]."""
+        stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+        run = os.path.join(game['runs'], f'{stamp}-{name}')
+        while os.path.exists(run):
+            run += '_'
+        log = os.path.join(run, 'port.log')
+        env = dict(base_env)
+        env['PS2X_USER_DIR'] = windows_path(os.path.join(run, 'user'), prefix)
+        env['PS2X_LOG_FILE'] = windows_path(log, prefix)
+        program_args = [os.path.join(game_dir, program)]
+        if elf:
+            program_args += ['--elf', windows_path(os.path.join(game_dir, elf), prefix)]
+        if disc:
+            program_args += ['--iso', windows_path(os.path.join(game_dir, disc), prefix)]
+        program_args += ['--card-dir', windows_path(os.path.join(run, 'cards'), prefix), '--quit-after', str(frames)]
+        if shots:
+            program_args += ['--capture-dir', windows_path(os.path.join(run, 'shots'), prefix),
+                             '--capture-frames', ','.join(str(f) for _, f in shots)]
+        if script:
+            program_args += ['--pad-script', windows_path(os.path.join(run, 'pad_script.txt'), prefix)]
+        if flatpak:
+            command = ['flatpak', 'run', f'--filesystem={os.path.dirname(game["runs"])}', f'--command={umu}']
+            command += [f'--env={k}={v}' for k, v in env.items()] + [FLATPAK_ID] + program_args
+        else:
+            command = [umu] + program_args
+        if args.show:
+            print('\n'.join(command))
+            raise SystemExit(0)
+        os.makedirs(os.path.join(run, 'user'))
+        if shots:
+            os.makedirs(os.path.join(run, 'shots'))
+        if script:
+            with open(os.path.join(run, 'pad_script.txt'), 'w', encoding='utf-8') as f:
+                f.write(script + '\n')
+        card = prepare_card(args.card, os.path.join(run, 'cards'))
+
+        # The run's record: what was run, from what.
+        built = os.path.join(game_dir, 'built_from.ini')
+        with open(os.path.join(run, 'run.txt'), 'w', encoding='utf-8') as f:
+            f.write(f'date {stamp}\ngame {game["path"]}\nlutris {config_path}\nprefix {prefix}\nrunner {runner_version}\n'
+                    f'card {card}\nframes {frames}\npad script {script or "none"}\n')
+            f.writelines(f'env {k}={v}\n' for k, v in env.items())
+            if os.path.isfile(built):
+                f.write('\n' + open(built, encoding='utf-8', errors='replace').read())
+        if not quiet:
+            print(f'{game["game"]["name"]}: {game_dir}\nthe run: {run}\ncard: {card}\nup to frame {frames} (closes by itself)',
+                  flush=True)
+        started = time.monotonic()
+        process = subprocess.Popen(command, env=None if flatpak else {**os.environ, **env}, stdout=subprocess.DEVNULL,
+                                   stderr=open(os.path.join(run, 'runner.txt'), 'w'), start_new_session=True)
+        try:
+            process.wait(args.timeout)
+            ending = f'closed by itself after {time.monotonic() - started:.0f} s (code {process.returncode})'
+        except subprocess.TimeoutExpired:
+            # Only this run's processes (its own process group): other games keep running.
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(20)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+            ending = f'stopped after {args.timeout:.0f} s (timeout)'
+        scenes = []
+        if os.path.isfile(log):
+            for raw in open(log, encoding='utf-8', errors='replace'):
+                m = scene_line.search(raw)
+                if m:
+                    scenes.append((int(m.group(1)), int(m.group(2), 0)))
+        else:
+            ending += f'; no log: {log} (see runner.txt in the run folder)'
+        # The captures named: the port writes frame_00000N.png (N: its frames ended).
+        for label, frame in shots:
+            made = os.path.join(run, 'shots', f'frame_{frame:06d}.png')
+            if os.path.isfile(made) and label != f'frame_{frame}':
+                os.replace(made, os.path.join(run, 'shots', f'{label}.png'))
+        return run, scenes, ending, card
+
+    def write_result(run, scenes, ending, card, extra=()):
+        lines = [f'port {runner_version} {os.path.basename(run)}', f'card {card}']
+        lines += [f'frame {frame:6d}  scene 0x{scene:x}' for frame, scene in scenes]
+        lines += list(extra)
+        lines.append(ending)
+        out = os.path.join(game['results'], 'port_probe.txt')
+        with open(out, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines) + '\n')
+        print('\n'.join(lines[2:]))
+        print(f'written: {out}')
+
+    if not args.route:
+        shots = [(f'frame_{int(n)}', int(n)) for n in args.shots.split(',') if n.strip()] if args.shots else []
+        script = open(args.pad_script, encoding='utf-8').read().strip() if args.pad_script else None
+        run, scenes, ending, card = launch(args.frames or 3000, args.name, shots, script)
+        write_result(run, scenes, ending, card)
+        return
+
+    # A route: each press's frame found from the port's own screens, the port run again after each new press (its
+    # frames up to a press are the same every time: deterministic), then a last run with the screenshots.
+    try:
+        steps = routes.load(args.route)
+    except routes.RouteError as e:
+        raise SystemExit(str(e))
+    if args.real_time:
+        raise SystemExit('a route needs the deterministic mode (no --real-time)')
+    lookahead = args.frames or 3000
+    presses = []  # (frame, button, held)
+    attempt = 0
+    while True:
+        attempt += 1
+        horizon = (presses[-1][0] + presses[-1][2] if presses else 0) + lookahead
+        script = ','.join(f'{f}:{b}/{h}' for f, b, h in presses) or None
+        print(f'route: run {attempt}, {len(presses)} press(es) known, up to frame {horizon}', flush=True)
+        run, scenes, ending, card = launch(horizon, f'{args.name}-route{attempt}', script=script, quiet=True)
+        resolved, stop = routes.resolve(steps, scenes, horizon)
+        known = {(f, b) for f, b, _ in presses}
+        new = [(frame, step[1], step[2]) for step, frame in resolved
+               if step[0] == 'press' and (frame, step[1]) not in known]
+        if new:
+            presses.append(new[0])  # the first new press only: the screens after it change with it
+            continue
+        if stop is None:
+            break
+        if stop == 'beyond':
+            lookahead *= 2
+            if lookahead > 200_000:
+                raise SystemExit('route: the run never got far enough')
+            continue
+        write_result(run, scenes, f'route stopped: {stop}', card)
+        raise SystemExit(f'route stopped: {stop}')
+
+    shots = [(step[1], frame) for step, frame in resolved if step[0] == 'shot']
+    end = max([frame for _, frame in resolved] + [0]) + 30
+    script = ','.join(f'{f}:{b}/{h}' for f, b, h in presses) or None
+    run, scenes, ending, card = launch(end, args.name, shots, script)
+    resolved, stop = routes.resolve(steps, scenes, end)
+    extra = [f'route: frame {frame:6d}  {routes.describe(step)}' for step, frame in resolved]
+    extra.append('route done' if stop is None else f'route not followed to its end in the last run: {stop}')
+    if script:
+        with open(os.path.join(game['results'], 'port_route_pad_script.txt'), 'w', encoding='utf-8') as f:
+            f.write(script + '\n')
+    write_result(run, scenes, ending, card, extra)
 
 
 if __name__ == '__main__':
