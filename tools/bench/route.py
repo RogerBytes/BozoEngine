@@ -235,4 +235,9 @@ class Live:
             self.index += 1
             self.since = None
             self.ended = at + step[2] if kind == 'press' else at
+            if kind == 'shot':
+                # A screenshot takes a moment (PCSX2 writes it while the game goes on): what comes next is worked out
+                # at the next reading, on the frame the game has reached by then. Else a press after it would be held
+                # from a frame long past and let go at once (2026-12-11: CROSS and START were not taken).
+                break
         return actions
