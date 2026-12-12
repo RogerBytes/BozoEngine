@@ -64,7 +64,9 @@ Then: python3 vpad.py check"""
 class VirtualPad:
     """The pad, made when built and removed by close() (or when the process ends: the kernel removes it)."""
 
-    def __init__(self):
+    def __init__(self, product=None, name=None):
+        product = KIND_PRODUCT if product is None else product
+        name = NAME if name is None else name
         try:
             self.fd = os.open('/dev/uinput', os.O_WRONLY | os.O_NONBLOCK)
         except OSError as e:
@@ -77,7 +79,7 @@ class VirtualPad:
             fcntl.ioctl(self.fd, UI_SET_ABSBIT, axis)
             flat = 0 if high <= 1 else 128
             fcntl.ioctl(self.fd, UI_ABS_SETUP, struct.pack('<H2xiiiiii', axis, 0, low, high, 0, flat, 0))
-        fcntl.ioctl(self.fd, UI_DEV_SETUP, struct.pack('<HHHH80sI', BUS_USB, KIND_VENDOR, KIND_PRODUCT, 1, NAME, 0))
+        fcntl.ioctl(self.fd, UI_DEV_SETUP, struct.pack('<HHHH80sI', BUS_USB, KIND_VENDOR, product, 1, name, 0))
         fcntl.ioctl(self.fd, UI_DEV_CREATE)
         self.held = set()
         time.sleep(0.5)  # the device node appears and the system gives it to the user (udev)
