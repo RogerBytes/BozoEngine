@@ -193,7 +193,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines):
         anchor_at = {}  # anchor index -> PCSX2 frame it came on
 
         def note_scene():
-            frame, scene = pine.read32(frame_word), pine.read32(scene_word)
+            try:
+                frame, scene = pine.read32(frame_word), pine.read32(scene_word)
+            except RuntimeError:  # the game not running yet (the boot): PINE has nothing to read
+                time.sleep(0.05)
+                return
             if not seen or seen[-1][1] != scene:
                 seen.append((frame, scene))
             # The next anchor of the recording, once PCSX2 is on its screen (in the recording's order).
