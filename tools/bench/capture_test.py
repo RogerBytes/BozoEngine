@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Does the bench capture the frame it says? A short test, to run before the bench (and after any change to it).
 
-No route, no press, no automatic lining up: a screen without chance whose pictures move (SC3: the publisher's film,
-scene 0x1e, decoded from the same data on both sides), and
+No route, no press, no automatic lining up: a screen without chance whose pictures move on every frame (SC3: the title
+screen, scene 0x6, its asteroids), and
 
   - PCSX2: paused INTO frames after that screen came, then SHOTS exact screenshots of consecutive frames (screenshot
     asked, one frame advanced: the picture of the frame advanced to), each with its frame counter;
@@ -13,9 +13,9 @@ scene 0x1e, decoded from the same data on both sides), and
 The capture is right when one lag fits every moving PCSX2 frame: its port picture at that lag as close as the closest
 (the load before the screen's picture differs between PCSX2 and the port: a lag, the same for all; a film's picture
 shown on two frames fits two lags). The verdict is one line: OK, FAILED with the frames that do not fit, or
-INCONCLUSIVE when too few PCSX2 pictures change there.
+INCONCLUSIVE when too few PCSX2 pictures change there. The intro is skipped (START) on both sides.
 
-  python3 capture_test.py        about a minute; nothing to press, nothing to watch
+  python3 capture_test.py        about two minutes; nothing to press, nothing to watch
 
 Written: results/<game>/capture_test.txt (the verdict and each frame), and the pictures in the two run folders.
 """
@@ -35,10 +35,12 @@ import vpad  # noqa: E402
 from pine import Pine  # noqa: E402
 
 CONTROL_PRODUCT = 0x5344  # the second pad: PCSX2's hotkeys only (its port 2 empty: the game never sees it)
-SCREEN = 0x1E             # the publisher's film: pictures that move, decoded from the same data on both sides
-INTO = 100                # frames into that screen before the first screenshot (12/12: the logos before it are fades,
-                          # and from the port's frame 551 its background is dark grey where PCSX2's is black: a fade
-                          # then matches the wrong frames; a film's pictures move)
+SCREEN = 0x6              # the title screen: the asteroids behind it move on every frame, the same every boot (12/12:
+                          # two PCSX2 runs, the same picture to the bit at the same frame)
+SKIP = 0xC                # the intro film, skipped: START SKIP_AFTER frames into it, held SKIP_HELD frames
+SKIP_AFTER = 60
+SKIP_HELD = 6
+INTO = 300                # frames into the title screen before the first screenshot
 SHOTS = 20                # consecutive frames
 REACH = 100               # the port's captures this far either side of the same moments
 SIZE = (320, 240)         # both pictures scaled to this, full frame (no cropping: nothing to crop differently)
@@ -103,16 +105,25 @@ def pcsx2_shots(game, lines):
             time.sleep(0.1)
             return pine.read32(frame_word)
 
-        came = None
+        came = intro = None
+        skipped = False
         start = time.monotonic()
         while True:
-            if time.monotonic() - start > 120:
+            if time.monotonic() - start > 150:
                 raise SystemExit(f'PCSX2: screen 0x{SCREEN:x} never came')
             try:
                 frame, scene = pine.read32(frame_word), pine.read32(scene_word)
             except RuntimeError:
                 time.sleep(0.05)
                 continue
+            if intro is None and scene == SKIP:
+                intro = frame
+            if intro is not None and not skipped and frame >= intro + SKIP_AFTER:
+                pad.set('START', True)  # the intro skipped
+                time.sleep(SKIP_HELD / 50 + 0.02)
+                pad.set('START', False)
+                skipped = True
+                lines.append(f'PCSX2: intro (screen 0x{SKIP:x} at frame {intro}) skipped with START at frame {frame}')
             if came is None and scene == SCREEN:
                 came = frame
                 lines.append(f'PCSX2: screen 0x{SCREEN:x} at frame {came}')
@@ -152,14 +163,23 @@ def pcsx2_shots(game, lines):
     return run, came, taken
 
 
-def port_run(game_arg, frames, shots, name):
-    """port.py run once: (run folder, {scene: first frame}). shots: game frames to capture."""
+def port_run(game_arg, frames, shots, name, script=None):
+    """port.py run once: (run folder, {scene: first frame}). shots: game frames to capture; script: its pad script."""
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name]
     if game_arg:
         command += ['--game', game_arg]
+    if script:
+        import tempfile
+        with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False, dir=HERE) as f:
+            f.write(script + '\n')
+        command += ['--pad-script', f.name]
     if shots:
         command += ['--shots', ','.join(str(f) for f in shots)]
-    out = subprocess.run(command, capture_output=True, text=True)
+    try:
+        out = subprocess.run(command, capture_output=True, text=True)
+    finally:
+        if script:
+            os.remove(command[-1])
     run = next((line.split('the run:', 1)[1].strip() for line in out.stdout.splitlines() if 'the run:' in line), None)
     if out.returncode != 0 or not run:
         raise SystemExit(f'the port did not run:\n{out.stdout}\n{out.stderr}')
@@ -204,7 +224,13 @@ def main():
     for line in lines:
         print(line, flush=True)
     print('the port ...', flush=True)
-    _, scenes = port_run(args.game, came_p + INTO + SHOTS + 200, None, 'capture-test-scenes')
+    # The intro skipped the same way: START SKIP_AFTER frames into it (the port's frames to it found first).
+    _, scenes = port_run(args.game, came_p + 200, None, 'capture-test-intro')
+    if SKIP not in scenes:
+        raise SystemExit(f'the port: screen 0x{SKIP:x} (the intro) never came')
+    script = f'{scenes[SKIP] + SKIP_AFTER}:START/{SKIP_HELD}'
+    say(f'the port: intro at frame {scenes[SKIP]}, skipped with START at frame {scenes[SKIP] + SKIP_AFTER}')
+    _, scenes = port_run(args.game, scenes[SKIP] + SKIP_AFTER + INTO + SHOTS + 200, None, 'capture-test-scenes', script)
     if SCREEN not in scenes:
         raise SystemExit(f'the port: screen 0x{SCREEN:x} never came')
     came_q = scenes[SCREEN]
@@ -212,7 +238,7 @@ def main():
     # The same moments in the port (counted from the screen), REACH either side.
     moments = [came_q + (at - came_p) for at, _ in taken]
     wanted = list(range(max(1, moments[0] - REACH), moments[-1] + REACH + 1))
-    run_q, _ = port_run(args.game, wanted[-1] + 5, wanted, 'capture-test')
+    run_q, _ = port_run(args.game, wanted[-1] + 5, wanted, 'capture-test', script)
     import json
     shots_q = os.path.join(run_q, 'shots')
     shown = json.load(open(os.path.join(shots_q, 'frames.json'), encoding='utf-8'))
