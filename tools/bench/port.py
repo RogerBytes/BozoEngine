@@ -289,7 +289,7 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
     cache_path = os.path.join(cache_dir, route_name + '.follow.json')
     built_from = os.path.join(game_dir, 'built_from.ini')
     fingerprint = hashlib.sha256(json.dumps({
-        'bench': 7,  # bumped when the way the port follows PCSX2 changes (7: PCSX2's screenshots as bursts)
+        'bench': 8,  # bumped when the way the port follows PCSX2 changes (8: bursts after the picture rests)
         'plan': [[a['kind'], a['what'], a.get('held'), a['anchor'], a['delta']] for a in actions],
         'anchors': [scene for _, scene in anchors[:last_needed + 1]],
         'card': args.card or '',
