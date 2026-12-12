@@ -102,6 +102,8 @@ def main():
     parser.add_argument('--no-open', action='store_true', help='do not open the report in the browser at the end')
     parser.add_argument('--sound', action='store_true', help='the sound on (PCSX2 at 15 %%; default: both muted)')
     parser.add_argument('--port-timeout', type=float, default=300.0, help='seconds before a port run is stopped (300)')
+    parser.add_argument('--hidden', action='store_true',
+                        help='no window on the desktop: PCSX2 in weston without a screen, the port hidden by the engine')
     bench_game.add_argument(parser)
     args = parser.parse_args()
     game = bench_game.load(args.game)
@@ -137,7 +139,8 @@ def main():
             if os.path.exists(os.path.join(game['results'], stale)):
                 os.remove(os.path.join(game['results'], stale))
         print(f'route {name}: PCSX2', flush=True)
-        pcsx2_code = run_step([sys.executable, os.path.join(HERE, 'probe.py'), '--route', route_file] + card_args + game_args,
+        hide = ['--hidden'] if args.hidden else []
+        pcsx2_code = run_step([sys.executable, os.path.join(HERE, 'probe.py'), '--route', route_file] + card_args + game_args + hide,
                  os.path.join(folder, 'pcsx2_output.txt'))
         pcsx2_result = os.path.join(folder, 'pcsx2.txt')
         copy_result(os.path.join(game['results'], 'pcsx2_probe.txt'), pcsx2_result, 'PCSX2')
@@ -148,7 +151,7 @@ def main():
         # The port follows what PCSX2 did (its timeline); without one (PCSX2 failed early), the route on its own.
         way = ['--follow', pcsx2_timeline] if os.path.isfile(pcsx2_timeline) else ['--route', route_file]
         port_code = run_step([sys.executable, os.path.join(HERE, 'port.py')] + way + ['--timeout', str(args.port_timeout)]
-                 + card_args + game_args, os.path.join(folder, 'port_output.txt'))
+                 + card_args + game_args + hide, os.path.join(folder, 'port_output.txt'))
         port_timeline = os.path.join(folder, 'port_timeline.json')
         if os.path.isfile(os.path.join(game['results'], 'port_timeline.json')):
             shutil.copy(os.path.join(game['results'], 'port_timeline.json'), port_timeline)

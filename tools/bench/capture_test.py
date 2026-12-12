@@ -15,7 +15,8 @@ The capture is right when one lag fits every moving PCSX2 frame: its port pictur
 shown on two frames fits two lags). The verdict is one line: OK, FAILED with the frames that do not fit, or
 INCONCLUSIVE when too few PCSX2 pictures change there. The intro is skipped (START) on both sides.
 
-  python3 capture_test.py        about two minutes; nothing to press, nothing to watch
+  python3 capture_test.py           about two minutes; nothing to press, nothing to watch
+  python3 capture_test.py --hidden  the same with no window on the desktop (needs weston)
 
 Written: results/<game>/capture_test.txt (the verdict and each frame), and the pictures in the two run folders.
 """
@@ -47,7 +48,7 @@ SIZE = (320, 240)         # both pictures scaled to this, full frame (no croppin
 OFFSET = 4                # the port's picture may sit this far from PCSX2's (pixels at SIZE), found once
 
 
-def pcsx2_shots(game, lines):
+def pcsx2_shots(game, lines, hidden=False):
     """PCSX2 to the screen, then SHOTS exact screenshots: (run folder, the screen's frame, [(frame, path)])."""
     iso = game.get('pcsx2', {}).get('iso', '')
     frame_word, scene_word = game['anchors']['frame'], game['anchors']['scene']
@@ -80,6 +81,12 @@ def pcsx2_shots(game, lines):
     time.sleep(0.5)
     control = vpad.VirtualPad(product=CONTROL_PRODUCT, name=b'BozoEngine bench control')  # SDL-1: pause, advance
     probe.set_ini(probe.INI, settings)
+    compositor = None
+    if hidden:  # PCSX2 in a compositor without a screen (headless.py)
+        import headless
+        compositor = headless.Compositor()
+        environment = compositor.environment(environment)
+        lines.append(f'PCSX2 hidden: weston headless ({compositor.renderer})')
     pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, env=environment)
     taken = []
@@ -160,14 +167,18 @@ def pcsx2_shots(game, lines):
             pcsx2.wait(15)
         except subprocess.TimeoutExpired:
             pcsx2.kill()
+        if compositor:
+            compositor.close()
     return run, came, taken
 
 
-def port_run(game_arg, frames, shots, name, script=None):
+def port_run(game_arg, frames, shots, name, script=None, hidden=False):
     """port.py run once: (run folder, {scene: first frame}). shots: game frames to capture; script: its pad script."""
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name]
     if game_arg:
         command += ['--game', game_arg]
+    if hidden:
+        command.append('--hidden')
     script_path = None
     if script:
         import tempfile
@@ -212,6 +223,8 @@ def difference(a, b, offset=(0, 0)):
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--hidden', action='store_true',
+                        help='no window on the desktop: PCSX2 in weston without a screen, the port hidden by the engine')
     bench_game.add_argument(parser)
     args = parser.parse_args()
     game = bench_game.load(args.game)
@@ -222,17 +235,18 @@ def main():
         print(text, flush=True)
 
     print('PCSX2 ...', flush=True)
-    run_p, came_p, taken = pcsx2_shots(game, lines)
+    run_p, came_p, taken = pcsx2_shots(game, lines, args.hidden)
     for line in lines:
         print(line, flush=True)
     print('the port ...', flush=True)
     # The intro skipped the same way: START SKIP_AFTER frames into it (the port's frames to it found first).
-    _, scenes = port_run(args.game, came_p + 200, None, 'capture-test-intro')
+    _, scenes = port_run(args.game, came_p + 200, None, 'capture-test-intro', hidden=args.hidden)
     if SKIP not in scenes:
         raise SystemExit(f'the port: screen 0x{SKIP:x} (the intro) never came')
     script = f'{scenes[SKIP] + SKIP_AFTER}:START/{SKIP_HELD}'
     say(f'the port: intro at frame {scenes[SKIP]}, skipped with START at frame {scenes[SKIP] + SKIP_AFTER}')
-    _, scenes = port_run(args.game, scenes[SKIP] + SKIP_AFTER + INTO + SHOTS + 200, None, 'capture-test-scenes', script)
+    _, scenes = port_run(args.game, scenes[SKIP] + SKIP_AFTER + INTO + SHOTS + 200, None, 'capture-test-scenes', script,
+                         hidden=args.hidden)
     if SCREEN not in scenes:
         raise SystemExit(f'the port: screen 0x{SCREEN:x} never came')
     came_q = scenes[SCREEN]
@@ -240,7 +254,7 @@ def main():
     # The same moments in the port (counted from the screen), REACH either side.
     moments = [came_q + (at - came_p) for at, _ in taken]
     wanted = list(range(max(1, moments[0] - REACH), moments[-1] + REACH + 1))
-    run_q, _ = port_run(args.game, wanted[-1] + 5, wanted, 'capture-test', script)
+    run_q, _ = port_run(args.game, wanted[-1] + 5, wanted, 'capture-test', script, hidden=args.hidden)
     import json
     shots_q = os.path.join(run_q, 'shots')
     shown = json.load(open(os.path.join(shots_q, 'frames.json'), encoding='utf-8'))

@@ -480,6 +480,7 @@ def main():
                                          "again in the port")
     parser.add_argument('--sound', action='store_true', help="the port's sound on (default: sent to a silent output of "
                                                              "the sound server: the game's sound is worked out the same)")
+    parser.add_argument('--hidden', action='store_true', help="the port's window never shown ([port] hidden)")
     parser.add_argument('--show', action='store_true', help='print the command and stop')
     bench_game.add_argument(parser)
     args = parser.parse_args()
@@ -545,6 +546,8 @@ def main():
             # Each game frame shown once, a capture named by its picture's own frame ([port] lockstep: the port's option).
             if port.get('lockstep'):
                 program_args.append(port['lockstep'])
+        if args.hidden and port.get('hidden'):  # no window on the desktop ([port] hidden: the port's option)
+            program_args.append(port['hidden'])
         if script:
             program_args += ['--pad-script', windows_path(os.path.join(run, 'pad_script.txt'), prefix)]
         if ram:  # the game's memory written at these frames (the engine's PS2X_RAM_DUMP): ram/ram_<frame>.bin

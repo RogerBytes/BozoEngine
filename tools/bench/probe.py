@@ -164,6 +164,7 @@ def main():
     parser.add_argument('--press', action='append', help='presses: FRAME:BUTTON[/FRAMES], comma-separated or repeated')
     parser.add_argument('--shots', help="screenshots at these game frames (comma-separated)")
     parser.add_argument('--route', help='a route to follow (route.py); the run stops at its end, or at --frames')
+    parser.add_argument('--hidden', action='store_true', help='PCSX2 without a window on the desktop (headless.py: weston)')
     parser.add_argument('--no-ram', action='store_true', help="no reading of the game's memory at the screenshots")
     parser.add_argument('--stall', type=float, default=30.0,
                         help="seconds without a new game frame before the run is called stalled and stopped (default 30)")
@@ -245,6 +246,11 @@ def main():
     # ['shot', frame, name], ['ram', frame, name, frame at the end of the reading].
     events = []
     finished = False
+    compositor = None
+    if args.hidden:  # PCSX2 in a compositor without a screen (headless.py): no window on the desktop
+        import headless
+        compositor = headless.Compositor()
+        environment = compositor.environment(environment)
     pcsx2 = subprocess.Popen([APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, env=environment)
     releases = []   # (frame, button): presses to let go of
@@ -600,6 +606,8 @@ def main():
             pcsx2.wait(15)
         except subprocess.TimeoutExpired:
             pcsx2.kill()
+        if compositor:
+            compositor.close()
         with open(out_path, 'w', encoding='utf-8') as f:
             f.write('\n'.join(lines) + '\n')
         with open(timeline_path, 'w', encoding='utf-8') as f:
