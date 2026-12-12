@@ -193,6 +193,19 @@ def main():
 
     print('looking for the random state ...', flush=True)
     found, stirred, candidates, pairs = analyse(ram, groups)
+    # Every stirred word's values, frame by frame (a generator of another kind is looked for in them, without the
+    # port running again): results/<game>/discover_<NAME>.txt.
+    report = os.path.join(game['results'], f'discover_{args.name}.txt')
+    with open(report, 'w', encoding='utf-8') as f:
+        f.write('# frames: ' + ' | '.join(f'screen 0x{s:x} {g[0]}-{g[-1]}' for s, g in groups) + '\n')
+        f.write('# address changed/pairs bits-a-frame: values (hexadecimal, one a frame)\n')
+        for address, size, name, got in found:
+            f.write(f'# found 0x{address:08x} {size} {name} steps {got}\n')
+        for i in stirred:
+            n, b = candidates[i]
+            values = read_series(ram, groups, i)
+            f.write(f'0x{i * 4:08x} {n}/{pairs} {b / n:.1f}: ' + ' '.join(f'{v:08x}' for v in values) + '\n')
+    print(f'written: {report}', flush=True)
     for f in frames:
         try:
             os.remove(os.path.join(ram, f'ram_{f}.bin'))
