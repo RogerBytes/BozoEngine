@@ -87,8 +87,8 @@ PAD_SETTINGS = {
 CONTROL_PRODUCT = 0x5344
 # ToggleFrameLimit: the speed limit off between the exact moments, on for them: without it, a frame advanced while
 # paused is not shown, so its screenshot is not written (12/12: written only once PCSX2 ran on).
-CAL = 5             # exact screenshots of consecutive frames at each step of a "shot ... still" (the lag's measure)
-BURST = 10          # exact screenshots of consecutive frames for each screenshot of a route (exact mode)
+CAL = 1             # exact screenshots of consecutive frames at each step of a "shot ... still" (the lag's measure)
+BURST = 1           # exact screenshots of consecutive frames for each screenshot of a route (exact mode)
 EXACT_HOTKEYS = {'TogglePause': 'SDL-1/FaceSouth', 'FrameAdvance': 'SDL-1/FaceEast', 'ToggleFrameLimit': 'SDL-1/FaceWest'}
 PAD_ENVIRONMENT = {
     'SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT': f'0x{vpad.KIND_VENDOR:04x}/0x{vpad.KIND_PRODUCT:04x}',

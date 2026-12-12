@@ -234,7 +234,12 @@ WINDOW_LIMIT = (-900, 300)  # a window widened (the closest picture at its edge)
 
 def window_shots(actions, placed, windows=None):
     out = []
+    by_pictures = os.environ.get('BENCH_LINE_UP_BY_PICTURES') == '1'
     for i, a in enumerate(actions):
+        if not by_pictures:
+            if a['kind'] == 'shot' and i in placed:
+                out.append((a['what'], placed[i]))  # by the logic: the moment itself, no frames around it
+            continue
         if a['kind'] in ('shot', 'cal') and i in placed:
             low, high = (windows or {}).get(i, WINDOW)
             out.append((a['what'], placed[i]))
@@ -293,7 +298,7 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
     cache_path = os.path.join(cache_dir, route_name + '.follow.json')
     built_from = os.path.join(game_dir, 'built_from.ini')
     fingerprint = hashlib.sha256(json.dumps({
-        'bench': 9,  # bumped when the way the port follows PCSX2 changes (9: one lag a screen, from its most moving burst)
+        'bench': 10,  # bumped when the way the port follows PCSX2 changes (10: lined up on the game's logic)
         'plan': [[a['kind'], a['what'], a.get('held'), a['anchor'], a['delta']] for a in actions],
         'anchors': [scene for _, scene in anchors[:last_needed + 1]],
         'card': args.card or '',
@@ -378,10 +383,16 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
             # The lags found once and applied once (12/12, the capture test: the closest frame is the right one, 20 of
             # 20; correcting again and again made the moves oscillate). Windows widened first: a lag at a window's
             # edge is not known yet.
-            corrections, edges = ({}, {}) if not os.path.isdir(pcsx2_shots) else \
-                lag_corrections(actions, placed, pcsx2_shots, os.path.join(run, 'shots'))
-            if alignments >= 1 or edges:
-                corrections = {}
+            # Lined up on the game's logic (12/12): each action at the same number of the game's frames from its screen's
+            # start as in PCSX2, nothing moved by the pictures. The port's logic and its time (the vblanks, which
+            # backgrounds and some animations follow) do not keep the console's ratio: no frame matches both (the
+            # title's asteroids against its blinking text, the Solo book against the water, checked by eye); what
+            # follows the time shows as a difference of rhythm, a real one of the port's.
+            corrections, edges = {}, {}
+            if os.environ.get('BENCH_LINE_UP_BY_PICTURES') == '1' and os.path.isdir(pcsx2_shots):
+                corrections, edges = lag_corrections(actions, placed, pcsx2_shots, os.path.join(run, 'shots'))
+                if alignments >= 1 or edges:
+                    corrections = {}
             # A picture closest at its window's edge: the same picture is further off (a long load in PCSX2: the mode
             # menu, 2026-12-12); its window three times wider on that side, and the port run again.
             widened = []
