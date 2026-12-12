@@ -51,6 +51,7 @@ RETRIES = 5
 GATE_SECONDS = 20   # at most this long waiting for a press's picture
 CURSOR_AFTER = 4    # PCSX2 run this many frames after a direction pressed again, before its cursor is read
 CURSOR_SETTLE = 20  # the port's memory after a screen's last direction, its cursor settled
+SETTLED_FRAMES = 15 # a menu's words standing still this long: set up, its first direction can go
 CURSOR_LARGEST = 4096  # a cursor's word stays below this
 CURSOR_STEP = 16    # and moves by at most this much a direction
 CURSOR_PRESSES = 12 # cursors looked for on screens with at most this many direction presses (a menu, not a match)
@@ -205,7 +206,7 @@ def find_cursors(run, by_screen, lines):
         for n, (f, button, h) in enumerate(directions):
             at = directions[n + 1][0] - 2 if n + 1 < len(directions) else f + h + CURSOR_SETTLE
             out[f] = {'words': [i * 4 for i in words], 'delta': [settled[n + 1][i] - settled[n][i] for i in words],
-                      'button': button, 'held': h, 'at': at}
+                      'button': button, 'held': h, 'at': at, 'first': n == 0}
     return out
 
 
@@ -521,6 +522,29 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             them pressed taken directions again, the menu went too far: some of these words are only the port's)."""
             return any((v1 - v0) & 0xFFFFFFFF == d & 0xFFFFFFFF for v0, v1, d in zip(start, values, check['delta']))
 
+        def wait_settled(press_frame, words):
+            """Before a menu's first direction: PCSX2 running until the menu's words stand still for SETTLED_FRAMES
+            frames (12/12: the first direction on the character select fell while they were still being set up, the
+            cursor one place short). PCSX2's frame then (paused): the presses after it keep their spacing from it."""
+            values, since = cursor_values(words), frame_now()
+            resume()
+            deadline = time.monotonic() + GATE_SECONDS
+            waited = False
+            while time.monotonic() < deadline:
+                now_frame, now_values = frame_now(), cursor_values(words)
+                if now_values != values:
+                    values, since, waited = now_values, now_frame, True
+                elif now_frame - since >= SETTLED_FRAMES:
+                    break
+                time.sleep(0.005)
+            else:
+                lines.append(f'direction at the port\'s frame {press_frame}: PCSX2\'s menu never stood still')
+            pause()
+            at = frame_now()
+            if waited:
+                lines.append(f'direction at the port\'s frame {press_frame}: PCSX2\'s menu settled at its frame {at}')
+            return at
+
         def check_cursor(press_frame, check, port_frame):
             """After a direction on a menu: did PCSX2 take it (its menu words moved as the port's did)? If not (it fell
             where the game did not take it: a screen still loading), pressed again, PCSX2 running, until it is taken
@@ -584,8 +608,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     now = advance()
                 if now > target:
                     lines.append(f'PCSX2 went past the frame of a press: {now} for {target} (port frame {port_frame})')
-                if downs and cursors and port_frame in cursors:  # its menu words now, to see it taken
-                    cursor_start[port_frame] = cursor_values(cursors[port_frame]['words'])
+                if downs and cursors and port_frame in cursors:
+                    if cursors[port_frame]['first']:  # the menu settled before its first direction
+                        settled_at = wait_settled(port_frame, cursors[port_frame]['words'])
+                        if settled_at is not None:
+                            gate_ref = (k, port_frame, settled_at)
+                            now = settled_at
+                    cursor_start[port_frame] = cursor_values(cursors[port_frame]['words'])  # to see it taken
                 if downs and random_at and port_frame in random_at:  # the port's random state, as it was then
                     given = 0
                     for part, data in random_at[port_frame]:
