@@ -10,8 +10,7 @@ import os
 import png
 
 GAME_SIZE = (640, 448)
-BAR = 3           # a row or column darker than this on average is a bar: black, not a dark picture (12/12: the title
-                  # fading out, its dark rows taken for bars on one side and not the other, the pictures scaled apart)
+BAR = 10          # a row or column darker than this on average is a bar (or black)
 CLEAR = 40        # a pixel differing by more than this (on its brightest channel) differs clearly
 
 try:
@@ -36,11 +35,8 @@ def luminance_rows(w, h, rows):
 
 
 def crop_bars(w, h, rows):
-    """The picture without its black bars (unchanged when it is all dark: a black screen). The port's 640x480 window
-    holds the game's 640x448 between two bars of 16 rows: cut there whatever the picture (a dark picture's edge is no
-    bar)."""
-    if (w, h) == (640, 480):
-        return 640, 448, rows[16:464]
+    """The picture without its black bars (unchanged when it is all dark: a black screen). (12/12: the port's 640x480
+    window has no bars, the game's picture fills it; cutting 16 rows there scaled the pictures apart.)"""
     lines = luminance_rows(w, h, rows)
     top = next((y for y in range(h) if lines[y] > BAR), None)
     if top is None:

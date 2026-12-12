@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Does the bench capture the frame it says? A short test, to run before the bench (and after any change to it).
+
+No route, no press, no automatic lining up: a screen without chance (SC3: the logos, scene 0x1d, a fade), and
+
+  - PCSX2: paused SHOTS frames after that screen came, then SHOTS exact screenshots of consecutive frames (screenshot
+    asked, one frame advanced: the picture of the frame advanced to), each with its frame counter;
+  - the port: run once to find the frame that screen comes on (it is deterministic), then again with a capture of every
+    frame from REACH before to REACH after the same moments (lockstep: each capture named by its own frame);
+  - every PCSX2 picture compared with every port picture: the port frame closest to each.
+
+The capture is right when each PCSX2 frame finds its port frame at the same lag (the load before the screen's
+picture differs between PCSX2 and the port: a lag, the same for all), the closest clearly closer than the frames
+around it. The verdict is one line: OK, or FAILED with the frames that do not fit, or INCONCLUSIVE when PCSX2's
+pictures do not change from frame to frame there (nothing to tell frames apart).
+
+  python3 capture_test.py        about a minute; nothing to press, nothing to watch
+
+Written: results/<game>/capture_test.txt (the verdict and each frame), and the pictures in the two run folders.
+"""
+import datetime
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import bench_game  # noqa: E402
+import probe  # noqa: E402
+import vpad  # noqa: E402
+from pine import Pine  # noqa: E402
+
+CONTROL_PRODUCT = 0x5344  # the second pad: PCSX2's hotkeys only (its port 2 empty: the game never sees it)
+SCREEN = 0x1D             # the logos: a fade, the same every boot
+INTO = 40                 # frames into that screen before the first screenshot
+SHOTS = 10                # consecutive frames
+REACH = 100               # the port's captures this far either side of the same moments
+SIZE = (320, 240)         # both pictures scaled to this, full frame (no cropping: nothing to crop differently)
+OFFSET = 4                # the port's picture may sit this far from PCSX2's (pixels at SIZE), found once
+
+
+def pcsx2_shots(game, lines):
+    """PCSX2 to the screen, then SHOTS exact screenshots: (run folder, the screen's frame, [(frame, path)])."""
+    iso = game.get('pcsx2', {}).get('iso', '')
+    frame_word, scene_word = game['anchors']['frame'], game['anchors']['scene']
+    for path, what in ((probe.APPIMAGE, 'the PCSX2 AppImage'), (iso, "the game's ISO"), (probe.INI, "PCSX2's settings")):
+        if not path or not os.path.exists(path):
+            raise SystemExit(f'not found: {what}: {path}')
+    backup = probe.INI + '.bench-backup'
+    if not os.path.exists(backup):
+        shutil.copy2(probe.INI, backup)
+    memcard = bench_game.memcard()
+    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+    run = os.path.join(game['runs'], f'{stamp}-pcsx2-capture-test')
+    cards, shots_dir = os.path.join(run, 'memcards'), os.path.join(run, 'shots')
+    for d in (cards, shots_dir):
+        os.makedirs(d)
+    with open(os.path.join(cards, 'Mcd001.ps2'), 'wb') as f:
+        f.write(memcard.build_card(bench_game.card_saves(game['card'], memcard)))
+    settings = dict(probe.SETTINGS)
+    settings['SPU2/Output'] = {'OutputMuted': 'true', 'OutputVolume': '100'}
+    settings.update(probe.PAD_SETTINGS)
+    settings['Hotkeys'] = {'Screenshot': 'SDL-0/Guide', 'TogglePause': 'SDL-1/FaceSouth', 'FrameAdvance': 'SDL-1/FaceEast'}
+    settings['Folders'] = {'MemoryCards': cards, 'Snapshots': shots_dir}
+    settings['MemoryCards'] = {'Slot1_Enable': 'true', 'Slot1_Filename': 'Mcd001.ps2', 'Slot2_Enable': 'false'}
+    environment = dict(os.environ)
+    environment.update(probe.PAD_ENVIRONMENT)
+    environment['SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT'] = (f'0x{vpad.KIND_VENDOR:04x}/0x{vpad.KIND_PRODUCT:04x},'
+                                                               f'0x{vpad.KIND_VENDOR:04x}/0x{CONTROL_PRODUCT:04x}')
+
+    pad = vpad.VirtualPad()  # first: SDL-0, the game's (its screenshot button)
+    time.sleep(0.5)
+    control = vpad.VirtualPad(product=CONTROL_PRODUCT, name=b'BozoEngine bench control')  # SDL-1: pause, advance
+    probe.set_ini(probe.INI, settings)
+    pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, env=environment)
+    taken = []
+    try:
+        pine = Pine(timeout=60.0)
+
+        def status_is(want):
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if pine.status() == want:
+                    return True
+                time.sleep(0.02)
+            return False
+
+        def advance():
+            before = pine.read32(frame_word)
+            control.tap('CIRCLE', 0.05)  # FrameAdvance
+            deadline = time.monotonic() + 3
+            after = before
+            while after == before and time.monotonic() < deadline:
+                time.sleep(0.01)
+                after = pine.read32(frame_word)
+            time.sleep(0.1)
+            return pine.read32(frame_word)
+
+        came = None
+        start = time.monotonic()
+        while True:
+            if time.monotonic() - start > 120:
+                raise SystemExit(f'PCSX2: screen 0x{SCREEN:x} never came')
+            try:
+                frame, scene = pine.read32(frame_word), pine.read32(scene_word)
+            except RuntimeError:
+                time.sleep(0.05)
+                continue
+            if came is None and scene == SCREEN:
+                came = frame
+                lines.append(f'PCSX2: screen 0x{SCREEN:x} at frame {came}')
+            if came is not None and frame >= came + INTO - 2:
+                break
+            time.sleep(0.002)
+        control.tap('CROSS', 0.05)  # TogglePause
+        if not status_is(1):
+            raise SystemExit('PCSX2 did not pause (its TogglePause hotkey on the second pad)')
+        lines.append(f'PCSX2: paused at frame {pine.read32(frame_word)}')
+        known = set(os.listdir(shots_dir))
+        for k in range(SHOTS):
+            pad.tap('GUIDE', 0.15)  # the screenshot, written with the next picture shown
+            time.sleep(0.5)
+            at = advance()
+            deadline = time.monotonic() + 10
+            path = None
+            while time.monotonic() < deadline and path is None:
+                new = [f for f in os.listdir(shots_dir) if f not in known and f.endswith('.png')]
+                if new and probe.png_whole(os.path.join(shots_dir, new[0])):
+                    path = os.path.join(shots_dir, f'shot_{at}.png')
+                    os.rename(os.path.join(shots_dir, new[0]), path)
+                    known.add(os.path.basename(path))
+                time.sleep(0.01)
+            if path is None:
+                raise SystemExit(f'PCSX2: the screenshot at frame {at} was never written')
+            taken.append((at, path))
+        pine.close()
+    finally:
+        pad.close()
+        control.close()
+        pcsx2.terminate()
+        try:
+            pcsx2.wait(15)
+        except subprocess.TimeoutExpired:
+            pcsx2.kill()
+    return run, came, taken
+
+
+def port_run(game_arg, frames, shots, name):
+    """port.py run once: (run folder, {scene: first frame}). shots: game frames to capture."""
+    command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name]
+    if game_arg:
+        command += ['--game', game_arg]
+    if shots:
+        command += ['--shots', ','.join(str(f) for f in shots)]
+    out = subprocess.run(command, capture_output=True, text=True)
+    run = next((line.split('the run:', 1)[1].strip() for line in out.stdout.splitlines() if 'the run:' in line), None)
+    if out.returncode != 0 or not run:
+        raise SystemExit(f'the port did not run:\n{out.stdout}\n{out.stderr}')
+    scenes = {}
+    for line in out.stdout.splitlines():
+        m = re.match(r'\s*frame\s+(\d+)\s+scene\s+0x([0-9a-f]+)', line)
+        if m:
+            scenes.setdefault(int(m.group(2), 16), int(m.group(1)))
+    return run, scenes
+
+
+def picture(path):
+    from PIL import Image
+    with Image.open(path) as im:
+        return im.convert('L').resize(SIZE, Image.BILINEAR)
+
+
+def difference(a, b, offset=(0, 0)):
+    """Mean difference (0-255) with b moved by offset, over the part both cover."""
+    from PIL import ImageChops, ImageStat
+    dx, dy = offset
+    w, h = SIZE
+    box_a = (max(0, dx), max(0, dy), w + min(0, dx), h + min(0, dy))
+    box_b = (max(0, -dx), max(0, -dy), w + min(0, -dx), h + min(0, -dy))
+    return ImageStat.Stat(ImageChops.difference(a.crop(box_a), b.crop(box_b))).mean[0]
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    bench_game.add_argument(parser)
+    args = parser.parse_args()
+    game = bench_game.load(args.game)
+    lines = []
+
+    def say(text):
+        lines.append(text)
+        print(text, flush=True)
+
+    print('PCSX2 ...', flush=True)
+    run_p, came_p, taken = pcsx2_shots(game, lines)
+    for line in lines:
+        print(line, flush=True)
+    print('the port ...', flush=True)
+    _, scenes = port_run(args.game, came_p + INTO + SHOTS + 200, None, 'capture-test-scenes')
+    if SCREEN not in scenes:
+        raise SystemExit(f'the port: screen 0x{SCREEN:x} never came')
+    came_q = scenes[SCREEN]
+    say(f'the port: screen 0x{SCREEN:x} at frame {came_q}')
+    # The same moments in the port (counted from the screen), REACH either side.
+    moments = [came_q + (at - came_p) for at, _ in taken]
+    wanted = list(range(max(1, moments[0] - REACH), moments[-1] + REACH + 1))
+    run_q, _ = port_run(args.game, wanted[-1] + 5, wanted, 'capture-test')
+    import json
+    shots_q = os.path.join(run_q, 'shots')
+    shown = json.load(open(os.path.join(shots_q, 'frames.json'), encoding='utf-8'))
+    port = {}
+    for label, frame in shown.items():
+        if frame not in port:
+            port[frame] = picture(os.path.join(shots_q, f'{label}.png'))
+    if not port:
+        raise SystemExit('the port: no capture written')
+    frames_q = sorted(port)
+    gaps = [f for f in range(frames_q[0], frames_q[-1] + 1) if f not in port]
+    say(f'the port: {len(port)} captures, frames {frames_q[0]} to {frames_q[-1]}'
+        + (f'; MISSING {len(gaps)}: {gaps[:10]}' if gaps else ', none missing'))
+
+    pcsx2 = [(at, picture(path)) for at, path in taken]
+    # PCSX2's pictures must change from frame to frame, or nothing tells frames apart.
+    still = [(pcsx2[k][0], pcsx2[k + 1][0]) for k in range(len(pcsx2) - 1)
+             if difference(pcsx2[k][1], pcsx2[k + 1][1]) < 0.05]
+
+    # Where the port's picture sits: found once, on the middle PCSX2 picture and its closest port frame.
+    mid = pcsx2[len(pcsx2) // 2][1]
+    near = min(frames_q, key=lambda f: difference(mid, port[f]))
+    offset = min(((dx, dy) for dx in range(-OFFSET, OFFSET + 1) for dy in range(-OFFSET, OFFSET + 1)),
+                 key=lambda o: difference(mid, port[near], o))
+    say(f"the port's picture moved by {offset[0]:+d},{offset[1]:+d} (pixels at {SIZE[0]}x{SIZE[1]}) to sit on PCSX2's")
+
+    results = []
+    for (at, image), moment in zip(pcsx2, moments):
+        scores = {f: difference(image, port[f], offset) for f in frames_q}
+        best = min(scores, key=scores.get)
+        others = [v for f, v in scores.items() if abs(f - best) >= 1]
+        second = min(others) if others else float('inf')
+        results.append((at, moment, best, scores[best], second))
+        say(f'PCSX2 frame {at}: closest port frame {best} (lag {best - moment:+d}), difference {scores[best]:.2f}, '
+            f'next closest {second:.2f}')
+
+    lags = [best - moment for _, moment, best, _, _ in results]
+    common = max(set(lags), key=lags.count)
+    off = [(at, best - moment) for at, moment, best, _, _ in results if best - moment != common]
+    unclear = [at for at, _, _, d, second in results if second <= d * 1.05]
+    edge = [at for at, _, best, _, _ in results if best in (frames_q[0], frames_q[-1])]
+    if len(still) >= len(pcsx2) // 2:
+        verdict = f'INCONCLUSIVE: PCSX2\'s picture does not change between most frames here ({len(still)} pairs)'
+    elif edge:
+        verdict = f'FAILED: the closest port picture at the edge of its captures for PCSX2 frames {edge} (the lag is ' \
+                  f'larger than {REACH} frames)'
+    elif off or gaps:
+        verdict = (f'FAILED: {len(results) - len(off)}/{len(results)} frames at lag {common:+d}; the others: '
+                   + ', '.join(f'{at} at {lag:+d}' for at, lag in off)
+                   + (f'; port captures missing: {gaps[:10]}' if gaps else ''))
+    else:
+        verdict = f'OK: {len(results)}/{len(results)} frames found, all at the same lag ({common:+d})'
+        if unclear:
+            verdict += f'; not clearly closer than the next for PCSX2 frames {unclear}'
+        if still:
+            verdict += f'; PCSX2 pictures identical between {still}'
+    say(verdict)
+    say(f'PCSX2 run: {run_p}\nport run: {run_q}')
+    out = os.path.join(game['results'], 'capture_test.txt')
+    with open(out, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+    print(f'written: {out}')
+
+
+if __name__ == '__main__':
+    main()
