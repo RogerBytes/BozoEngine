@@ -52,8 +52,9 @@ def crop_bars(w, h, rows):
         for x in range(w):
             columns[x] += greens[x]
     count = bottom - top
-    left = next(x for x in range(w) if columns[x] / count > BAR)
-    right = max(x for x in range(w) if columns[x] / count > BAR) + 1
+    # A dark picture's rows can pass while no column's green does (a red or blue picture): then no side bars.
+    lit = [x for x in range(w) if columns[x] / count > BAR]
+    left, right = (lit[0], lit[-1] + 1) if lit else (0, w)
     # Only bars worth the name (a few pixels of dark edge are the game's own picture).
     if top < h * 0.04 and h - bottom < h * 0.04:
         top, bottom = 0, h
