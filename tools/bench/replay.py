@@ -500,15 +500,19 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     break
                 if picture is None:
                     continue
-                if offset_px is None:
-                    offset_px = pictures.frame_offset(reference, [picture])
-                d = masked_difference(reference, picture, mask, offset_px)
+                # Its offset found on each picture (12/12: found once, on a first picture still black from a load,
+                # a wrong offset kept every later picture far from the port's: waits of 20 s, the character select's
+                # own timer then ran out and chose for us).
+                reach_px = pictures.FRAME_OFFSET
+                d = min(masked_difference(reference, picture, mask, (dx, dy))
+                        for dx in range(-reach_px, reach_px + 1) for dy in range(-reach_px, reach_px + 1))
                 history.append(d)
                 if d < GATE_MAX and len(history) >= 2 and abs(history[-2] - d) < 1.0:
                     break
             else:
                 lines.append(f'press at the port\'s frame {port_frame}: PCSX2\'s picture never the port\'s (last '
-                             f'difference {history[-1] if history else "none"}), pressed anyway')
+                             f'difference {history[-1] if history else "none"}, closest {min(history) if history else "none"}, '
+                             f'{len(history)} pictures), pressed anyway')
             pause()
             return frame_now()
 
