@@ -489,7 +489,36 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             own effect left out), close and no longer getting closer, at most GATE_SECONDS (a picture that never
             matches, a moving background: pressed anyway). Then paused: the frame this press goes on."""
             reference, mask = gates[port_frame]
-            offset_px, history = None, []
+            history = []
+
+            def distance(picture):
+                # Its offset found on each picture (12/12: found once, on a first picture still black from a load,
+                # a wrong offset kept every later picture far from the port's: waits of 20 s, the character select's
+                # own timer then ran out and chose for us).
+                r = pictures.FRAME_OFFSET
+                return min(masked_difference(reference, picture, mask, (dx, dy))
+                           for dx in range(-r, r + 1) for dy in range(-r, r + 1))
+
+            # Already there at its frame counted in the screen (13/12: a press on a screen already lined up waited
+            # anyway, the game's own timer ran on, the opponent was drawn later): its picture now (paused, one frame
+            # on to have it written), and pressed at once when it is the port's.
+            if state['paused']:
+                before_files = set(os.listdir(shots_dir))
+                pad.tap('GUIDE', 0.15)
+                time.sleep(0.3)
+                advance()
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    new = [f for f in os.listdir(shots_dir) if f not in before_files and f.endswith('.png')]
+                    if new and probe.png_whole(os.path.join(shots_dir, new[0])):
+                        path = os.path.join(shots_dir, new[0])
+                        d = distance(pictures.frame_picture(path))
+                        os.remove(path)
+                        if d < GATE_MAX:
+                            return frame_now()
+                        history.append(d)
+                        break
+                    time.sleep(0.01)
             resume()
             deadline = time.monotonic() + GATE_SECONDS
             while time.monotonic() < deadline:
@@ -500,14 +529,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     break
                 if picture is None:
                     continue
-                # Its offset found on each picture (12/12: found once, on a first picture still black from a load,
-                # a wrong offset kept every later picture far from the port's: waits of 20 s, the character select's
-                # own timer then ran out and chose for us).
-                reach_px = pictures.FRAME_OFFSET
-                d = min(masked_difference(reference, picture, mask, (dx, dy))
-                        for dx in range(-reach_px, reach_px + 1) for dy in range(-reach_px, reach_px + 1))
+                d = distance(picture)
                 history.append(d)
-                if d < GATE_MAX and len(history) >= 2 and abs(history[-2] - d) < 1.0:
+                # close, and no longer getting closer (a fade-in still going: wait; a screen that moves a little,
+                # its difference going up and down: good, 13/12: the VS screen came to 17 but never stood still)
+                if d < GATE_MAX and len(history) >= 2 and d >= history[-2] - 1.0:
                     break
             else:
                 lines.append(f'press at the port\'s frame {port_frame}: PCSX2\'s picture never the port\'s (last '
@@ -599,6 +625,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     target = anchor_at[k] + delta
                 if downs and port_frame in gates:
                     run_to(target - MARGIN)
+                    pause()
+                    while frame_now() < target:  # on its frame counted in the screen: looked at there first
+                        advance()
                     target = max(target, wait_ready(port_frame, k))
                     gate_ref = (k, port_frame, target)
                     lines.append(f'press at the port\'s frame {port_frame}: PCSX2 frame {target} (screen 0x'
