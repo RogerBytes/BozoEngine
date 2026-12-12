@@ -168,18 +168,20 @@ def port_run(game_arg, frames, shots, name, script=None):
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name]
     if game_arg:
         command += ['--game', game_arg]
+    script_path = None
     if script:
         import tempfile
-        with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False, dir=HERE) as f:
+        with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as f:
             f.write(script + '\n')
-        command += ['--pad-script', f.name]
+        script_path = f.name
+        command += ['--pad-script', script_path]
     if shots:
         command += ['--shots', ','.join(str(f) for f in shots)]
     try:
         out = subprocess.run(command, capture_output=True, text=True)
     finally:
-        if script:
-            os.remove(command[-1])
+        if script_path:
+            os.remove(script_path)
     run = next((line.split('the run:', 1)[1].strip() for line in out.stdout.splitlines() if 'the run:' in line), None)
     if out.returncode != 0 or not run:
         raise SystemExit(f'the port did not run:\n{out.stdout}\n{out.stderr}')
