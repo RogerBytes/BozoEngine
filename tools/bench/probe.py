@@ -63,6 +63,7 @@ SETTINGS = {
     # taken tens of frames later (2026-12-11: the Solo book already open on a screenshot asked as CROSS was let go).
     'Framerate': {'NominalScalar': '1'},
     'EmuCore/GS': {'VsyncEnable': 'true'},
+    'EmuCore/Speedhacks': {'fastCDVD': 'false'},  # the disc at its speed (replay.py turns it on)
     'EmuCore': {'EnablePINE': 'true', 'PINESlot': str(DEFAULT_SLOT), 'EnableFastBoot': 'true', 'EnableCheats': 'false',
                 'EnableWideScreenPatches': 'false', 'EnableNoInterlacingPatches': 'false',
                 'SaveStateOnShutdown': 'false'},

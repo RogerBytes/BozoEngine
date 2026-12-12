@@ -42,7 +42,7 @@ SHOT_AFTER = 120    # a screenshot this many frames into each screen
 SHOT_EVERY = 300    # and every this many frames in screens this long or longer
 GATE_GAP = 30       # a press this many frames or more after the one before waits for PCSX2 to be where the port was
 STILL_BEFORE = 10   # a screen standing still: its picture this many frames before the press nearly the same
-GATE_MAX = 20       # (its fixed parts this close to the port's, 0-255, and no longer getting closer: the same menu ~10, another one or a load 34 and up)
+GATE_MAX = 26       # (its fixed parts this close to the port's, 0-255, and no longer getting closer: the same menu 10-22, another one or a load 34 and up)
 FIXED_DIFF = 6      # a pixel of the port's picture that changes less than this in STILL_BEFORE frames: a fixed part
 FIXED_DARK = 16     # and brighter than this (a black part would also match a black load)
 FIXED_SHARE = 0.5   # a press waits when its picture is at least this share fixed parts (a menu 0.6-0.9; a match 0.1-0.25: never waits)
@@ -177,6 +177,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots):
         f.write(memcard.build_card(bench_game.card_saves(game['card'], memcard)))
     settings = dict(probe.SETTINGS)
     settings['SPU2/Output'] = {'OutputMuted': 'true', 'OutputVolume': '100'}
+    # The disc read at once, as the port reads its files (12/12: PCSX2's slower loads ate the presses made as soon as a
+    # screen was there: the character select's cursor never moved). The game's logic is not touched.
+    settings['EmuCore/Speedhacks'] = {'fastCDVD': 'true'}
     settings.update(probe.PAD_SETTINGS)
     settings['Hotkeys'] = {'Screenshot': 'SDL-0/Guide', 'TogglePause': 'SDL-1/FaceSouth', 'FrameAdvance': 'SDL-1/FaceEast'}
     settings['Folders'] = {'MemoryCards': cards, 'Snapshots': shots_dir}
