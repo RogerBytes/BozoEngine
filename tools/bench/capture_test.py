@@ -186,8 +186,8 @@ def port_run(game_arg, frames, shots, name, script=None, hidden=False, ram=None)
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name]
     if game_arg:
         command += ['--game', game_arg]
-    if hidden:
-        command.append('--hidden')
+    if not hidden:
+        command.append('--visible')  # port.py hides its window by default
     script_path = None
     if script:
         import tempfile
