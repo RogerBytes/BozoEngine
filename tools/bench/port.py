@@ -254,9 +254,7 @@ def lag_corrections(actions, placed, pcsx2_shots, port_shots):
         if found.get('edge'):
             edges[i] = -1 if found['lag'] < 0 else 1
             continue
-        # Two frames or less: the same picture to within what matching on an animation can tell (12/12: -2 found again
-        # after each move, the port moved back two frames a round); the report compares the closest one anyway.
-        if abs(found['lag']) <= 2:
+        if abs(found['lag']) < 1:
             continue
         following = [j for j, b in enumerate(actions) if b['anchor'] == a['anchor'] and b['frame'] >= a['frame'] and j >= i]
         stop = next((j for j in following if j != i and actions[j]['kind'] == 'shot'), None)
@@ -291,7 +289,7 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
     cache_path = os.path.join(cache_dir, route_name + '.follow.json')
     built_from = os.path.join(game_dir, 'built_from.ini')
     fingerprint = hashlib.sha256(json.dumps({
-        'bench': 4,  # bumped when the way the port follows PCSX2 changes (4: the engine's frames ended, not the game's)
+        'bench': 5,  # bumped when the way the port follows PCSX2 changes (5: the lags applied once)
         'plan': [[a['kind'], a['what'], a.get('held'), a['anchor'], a['delta']] for a in actions],
         'anchors': [scene for _, scene in anchors[:last_needed + 1]],
         'card': args.card or '',
@@ -373,9 +371,13 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
         if need is None and not new:
             # Every moment was in this run, where PCSX2 had it. Then the pictures lined up (twice at most: the second
             # one checks the first); the run is the result once no screenshot needs moving.
-            corrections, edges = ({}, {}) if alignments >= 4 or not os.path.isdir(pcsx2_shots) else \
+            # The lags found once and applied once (12/12, the capture test: the closest frame is the right one, 20 of
+            # 20; correcting again and again made the moves oscillate). Windows widened first: a lag at a window's
+            # edge is not known yet.
+            corrections, edges = ({}, {}) if not os.path.isdir(pcsx2_shots) else \
                 lag_corrections(actions, placed, pcsx2_shots, os.path.join(run, 'shots'))
-            alignments += 1
+            if alignments >= 1 or edges:
+                corrections = {}
             # A picture closest at its window's edge: the same picture is further off (a long load in PCSX2: the mode
             # menu, 2026-12-12); its window three times wider on that side, and the port run again.
             widened = []
@@ -389,6 +391,8 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
                 print('follow: closest picture at the edge, window widened: ' + ', '.join(widened), flush=True)
             if not corrections and not widened:
                 break
+            if corrections:
+                alignments += 1
             for j, lag in corrections.items():
                 shift[j] = shift.get(j, 0) + lag
             if corrections:
