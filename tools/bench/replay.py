@@ -5,10 +5,14 @@ determinism) and once in PCSX2, each press at its exact frame, then their screen
   python3 replay.py partie1          the record games/<game>/records/partie1 (about 10 minutes; nothing to watch)
   python3 replay.py partie1 --visible   the windows shown
 
-Lined up on what the game shows: a press that comes GATE_GAP frames or more after the one before waits, in PCSX2, until
-its picture is the port's at that press (the port loads faster: a press made as soon as its menu was there would fall in
-PCSX2's load and be lost), and the presses after it keep their spacing from it (a match's inputs, frame for frame). PCSX2 runs at its own pace between presses and is held on the exact frame for each (paused, frame by frame
-up to it: probe.py's way, its hotkeys on a second virtual pad). Screenshots: SHOT_AFTER frames into each screen, and
+Lined up on the game's logic: each press goes on the same frame counted from the start of its screen as in the port
+(the screens read through PINE). A press on a screen standing still also waits, from
+that frame on, for PCSX2's picture to be the port's just before it (the port loads faster: a press made as soon as its
+menu was there would fall in PCSX2's load and be lost); the presses after it on that screen keep their spacing from it.
+A screen the port reached by a press that does not come in PCSX2 gets the press again (RETRIES); one that never comes
+stops the replay at once (STOPPED in replay.txt), the screenshots taken so far still put side by side. PCSX2 runs at
+full speed between presses and is held on the exact frame for each (paused, frame by frame up to it: probe.py's way,
+its hotkeys on a second virtual pad). Screenshots: SHOT_AFTER frames into each screen, and
 every SHOT_EVERY frames in the long ones (a match), the same moments on all three runs.
 
 Written to results/<game>/replay_<NAME>/: replay.txt (each press's frame on both sides, the screens, the verdicts),
@@ -40,7 +44,27 @@ GATE_GAP = 30       # a press this many frames or more after the one before wait
 STILL_BEFORE = 10   # a screen standing still: its picture this many frames before the press nearly the same
 STILL_DIFF = 2.0    # (mean difference, 0-255)
 GATE_MAX = 30       # (its picture this close to the port's at the press, 0-255, and no longer getting closer)
+RETRY_AFTER = 120   # a screen the port reached by a press, still not there in PCSX2 this many frames after: pressed again
+RETRIES = 5
+GATE_SECONDS = 20   # at most this long waiting for a press's picture
 DIRECTIONS = {'UP': 'Y', 'DOWN': 'Y', 'LEFT': 'X', 'RIGHT': 'X'}
+
+
+class Desync(Exception):
+    """PCSX2 no longer on the recording's way (a screen that never came)."""
+
+
+def screen_triggers(anchors, presses):
+    """{screen index: (button, held, frames from the press to the screen in the port)} for the screens the port reached
+    by a press (the last one on the screen before, at most 10 frames before it; the D-pad left out)."""
+    out = {}
+    for k in range(1, len(anchors)):
+        start, frame = anchors[k - 1][0], anchors[k][0]
+        near = [(f, b, h) for f, b, h in presses if start < f <= frame and frame - f <= 10 and b not in DIRECTIONS]
+        if near:
+            f, b, h = near[-1]
+            out[k] = (b, h, frame - f)
+    return out
 
 
 def load_record(folder):
@@ -144,6 +168,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots):
     for f in shots:
         todo.setdefault(f - 1, []).append(('shot', f))
     order = sorted(todo)
+    triggers = screen_triggers(anchors, presses)
 
     pad = vpad.VirtualPad()
     time.sleep(0.5)
@@ -197,6 +222,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots):
             return pine.read32(frame_word)
 
         anchor_at = {}  # anchor index -> PCSX2 frame it came on
+        pressed_at = {}  # button -> PCSX2 frame of its last press
 
         def note_scene():
             try:
@@ -254,77 +280,143 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots):
                 time.sleep(0.01)
             return None
 
-        def wait_ready(port_frame):
-            """Running until PCSX2 shows what the port showed at this press (12/12: the port loads faster; presses
-            made as soon as its menu was there fell in PCSX2's load and were lost): its picture close to the port's and
-            no longer getting closer. Then paused: the frame this press goes on."""
-            reference = pictures.frame_picture(os.path.join(port_shots, f'frame_{port_frame}.png'))
+        def frame_now():
+            try:
+                return pine.read32(frame_word)
+            except RuntimeError:  # the boot: the game not running yet
+                time.sleep(0.05)
+                return 0
+
+        def press_again(button, held):
+            """The press once more, PCSX2 running (its first one fell where the game did not take it)."""
+            start = frame_now()
+            pad.set(button, True)
+            while frame_now() < start + max(held, 2):
+                time.sleep(0.002)
+            pad.set(button, False)
+
+        def reach(k):
+            """Running until PCSX2 is on the recording's screen k. A screen the port reached by a press (the press
+            RETRY_AFTER frames or more ago and PCSX2 still not there: it fell in a load, the game did not take it) gets
+            the press again, up to RETRIES times; past that, or a screen that never comes: PCSX2 left the recording."""
+            if k in anchor_at:
+                return
+            resume()
+            base = anchor_at.get(k - 1, 0)
+            gap = anchors[k][0] - (anchors[k - 1][0] if k else 0)
+            limit = base + 3 * gap + 1500
+            trigger, tries = triggers.get(k), 0
+            while k not in anchor_at:
+                note_scene()
+                if k in anchor_at:
+                    break
+                now = frame_now()
+                if trigger and trigger[0] in pressed_at:
+                    button, held, lag = trigger
+                    still_before = k and seen and seen[-1][1] == anchors[k - 1][1]  # not in a change already
+                    if still_before and now >= pressed_at[button] + lag + RETRY_AFTER * (tries + 1):
+                        if tries >= RETRIES:
+                            raise Desync(k, now)
+                        press_again(button, held)
+                        tries += 1
+                        lines.append(f'PCSX2 frame {now}: {button} pressed again (try {tries}) for screen '
+                                     f'0x{anchors[k][1]:x}')
+                        continue
+                if now > limit + RETRY_AFTER * tries:
+                    raise Desync(k, now)
+                time.sleep(0.002)
+
+        def run_to(frame):
+            if frame_now() < frame:
+                resume()
+                while frame_now() < frame:
+                    note_scene()
+                    time.sleep(0.002)
+
+        def wait_ready(port_frame, k):
+            """A press on a screen standing still in the port (or the first on its screen): from its frame counted in
+            the screen on, running until PCSX2's picture is the port's just before it (STILL_BEFORE frames: the press's
+            own effect left out), close and no longer getting closer, at most GATE_SECONDS (a picture that never
+            matches, a moving background: pressed anyway). Then paused: the frame this press goes on."""
+            name = f'frame_{port_frame - STILL_BEFORE}.png'
+            if not os.path.isfile(os.path.join(port_shots, name)):
+                name = f'frame_{port_frame}.png'
+            reference = pictures.frame_picture(os.path.join(port_shots, name))
             offset_px, history = None, []
             resume()
-            deadline = time.monotonic() + 120
+            deadline = time.monotonic() + GATE_SECONDS
             while time.monotonic() < deadline:
                 picture = live_picture()
+                note_scene()
+                if seen and seen[-1][1] != anchors[k][1]:  # the screen went on: waiting longer would miss it
+                    lines.append(f'press at the port\'s frame {port_frame}: its screen ended while waiting for its picture')
+                    break
                 if picture is None:
                     continue
                 if offset_px is None:
                     offset_px = pictures.frame_offset(reference, [picture])
                 d = pictures.frame_difference(reference, picture, offset_px)
                 history.append(d)
-                note_scene()
                 if d < GATE_MAX and len(history) >= 2 and abs(history[-2] - d) < 1.0:
                     break
             else:
-                lines.append(f'PCSX2 never showed the port\'s picture of its frame {port_frame} (last difference '
-                             f'{history[-1] if history else "none"})')
+                lines.append(f'press at the port\'s frame {port_frame}: PCSX2\'s picture never the port\'s (last '
+                             f'difference {history[-1] if history else "none"}), pressed anyway')
             pause()
-            now = pine.read32(frame_word)
-            lines.append(f'press at the port\'s frame {port_frame}: PCSX2 ready at its frame {now} (difference '
-                         f'{history[-1] if history else 0:.1f})')
-            return now
+            return frame_now()
 
-        offset = None  # PCSX2's frame minus the port's, from the last press that waited
-        for n, port_frame in enumerate(order):
-            downs = any(kind == 'down' for kind, _ in todo[port_frame])
-            if downs and port_frame in gates:
-                offset = wait_ready(port_frame) - port_frame
-            if offset is not None:
-                target = port_frame + offset
-            else:  # before the first press that waits: counted from the screen, as the recording has it
+        moment_n = 0
+        try:
+            gate_ref = None  # (screen index, port frame, PCSX2 frame) of the last press that waited for its picture
+            for n, port_frame in enumerate(order):
+                moment_n = n
+                downs = any(kind == 'down' for kind, _ in todo[port_frame])
                 k, delta = locate(anchors, port_frame, strict=downs)
-                while k not in anchor_at:
-                    if time.monotonic() - started > 3600:
-                        raise SystemExit(f'PCSX2: screen 0x{anchors[k][1]:x} never came')
-                    resume()
-                    note_scene()
-                    time.sleep(0.002)
-                target = anchor_at[k] + delta
-            now = pine.read32(frame_word)
-            if now < target - MARGIN and not (state['paused'] and target - now <= CLOSE):
-                resume()
-                while pine.read32(frame_word) < target - MARGIN:
-                    note_scene()
-                    time.sleep(0.002)
-            pause()
-            now = pine.read32(frame_word)
-            while now < target:
-                now = advance()
-            if now > target:
-                lines.append(f'PCSX2 went past the frame of a press: {now} for {target} (port frame {port_frame})')
-            for kind, what in todo[port_frame]:
-                if kind == 'shot':
-                    continue
-                (held.add if kind == 'down' else held.discard)(what)
-                if what in DIRECTIONS:
-                    apply_directions()
+                reach(k)
+                if gate_ref and gate_ref[0] == k:  # after a press that waited: the same spacing from it
+                    target = gate_ref[2] + port_frame - gate_ref[1]
                 else:
-                    pad.set(what, kind == 'down')
-            for kind, what in todo[port_frame]:
-                if kind == 'shot':
-                    shot(what)
-            spent = time.monotonic() - started
-            left = spent / (n + 1) * (len(order) - n - 1)
-            print(f'\rPCSX2: {n + 1}/{len(order)} moments (frame {pine.read32(frame_word)}), about {left / 60:.0f} min left   ',
-                  end='', flush=True)
+                    target = anchor_at[k] + delta
+                if downs and port_frame in gates:
+                    run_to(target - MARGIN)
+                    target = max(target, wait_ready(port_frame, k))
+                    gate_ref = (k, port_frame, target)
+                    lines.append(f'press at the port\'s frame {port_frame}: PCSX2 frame {target} (screen 0x'
+                                 f'{anchors[k][1]:x} + {target - anchor_at[k]}, the port: + {delta})')
+                now = frame_now()
+                if now < target - MARGIN and not (state['paused'] and target - now <= CLOSE):
+                    run_to(target - MARGIN)
+                pause()
+                now = frame_now()
+                while now < target:
+                    now = advance()
+                if now > target:
+                    lines.append(f'PCSX2 went past the frame of a press: {now} for {target} (port frame {port_frame})')
+                for kind, what in todo[port_frame]:
+                    if kind == 'shot':
+                        continue
+                    (held.add if kind == 'down' else held.discard)(what)
+                    if kind == 'down':
+                        pressed_at[what] = now
+                    if what in DIRECTIONS:
+                        apply_directions()
+                    else:
+                        pad.set(what, kind == 'down')
+                for kind, what in todo[port_frame]:
+                    if kind == 'shot':
+                        shot(what)
+                spent = time.monotonic() - started
+                left = spent / (n + 1) * (len(order) - n - 1)
+                print(f'\rPCSX2: {n + 1}/{len(order)} moments (frame {frame_now()}), about {left / 60:.0f} min left   ',
+                      end='', flush=True)
+        except Desync as e:
+            k, now = e.args
+            scene = seen[-1][1] if seen else 0
+            message = (f'STOPPED: PCSX2 left the recording at moment {moment_n + 1}/{len(order)}: the screen 0x'
+                       f'{anchors[k][1]:x} (the port\'s frame {anchors[k][0]}) never came; PCSX2 at its frame {now}, '
+                       f'screen 0x{scene:x}')
+            lines.append(message)
+            print('\n' + message, flush=True)
         print(flush=True)
         pine.close()
     finally:
@@ -359,7 +451,7 @@ def main():
     candidates = {f for i, f in enumerate(downs) if i == 0 or f - downs[i - 1] >= GATE_GAP}
     firsts = {next(f for f in downs if locate(anchors, f, strict=True)[0] == k) for k in
               {locate(anchors, f, strict=True)[0] for f in downs}}
-    candidates |= firsts  # the first press on each screen always waits (its screen may load longer in PCSX2)
+    candidates |= firsts  # the first press on each screen: tested too (a still screen waits for its picture)
     out_dir = os.path.join(game['results'], f'replay_{args.name}')
     if os.path.isdir(out_dir):
         shutil.rmtree(out_dir)
@@ -377,7 +469,7 @@ def main():
     port_frames = sorted(set(shots) | candidates | {f - STILL_BEFORE for f in candidates if f > STILL_BEFORE})
     run1, screens1 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-1')
     import shots as pictures
-    gates = set(firsts)
+    gates = set()  # only the presses on a screen standing still (a moving one, a film: its picture never matches)
     for f in candidates:
         a, b = (os.path.join(run1, 'shots', f'frame_{g}.png') for g in (f - STILL_BEFORE, f))
         if os.path.isfile(a) and os.path.isfile(b) and \
