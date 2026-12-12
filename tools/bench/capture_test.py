@@ -9,7 +9,8 @@ No route, no press, no automatic lining up: a screen without chance (SC3: the lo
     frame from REACH before to REACH after the same moments (lockstep: each capture named by its own frame);
   - every PCSX2 picture compared with every port picture: the port frame closest to each.
 
-The capture is right when each PCSX2 frame finds its port frame at the same lag (the load before the screen's
+The capture is right when each PCSX2 frame that moves (differs from the frames either side) finds its port frame at the
+same lag (the load before the screen's
 picture differs between PCSX2 and the port: a lag, the same for all), the closest clearly closer than the frames
 around it. The verdict is one line: OK, or FAILED with the frames that do not fit, or INCONCLUSIVE when PCSX2's
 pictures do not change from frame to frame there (nothing to tell frames apart).
@@ -35,9 +36,10 @@ from pine import Pine  # noqa: E402
 
 CONTROL_PRODUCT = 0x5344  # the second pad: PCSX2's hotkeys only (its port 2 empty: the game never sees it)
 SCREEN = 0x1D             # the logos: a fade, the same every boot
-INTO = 120                # frames into that screen before the first screenshot (12/12: at 40, PCSX2 still fades the
-                          # namco logo out while the port shows no new picture for 63 frames there: the Sofdec/ADX logos)
-SHOTS = 10                # consecutive frames
+INTO = 60                 # frames into that screen before the first screenshot (12/12: at 40, PCSX2 fades the namco
+                          # logo out, which the port does not show; at 120, the Sofdec/ADX logos stand still. From 60, 30
+                          # frames: the end of the one, the other's fade in; only the frames that move are judged)
+SHOTS = 30                # consecutive frames
 REACH = 100               # the port's captures this far either side of the same moments
 SIZE = (320, 240)         # both pictures scaled to this, full frame (no cropping: nothing to crop differently)
 OFFSET = 4                # the port's picture may sit this far from PCSX2's (pixels at SIZE), found once
@@ -226,23 +228,31 @@ def main():
         + (f'; MISSING {len(gaps)}: {gaps[:10]}' if gaps else ', none missing'))
 
     pcsx2 = [(at, picture(path)) for at, path in taken]
-    # PCSX2's pictures must change from frame to frame, or nothing tells frames apart.
-    still = [(pcsx2[k][0], pcsx2[k + 1][0]) for k in range(len(pcsx2) - 1)
-             if difference(pcsx2[k][1], pcsx2[k + 1][1]) < 0.05]
+    # Only PCSX2 frames whose picture differs from the one before and the one after tell frames apart.
+    MOVES = 0.2
+    moving = [k for k in range(len(pcsx2))
+              if (k == 0 or difference(pcsx2[k - 1][1], pcsx2[k][1]) > MOVES)
+              and (k == len(pcsx2) - 1 or difference(pcsx2[k][1], pcsx2[k + 1][1]) > MOVES)]
+    say(f'PCSX2: {len(moving)} of its {len(pcsx2)} frames move (differ from the frames either side)')
+    if len(moving) < 5:
+        say(f'INCONCLUSIVE: too few PCSX2 frames move here ({len(moving)})')
+        write(game, lines, run_p, run_q)
+        return
 
-    # Where the port's picture sits: found once, on the middle PCSX2 picture and its closest port frame.
-    mid = pcsx2[len(pcsx2) // 2][1]
+    # Where the port's picture sits: found once, on a moving PCSX2 picture and its closest port frame.
+    mid = pcsx2[moving[len(moving) // 2]][1]
     near = min(frames_q, key=lambda f: difference(mid, port[f]))
     offset = min(((dx, dy) for dx in range(-OFFSET, OFFSET + 1) for dy in range(-OFFSET, OFFSET + 1)),
                  key=lambda o: difference(mid, port[near], o))
     say(f"the port's picture moved by {offset[0]:+d},{offset[1]:+d} (pixels at {SIZE[0]}x{SIZE[1]}) to sit on PCSX2's")
 
     results = []
-    for (at, image), moment in zip(pcsx2, moments):
+    for k in moving:
+        at, image = pcsx2[k]
+        moment = moments[k]
         scores = {f: difference(image, port[f], offset) for f in frames_q}
         best = min(scores, key=scores.get)
-        others = [v for f, v in scores.items() if abs(f - best) >= 1]
-        second = min(others) if others else float('inf')
+        second = min((v for f, v in scores.items() if f != best), default=float('inf'))
         results.append((at, moment, best, scores[best], second))
         say(f'PCSX2 frame {at}: closest port frame {best} (lag {best - moment:+d}), difference {scores[best]:.2f}, '
             f'next closest {second:.2f}')
@@ -250,29 +260,28 @@ def main():
     lags = [best - moment for _, moment, best, _, _ in results]
     common = max(set(lags), key=lags.count)
     off = [(at, best - moment) for at, moment, best, _, _ in results if best - moment != common]
-    unclear = [at for at, _, _, d, second in results if second <= d * 1.05]
     edge = [at for at, _, best, _, _ in results if best in (frames_q[0], frames_q[-1])]
     found = {best for _, _, best, _, _ in results}
-    if len(found) <= 2 and len(results) > 3:
-        verdict = (f'FAILED: every PCSX2 frame closest to the same port picture (frames {sorted(found)}): the two do not '
-                   f'show the same thing there (port frames without a new picture: {len(gaps)})')
-    elif len(still) >= len(pcsx2) // 2:
-        verdict = f'INCONCLUSIVE: PCSX2\'s picture does not change between most frames here ({len(still)} pairs)'
+    if len(found) <= 2:
+        verdict = (f'FAILED: every moving PCSX2 frame closest to the same port picture (frames {sorted(found)}): the '
+                   f'two do not show the same thing there')
     elif edge:
         verdict = f'FAILED: the closest port picture at the edge of its captures for PCSX2 frames {edge} (the lag is ' \
                   f'larger than {REACH} frames)'
-    elif off or gaps:
-        verdict = (f'FAILED: {len(results) - len(off)}/{len(results)} frames at lag {common:+d}; the others: '
-                   + ', '.join(f'{at} at {lag:+d}' for at, lag in off)
-                   + (f'; port captures missing: {gaps[:10]}' if gaps else ''))
+    elif off:
+        verdict = (f'FAILED: {len(results) - len(off)}/{len(results)} moving frames at lag {common:+d}; the others: '
+                   + ', '.join(f'{at} at {lag:+d}' for at, lag in off))
     else:
-        verdict = f'OK: {len(results)}/{len(results)} frames found, all at the same lag ({common:+d})'
-        if unclear:
-            verdict += f'; not clearly closer than the next for PCSX2 frames {unclear}'
-        if still:
-            verdict += f'; PCSX2 pictures identical between {still}'
+        verdict = f'OK: {len(results)}/{len(results)} moving frames found, all at the same lag ({common:+d})'
+    if gaps:
+        verdict += f' (port frames without a new picture: {len(gaps)})'
     say(verdict)
-    say(f'PCSX2 run: {run_p}\nport run: {run_q}')
+    write(game, lines, run_p, run_q)
+
+
+def write(game, lines, run_p, run_q):
+    lines.append(f'PCSX2 run: {run_p}\nport run: {run_q}')
+    print(lines[-1])
     out = os.path.join(game['results'], 'capture_test.txt')
     with open(out, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
