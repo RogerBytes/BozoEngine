@@ -45,7 +45,6 @@ SKIP_HELD = 6
 INTO = 300                # frames into the title screen before the first screenshot
 SHOTS = 20                # consecutive frames
 REACH = 100               # the port's captures this far either side of the same moments
-MEMORY_BEFORE, MEMORY_AFTER = 60, 20  # the port's memory written at each frame this far around the first moment
 
 
 def pcsx2_shots(game, lines, hidden=False):
@@ -256,7 +255,7 @@ def main():
     # The same moments in the port (counted from the screen), REACH either side.
     moments = [came_q + (at - came_p) for at, _ in taken]
     wanted = list(range(max(1, moments[0] - REACH), moments[-1] + REACH + 1))
-    ram_frames = list(range(max(1, moments[0] - MEMORY_BEFORE), moments[0] + MEMORY_AFTER + 1)) if memories else []
+    ram_frames = []  # (12/12: no clock shared by both sides in the game's memory: the frames are found by pictures)
     run_q, _ = port_run(args.game, wanted[-1] + 5, wanted, 'capture-test', script, hidden=args.hidden, ram=ram_frames)
     import json
     shots_q = os.path.join(run_q, 'shots')
@@ -325,83 +324,21 @@ def main():
         off = [(r[0], r[2] - r[1]) for r, fit in zip(results, fits) if usual not in fit]
         verdict = (f'FAILED: {len(results) - len(off)}/{len(results)} moving frames at lag {usual:+d}; the others: '
                    + ', '.join(f'{at} at {lag:+d}' for at, lag in off))
+    # The bench's own choice (shots.burst_choice), on the same pictures: it must give the same lag.
+    burst = [(at - pcsx2[0][0], image) for at, image in pcsx2]
+    chosen, _ = shots.burst_choice(burst, port, offset)
+    if chosen is None:
+        verdict += '; the bench\'s burst choice found no place for the burst'
+    else:
+        bench_lag = chosen - moments[0]
+        say(f'the bench\'s choice (the whole burst at once): port frame {chosen} for PCSX2 frame {pcsx2[0][0]} '
+            f'(lag {bench_lag:+d})')
+        if verdict.startswith('OK') and bench_lag not in common:
+            verdict = f'FAILED: the bench\'s burst choice gives lag {bench_lag:+d}, the frames one by one {sorted(common)}'
     if gaps:
         verdict += f' (port frames without a new picture: {len(gaps)})'
     say(verdict)
-    if memories:
-        clock_search(game, say, memories, memory, results, run_q)
     write(game, lines, run_p, run_q)
-
-
-def clock_search(game, say, memories, memory, results, run_q):
-    """The game's clock in its memory: the 32-bit variables of the executable's own (.data, .sdata, .sbss, .bss: at
-    the same address on both sides) that hold the same value in PCSX2 and in the port on the frames the pictures pair up
-    (the comparison validated by eye, 12/12), and that change from one of these frames to the next (a clock, not a
-    constant). Each one found also gets the port frames, around, where it holds PCSX2's value: one frame, the paired
-    one, makes it a clock to line the two up by. Written to results/<game>/clock_candidates.txt."""
-    import struct
-    pairs = {at: best for at, _, best, _, _ in results}
-    pcsx2 = [(at, data) for at, data in memories if at in pairs]
-    if len(pcsx2) < 2:
-        say('clock: too few PCSX2 frames with their port frame to search the clock')
-        return
-    ram_dir = os.path.join(run_q, 'ram')
-    start, end = memory['start'], memory['end']
-
-    def port_ram(frame):
-        path = os.path.join(ram_dir, f'ram_{frame}.bin')
-        if not os.path.isfile(path):
-            return None
-        with open(path, 'rb') as f:
-            f.seek(start)
-            return f.read(end - start)
-    word = lambda data, off: struct.unpack_from('<I', data, off)[0]
-    fixed = [(addr, size) for name, addr, size in memory.get('sections', [])
-             if name in ('.data', '.sdata', '.sbss', '.bss')]
-    offsets = [a_ - start for addr, size in fixed for a_ in range(addr - addr % 4, addr + size - 3, 4)
-               if 0 <= a_ - start and a_ - start + 4 <= end - start]
-    changing = [off for off in offsets if len({word(data, off) for _, data in pcsx2}) > 1]
-
-    def matches(shift):
-        """The changing variables holding PCSX2's values on the port's paired frames moved by shift (the memory may be
-        written a frame before or after the picture it goes with)."""
-        port = {at: port_ram(pairs[at] + shift) for at, _ in pcsx2}
-        if any(v is None for v in port.values()):
-            return None
-        return [off for off in changing if all(word(port[at], off) == word(data, off) for at, data in pcsx2)]
-    by_shift = {d: matches(d) for d in range(-2, 3)}
-    say(f'clock: {len(changing)} variables of the game\'s own change on PCSX2\'s frames; holding the same values in the '
-        'port on the paired frames moved by -2..+2: '
-        + ', '.join(f'{d:+d}: {"-" if v is None else len(v)}' for d, v in by_shift.items()))
-    shift = max((d for d, v in by_shift.items() if v), key=lambda d: len(by_shift[d]), default=0)
-    found = by_shift.get(shift) or []
-    pairs = {at: f + shift for at, f in pairs.items()}
-    lines = [f'paired frames (PCSX2 -> port by the pictures, the memory moved {shift:+d}): '
-             + ', '.join(f'{at}->{pairs[at]}' for at, _ in pcsx2)]
-    if not found:
-        say('clock: no variable of the game\'s own holds the same changing value on both sides on the paired frames')
-    # Each one: where in the port's frames around it holds PCSX2's first value (the paired frame only: a clock).
-    frames = sorted(int(n[4:-4]) for n in os.listdir(ram_dir) if n.startswith('ram_') and n.endswith('.bin'))
-    rams = {f: port_ram(f) for f in frames}
-    at0, data0 = pcsx2[0]
-    for off in found:
-        values = [word(data, off) for _, data in pcsx2]
-        hits = [f for f in frames if word(rams[f], off) == values[0]]
-        steps = [values[k + 1] - values[k] for k in range(len(values) - 1)]
-        line = (f'0x{start + off:08x}: PCSX2 {values} (steps {steps}); in the port, PCSX2 frame {at0}\'s value at frames '
-                f'{hits[:6]}{" ..." if len(hits) > 6 else ""}')
-        lines.append(line)
-    clocks = [l for l in lines[1:] if f'at frames [{pairs[at0]}]' in l]
-    say(f'clock: {len(found)} variables hold the same changing value on both sides; {len(clocks)} of them only on the '
-        f'paired frame (a clock to line the two up by)')
-    for l in clocks[:10]:
-        say('  ' + l)
-    out = os.path.join(game['results'], 'clock_candidates.txt')
-    with open(out, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(lines) + '\n')
-    say(f'clock: every variable found: {out}')
-    import shutil
-    shutil.rmtree(ram_dir, ignore_errors=True)  # 32 MiB a frame: not kept
 
 
 def write(game, lines, run_p, run_q):

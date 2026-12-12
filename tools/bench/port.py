@@ -224,7 +224,7 @@ def follow_plan(timeline):
 # WINDOW[0] to WINDOW[1] around each moment (name__at<frame>.png); follow() finds the one closest to PCSX2's picture
 # (shots.align), shifts that screenshot and what comes after it on the same screen (the memory readings, the presses)
 # by the lag found, and runs the port again: the same picture, and the memory read at the same point of the game.
-WINDOW = (-90, 30)
+WINDOW = (-90, 45)  # (the end: past the moment by the burst's length too, probe.py's BURST)
 
 
 WINDOW_LIMIT = (-900, 300)  # a window widened (the closest picture at its edge) at most this far
@@ -289,7 +289,7 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
     cache_path = os.path.join(cache_dir, route_name + '.follow.json')
     built_from = os.path.join(game_dir, 'built_from.ini')
     fingerprint = hashlib.sha256(json.dumps({
-        'bench': 6,  # bumped when the way the port follows PCSX2 changes (6: the frame chosen as capture_test.py does)
+        'bench': 7,  # bumped when the way the port follows PCSX2 changes (7: PCSX2's screenshots as bursts)
         'plan': [[a['kind'], a['what'], a.get('held'), a['anchor'], a['delta']] for a in actions],
         'anchors': [scene for _, scene in anchors[:last_needed + 1]],
         'card': args.card or '',

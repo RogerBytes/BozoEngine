@@ -306,6 +306,22 @@ def closest_frame(reference, pictures, offset):
     return best, scores[best]
 
 
+def burst_choice(burst, pictures, offset):
+    """The port's frame for a burst of PCSX2 pictures: burst [(frames after the first, picture)], pictures {port frame:
+    picture}. Each frame of the port tried as the first one: the mean difference of the whole burst laid on the port's
+    frames from it (every one of them captured); the closest. (frame, mean difference), or (None, None). The bench and
+    capture_test.py choose with this (12/12: 20 consecutive frames found at one lag, checked by eye; one picture alone
+    chose wrong where the screen moved little)."""
+    best = None
+    for first in sorted(pictures):
+        if any(first + k not in pictures for k, _ in burst):
+            continue
+        mean = sum(frame_difference(picture, pictures[first + k], offset) for k, picture in burst) / len(burst)
+        if best is None or mean < best[1]:
+            best = (first, mean)
+    return best if best else (None, None)
+
+
 def align(pcsx2_dir, port_dir):
     """Each PCSX2 screenshot given the port's capture closest to it among the frames captured around its moment
     (port.py's name__at<frame>.png), by the comparison above: copied as the port's <name>.png. {name: {'asked',
@@ -327,15 +343,21 @@ def align(pcsx2_dir, port_dir):
             labels.setdefault(frames.get(label, 0), label)  # one picture a frame
         pictures = {f: frame_picture(os.path.join(port_dir, l + '.png')) for f, l in labels.items()}
         reference = frame_picture(os.path.join(pcsx2_dir, name + '.png'))
+        # PCSX2's burst (probe.py: name__b<frames after the first>.png): the whole burst laid on the port's frames.
+        burst = [(0, reference)] + sorted(
+            (int(f[len(name) + 3:-4]), frame_picture(os.path.join(pcsx2_dir, f))) for f in os.listdir(pcsx2_dir)
+            if f.startswith(name + '__b') and f.endswith('.png') and f[len(name) + 3:-4].isdigit())
         offset = frame_offset(reference, list(pictures.values()))
-        chosen, mean = closest_frame(reference, pictures, offset)
-        edge = chosen in (min(pictures), max(pictures))
+        chosen, mean = burst_choice(burst, pictures, offset)
+        if chosen is None:
+            continue
+        edge = chosen in (min(pictures), max(pictures) - max(k for k, _ in burst))
         label = labels[chosen]
         if label != name:
             shutil.copy(os.path.join(port_dir, name + '.png'), os.path.join(port_dir, name + '__asked.png'))
             shutil.copy(os.path.join(port_dir, label + '.png'), os.path.join(port_dir, name + '.png'))
         out[name] = {'asked': asked, 'chosen': chosen, 'lag': chosen - asked, 'mean': round(mean, 2), 'edge': edge,
-                     'offset': list(offset)}
+                     'offset': list(offset), 'burst': len(burst)}
     with open(os.path.join(port_dir, 'aligned.json'), 'w', encoding='utf-8') as f:
         json.dump(out, f, indent=1)
     return out

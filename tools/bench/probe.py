@@ -87,6 +87,8 @@ PAD_SETTINGS = {
 CONTROL_PRODUCT = 0x5344
 # ToggleFrameLimit: the speed limit off between the exact moments, on for them: without it, a frame advanced while
 # paused is not shown, so its screenshot is not written (12/12: written only once PCSX2 ran on).
+BURST = 10          # exact screenshots of consecutive frames for each screenshot of a route (exact mode)
+STILL_SETTLE = 120  # frames a "shot ... still" lets the picture settle before its burst (exact mode)
 EXACT_HOTKEYS = {'TogglePause': 'SDL-1/FaceSouth', 'FrameAdvance': 'SDL-1/FaceEast', 'ToggleFrameLimit': 'SDL-1/FaceWest'}
 PAD_ENVIRONMENT = {
     'SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT': f'0x{vpad.KIND_VENDOR:04x}/0x{vpad.KIND_PRODUCT:04x}',
@@ -437,39 +439,34 @@ def main():
             events.append(['ram', at, f'{label}_{part}', at, memory['start']])
             lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  memory {label}_{part} (exact)')
 
-    def exact_still(label):
-        """Exact screenshots every route.STILL_STEP frames until two in a row are nearly the same (within
-        route.STILL_WITHIN frames of the first); the last one kept as <label>.png. Left paused. Its frame, or None."""
-        import shots as pictures
-        # An exact screenshot takes about 2.5 s (the pause, the frame advance, the file): one every 100 frames, not every
-        # 20 (12/12: 27 of them, 70 s, on a screen whose picture never rests).
-        step = max(routes.STILL_STEP, 100)
-        previous, first, index = None, None, 0
-        while True:
-            name = f'{label}__{index}'
-            at = exact_shot(name)
-            path = os.path.join(shots_dir, name + '.png')
-            if at is None:
-                return None
-            first = at if first is None else first
-            current = pictures.prepare(path)
-            if previous is not None and pictures.nearly_same(previous[1], current, routes.STILL_CLEAR):
-                break
-            if at - first + step > routes.STILL_WITHIN:
-                lines.append(f'screenshot {label}: the picture never came to rest (frames {first} to {at})')
-                break
-            if previous is not None:
-                os.remove(previous[0])
-            previous, index = (path, current), index + 1
+    def exact_burst(label, settle=0):
+        """The screenshot as a burst (12/12, the capture test): BURST exact screenshots of consecutive frames, the first
+        as <label>.png and the others as <label>__b<frames after the first>.png, the game's memory read on the first
+        one (and the frame after it: exact_memory). The port's frame is then found for the whole burst at once
+        (shots.burst_choice), which one picture alone could not where the screen moves little. settle: frames left to
+        run first (a "shot ... still": the picture given time to settle; it no longer waits for rest, which a moving
+        screen never reaches). Left paused. The first one's frame, or None."""
+        if settle:
             resume()
-            while pine.read32(frame_word) < at + step - 1:
+            target = pine.read32(frame_word) + settle
+            while pine.read32(frame_word) < target:
                 time.sleep(0.002)
-        if previous is not None and os.path.exists(previous[0]):
-            os.remove(previous[0])
-        os.replace(path, os.path.join(shots_dir, label + '.png'))
-        known.add(label + '.png')
-        lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  screenshot {label}.png (exact, still, {index + 1} taken)')
-        return at
+        first = exact_shot(label)
+        if first is None:
+            return None
+        events.append(['shot', first, label])  # before its memory: what follows the screenshot
+        exact_memory(label, first)
+        taken = 1
+        for _ in range(BURST - 1):
+            name = f'{label}__burst'
+            at = exact_shot(name)
+            if at is None:
+                break
+            os.replace(os.path.join(shots_dir, name + '.png'), os.path.join(shots_dir, f'{label}__b{at - first}.png'))
+            known.add(f'{label}__b{at - first}.png')
+            taken += 1
+        lines.append(f'{time.monotonic() - start:8.2f} s  frame {first:6d}  screenshot {label}.png (exact, a burst of {taken})')
+        return first
 
     def exact_press(button, held):
         """Paused, the button down, held frames on frame by frame, let go, running again: the press lands on exactly
@@ -560,10 +557,7 @@ def main():
                         elif exact and action == 'up':
                             pass
                         elif exact:
-                            at = exact_still(what) if action == 'still' else exact_shot(what)
-                            if at is not None:
-                                events.append(['shot', at, what])  # before its memory: what follows the screenshot
-                                exact_memory(what, at)
+                            exact_burst(what, STILL_SETTLE if action == 'still' else 0)
                             resume()
                         elif action == 'down':
                             pad.set(what, True)
