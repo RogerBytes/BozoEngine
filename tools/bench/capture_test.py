@@ -335,19 +335,36 @@ def main():
 
 
 def memory_choice(game, say, memories, memory, moment, run_q, first_shot, port, shots_q, shown):
-    """The port's frame chosen by the game's memory, not its picture: the bytes that change between PCSX2's first
-    frames (timers, positions: what tells one frame from the next) compared with the port's memory at each frame around
-    the first moment; the frame where most of them hold PCSX2's values. Then a sheet to check it by eye: PCSX2's
+    """The port's frame chosen by the game's memory, not its picture: the counters among the executable's own variables
+    (going up by one a frame in PCSX2) compared with the port's memory at each frame around the first moment; the frame
+    where most of them hold PCSX2's values. Then a sheet to check it by eye: PCSX2's
     picture and the port's frames around that one, numbered (which one the memory chose is not shown)."""
     import shutil
+    import struct
     (at, first), rest = memories[0], memories[1:]
-    moving = sorted({i for _, other in rest for i in range(len(first)) if other[i] != first[i]}) if rest else []
-    if not moving:
-        say('memory: nothing changes between PCSX2\'s first frames: no choice by the memory')
+    start, end = memory['start'], memory['end']
+    # Only the executable's own variables (.data, .sdata, .sbss, .bss): at the same address on both sides (what the
+    # game makes as it runs, the asteroids, sits elsewhere in each: 12/12, comparing all memory chose noise). Among them
+    # the counters: 32-bit words going up by one a frame over PCSX2's three frames. A counter of the screen's own time
+    # holds the same value at the same moment of the game on both sides.
+    fixed = [(addr, size) for name, addr, size in memory.get('sections', [])
+             if name in ('.data', '.sdata', '.sbss', '.bss')]
+    words = lambda data, off: struct.unpack_from('<I', data, off)[0]
+    counters = []
+    if len(rest) >= 2:
+        (_, b1), (_, b2) = rest[0], rest[1]
+        for addr, size in fixed:
+            for a_ in range(addr - addr % 4, addr + size - 3, 4):
+                off = a_ - start
+                if 0 <= off and off + 4 <= len(first):
+                    v0, v1, v2 = words(first, off), words(b1, off), words(b2, off)
+                    if v1 == v0 + 1 and v2 == v1 + 1:
+                        counters.append(off)
+    if not counters:
+        say("memory: no counter among the game's own variables in PCSX2's first frames: no choice by the memory")
         return
     ram_dir = os.path.join(run_q, 'ram')
-    start, end = memory['start'], memory['end']
-    scores = {}
+    scores, values = {}, {}
     for name in sorted(os.listdir(ram_dir)) if os.path.isdir(ram_dir) else []:
         if not (name.startswith('ram_') and name.endswith('.bin')):
             continue
@@ -355,16 +372,23 @@ def memory_choice(game, say, memories, memory, moment, run_q, first_shot, port, 
         with open(os.path.join(ram_dir, name), 'rb') as f:
             f.seek(start)
             data = f.read(end - start)
-        scores[frame] = sum(1 for i in moving if data[i] == first[i])
+        scores[frame] = sum(1 for off in counters if words(data, off) == words(first, off))
+        values[frame] = [words(data, off) for off in counters[:8]]
     shutil.rmtree(ram_dir, ignore_errors=True)  # 32 MiB a frame: not kept
     if not scores:
         say('memory: the port wrote no memory')
         return
+    say(f'memory: {len(counters)} counters among the game\'s own variables; PCSX2 frame {at}: '
+        + ', '.join(f'0x{start + off:x}={words(first, off)}' for off in counters[:8]))
     best = max(scores, key=scores.get)
     ranked = sorted(scores.values(), reverse=True)
-    say(f'memory: PCSX2 frame {at}: {len(moving)} bytes that change; the port\'s frame {best} holds {scores[best]} of '
-        f'them (next best {ranked[1] if len(ranked) > 1 else 0}), lag {best - moment:+d}; the frames around it: '
+    say(f'memory: the port\'s frame {best} holds the values of {scores[best]} of the {len(counters)} counters (next '
+        f'best {ranked[1] if len(ranked) > 1 else 0}), lag {best - moment:+d}; the frames around it: '
         + ', '.join(f'{f}:{scores[f]}' for f in range(best - 3, best + 4) if f in scores))
+    say(f'memory: the port\'s counters at frame {best}: ' + ', '.join(str(v) for v in values[best]))
+    if scores[best] == 0:
+        say('memory: no counter holds PCSX2\'s value at any of these frames: no choice by the memory')
+        return
     # The sheet: PCSX2 at the top, the port's frames best-PICK..best+PICK numbered 1.. (by their shown frame).
     from PIL import Image, ImageDraw
     by_frame = {}
