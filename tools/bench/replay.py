@@ -5,9 +5,9 @@ determinism) and once in PCSX2, each press at its exact frame, then their screen
   python3 replay.py partie1          the record games/<game>/records/partie1 (about 10 minutes; nothing to watch)
   python3 replay.py partie1 --visible   the windows shown
 
-Lined up on the game's logic, as the bench is: a press the recording has N frames into a screen (its screens.txt, the
-port's) is pressed N frames into the same screen in PCSX2 (the loads before a screen differ: the screens' starts are
-the anchors). PCSX2 runs at its own pace between presses and is held on the exact frame for each (paused, frame by frame
+Lined up on what the game shows: a press that comes GATE_GAP frames or more after the one before waits, in PCSX2, until
+its picture is the port's at that press (the port loads faster: a press made as soon as its menu was there would fall in
+PCSX2's load and be lost), and the presses after it keep their spacing from it (a match's inputs, frame for frame). PCSX2 runs at its own pace between presses and is held on the exact frame for each (paused, frame by frame
 up to it: probe.py's way, its hotkeys on a second virtual pad). Screenshots: SHOT_AFTER frames into each screen, and
 every SHOT_EVERY frames in the long ones (a match), the same moments on all three runs.
 
@@ -36,6 +36,10 @@ MARGIN = 8          # PCSX2 paused this many frames before a press, then advance
 CLOSE = 40          # presses this close stay paused between them (frame by frame) instead of running
 SHOT_AFTER = 120    # a screenshot this many frames into each screen
 SHOT_EVERY = 300    # and every this many frames in screens this long or longer
+GATE_GAP = 30       # a press this many frames or more after the one before waits for PCSX2 to be where the port was
+STILL_BEFORE = 10   # a screen standing still: its picture this many frames before the press nearly the same
+STILL_DIFF = 2.0    # (mean difference, 0-255)
+GATE_MAX = 30       # (its picture this close to the port's at the press, 0-255, and no longer getting closer)
 DIRECTIONS = {'UP': 'Y', 'DOWN': 'Y', 'LEFT': 'X', 'RIGHT': 'X'}
 
 
@@ -103,7 +107,7 @@ def port_replay(args, game, script_path, frames, shots, name):
     return run, screens
 
 
-def pcsx2_replay(args, game, presses, anchors, shots, lines):
+def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots):
     """PCSX2 from the boot, each press on its frame (counted from its screen), a screenshot at each moment. (run folder,
     {port frame of a screenshot: (PCSX2 frame, path)}, the PCSX2 screens seen)."""
     iso = game.get('pcsx2', {}).get('iso', '')
@@ -233,16 +237,67 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines):
                 time.sleep(0.01)
             lines.append(f'PCSX2: the screenshot for the port\'s frame {port_frame} was never written')
 
-        for n, port_frame in enumerate(order):
-            k, delta = locate(anchors, port_frame, strict=any(kind == 'down' for kind, _ in todo[port_frame]))
-            # Its screen first (PCSX2 runs until then).
-            while k not in anchor_at:
-                if time.monotonic() - started > 3600:
-                    raise SystemExit(f'PCSX2: screen 0x{anchors[k][1]:x} never came')
-                resume()
+        import shots as pictures
+
+        def live_picture():
+            """PCSX2's picture now (running): a screenshot, read and removed."""
+            before = set(os.listdir(shots_dir))
+            pad.tap('GUIDE', 0.15)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                new = [f for f in os.listdir(shots_dir) if f not in before and f.endswith('.png')]
+                if new and probe.png_whole(os.path.join(shots_dir, new[0])):
+                    path = os.path.join(shots_dir, new[0])
+                    picture = pictures.frame_picture(path)
+                    os.remove(path)
+                    return picture
+                time.sleep(0.01)
+            return None
+
+        def wait_ready(port_frame):
+            """Running until PCSX2 shows what the port showed at this press (12/12: the port loads faster; presses
+            made as soon as its menu was there fell in PCSX2's load and were lost): its picture close to the port's and
+            no longer getting closer. Then paused: the frame this press goes on."""
+            reference = pictures.frame_picture(os.path.join(port_shots, f'frame_{port_frame}.png'))
+            offset_px, history = None, []
+            resume()
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
+                picture = live_picture()
+                if picture is None:
+                    continue
+                if offset_px is None:
+                    offset_px = pictures.frame_offset(reference, [picture])
+                d = pictures.frame_difference(reference, picture, offset_px)
+                history.append(d)
                 note_scene()
-                time.sleep(0.002)
-            target = anchor_at[k] + delta
+                if d < GATE_MAX and len(history) >= 2 and abs(history[-2] - d) < 1.0:
+                    break
+            else:
+                lines.append(f'PCSX2 never showed the port\'s picture of its frame {port_frame} (last difference '
+                             f'{history[-1] if history else "none"})')
+            pause()
+            now = pine.read32(frame_word)
+            lines.append(f'press at the port\'s frame {port_frame}: PCSX2 ready at its frame {now} (difference '
+                         f'{history[-1] if history else 0:.1f})')
+            return now
+
+        offset = None  # PCSX2's frame minus the port's, from the last press that waited
+        for n, port_frame in enumerate(order):
+            downs = any(kind == 'down' for kind, _ in todo[port_frame])
+            if downs and port_frame in gates:
+                offset = wait_ready(port_frame) - port_frame
+            if offset is not None:
+                target = port_frame + offset
+            else:  # before the first press that waits: counted from the screen, as the recording has it
+                k, delta = locate(anchors, port_frame, strict=downs)
+                while k not in anchor_at:
+                    if time.monotonic() - started > 3600:
+                        raise SystemExit(f'PCSX2: screen 0x{anchors[k][1]:x} never came')
+                    resume()
+                    note_scene()
+                    time.sleep(0.002)
+                target = anchor_at[k] + delta
             now = pine.read32(frame_word)
             if now < target - MARGIN and not (state['paused'] and target - now <= CLOSE):
                 resume()
@@ -300,6 +355,11 @@ def main():
     anchors = anchors_of(screens)
     end = max([f + h for f, _, h in presses] + [screens[-1][0]]) + 120
     shots = shot_moments(anchors, end)
+    downs = sorted({f for f, _, _ in presses})
+    candidates = {f for i, f in enumerate(downs) if i == 0 or f - downs[i - 1] >= GATE_GAP}
+    firsts = {next(f for f in downs if locate(anchors, f, strict=True)[0] == k) for k in
+              {locate(anchors, f, strict=True)[0] for f in downs}}
+    candidates |= firsts  # the first press on each screen always waits (its screen may load longer in PCSX2)
     out_dir = os.path.join(game['results'], f'replay_{args.name}')
     if os.path.isdir(out_dir):
         shutil.rmtree(out_dir)
@@ -312,9 +372,21 @@ def main():
     script_path = os.path.join(game['runs'], f'replay-{args.name}.txt')
     shutil.copy(os.path.join(folder, 'pad_script.txt'), script_path)
     print('the port, run 1 ...', flush=True)
-    run1, screens1 = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-1')
+    # The port's pictures at the presses that may wait, and STILL_BEFORE frames before them (a press on a screen standing
+    # still, waiting for it, waits in PCSX2 too; one in a moving match keeps its frame).
+    port_frames = sorted(set(shots) | candidates | {f - STILL_BEFORE for f in candidates if f > STILL_BEFORE})
+    run1, screens1 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-1')
+    import shots as pictures
+    gates = set(firsts)
+    for f in candidates:
+        a, b = (os.path.join(run1, 'shots', f'frame_{g}.png') for g in (f - STILL_BEFORE, f))
+        if os.path.isfile(a) and os.path.isfile(b) and \
+                pictures.frame_difference(pictures.frame_picture(a), pictures.frame_picture(b)) < STILL_DIFF:
+            gates.add(f)
+    lines.append(f'presses that wait for PCSX2 to be there: {len(gates)} (' + ', '.join(str(f) for f in sorted(gates)) + ')')
+    print(lines[-1], flush=True)
     print('the port, run 2 ...', flush=True)
-    run2, screens2 = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-2')
+    run2, screens2 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-2')
     same_screens = screens1 == screens2
     differ = []
     for f in shots:
@@ -333,7 +405,7 @@ def main():
                      ' '.join(f'0x{s:x}' for _, s in anchors) + ')')
 
     print('PCSX2 ...', flush=True)
-    run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines)
+    run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(run1, 'shots'))
     pcsx2_scenes = ' '.join(f'0x{s:x}@{f}' for f, s in seen)
     lines.append(f'PCSX2\'s screens: {pcsx2_scenes}')
 
