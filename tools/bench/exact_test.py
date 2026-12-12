@@ -91,18 +91,37 @@ def main():
         lines.append(text)
         print(text, flush=True)
 
+    def advance():
+        """One frame on (FrameAdvance): the game's counter after it."""
+        before = pine.read32(frame_word)
+        control.tap('CIRCLE', 0.05)  # FrameAdvance (SDL-1/FaceEast)
+        deadline = time.monotonic() + 3
+        after = before
+        while after == before and time.monotonic() < deadline:
+            time.sleep(0.01)
+            after = pine.read32(frame_word)
+        time.sleep(0.2)
+        after = pine.read32(frame_word)
+        if after == before:
+            say(f'FrameAdvance moved nothing (frame {before})')
+        return after
+
     def screenshot(label):
+        """Asked while paused, then one frame on: PCSX2 writes a screenshot with the next picture it shows (paused, it
+        shows none: 2026-12-12, nothing written). The picture is the frame advanced to. Returns (written, frame)."""
         before = set(os.listdir(shots_dir))
         pad.tap('GUIDE', 0.05)
+        time.sleep(0.2)
+        at = advance()
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             new = [f for f in os.listdir(shots_dir) if f not in before and f not in known and f.endswith('.png')]
             if new and probe.png_whole(os.path.join(shots_dir, new[0])):
                 os.rename(os.path.join(shots_dir, new[0]), os.path.join(shots_dir, label + '.png'))
                 known.add(label + '.png')
-                return True
+                return True, at
             time.sleep(0.02)
-        return False
+        return False, at
 
     try:
         pine = Pine(timeout=60.0)
@@ -142,21 +161,9 @@ def main():
         if len(set(held[1:])) != 1:
             say('NOT HELD: the counter still moves (TogglePause not taken from the second pad?)')
         for k in range(FRAME_STEPS + 1):
-            if k:
-                before = pine.read32(frame_word)
-                control.tap('CIRCLE', 0.05)  # FrameAdvance (SDL-1/FaceEast)
-                deadline = time.monotonic() + 3
-                after = before
-                while after == before and time.monotonic() < deadline:
-                    time.sleep(0.01)
-                    after = pine.read32(frame_word)
-                time.sleep(0.2)
-                after = pine.read32(frame_word)
-                if after == before:
-                    say(f'step {k}: FrameAdvance moved nothing (frame {before})')
-            at = pine.read32(frame_word)
+            # Each step: the screenshot asked, one frame on (it is written with that frame's picture).
             label = f'step{k}'
-            ok = screenshot(label)
+            ok, at = screenshot(label)
             data = pine.read_block(memory['start'], memory['end'] - memory['start'])
             import zlib
             with open(os.path.join(ram_dir, f'{label}_a.bin.z'), 'wb') as f:

@@ -271,6 +271,8 @@ def align(pcsx2_dir, port_dir):
     (port.py's name__at<frame>.png: no '~', which some file bridges refuse): copied as the port's <name>.png. {name: {'asked', 'chosen', 'lag', 'mean'}} (lag: how
     many frames after its moment PCSX2's picture was taken), also written to the port's shots/aligned.json."""
     import json
+    if not os.path.isdir(pcsx2_dir) or not os.path.isdir(port_dir):
+        return {}  # no screenshot in one of the runs: nothing to line up
     frames_path = os.path.join(port_dir, 'frames.json')
     frames = json.load(open(frames_path, encoding='utf-8')) if os.path.isfile(frames_path) else {}
     out = {}
