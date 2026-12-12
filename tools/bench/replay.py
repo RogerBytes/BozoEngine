@@ -49,6 +49,10 @@ FIXED_SHARE = 0.5   # a press waits when its picture is at least this share fixe
 RETRY_AFTER = 120   # a screen the port reached by a press, still not there in PCSX2 this many frames after: pressed again
 RETRIES = 5
 GATE_SECONDS = 20   # at most this long waiting for a press's picture
+CURSOR_AFTER = 4    # a menu's cursor read this many frames after a direction was let go
+CURSOR_PRESSES = 12 # cursors looked for on screens with at most this many direction presses (a menu, not a match)
+CURSOR_WORDS = 64   # more words than this moving with the presses: no cursor told apart (the check left out)
+CURSOR_TRIES = 60   # a direction not taken by PCSX2 (still loading): pressed again up to this many times
 DIRECTIONS = {'UP': 'Y', 'DOWN': 'Y', 'LEFT': 'X', 'RIGHT': 'X'}
 
 
@@ -117,6 +121,51 @@ def describe_part(part):
     return f"0x{part['address']:08x} ({part['size']} bytes)"
 
 
+def find_cursors(run, by_screen, lines):
+    """{direction's frame: {'words', 'before', 'after' (their values in the port), 'button', 'held', 'at' (the port's
+    frame of the check)}} for the menus whose cursor is told apart (see main)."""
+    import array
+
+    def memory(f):
+        path = os.path.join(run, 'ram', f'ram_{f}.bin')
+        if not os.path.isfile(path):
+            return None
+        data = array.array('I')
+        with open(path, 'rb') as fh:
+            data.frombytes(fh.read())
+        return data
+
+    out = {}
+    for k, directions in sorted(by_screen.items()):
+        if len(directions) > CURSOR_PRESSES:
+            continue
+        pairs = [(memory(f - 1), memory(f + h + CURSOR_AFTER)) for f, _, h in directions]
+        if any(a is None or b is None for a, b in pairs):
+            continue
+        changed = None
+        for a, b in pairs:
+            diff = int.from_bytes(a.tobytes(), 'little') ^ int.from_bytes(b.tobytes(), 'little')
+            d = array.array('I')
+            d.frombytes(diff.to_bytes(len(a) * 4, 'little'))
+            moved = {i for i, v in enumerate(d) if v}
+            changed = moved if changed is None else changed & moved
+            if not changed:
+                break
+        # and put between the presses (after one, before the next: the same)
+        for (_, b), (a, _) in zip(pairs, pairs[1:]):
+            changed = {i for i in changed if b[i] == a[i]} if changed else changed
+        if not changed or len(changed) > CURSOR_WORDS:
+            lines.append(f'screen {k}: no cursor told apart ({len(changed or ())} words moving with its directions)')
+            continue
+        words = sorted(changed)
+        lines.append(f'screen {k}: cursor ' + ' '.join(f'0x{i * 4:x}' for i in words) +
+                     f' ({len(directions)} directions checked)')
+        for (f, button, h), (a, b) in zip(directions, pairs):
+            out[f] = {'words': [i * 4 for i in words], 'before': [a[i] for i in words],
+                      'after': [b[i] for i in words], 'button': button, 'held': h, 'at': f + h + CURSOR_AFTER}
+    return out
+
+
 def load_record(folder):
     """(presses [(frame, button, held)], screens [(frame, scene)]) of a record's folder."""
     text = open(os.path.join(folder, 'pad_script.txt'), encoding='utf-8').read()
@@ -183,7 +232,7 @@ def port_replay(args, game, script_path, frames, shots, name, ram=()):
     return run, screens
 
 
-def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, random_at=None):
+def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, random_at=None, cursors=None):
     """PCSX2 from the boot, each press on its frame (counted from its screen), a screenshot at each moment. (run folder,
     {port frame of a screenshot: (PCSX2 frame, path)}, the PCSX2 screens seen)."""
     iso = game.get('pcsx2', {}).get('iso', '')
@@ -222,6 +271,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         todo.setdefault(frame + held, []).append(('up', button))
     for f in shots:
         todo.setdefault(f - 1, []).append(('shot', f))
+    for f, check in (cursors or {}).items():  # a menu's cursor checked after each direction
+        todo.setdefault(check['at'], []).append(('cursor', f))
     order = sorted(todo)
     triggers = screen_triggers(anchors, presses)
 
@@ -417,6 +468,58 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             pause()
             return frame_now()
 
+        def cursor_values(words):
+            return [pine.read32(a) for a in words]
+
+        def wait_cursor(press_frame, check):
+            """Before a direction on a menu: PCSX2 running until its cursor is where the port's was (its menu loaded and
+            ready; at most GATE_SECONDS). None when it already was, else PCSX2's frame then (paused)."""
+            if cursor_values(check['words']) == check['before']:
+                return None
+            resume()
+            deadline = time.monotonic() + GATE_SECONDS
+            while time.monotonic() < deadline:
+                if cursor_values(check['words']) == check['before']:
+                    break
+                time.sleep(0.005)
+            else:
+                lines.append(f'direction at the port\'s frame {press_frame}: PCSX2\'s cursor never where the port\'s was')
+            pause()
+            at = frame_now()
+            lines.append(f'direction at the port\'s frame {press_frame}: PCSX2\'s menu ready at its frame {at}')
+            return at
+
+        def check_cursor(press_frame, check, port_frame):
+            """After a direction on a menu: PCSX2's cursor where the port's went (its words as the port had them).
+            Still where it was (the press fell where the game did not take it: a screen still loading): pressed again,
+            PCSX2 running, until it moves (CURSOR_TRIES). None when nothing was pressed again, else PCSX2's frame
+            after the move (paused)."""
+            words, before, after = check['words'], check['before'], check['after']
+            now_values = cursor_values(words)
+            if now_values == after:
+                return None
+            if now_values != before:
+                lines.append(f'direction at the port\'s frame {press_frame}: PCSX2\'s cursor elsewhere ('
+                             + ' '.join(f'0x{a:x}={v:x}/{w:x}' for a, v, w in zip(words, now_values, after)) + ')')
+                return None
+            for tries in range(1, CURSOR_TRIES + 1):
+                button, hold = check['button'], check['held']
+                held.add(button)
+                apply_directions()
+                run_to(frame_now() + hold)
+                held.discard(button)
+                apply_directions()
+                run_to(frame_now() + CURSOR_AFTER + 4)
+                pause()
+                now_values = cursor_values(words)
+                if now_values != before:
+                    ok = now_values == after
+                    lines.append(f'direction at the port\'s frame {press_frame}: {button} pressed again {tries} '
+                                 f'time(s), the cursor ' + ('where the port\'s went' if ok else 'moved elsewhere'))
+                    return frame_now()
+            lines.append(f'direction at the port\'s frame {press_frame}: PCSX2\'s cursor never moved')
+            return None
+
         moment_n = 0
         try:
             gate_ref = None  # (screen index, port frame, PCSX2 frame) of the last press that waited for its picture
@@ -444,6 +547,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     now = advance()
                 if now > target:
                     lines.append(f'PCSX2 went past the frame of a press: {now} for {target} (port frame {port_frame})')
+                if downs and cursors and port_frame in cursors:  # the menu ready: its cursor where the port's was
+                    ready_at = wait_cursor(port_frame, cursors[port_frame])
+                    if ready_at is not None:
+                        gate_ref = (k, port_frame, ready_at)
+                        now = ready_at
                 if downs and random_at and port_frame in random_at:  # the port's random state, as it was then
                     given = 0
                     for part, data in random_at[port_frame]:
@@ -459,7 +567,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if given:
                         lines.append(f'press at the port\'s frame {port_frame}: random state given ({given} words differed)')
                 for kind, what in todo[port_frame]:
-                    if kind == 'shot':
+                    if kind in ('shot', 'cursor'):
                         continue
                     (held.add if kind == 'down' else held.discard)(what)
                     if kind == 'down':
@@ -468,6 +576,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         apply_directions()
                     else:
                         pad.set(what, kind == 'down')
+                for kind, what in todo[port_frame]:
+                    if kind == 'cursor':
+                        moved_at = check_cursor(what, cursors[what], port_frame)
+                        if moved_at is not None:  # the presses after it on this screen keep their spacing from it
+                            gate_ref = (locate(anchors, port_frame)[0], port_frame, moved_at)
                 for kind, what in todo[port_frame]:
                     if kind == 'shot':
                         shot(what)
@@ -549,9 +662,23 @@ def main():
     # screen, those that wait), given to PCSX2 at that press: the same draws (an opponent, a stage).
     random_state = load_state(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     sync = sorted(set(firsts) | set(gates)) if random_state else []
+    # A menu's cursor: the words that move with every direction on a screen and stay put between them (the port's
+    # memory just before and CURSOR_AFTER frames after each), on screens with few directions (a menu, not a match).
+    by_screen = {}
+    for f, button, hold in presses:
+        if button in DIRECTIONS:
+            by_screen.setdefault(locate(anchors, f, strict=True)[0], []).append((f, button, hold))
+    menu_directions = [d for k, ds in by_screen.items() if len(ds) <= CURSOR_PRESSES for d in ds]
+    cursor_frames = {f - 1 for f, _, _ in menu_directions} | {f + h + CURSOR_AFTER for f, _, h in menu_directions}
     print('the port, run 2 ...', flush=True)
     run2, screens2 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-2',
-                                 ram=[f - 1 for f in sync])
+                                 ram=sorted({f - 1 for f in sync} | cursor_frames))
+    cursors = find_cursors(run2, by_screen, lines)
+    for f in cursor_frames - {f - 1 for f in sync}:
+        try:
+            os.remove(os.path.join(run2, 'ram', f'ram_{f}.bin'))
+        except OSError:
+            pass
     random_at = {}
     if random_state:
         for f in sync:
@@ -593,7 +720,7 @@ def main():
 
     print('PCSX2 ...', flush=True)
     run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(run1, 'shots'),
-                                      random_at)
+                                      random_at, cursors)
     pcsx2_scenes = ' '.join(f'0x{s:x}@{f}' for f, s in seen)
     lines.append(f'PCSX2\'s screens: {pcsx2_scenes}')
 
