@@ -517,9 +517,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         cursor_start = {}  # direction's frame -> PCSX2's values of its words when it was pressed
 
         def took(check, start, values):
-            """The direction taken: most of its words moved by what they moved in the port."""
-            hits = sum(1 for v0, v1, d in zip(start, values, check['delta']) if (v1 - v0) & 0xFFFFFFFF == d & 0xFFFFFFFF)
-            return hits * 2 > len(values)
+            """The direction taken: any of its words moved by what it moved in the port (12/12: asking for most of
+            them pressed taken directions again, the menu went too far: some of these words are only the port's)."""
+            return any((v1 - v0) & 0xFFFFFFFF == d & 0xFFFFFFFF for v0, v1, d in zip(start, values, check['delta']))
 
         def check_cursor(press_frame, check, port_frame):
             """After a direction on a menu: did PCSX2 take it (its menu words moved as the port's did)? If not (it fell
@@ -529,7 +529,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             if start is None:
                 return None
             words = check['words']
-            if took(check, start, cursor_values(words)):
+            values = cursor_values(words)
+            if took(check, start, values):
+                return None
+            if values != start:  # moved, but not as in the port: not pressed again (it could go too far)
+                lines.append(f'direction at the port\'s frame {press_frame}: PCSX2\'s menu words moved otherwise')
                 return None
             for tries in range(1, CURSOR_TRIES + 1):
                 button, hold = check['button'], check['held']
