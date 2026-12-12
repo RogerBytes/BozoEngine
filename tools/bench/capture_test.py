@@ -35,7 +35,8 @@ from pine import Pine  # noqa: E402
 
 CONTROL_PRODUCT = 0x5344  # the second pad: PCSX2's hotkeys only (its port 2 empty: the game never sees it)
 SCREEN = 0x1D             # the logos: a fade, the same every boot
-INTO = 40                 # frames into that screen before the first screenshot
+INTO = 120                # frames into that screen before the first screenshot (12/12: at 40, PCSX2 still fades the
+                          # namco logo out while the port shows no new picture for 63 frames there: the Sofdec/ADX logos)
 SHOTS = 10                # consecutive frames
 REACH = 100               # the port's captures this far either side of the same moments
 SIZE = (320, 240)         # both pictures scaled to this, full frame (no cropping: nothing to crop differently)
@@ -251,7 +252,11 @@ def main():
     off = [(at, best - moment) for at, moment, best, _, _ in results if best - moment != common]
     unclear = [at for at, _, _, d, second in results if second <= d * 1.05]
     edge = [at for at, _, best, _, _ in results if best in (frames_q[0], frames_q[-1])]
-    if len(still) >= len(pcsx2) // 2:
+    found = {best for _, _, best, _, _ in results}
+    if len(found) <= 2 and len(results) > 3:
+        verdict = (f'FAILED: every PCSX2 frame closest to the same port picture (frames {sorted(found)}): the two do not '
+                   f'show the same thing there (port frames without a new picture: {len(gaps)})')
+    elif len(still) >= len(pcsx2) // 2:
         verdict = f'INCONCLUSIVE: PCSX2\'s picture does not change between most frames here ({len(still)} pairs)'
     elif edge:
         verdict = f'FAILED: the closest port picture at the edge of its captures for PCSX2 frames {edge} (the lag is ' \
