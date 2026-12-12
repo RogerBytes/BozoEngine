@@ -164,12 +164,15 @@ def main():
     parser.add_argument('--press', action='append', help='presses: FRAME:BUTTON[/FRAMES], comma-separated or repeated')
     parser.add_argument('--shots', help="screenshots at these game frames (comma-separated)")
     parser.add_argument('--route', help='a route to follow (route.py); the run stops at its end, or at --frames')
-    parser.add_argument('--hidden', action='store_true', help='PCSX2 without a window on the desktop (headless.py: weston)')
+    parser.add_argument('--visible', action='store_true',
+                        help='the windows shown (default: none on the desktop, PCSX2 in weston without a screen, the port '
+                             'hidden by the engine; 12/12: the same frames either way)')
     parser.add_argument('--no-ram', action='store_true', help="no reading of the game's memory at the screenshots")
     parser.add_argument('--stall', type=float, default=30.0,
                         help="seconds without a new game frame before the run is called stalled and stopped (default 30)")
     bench_game.add_argument(parser)
     args = parser.parse_args()
+    args.hidden = not args.visible
     game = bench_game.load(args.game)
     if args.card is None and game['card']:
         args.card = game['card']

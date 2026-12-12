@@ -15,8 +15,8 @@ The capture is right when one lag fits every moving PCSX2 frame: its port pictur
 shown on two frames fits two lags). The verdict is one line: OK, FAILED with the frames that do not fit, or
 INCONCLUSIVE when too few PCSX2 pictures change there. The intro is skipped (START) on both sides.
 
-  python3 capture_test.py           about two minutes; nothing to press, nothing to watch
-  python3 capture_test.py --hidden  the same with no window on the desktop (needs weston)
+  python3 capture_test.py            about two minutes; nothing to press, nothing to watch, no window (needs weston)
+  python3 capture_test.py --visible  the same with the windows shown
 
 Written: results/<game>/capture_test.txt (the verdict and each frame), and the pictures in the two run folders.
 """
@@ -223,10 +223,12 @@ def difference(a, b, offset=(0, 0)):
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--hidden', action='store_true',
-                        help='no window on the desktop: PCSX2 in weston without a screen, the port hidden by the engine')
+    parser.add_argument('--visible', action='store_true',
+                        help='the windows shown (default: none on the desktop, PCSX2 in weston without a screen, the port '
+                             'hidden by the engine; 12/12: the same frames either way)')
     bench_game.add_argument(parser)
     args = parser.parse_args()
+    args.hidden = not args.visible
     game = bench_game.load(args.game)
     lines = []
 

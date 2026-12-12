@@ -480,10 +480,13 @@ def main():
                                          "again in the port")
     parser.add_argument('--sound', action='store_true', help="the port's sound on (default: sent to a silent output of "
                                                              "the sound server: the game's sound is worked out the same)")
-    parser.add_argument('--hidden', action='store_true', help="the port's window never shown ([port] hidden)")
+    parser.add_argument('--visible', action='store_true',
+                        help='the windows shown (default: none on the desktop, PCSX2 in weston without a screen, the port '
+                             'hidden by the engine; 12/12: the same frames either way)')
     parser.add_argument('--show', action='store_true', help='print the command and stop')
     bench_game.add_argument(parser)
     args = parser.parse_args()
+    args.hidden = not args.visible
     game = bench_game.load(args.game)
     if args.card is None and game['card']:
         args.card = game['card']

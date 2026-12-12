@@ -102,10 +102,12 @@ def main():
     parser.add_argument('--no-open', action='store_true', help='do not open the report in the browser at the end')
     parser.add_argument('--sound', action='store_true', help='the sound on (PCSX2 at 15 %%; default: both muted)')
     parser.add_argument('--port-timeout', type=float, default=300.0, help='seconds before a port run is stopped (300)')
-    parser.add_argument('--hidden', action='store_true',
-                        help='no window on the desktop: PCSX2 in weston without a screen, the port hidden by the engine')
+    parser.add_argument('--visible', action='store_true',
+                        help='the windows shown (default: none on the desktop, PCSX2 in weston without a screen, the port '
+                             'hidden by the engine; 12/12: the same frames either way)')
     bench_game.add_argument(parser)
     args = parser.parse_args()
+    args.hidden = not args.visible
     game = bench_game.load(args.game)
     key = game['game']['key']
     game_args = ['--game', game['path']]
@@ -139,7 +141,7 @@ def main():
             if os.path.exists(os.path.join(game['results'], stale)):
                 os.remove(os.path.join(game['results'], stale))
         print(f'route {name}: PCSX2', flush=True)
-        hide = ['--hidden'] if args.hidden else []
+        hide = ['--visible'] if args.visible else []
         pcsx2_code = run_step([sys.executable, os.path.join(HERE, 'probe.py'), '--route', route_file] + card_args + game_args + hide,
                  os.path.join(folder, 'pcsx2_output.txt'))
         pcsx2_result = os.path.join(folder, 'pcsx2.txt')
