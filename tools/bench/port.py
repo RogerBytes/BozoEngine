@@ -520,6 +520,10 @@ def main():
     parser.add_argument('--shots', help="screenshots at these game frames (comma-separated): the run's shots/frame_N.png")
     parser.add_argument('--ram', help="the game's memory written at these frames (comma-separated): the run's ram/ram_N.bin")
     parser.add_argument('--vblank-log', action='store_true', help="each frame's vblanks in the port's log (PS2X_VBLANK_LOG)")
+    parser.add_argument('--watch', help="these words of the game's memory (hexadecimal, comma-separated) in the port's log "
+                                        "at each frame's end (PS2X_WATCH; a build with patches/bozoengine-watch-poke)")
+    parser.add_argument('--poke', help="FRAME:ADDRESS=VALUE[,...] (address and value hexadecimal): written into the game's "
+                                       "memory at the end of that frame (PS2X_POKE; the same build)")
     parser.add_argument('--lutris-game', help="the game's slug in Lutris (default: the game's settings', else the game "
                                               "whose folder holds the port's program)")
     parser.add_argument('--name', default='port', help='the run folder\'s name after its date (default "port")')
@@ -573,6 +577,10 @@ def main():
         del base_env['PS2X_DETERMINISTIC']
     if args.vblank_log:
         base_env['PS2X_VBLANK_LOG'] = '1'
+    if args.watch:
+        base_env['PS2X_WATCH'] = args.watch
+    if args.poke:
+        base_env['PS2X_POKE'] = args.poke
     # Silent by default: the port's sound sent to a silent output of the sound server (a "null sink", made for the
     # bench and removed after it; PULSE_SINK sends a program there). SDL's dummy driver did nothing under Proton (tried),
     # so the sound is still worked out by the game and the port the same way, only nobody hears it.

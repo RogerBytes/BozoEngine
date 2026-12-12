@@ -92,6 +92,17 @@ def masked_difference(reference, picture, mask, offset):
     return ImageStat.Stat(diff, mask.crop(box_a)).mean[0]
 
 
+def load_state(path):
+    """(address, size) of the game's random state found by discover.py, None when not found yet."""
+    if not os.path.isfile(path):
+        return None
+    for line in open(path, encoding='utf-8'):
+        m = re.match(r'random\s+0x([0-9a-fA-F]+)\s+(\d+)', line)
+        if m:
+            return int(m.group(1), 16), int(m.group(2))
+    return None
+
+
 def load_record(folder):
     """(presses [(frame, button, held)], screens [(frame, scene)]) of a record's folder."""
     text = open(os.path.join(folder, 'pad_script.txt'), encoding='utf-8').read()
@@ -142,9 +153,11 @@ def shot_moments(anchors, end):
     return out
 
 
-def port_replay(args, game, script_path, frames, shots, name):
+def port_replay(args, game, script_path, frames, shots, name, ram=()):
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name,
                '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path']]
+    if ram:
+        command += ['--ram', ','.join(str(f) for f in sorted(set(ram)))]
     if args.visible:
         command.append('--visible')
     out = subprocess.run(command, capture_output=True, text=True)
@@ -156,7 +169,7 @@ def port_replay(args, game, script_path, frames, shots, name):
     return run, screens
 
 
-def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots):
+def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, random_at=None):
     """PCSX2 from the boot, each press on its frame (counted from its screen), a screenshot at each moment. (run folder,
     {port frame of a screenshot: (PCSX2 frame, path)}, the PCSX2 screens seen)."""
     iso = game.get('pcsx2', {}).get('iso', '')
@@ -417,6 +430,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots):
                     now = advance()
                 if now > target:
                     lines.append(f'PCSX2 went past the frame of a press: {now} for {target} (port frame {port_frame})')
+                if downs and random_at and port_frame in random_at:  # the port's random state, as it was then
+                    address, size, value = random_at[port_frame]
+                    had = pine.read32(address) | ((pine.read32(address + 4) << 32) if size == 8 else 0)
+                    if had != value:
+                        pine.write32(address, value & 0xFFFFFFFF)
+                        if size == 8:
+                            pine.write32(address + 4, value >> 32)
+                        lines.append(f'press at the port\'s frame {port_frame}: random state given (PCSX2 had '
+                                     f'0x{had:x}, the port 0x{value:x})')
                 for kind, what in todo[port_frame]:
                     if kind == 'shot':
                         continue
@@ -504,8 +526,27 @@ def main():
                 gates[f] = (before, mask)
     lines.append(f'presses that wait for PCSX2 to be there: {len(gates)} (' + ', '.join(str(f) for f in sorted(gates)) + ')')
     print(lines[-1], flush=True)
+    # The game's random state (discover.py): the port's value just before each press on a menu (the first on each
+    # screen, those that wait), given to PCSX2 at that press: the same draws (an opponent, a stage).
+    random_state = load_state(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    sync = sorted(set(firsts) | set(gates)) if random_state else []
     print('the port, run 2 ...', flush=True)
-    run2, screens2 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-2')
+    run2, screens2 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-2',
+                                 ram=[f - 1 for f in sync])
+    random_at = {}
+    if random_state:
+        address, size = random_state
+        for f in sync:
+            path = os.path.join(run2, 'ram', f'ram_{f - 1}.bin')
+            if os.path.isfile(path):
+                with open(path, 'rb') as fh:
+                    fh.seek(address & 0x1FFFFFF)
+                    random_at[f] = (address, size, int.from_bytes(fh.read(size), 'little'))
+                os.remove(path)
+        lines.append(f'random state 0x{address:08x}: given to PCSX2 at {len(random_at)} presses')
+    else:
+        lines.append('random state not known (discover.py): PCSX2 draws its own')
+    print(lines[-1], flush=True)
     same_screens = screens1 == screens2
     differ = []
     for f in shots:
@@ -524,7 +565,8 @@ def main():
                      ' '.join(f'0x{s:x}' for _, s in anchors) + ')')
 
     print('PCSX2 ...', flush=True)
-    run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(run1, 'shots'))
+    run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(run1, 'shots'),
+                                      random_at)
     pcsx2_scenes = ' '.join(f'0x{s:x}@{f}' for f, s in seen)
     lines.append(f'PCSX2\'s screens: {pcsx2_scenes}')
 
