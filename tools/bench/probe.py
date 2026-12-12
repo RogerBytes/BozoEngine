@@ -23,6 +23,13 @@ the game's memory read at each screenshot (its executable's part of it: its vari
 ps2_disc.py; through PINE, twice in a row: what changes between the two reads is the game's moving data, left out when
 the memories are compared), in the run's ram/ folder.
 
+Exact frames (the default since 12/12; --live for the way before): for each press, screenshot and memory reading,
+PCSX2 is paused through its own hotkeys (TogglePause, FrameAdvance) on a second virtual pad that the game never sees,
+then moved on frame by frame: a press is down on exactly its frames, a screenshot is asked while paused and written
+with the next frame's picture (PCSX2 writes none while paused), the memory is read on that frame and the next. Between
+them PCSX2 runs without its speed limit. The port then finds the same picture at consecutive frames (exact_test.py,
+12/12: seven steps, seven consecutive frames of the port, one offset).
+
 Presses and screenshots go through the bench's virtual controller (vpad.py: /dev/uinput, set up once). PCSX2 is
 told to see that pad alone (the player's controllers ignored), on its port 1, and its screenshot is bound to the pad's
 guide button: no keyboard, no focused window needed.
@@ -74,6 +81,10 @@ PAD_SETTINGS = {
     'Pad2': {'Type': 'None'},
     'Hotkeys': {'Screenshot': 'SDL-0/Guide'},
 }
+# The second pad: PCSX2's hotkeys for an exact frame (PINE has no pause, no frame advance): pause and frame advance on
+# its face buttons. Its own USB product id; PCSX2's port 2 is empty, so the game never sees it.
+CONTROL_PRODUCT = 0x5344
+EXACT_HOTKEYS = {'TogglePause': 'SDL-1/FaceSouth', 'FrameAdvance': 'SDL-1/FaceEast'}
 PAD_ENVIRONMENT = {
     'SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT': f'0x{vpad.KIND_VENDOR:04x}/0x{vpad.KIND_PRODUCT:04x}',
     'SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS': '1',
@@ -137,8 +148,11 @@ def main():
     parser.add_argument('--frames', type=int, help="the game's frame to stop at (default 3000; with a route, its end)")
     parser.add_argument('--timeout', type=float, default=600.0, help='seconds before giving up (default 600)')
     parser.add_argument('--card', help='a .ps2 card or a port card folder to start with (default: an empty card)')
-    parser.add_argument('--fast', action='store_true', help="PCSX2 without its speed limit (default: the console's speed; "
-                                                            "presses and screenshots then land late: a plain boot only)")
+    parser.add_argument('--fast', action='store_true', help="with --live: PCSX2 without its speed limit")
+    parser.add_argument('--live', action='store_true',
+                        help="presses and screenshots as the game runs, at the console's speed (the way before 12/12). "
+                             "Default: exact frames: PCSX2 paused for each press, screenshot and memory reading, "
+                             "frame by frame (its hotkeys on a second virtual pad), and without its speed limit between")
     parser.add_argument('--sound', action='store_true', help="PCSX2's sound on, at 15 %% (default: muted; the game's sound "
                                                              "is worked out the same either way)")
     parser.add_argument('--press', action='append', help='presses: FRAME:BUTTON[/FRAMES], comma-separated or repeated')
@@ -174,7 +188,8 @@ def main():
     with open(os.path.join(cards, 'Mcd001.ps2'), 'wb') as f:
         f.write(memcard.build_card(saves))
     settings = dict(SETTINGS)
-    if args.fast:
+    exact = not args.live
+    if args.fast or exact:
         settings['Framerate'] = {'NominalScalar': '0'}
         settings['EmuCore/GS'] = {'VsyncEnable': 'false'}
     # Muted by default (the sound is still emulated: the game runs the same), at 15 % with --sound.
@@ -193,12 +208,20 @@ def main():
             live = routes.Live(routes.load(args.route))
         except routes.RouteError as e:
             raise SystemExit(str(e))
+    control = None
     if presses or shots or live:
         pad = vpad.VirtualPad()
         settings.update(PAD_SETTINGS)
+        if exact:
+            # Made after the game's pad: SDL-1 (the game's is SDL-0, the first one SDL finds).
+            time.sleep(0.3)
+            control = vpad.VirtualPad(product=CONTROL_PRODUCT, name=b'BozoEngine bench control')
+            settings['Hotkeys'] = dict(PAD_SETTINGS['Hotkeys'], **EXACT_HOTKEYS)
         os.makedirs(shots_dir)
         settings['Folders'] = {'MemoryCards': cards, 'Snapshots': shots_dir}
         environment.update(PAD_ENVIRONMENT)
+        if exact:
+            environment['SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT'] += f',0x{vpad.KIND_VENDOR:04x}/0x{CONTROL_PRODUCT:04x}'
     set_ini(INI, settings)
 
     out_path = os.path.join(game['results'], 'pcsx2_probe.txt')
@@ -313,6 +336,124 @@ def main():
             events.append(['ram', began, f'{label}_{part}', ended, memory['start']])
             lines.append(f'{time.monotonic() - start:8.2f} s  frame {began:6d}  memory {label}_{part} (to frame {ended})')
 
+    # Exact frames (default): PCSX2 paused through its hotkeys on the control pad, frame by frame.
+    def wait_status(wanted, seconds=5.0):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if pine.status() == wanted:
+                return True
+            time.sleep(0.01)
+        return False
+
+    def pause():
+        """Paused; the frame it holds."""
+        if pine.status() != 1:
+            control.tap('CROSS', 0.05)
+            if not wait_status(1):
+                raise RuntimeError('PCSX2 did not pause (its TogglePause hotkey on the control pad)')
+        return pine.read32(frame_word)
+
+    def resume():
+        if pine.status() == 1:
+            control.tap('CROSS', 0.05)
+            if not wait_status(0):
+                raise RuntimeError('PCSX2 did not run again (its TogglePause hotkey on the control pad)')
+
+    def advance():
+        """One frame on (paused): the game's counter after it."""
+        before = pine.read32(frame_word)
+        control.tap('CIRCLE', 0.05)
+        deadline = time.monotonic() + 3.0
+        after = before
+        while after == before and time.monotonic() < deadline:
+            time.sleep(0.005)
+            after = pine.read32(frame_word)
+        if after == before:
+            raise RuntimeError(f'PCSX2 did not advance a frame from {before} (its FrameAdvance hotkey on the control pad)')
+        time.sleep(0.05)
+        return pine.read32(frame_word)
+
+    def exact_shot(label):
+        """Paused, the screenshot asked, one frame on: PCSX2 writes it with that frame's picture (none is written while
+        paused). Left paused. The frame, or None."""
+        pause()
+        before = set(os.listdir(shots_dir))
+        pad.tap('GUIDE', 0.05)
+        time.sleep(0.1)
+        at = advance()
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            new = [f for f in os.listdir(shots_dir) if f not in before and f not in known and f.endswith('.png')]
+            if new and png_whole(os.path.join(shots_dir, new[0])):
+                os.rename(os.path.join(shots_dir, new[0]), os.path.join(shots_dir, f'{label}.png'))
+                known.add(f'{label}.png')
+                lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  screenshot {label}.png (exact)')
+                return at
+            time.sleep(0.01)
+        lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  screenshot {label} never written')
+        return None
+
+    def exact_memory(label, at):
+        """The game's memory read on the screenshot's frame (paused), and once more a frame later: what changes
+        between the two is moving data. Left paused."""
+        import zlib
+        if memory is None:
+            return
+        os.makedirs(ram_dir, exist_ok=True)
+        for part in 'ab':
+            if part == 'b':
+                at = advance()
+            data = pine.read_block(memory['start'], memory['end'] - memory['start'])
+            with open(os.path.join(ram_dir, f'{label}_{part}.bin.z'), 'wb') as f:
+                f.write(zlib.compress(data, 1))
+            events.append(['ram', at, f'{label}_{part}', at, memory['start']])
+            lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  memory {label}_{part} (exact)')
+
+    def exact_still(label):
+        """Exact screenshots every route.STILL_STEP frames until two in a row are nearly the same (within
+        route.STILL_WITHIN frames of the first); the last one kept as <label>.png. Left paused. Its frame, or None."""
+        import shots as pictures
+        previous, first, index = None, None, 0
+        while True:
+            name = f'{label}__{index}'
+            at = exact_shot(name)
+            path = os.path.join(shots_dir, name + '.png')
+            if at is None:
+                return None
+            first = at if first is None else first
+            current = pictures.prepare(path)
+            if previous is not None and pictures.nearly_same(previous[1], current, routes.STILL_CLEAR):
+                break
+            if at - first + routes.STILL_STEP > routes.STILL_WITHIN:
+                lines.append(f'screenshot {label}: the picture never came to rest (frames {first} to {at})')
+                break
+            if previous is not None:
+                os.remove(previous[0])
+            previous, index = (path, current), index + 1
+            resume()
+            while pine.read32(frame_word) < at + routes.STILL_STEP - 1:
+                time.sleep(0.002)
+        if previous is not None and os.path.exists(previous[0]):
+            os.remove(previous[0])
+        os.replace(path, os.path.join(shots_dir, label + '.png'))
+        known.add(label + '.png')
+        lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  screenshot {label}.png (exact, still, {index + 1} taken)')
+        return at
+
+    def exact_press(button, held):
+        """Paused, the button down, held frames on frame by frame, let go, running again: the press lands on exactly
+        these frames. (the frame it went down at, the frame it was let go at)."""
+        down = pause()
+        pad.set(button, True)
+        time.sleep(0.05)
+        at = down
+        for _ in range(max(1, held)):
+            at = advance()
+        pad.set(button, False)
+        time.sleep(0.05)
+        resume()
+        return down, at
+
     lines = []
     try:
         pine = Pine(timeout=60.0)
@@ -376,7 +517,22 @@ def main():
             if live:
                 try:
                     for action, what in live.update(frame, now):
-                        if action == 'down':
+                        if exact and action == 'down':
+                            held = (live.release[0] - frame) if live.release else routes.DEFAULT_HOLD
+                            down, up = exact_press(what, held)
+                            events.append(['down', down, what])
+                            events.append(['up', up, what])
+                            live.release = None  # let go already, on its frame
+                            frame = up
+                        elif exact and action == 'up':
+                            pass
+                        elif exact:
+                            at = exact_still(what) if action == 'still' else exact_shot(what)
+                            if at is not None:
+                                events.append(['shot', at, what])  # before its memory: what follows the screenshot
+                                exact_memory(what, at)
+                            resume()
+                        elif action == 'down':
                             pad.set(what, True)
                             events.append(['down', frame, what])
                         elif action == 'up':
@@ -390,6 +546,11 @@ def main():
                         lines.append(f'{time.monotonic() - start:8.2f} s  frame {frame:6d}  route: {action} {what}')
                 except routes.RouteError as e:
                     lines.append(f'route stopped: {e}')
+                    print(lines[-1], flush=True)
+                    live = None
+                    break
+                except RuntimeError as e:  # an exact frame not reached (pause, frame advance)
+                    lines.append(f'route stopped: exact frames: {e}')
                     print(lines[-1], flush=True)
                     live = None
                     break
@@ -408,6 +569,8 @@ def main():
     finally:
         if pad:
             pad.close()
+        if control:
+            control.close()
         pcsx2.terminate()
         try:
             pcsx2.wait(15)
