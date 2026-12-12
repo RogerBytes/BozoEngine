@@ -227,27 +227,34 @@ def follow_plan(timeline):
 WINDOW = (-90, 30)
 
 
-def window_shots(actions, placed):
+WINDOW_LIMIT = (-900, 300)  # a window widened (the closest picture at its edge) at most this far
+
+
+def window_shots(actions, placed, windows=None):
     out = []
     for i, a in enumerate(actions):
         if a['kind'] == 'shot' and i in placed:
+            low, high = (windows or {}).get(i, WINDOW)
             out.append((a['what'], placed[i]))
-            out += [(f'{a["what"]}~{placed[i] + d}', placed[i] + d) for d in range(WINDOW[0], WINDOW[1] + 1) if d]
+            out += [(f'{a["what"]}~{placed[i] + d}', placed[i] + d) for d in range(low, high + 1) if d and placed[i] + d > 0]
     return out
 
 
 def lag_corrections(actions, placed, pcsx2_shots, port_shots):
-    """{action index: frames to move it}: each screenshot whose closest port picture (shots.align) is not at its frame,
-    with what follows it on the same screen up to the next screenshot there. A lag at the window's edge moves nothing
-    (the picture may be further: the report says so)."""
+    """({action index: frames to move it}, {screenshot index: the edge's side, -1 or 1}): each screenshot whose closest
+    port picture (shots.align) is not at its frame, with what follows it on the same screen up to the next screenshot
+    there. A lag at the window's edge moves nothing: the picture may be further (follow() widens that window)."""
     import shots as pictures
     lags = pictures.align(pcsx2_shots, port_shots)
-    out = {}
+    out, edges = {}, {}
     for i, a in enumerate(actions):
         if a['kind'] != 'shot' or i not in placed or a['what'] not in lags:
             continue
         found = lags[a['what']]
-        if found.get('edge') or abs(found['lag']) < 1:
+        if found.get('edge'):
+            edges[i] = -1 if found['lag'] < 0 else 1
+            continue
+        if abs(found['lag']) < 1:
             continue
         following = [j for j, b in enumerate(actions) if b['anchor'] == a['anchor'] and b['frame'] >= a['frame'] and j >= i]
         stop = next((j for j in following if j != i and actions[j]['kind'] == 'shot'), None)
@@ -255,7 +262,7 @@ def lag_corrections(actions, placed, pcsx2_shots, port_shots):
             if stop is not None and j >= stop:
                 break
             out[j] = found['lag']
-    return out
+    return out, edges
 
 
 def describe_action(a):
@@ -312,11 +319,11 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
                    [(a['frame'], 1, 'action', i) for i, a in enumerate(actions)])
     runs = []
     pcsx2_shots = os.path.join(timeline.get('run', ''), 'shots')
-    alignments = 0
+    alignments, windows = 0, {}  # windows: a screenshot's own window once widened
     for attempt in range(1, 41):
         script = ','.join(f'{placed[i]}:{a["what"]}/{a["held"]}' for i, a in enumerate(actions)
                           if a['kind'] == 'press' and i in placed) or None
-        shots = window_shots(actions, placed)
+        shots = window_shots(actions, placed, windows)
         ram = [placed[i] for i, a in enumerate(actions) if a['kind'] == 'ram' and i in placed]
         if placed:
             horizon = max(horizon, max(placed[i] + actions[i].get('held', 0) for i in placed) + 30)
@@ -364,15 +371,27 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
         if need is None and not new:
             # Every moment was in this run, where PCSX2 had it. Then the pictures lined up (twice at most: the second
             # one checks the first); the run is the result once no screenshot needs moving.
-            corrections = {} if alignments >= 2 or not os.path.isdir(pcsx2_shots) else \
+            corrections, edges = ({}, {}) if alignments >= 4 or not os.path.isdir(pcsx2_shots) else \
                 lag_corrections(actions, placed, pcsx2_shots, os.path.join(run, 'shots'))
             alignments += 1
-            if not corrections:
+            # A picture closest at its window's edge: the same picture is further off (a long load in PCSX2: the mode
+            # menu, 2026-12-12); its window three times wider on that side, and the port run again.
+            widened = []
+            for i, side in edges.items():
+                low, high = windows.get(i, WINDOW)
+                wider = (max(WINDOW_LIMIT[0], low * 3), high) if side < 0 else (low, min(WINDOW_LIMIT[1], high * 3))
+                if wider != (low, high):
+                    windows[i] = wider
+                    widened.append(f'{actions[i]["what"]} {wider[0]}..{wider[1]}')
+            if widened:
+                print('follow: closest picture at the edge, window widened: ' + ', '.join(widened), flush=True)
+            if not corrections and not widened:
                 break
             for j, lag in corrections.items():
                 shift[j] = shift.get(j, 0) + lag
-            print('follow: pictures lined up on PCSX2\'s: ' + ', '.join(
-                f'{actions[j]["what"]} {lag:+d}' for j, lag in corrections.items() if actions[j]['kind'] == 'shot'), flush=True)
+            if corrections:
+                print('follow: pictures lined up on PCSX2\'s: ' + ', '.join(
+                    f'{actions[j]["what"]} {lag:+d}' for j, lag in corrections.items() if actions[j]['kind'] == 'shot'), flush=True)
             horizon = 0
             continue
         horizon = need if need is not None else 0
@@ -381,7 +400,7 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
 
     if divergence:
         # One more run with everything placed, and the port's picture where PCSX2's screen should have come.
-        shots = window_shots(actions, placed)
+        shots = window_shots(actions, placed, windows)
         if diverged_at:
             shots.append(('diverged', diverged_at))
         script = ','.join(f'{placed[i]}:{a["what"]}/{a["held"]}' for i, a in enumerate(actions)

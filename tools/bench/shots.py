@@ -257,9 +257,13 @@ def align(pcsx2_dir, port_dir):
         at = ordered.index(best)
         for label in ordered[max(0, at - 3):at + 4]:
             score(label)
-        label = min(scores, key=scores.get)
-        mean, chosen = scores[label], frames.get(label, 0)
         asked = frames.get(name, 0)
+        # Of the pictures as close as the closest (a still screen, an animation that holds a few frames), the one nearest
+        # the moment: a lag only where the picture says so (else the port was moved back and forth a frame or two).
+        best = min(scores.values())
+        tolerance = 0.02 * (max(scores.values()) - best)  # "as close": within 2 % of how much the window's pictures vary
+        label = min((l for l, v in scores.items() if v <= best + tolerance), key=lambda l: abs(frames.get(l, 0) - asked))
+        mean, chosen = scores[label], frames.get(label, 0)
         edge = label in (ordered[0], ordered[-1])
         if label != name:
             import shutil
