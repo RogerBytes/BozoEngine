@@ -34,6 +34,7 @@ import bench_game  # noqa: E402
 import probe  # noqa: E402
 import vpad  # noqa: E402
 from pine import Pine  # noqa: E402
+import shots  # noqa: E402
 
 CONTROL_PRODUCT = 0x5344  # the second pad: PCSX2's hotkeys only (its port 2 empty: the game never sees it)
 SCREEN = 0x6              # the title screen: the asteroids behind it move on every frame, the same every boot (12/12:
@@ -44,8 +45,6 @@ SKIP_HELD = 6
 INTO = 300                # frames into the title screen before the first screenshot
 SHOTS = 20                # consecutive frames
 REACH = 100               # the port's captures this far either side of the same moments
-SIZE = (320, 240)         # both pictures scaled to this, full frame (no cropping: nothing to crop differently)
-OFFSET = 4                # the port's picture may sit this far from PCSX2's (pixels at SIZE), found once
 
 
 def pcsx2_shots(game, lines, hidden=False):
@@ -204,20 +203,10 @@ def port_run(game_arg, frames, shots, name, script=None, hidden=False):
     return run, scenes
 
 
-def picture(path):
-    from PIL import Image
-    with Image.open(path) as im:
-        return im.convert('L').resize(SIZE, Image.BILINEAR)
-
-
-def difference(a, b, offset=(0, 0)):
-    """Mean difference (0-255) with b moved by offset, over the part both cover."""
-    from PIL import ImageChops, ImageStat
-    dx, dy = offset
-    w, h = SIZE
-    box_a = (max(0, dx), max(0, dy), w + min(0, dx), h + min(0, dy))
-    box_b = (max(0, -dx), max(0, -dy), w + min(0, -dx), h + min(0, -dy))
-    return ImageStat.Stat(ImageChops.difference(a.crop(box_a), b.crop(box_b))).mean[0]
+# The comparison: shots.py's, the one the bench chooses its frames with (one function for both: 12/12, the bench had
+# kept another and chose 9 frames off).
+picture = shots.frame_picture
+difference = shots.frame_difference
 
 
 def main():
@@ -286,10 +275,9 @@ def main():
 
     # Where the port's picture sits: found once, on a moving PCSX2 picture and its closest port frame.
     mid = pcsx2[moving[len(moving) // 2]][1]
-    near = min(frames_q, key=lambda f: difference(mid, port[f]))
-    offset = min(((dx, dy) for dx in range(-OFFSET, OFFSET + 1) for dy in range(-OFFSET, OFFSET + 1)),
-                 key=lambda o: difference(mid, port[near], o))
-    say(f"the port's picture moved by {offset[0]:+d},{offset[1]:+d} (pixels at {SIZE[0]}x{SIZE[1]}) to sit on PCSX2's")
+    offset = shots.frame_offset(mid, list(port.values()))
+    say(f"the port's picture moved by {offset[0]:+d},{offset[1]:+d} (pixels at {shots.FRAME_SIZE[0]}x"
+        f"{shots.FRAME_SIZE[1]}) to sit on PCSX2's")
 
     results, fits = [], []
     for k in moving:

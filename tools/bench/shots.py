@@ -268,11 +268,50 @@ def colour_gain(a, b):
     return gains, clear
 
 
+# Which frame a picture is: the one comparison the bench uses to choose the port's frame for a PCSX2 screenshot, the
+# same as capture_test.py's (12/12: validated by eye, frame by frame, on the title screen: 20 frames of 20). Grey,
+# scaled, the whole picture (nothing cropped: nothing to crop differently), the port's picture moved once to sit on
+# PCSX2's, then the closest picture, nothing else (no tie-break towards the moment asked: it chose 9 frames off).
+FRAME_SIZE = (320, 240)
+FRAME_OFFSET = 4  # pixels at FRAME_SIZE: how far the port's picture may sit from PCSX2's
+
+
+def frame_picture(path):
+    from PIL import Image as Pil
+    with Pil.open(path) as im:
+        return im.convert('L').resize(FRAME_SIZE, Pil.BILINEAR)
+
+
+def frame_difference(a, b, offset=(0, 0)):
+    """Mean difference (0-255) with b moved by offset, over the part both cover."""
+    from PIL import ImageChops, ImageStat
+    dx, dy = offset
+    w, h = FRAME_SIZE
+    box_a = (max(0, dx), max(0, dy), w + min(0, dx), h + min(0, dy))
+    box_b = (max(0, -dx), max(0, -dy), w + min(0, -dx), h + min(0, -dy))
+    return ImageStat.Stat(ImageChops.difference(a.crop(box_a), b.crop(box_b))).mean[0]
+
+
+def frame_offset(reference, candidates):
+    """Where the port's picture sits: on the candidate closest to the reference as they are, the offset closest."""
+    near = min(candidates, key=lambda c: frame_difference(reference, c))
+    return min(((dx, dy) for dx in range(-FRAME_OFFSET, FRAME_OFFSET + 1) for dy in range(-FRAME_OFFSET, FRAME_OFFSET + 1)),
+               key=lambda o: frame_difference(reference, near, o))
+
+
+def closest_frame(reference, pictures, offset):
+    """{frame: picture}: (the closest frame, its difference)."""
+    scores = {f: frame_difference(reference, p, offset) for f, p in pictures.items()}
+    best = min(scores, key=scores.get)
+    return best, scores[best]
+
+
 def align(pcsx2_dir, port_dir):
     """Each PCSX2 screenshot given the port's capture closest to it among the frames captured around its moment
-    (port.py's name__at<frame>.png: no '~', which some file bridges refuse): copied as the port's <name>.png. {name: {'asked', 'chosen', 'lag', 'mean'}} (lag: how
-    many frames after its moment PCSX2's picture was taken), also written to the port's shots/aligned.json."""
+    (port.py's name__at<frame>.png), by the comparison above: copied as the port's <name>.png. {name: {'asked',
+    'chosen', 'lag', 'mean', 'edge'}} (lag: the chosen frame minus the moment asked), also in shots/aligned.json."""
     import json
+    import shutil
     if not os.path.isdir(pcsx2_dir) or not os.path.isdir(port_dir):
         return {}  # no screenshot in one of the runs: nothing to line up
     frames_path = os.path.join(port_dir, 'frames.json')
@@ -282,43 +321,17 @@ def align(pcsx2_dir, port_dir):
         candidates = [f[:-4] for f in os.listdir(port_dir) if f.startswith(name + '__at') and f.endswith('.png')]
         if not candidates or not os.path.isfile(os.path.join(port_dir, name + '.png')):
             continue
-        reference = prepare(os.path.join(pcsx2_dir, name + '.png'))
-        ordered = sorted(candidates + [name], key=lambda l: frames.get(l, 0))
         asked = frames.get(name, 0)
-
-        def pick(offset):
-            """The closest picture with the port's moved by offset: every fourth frame first, then the frames around
-            the closest one; of pictures as close as the closest (a still screen, an animation that holds a few
-            frames), the one nearest the moment (else the port was moved back and forth a frame or two)."""
-            scores = {}
-
-            def score(label):
-                if label not in scores:
-                    _, _, mean, _, _ = measure(reference, moved(prepare(os.path.join(port_dir, label + '.png')), offset))
-                    scores[label] = mean
-                return scores[label]
-            for label in ordered[::4]:
-                score(label)
-            at = ordered.index(min(scores, key=scores.get))
-            for label in ordered[max(0, at - 3):at + 4]:
-                score(label)
-            best = min(scores.values())
-            tolerance = 0.02 * (max(scores.values()) - best)  # "as close": within 2 % of how much the pictures vary
-            label = min((l for l, v in scores.items() if v <= best + tolerance), key=lambda l: abs(frames.get(l, 0) - asked))
-            return label, scores[label]
-        # Where the picture sits (found on the moment's picture), the closest moment with it, then where the picture sits
-        # on that moment's and the closest moment again: a lag in time first taken for an offset (an object moving) is
-        # put right by the second pass.
-        offset = find_offset(reference, prepare(os.path.join(port_dir, name + '.png')))
-        label, mean = pick(offset)
-        second = find_offset(reference, prepare(os.path.join(port_dir, label + '.png')))
-        if second != offset:
-            offset = second
-            label, mean = pick(offset)
-        chosen = frames.get(label, 0)
-        edge = label in (ordered[0], ordered[-1])
+        labels = {}
+        for label in candidates + [name]:
+            labels.setdefault(frames.get(label, 0), label)  # one picture a frame
+        pictures = {f: frame_picture(os.path.join(port_dir, l + '.png')) for f, l in labels.items()}
+        reference = frame_picture(os.path.join(pcsx2_dir, name + '.png'))
+        offset = frame_offset(reference, list(pictures.values()))
+        chosen, mean = closest_frame(reference, pictures, offset)
+        edge = chosen in (min(pictures), max(pictures))
+        label = labels[chosen]
         if label != name:
-            import shutil
             shutil.copy(os.path.join(port_dir, name + '.png'), os.path.join(port_dir, name + '__asked.png'))
             shutil.copy(os.path.join(port_dir, label + '.png'), os.path.join(port_dir, name + '.png'))
         out[name] = {'asked': asked, 'chosen': chosen, 'lag': chosen - asked, 'mean': round(mean, 2), 'edge': edge,

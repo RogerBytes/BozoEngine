@@ -289,7 +289,7 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
     cache_path = os.path.join(cache_dir, route_name + '.follow.json')
     built_from = os.path.join(game_dir, 'built_from.ini')
     fingerprint = hashlib.sha256(json.dumps({
-        'bench': 5,  # bumped when the way the port follows PCSX2 changes (5: the lags applied once)
+        'bench': 6,  # bumped when the way the port follows PCSX2 changes (6: the frame chosen as capture_test.py does)
         'plan': [[a['kind'], a['what'], a.get('held'), a['anchor'], a['delta']] for a in actions],
         'anchors': [scene for _, scene in anchors[:last_needed + 1]],
         'card': args.card or '',
