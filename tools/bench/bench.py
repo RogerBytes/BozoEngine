@@ -179,7 +179,9 @@ def main():
             if os.path.isdir(pcsx2_shots) and os.path.isdir(port_shots):
                 # The port's capture closest to PCSX2's among the frames around each moment (PCSX2 takes its screenshot a
                 # few frames after its button goes down): the same picture compared, the lag measured.
-                aligned = shots.align(pcsx2_shots, port_shots)
+                # The lag as measured (the port's frames already moved by the screen's lag: port.py): each picture kept at
+                # its moment, not swapped for the closest one, which a screen moving little gets wrong.
+                aligned = shots.align(pcsx2_shots, port_shots, choose=False)
                 shot_lines = shots.compare_folders(pcsx2_shots, port_shots, os.path.join(folder, 'shots'))
                 for line in shot_lines[1:]:
                     m = re.match(r'(\S+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)%', line)

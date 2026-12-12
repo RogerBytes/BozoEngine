@@ -87,6 +87,7 @@ PAD_SETTINGS = {
 CONTROL_PRODUCT = 0x5344
 # ToggleFrameLimit: the speed limit off between the exact moments, on for them: without it, a frame advanced while
 # paused is not shown, so its screenshot is not written (12/12: written only once PCSX2 ran on).
+CAL = 5             # exact screenshots of consecutive frames at each step of a "shot ... still" (the lag's measure)
 BURST = 10          # exact screenshots of consecutive frames for each screenshot of a route (exact mode)
 EXACT_HOTKEYS = {'TogglePause': 'SDL-1/FaceSouth', 'FrameAdvance': 'SDL-1/FaceEast', 'ToggleFrameLimit': 'SDL-1/FaceWest'}
 PAD_ENVIRONMENT = {
@@ -439,37 +440,39 @@ def main():
             lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  memory {label}_{part} (exact)')
 
     def exact_still(label):
-        """Exact screenshots every route.STILL_STEP frames until two in a row are nearly the same (within
-        route.STILL_WITHIN frames of the first); the last one kept as <label>.png. Left paused. Its frame, or None."""
+        """Until the picture rests: every 100 frames (within route.STILL_WITHIN of the first) a short burst of CAL exact
+        screenshots of consecutive frames, kept as <label>-cal<n>.png and <label>-cal<n>__b<k>.png: the moments of the
+        screen the port's lag is measured on (port.py: the burst that moves most of a screen sets that screen's lag;
+        12/12: one lag a screen, the same from 300 to 520 frames into the title, checked by eye). Rest: the first
+        pictures of two bursts in a row nearly the same. Left paused. The last burst's frame, or None."""
         import shots as pictures
-        # An exact screenshot takes about 2.5 s (the pause, the frame advance, the file): one every 100 frames, not every
-        # 20 (12/12: 27 of them, 70 s, on a screen whose picture never rests).
         step = max(routes.STILL_STEP, 100)
-        previous, first, index = None, None, 0
+        previous, first, index, at = None, None, 0, None
         while True:
-            name = f'{label}__{index}'
+            name = f'{label}-cal{index}'
             at = exact_shot(name)
-            path = os.path.join(shots_dir, name + '.png')
             if at is None:
                 return None
+            events.append(['cal', at, name])
+            for _ in range(CAL - 1):
+                extra = exact_shot(f'{name}__next')
+                if extra is None:
+                    break
+                os.replace(os.path.join(shots_dir, f'{name}__next.png'), os.path.join(shots_dir, f'{name}__b{extra - at}.png'))
+                known.add(f'{name}__b{extra - at}.png')
             first = at if first is None else first
-            current = pictures.prepare(path)
-            if previous is not None and pictures.nearly_same(previous[1], current, routes.STILL_CLEAR):
+            current = pictures.prepare(os.path.join(shots_dir, name + '.png'))
+            if previous is not None and pictures.nearly_same(previous, current, routes.STILL_CLEAR):
                 break
             if at - first + step > routes.STILL_WITHIN:
                 lines.append(f'screenshot {label}: the picture never came to rest (frames {first} to {at})')
                 break
-            if previous is not None:
-                os.remove(previous[0])
-            previous, index = (path, current), index + 1
+            previous, index = current, index + 1
             resume()
             while pine.read32(frame_word) < at + step - 1:
                 time.sleep(0.002)
-        if previous is not None and os.path.exists(previous[0]):
-            os.remove(previous[0])
-        os.replace(path, os.path.join(shots_dir, label + '.png'))
-        known.add(label + '.png')
-        lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  screenshot {label}.png (exact, still, {index + 1} taken)')
+        lines.append(f'{time.monotonic() - start:8.2f} s  frame {at:6d}  {label}: {index + 1} burst(s) of {CAL} to measure '
+                     f'the lag, until the picture rests')
         return at
 
     def exact_burst(label, settle=False):
@@ -483,9 +486,8 @@ def main():
             # Until the picture rests, as before the bursts (12/12: a fixed 120 frames took the mode menu's
             # screenshot while PCSX2 still loaded it, black, and the press after it was lost: PCSX2 never reached
             # Solo). Its pictures are not kept: the burst starts on the frame after.
-            if exact_still(label + '__rest') is None:
+            if exact_still(label) is None:
                 return None
-            os.remove(os.path.join(shots_dir, label + '__rest.png'))
         first = exact_shot(label)
         if first is None:
             return None

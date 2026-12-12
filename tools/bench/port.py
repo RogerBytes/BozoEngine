@@ -207,6 +207,8 @@ def follow_plan(timeline):
             press['held'] = max(1, e[1] - press['frame'])
         elif e[0] == 'shot':
             actions.append({'kind': 'shot', 'what': e[2], 'frame': e[1]})
+        elif e[0] == 'cal':  # a burst of PCSX2's to measure the screen's lag by (probe.py's exact_still), not compared
+            actions.append({'kind': 'cal', 'what': e[2], 'frame': e[1]})
         elif e[0] == 'ram':
             actions.append({'kind': 'ram', 'what': e[2], 'frame': e[1]})
     for a in actions:
@@ -233,7 +235,7 @@ WINDOW_LIMIT = (-900, 300)  # a window widened (the closest picture at its edge)
 def window_shots(actions, placed, windows=None):
     out = []
     for i, a in enumerate(actions):
-        if a['kind'] == 'shot' and i in placed:
+        if a['kind'] in ('shot', 'cal') and i in placed:
             low, high = (windows or {}).get(i, WINDOW)
             out.append((a['what'], placed[i]))
             out += [(f'{a["what"]}__at{placed[i] + d}', placed[i] + d) for d in range(low, high + 1) if d and placed[i] + d > 0]
@@ -241,27 +243,29 @@ def window_shots(actions, placed, windows=None):
 
 
 def lag_corrections(actions, placed, pcsx2_shots, port_shots):
-    """({action index: frames to move it}, {screenshot index: the edge's side, -1 or 1}): each screenshot whose closest
-    port picture (shots.align) is not at its frame, with what follows it on the same screen up to the next screenshot
-    there. A lag at the window's edge moves nothing: the picture may be further (follow() widens that window)."""
+    """({action index: frames to move it}, {burst's action index: the edge's side, -1 or 1}): one lag a screen (12/12:
+    the same from 300 to 520 frames into the title, checked by eye; a picture alone where the screen moves little chose
+    9 frames off), measured on the burst of that screen that moves most (shots.align: the PCSX2 burst laid on the port's
+    frames), and every action on that screen moved by it. A burst at its window's edge measures nothing yet (follow()
+    widens that window)."""
     import shots as pictures
-    lags = pictures.align(pcsx2_shots, port_shots)
-    out, edges = {}, {}
+    lags = pictures.align(pcsx2_shots, port_shots, choose=False)
+    out, edges, best = {}, {}, {}
     for i, a in enumerate(actions):
-        if a['kind'] != 'shot' or i not in placed or a['what'] not in lags:
+        if a['kind'] not in ('shot', 'cal') or i not in placed or a['what'] not in lags:
             continue
         found = lags[a['what']]
         if found.get('edge'):
             edges[i] = -1 if found['lag'] < 0 else 1
             continue
+        if a['anchor'] not in best or found.get('motion', 0) > best[a['anchor']].get('motion', 0):
+            best[a['anchor']] = found
+    for anchor, found in best.items():
         if abs(found['lag']) < 1:
             continue
-        following = [j for j, b in enumerate(actions) if b['anchor'] == a['anchor'] and b['frame'] >= a['frame'] and j >= i]
-        stop = next((j for j in following if j != i and actions[j]['kind'] == 'shot'), None)
-        for j in following:
-            if stop is not None and j >= stop:
-                break
-            out[j] = found['lag']
+        for j, b in enumerate(actions):
+            if b['anchor'] == anchor:
+                out[j] = found['lag']
     return out, edges
 
 
@@ -289,7 +293,7 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
     cache_path = os.path.join(cache_dir, route_name + '.follow.json')
     built_from = os.path.join(game_dir, 'built_from.ini')
     fingerprint = hashlib.sha256(json.dumps({
-        'bench': 8,  # bumped when the way the port follows PCSX2 changes (8: bursts after the picture rests)
+        'bench': 9,  # bumped when the way the port follows PCSX2 changes (9: one lag a screen, from its most moving burst)
         'plan': [[a['kind'], a['what'], a.get('held'), a['anchor'], a['delta']] for a in actions],
         'anchors': [scene for _, scene in anchors[:last_needed + 1]],
         'card': args.card or '',

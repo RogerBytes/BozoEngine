@@ -322,9 +322,10 @@ def burst_choice(burst, pictures, offset):
     return best if best else (None, None)
 
 
-def align(pcsx2_dir, port_dir):
+def align(pcsx2_dir, port_dir, choose=True):
     """Each PCSX2 screenshot given the port's capture closest to it among the frames captured around its moment
-    (port.py's name__at<frame>.png), by the comparison above: copied as the port's <name>.png. {name: {'asked',
+    (port.py's name__at<frame>.png), by the comparison above: copied as the port's <name>.png (with choose; without,
+    the port's picture stays the one at its moment: the lag is the screen's, measured where it moves most). {name: {'asked',
     'chosen', 'lag', 'mean', 'edge'}} (lag: the chosen frame minus the moment asked), also in shots/aligned.json."""
     import json
     import shutil
@@ -353,11 +354,14 @@ def align(pcsx2_dir, port_dir):
             continue
         edge = chosen in (min(pictures), max(pictures) - max(k for k, _ in burst))
         label = labels[chosen]
-        if label != name:
+        # How much PCSX2's burst moves (the mean difference from frame to frame): the bursts that move most measure best.
+        motion = (sum(frame_difference(burst[k][1], burst[k + 1][1]) for k in range(len(burst) - 1)) / (len(burst) - 1)
+                  if len(burst) > 1 else 0.0)
+        if choose and label != name:
             shutil.copy(os.path.join(port_dir, name + '.png'), os.path.join(port_dir, name + '__asked.png'))
             shutil.copy(os.path.join(port_dir, label + '.png'), os.path.join(port_dir, name + '.png'))
         out[name] = {'asked': asked, 'chosen': chosen, 'lag': chosen - asked, 'mean': round(mean, 2), 'edge': edge,
-                     'offset': list(offset), 'burst': len(burst)}
+                     'offset': list(offset), 'burst': len(burst), 'motion': round(motion, 3)}
     with open(os.path.join(port_dir, 'aligned.json'), 'w', encoding='utf-8') as f:
         json.dump(out, f, indent=1)
     return out
@@ -367,7 +371,7 @@ def compare_folders(pcsx2_dir, port_dir, out_dir):
     """Each name in both folders compared; the table's lines."""
     os.makedirs(out_dir, exist_ok=True)
     names = sorted(set(os.listdir(pcsx2_dir)) & set(os.listdir(port_dir)))
-    names = [n for n in names if n.endswith('.png')]
+    names = [n for n in names if n.endswith('.png') and '-cal' not in n and '__' not in n]  # the measuring bursts left out
     lines = [f'{"shot":<20} {"PCSX2":>6} {"port":>6} {"mean diff":>9} {"differs":>8}   {"port brighter (R G B)":<22} '
              f'{"differs then":>12}   {"port picture":<12}   (brightness and difference: 0-255; "then": once the port\'s '
              f'picture is brought to PCSX2\'s brightness; "moved": how far the port\'s picture sat from PCSX2\'s, in the '
