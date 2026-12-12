@@ -432,6 +432,9 @@ def main():
         """Exact screenshots every route.STILL_STEP frames until two in a row are nearly the same (within
         route.STILL_WITHIN frames of the first); the last one kept as <label>.png. Left paused. Its frame, or None."""
         import shots as pictures
+        # An exact screenshot takes about 2.5 s (the pause, the frame advance, the file): one every 100 frames, not every
+        # 20 (12/12: 27 of them, 70 s, on a screen whose picture never rests).
+        step = max(routes.STILL_STEP, 100)
         previous, first, index = None, None, 0
         while True:
             name = f'{label}__{index}'
@@ -443,14 +446,14 @@ def main():
             current = pictures.prepare(path)
             if previous is not None and pictures.nearly_same(previous[1], current, routes.STILL_CLEAR):
                 break
-            if at - first + routes.STILL_STEP > routes.STILL_WITHIN:
+            if at - first + step > routes.STILL_WITHIN:
                 lines.append(f'screenshot {label}: the picture never came to rest (frames {first} to {at})')
                 break
             if previous is not None:
                 os.remove(previous[0])
             previous, index = (path, current), index + 1
             resume()
-            while pine.read32(frame_word) < at + routes.STILL_STEP - 1:
+            while pine.read32(frame_word) < at + step - 1:
                 time.sleep(0.002)
         if previous is not None and os.path.exists(previous[0]):
             os.remove(previous[0])
