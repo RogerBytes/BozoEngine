@@ -212,6 +212,16 @@ def diagnose(pcsx2_timeline, port_timeline, shot_lines, scene_log, names=None, a
         out['brightness'] = (f'the port\'s picture is {"brighter" if gains[0] > 1 else "darker"} than PCSX2\'s on every '
                              f'screenshot (x{min(gains):.2f} to x{max(gains):.2f}): a difference of the whole picture '
                              '(colours, blending, a brightness setting), see "differs then" for what remains once matched')
+    moves = [(int(m.group(1)), int(m.group(2))) for line in shot_lines[1:]
+             for m in [re.search(r'moved ([+-]\d+),([+-]\d+)', line)] if m]
+    out['offset'] = ''
+    if len(moves) >= 2 and len(set(moves)) <= 2 and all(m != (0, 0) for m in moves):
+        dx = sorted(m[0] for m in moves)[len(moves) // 2]
+        dy = sorted(m[1] for m in moves)[len(moves) // 2]
+        where = ([f'{abs(dy)} pixel(s) {"higher" if dy < 0 else "lower"}'] if dy else []) + \
+                ([f'{abs(dx)} pixel(s) {"to the left" if dx < 0 else "to the right"}'] if dx else [])
+        out['offset'] = (f'the port\'s picture sits {" and ".join(where)} than PCSX2\'s on the screenshots (in the game\'s '
+                         'pixels; brought back before comparing)')
     if out['divergence']:
         out['first'] = 'the port left PCSX2\'s way: ' + out['divergence']
     elif differing:
@@ -226,6 +236,8 @@ def diagnose(pcsx2_timeline, port_timeline, shot_lines, scene_log, names=None, a
         out['first'] = 'none: every screenshot is the same (within 2 %)'
     if out['brightness']:
         out['first'] = out['brightness'] + '. ' + out['first']
+    if out['offset']:
+        out['first'] = out['offset'] + '. ' + out['first']
     return out
 
 

@@ -210,6 +210,43 @@ def zoom(base, a, b, diff_rows, cell=32):
     return x0, y0, x1 - x0, y1 - y0
 
 
+REACH = 8  # pixels: how far the port's picture is searched for PCSX2's, each way
+
+
+def find_offset(a, b, reach=REACH):
+    """(dx, dy): where the port's picture sits against PCSX2's, in the game's pixels (2026-12-12: the title 4 pixels
+    higher in the port; with a tolerance of one pixel, the whole picture differed and looked like another moment).
+    (0, 0) without Pillow."""
+    if Image is None:
+        return 0, 0
+    from PIL import ImageChops, ImageStat
+    w, h = a[0], a[1]
+    image_a = Image.frombytes('RGB', (w, h), b''.join(bytes(r) for r in a[2])).convert('L')
+    image_b = Image.frombytes('RGB', (w, h), b''.join(bytes(r) for r in b[2])).convert('L')
+    inner = (reach, reach, w - reach, h - reach)  # leave out the edges the shift wraps
+    part_a = image_a.crop(inner)
+    best = None
+    for dy in range(-reach, reach + 1):
+        for dx in range(-reach, reach + 1):
+            moved = ImageChops.offset(image_b, -dx, -dy).crop(inner)
+            d = ImageStat.Stat(ImageChops.difference(part_a, moved)).mean[0]
+            if best is None or d < best[0] - 1e-9 or (abs(d - best[0]) < 1e-9 and abs(dx) + abs(dy) < abs(best[1]) + abs(best[2])):
+                best = (d, dx, dy)
+    return best[1], best[2]
+
+
+def moved(b, offset):
+    """The port's prepared picture moved by -offset (brought onto PCSX2's), the edges left as they were."""
+    dx, dy = offset
+    if (dx, dy) == (0, 0) or Image is None:
+        return b
+    from PIL import ImageChops
+    w, h = b[0], b[1]
+    image = Image.frombytes('RGB', (w, h), b''.join(bytes(r) for r in b[2]))
+    data = ImageChops.offset(image, -dx, -dy).tobytes()
+    return w, h, [bytearray(data[y * w * 3:(y + 1) * w * 3]) for y in range(h)]
+
+
 def colour_gain(a, b):
     """How much brighter the port's picture is than PCSX2's (the ratio of their means, red, green, blue), and the share
     that still differs clearly once the port's is brought to PCSX2's brightness (a picture brighter everywhere, or one
@@ -242,13 +279,14 @@ def align(pcsx2_dir, port_dir):
         if not candidates or not os.path.isfile(os.path.join(port_dir, name + '.png')):
             continue
         reference = prepare(os.path.join(pcsx2_dir, name + '.png'))
+        offset = find_offset(reference, prepare(os.path.join(port_dir, name + '.png')))
         # Every fourth frame first, then the frames around the closest one.
         ordered = sorted(candidates + [name], key=lambda l: frames.get(l, 0))
         scores = {}
 
         def score(label):
             if label not in scores:
-                _, _, mean, _, _ = measure(reference, prepare(os.path.join(port_dir, label + '.png')))
+                _, _, mean, _, _ = measure(reference, moved(prepare(os.path.join(port_dir, label + '.png')), offset))
                 scores[label] = mean
             return scores[label]
         for label in ordered[::4]:
@@ -269,7 +307,8 @@ def align(pcsx2_dir, port_dir):
             import shutil
             shutil.copy(os.path.join(port_dir, name + '.png'), os.path.join(port_dir, name + '~asked.png'))
             shutil.copy(os.path.join(port_dir, label + '.png'), os.path.join(port_dir, name + '.png'))
-        out[name] = {'asked': asked, 'chosen': chosen, 'lag': chosen - asked, 'mean': round(mean, 2), 'edge': edge}
+        out[name] = {'asked': asked, 'chosen': chosen, 'lag': chosen - asked, 'mean': round(mean, 2), 'edge': edge,
+                     'offset': list(offset)}
     with open(os.path.join(port_dir, 'aligned.json'), 'w', encoding='utf-8') as f:
         json.dump(out, f, indent=1)
     return out
@@ -281,11 +320,14 @@ def compare_folders(pcsx2_dir, port_dir, out_dir):
     names = sorted(set(os.listdir(pcsx2_dir)) & set(os.listdir(port_dir)))
     names = [n for n in names if n.endswith('.png')]
     lines = [f'{"shot":<20} {"PCSX2":>6} {"port":>6} {"mean diff":>9} {"differs":>8}   {"port brighter (R G B)":<22} '
-             f'{"differs then":>12}   (brightness and difference: 0-255; "then": once the port\'s picture is brought to '
-             f'PCSX2\'s brightness)']
+             f'{"differs then":>12}   {"port picture":<12}   (brightness and difference: 0-255; "then": once the port\'s '
+             f'picture is brought to PCSX2\'s brightness; "moved": how far the port\'s picture sat from PCSX2\'s, in the '
+             f'game\'s pixels, x then y, before both were compared)']
     for name in names:
         a = prepare(os.path.join(pcsx2_dir, name))
         b = prepare(os.path.join(port_dir, name))
+        offset = find_offset(a, b)
+        b = moved(b, offset)
         bright_a, bright_b, diff, clear, diff_rows = measure(a, b)
         side_by_side(os.path.join(out_dir, name), a, b, diff_rows)
         save_three(os.path.join(out_dir, name[:-4]), a, b, diff_rows)
@@ -295,7 +337,8 @@ def compare_folders(pcsx2_dir, port_dir, out_dir):
                 f.write('%d %d %d %d\n' % box)
         gain = colour_gain(a, b)
         extra = (f'   x{gain[0][0]:.2f} x{gain[0][1]:.2f} x{gain[0][2]:.2f}{"":<4} {gain[1] * 100:11.1f}%') if gain else ''
-        lines.append(f'{name[:-4]:<20} {bright_a:6.1f} {bright_b:6.1f} {diff:9.1f} {clear * 100:7.1f}%{extra}')
+        lines.append(f'{name[:-4]:<20} {bright_a:6.1f} {bright_b:6.1f} {diff:9.1f} {clear * 100:7.1f}%{extra}'
+                     f'   moved {offset[0]:+d},{offset[1]:+d}')
     def final(folder):  # the screenshots kept (not a still series, a dropped try or a folder)
         return {f for f in os.listdir(folder) if f.endswith('.png') and '~' not in f and '__' not in f}
     only = sorted(final(pcsx2_dir) ^ final(port_dir))
