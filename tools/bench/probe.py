@@ -26,8 +26,9 @@ the memories are compared), in the run's ram/ folder.
 Exact frames (the default since 12/12; --live for the way before): for each press, screenshot and memory reading,
 PCSX2 is paused through its own hotkeys (TogglePause, FrameAdvance) on a second virtual pad that the game never sees,
 then moved on frame by frame: a press is down on exactly its frames, a screenshot is asked while paused and written
-with the next frame's picture (PCSX2 writes none while paused), the memory is read on that frame and the next. Between
-them PCSX2 runs without its speed limit. The port then finds the same picture at consecutive frames (exact_test.py,
+with the next frame's picture (PCSX2 writes none while paused), the memory is read on that frame and the next. PCSX2
+runs at the console's speed throughout (--fast-between: without its limit between the exact moments; a trial, it took
+about 100 frames to slow down and pause, too late for a route). The port then finds the same picture at consecutive frames (exact_test.py,
 12/12: seven steps, seven consecutive frames of the port, one offset).
 
 Presses and screenshots go through the bench's virtual controller (vpad.py: /dev/uinput, set up once). PCSX2 is
@@ -151,10 +152,13 @@ def main():
     parser.add_argument('--timeout', type=float, default=600.0, help='seconds before giving up (default 600)')
     parser.add_argument('--card', help='a .ps2 card or a port card folder to start with (default: an empty card)')
     parser.add_argument('--fast', action='store_true', help="with --live: PCSX2 without its speed limit")
+    parser.add_argument('--fast-between', action='store_true',
+                        help="exact frames, without the speed limit between the exact moments (a trial: 12/12, PCSX2 "
+                             "took about 100 frames to slow down and pause, the title went on to its demo)")
     parser.add_argument('--live', action='store_true',
                         help="presses and screenshots as the game runs, at the console's speed (the way before 12/12). "
                              "Default: exact frames: PCSX2 paused for each press, screenshot and memory reading, "
-                             "frame by frame (its hotkeys on a second virtual pad), and without its speed limit between")
+                             "frame by frame (its hotkeys on a second virtual pad), at the console's speed")
     parser.add_argument('--sound', action='store_true', help="PCSX2's sound on, at 15 %% (default: muted; the game's sound "
                                                              "is worked out the same either way)")
     parser.add_argument('--press', action='append', help='presses: FRAME:BUTTON[/FRAMES], comma-separated or repeated')
@@ -350,7 +354,7 @@ def main():
     fast = [False]  # the speed limit taken off (exact mode, between the exact moments)
 
     def set_fast(on):
-        if exact and control and fast[0] != on:
+        if exact and control and args.fast_between and fast[0] != on:
             control.tap('SQUARE', 0.05)  # ToggleFrameLimit (SDL-1/FaceWest)
             fast[0] = on
             time.sleep(0.3)
