@@ -49,7 +49,8 @@ FIXED_SHARE = 0.5   # a press waits when its picture is at least this share fixe
 RETRY_AFTER = 120   # a screen the port reached by a press, still not there in PCSX2 this many frames after: pressed again
 RETRIES = 5
 GATE_SECONDS = 20   # at most this long waiting for a press's picture
-CURSOR_AFTER = 4    # a menu's cursor read this many frames after a direction was let go
+CURSOR_AFTER = 4    # PCSX2 run this many frames after a direction pressed again, before its cursor is read
+CURSOR_SETTLE = 20  # the port's memory after a screen's last direction, its cursor settled
 CURSOR_PRESSES = 12 # cursors looked for on screens with at most this many direction presses (a menu, not a match)
 CURSOR_WORDS = 64   # more words than this moving with the presses: no cursor told apart (the check left out)
 CURSOR_TRIES = 60   # a direction not taken by PCSX2 (still loading): pressed again up to this many times
@@ -121,9 +122,22 @@ def describe_part(part):
     return f"0x{part['address']:08x} ({part['size']} bytes)"
 
 
+def cursor_samples(directions):
+    """The port's frames whose memory tells a menu's cursor apart: 4 frames and 1 frame before each direction, and
+    CURSOR_SETTLE frames after the last one let go."""
+    out = set()
+    for f, _, _ in directions:
+        out |= {f - 4, f - 1}
+    f, _, h = directions[-1]
+    out.add(f + h + CURSOR_SETTLE)
+    return out
+
+
 def find_cursors(run, by_screen, lines):
     """{direction's frame: {'words', 'before', 'after' (their values in the port), 'button', 'held', 'at' (the port's
-    frame of the check)}} for the menus whose cursor is told apart (see main)."""
+    frame of the check)}} for the menus whose cursor is told apart: the words that stand still just before each
+    direction (4 frames before and 1 frame before: the same) and are different before each next one (the cursor moved:
+    a word that only animates also changes in the 3 frames before a press, so it is left out)."""
     import array
 
     def memory(f):
@@ -135,34 +149,45 @@ def find_cursors(run, by_screen, lines):
             data.frombytes(fh.read())
         return data
 
+    def differing(a, b):
+        diff = int.from_bytes(a.tobytes(), 'little') ^ int.from_bytes(b.tobytes(), 'little')
+        d = array.array('I')
+        d.frombytes(diff.to_bytes(len(a) * 4, 'little'))
+        return {i for i, v in enumerate(d) if v}
+
     out = {}
     for k, directions in sorted(by_screen.items()):
-        if len(directions) > CURSOR_PRESSES:
+        if len(directions) > CURSOR_PRESSES or len(directions) < 2:
             continue
-        pairs = [(memory(f - 1), memory(f + h + CURSOR_AFTER)) for f, _, h in directions]
-        if any(a is None or b is None for a, b in pairs):
+        before = [memory(f - 1) for f, _, _ in directions]
+        early = [memory(f - 4) for f, _, _ in directions]
+        f, _, h = directions[-1]
+        last = memory(f + h + CURSOR_SETTLE)
+        if any(m is None for m in before + early) or last is None:
             continue
-        changed = None
-        for a, b in pairs:
-            diff = int.from_bytes(a.tobytes(), 'little') ^ int.from_bytes(b.tobytes(), 'little')
-            d = array.array('I')
-            d.frombytes(diff.to_bytes(len(a) * 4, 'little'))
-            moved = {i for i, v in enumerate(d) if v}
-            changed = moved if changed is None else changed & moved
-            if not changed:
+        settled = before + [last]
+        moving = None
+        for a, b in zip(settled, settled[1:]):  # moved with each direction
+            moved = differing(a, b)
+            moving = moved if moving is None else moving & moved
+            if not moving:
                 break
-        # and put between the presses (after one, before the next: the same)
-        for (_, b), (a, _) in zip(pairs, pairs[1:]):
-            changed = {i for i in changed if b[i] == a[i]} if changed else changed
-        if not changed or len(changed) > CURSOR_WORDS:
-            lines.append(f'screen {k}: no cursor told apart ({len(changed or ())} words moving with its directions)')
+        for a, b in zip(early, before):  # and standing still just before each
+            if not moving:
+                break
+            moving -= differing(a, b)
+        if not moving or len(moving) > CURSOR_WORDS:
+            lines.append(f'screen {k}: no cursor told apart ({len(moving or ())} words moving with its directions)')
+            print(lines[-1], flush=True)
             continue
-        words = sorted(changed)
+        words = sorted(moving)
         lines.append(f'screen {k}: cursor ' + ' '.join(f'0x{i * 4:x}' for i in words) +
                      f' ({len(directions)} directions checked)')
-        for (f, button, h), (a, b) in zip(directions, pairs):
-            out[f] = {'words': [i * 4 for i in words], 'before': [a[i] for i in words],
-                      'after': [b[i] for i in words], 'button': button, 'held': h, 'at': f + h + CURSOR_AFTER}
+        print(lines[-1], flush=True)
+        for n, (f, button, h) in enumerate(directions):
+            at = directions[n + 1][0] - 2 if n + 1 < len(directions) else f + h + CURSOR_SETTLE
+            out[f] = {'words': [i * 4 for i in words], 'before': [settled[n][i] for i in words],
+                      'after': [settled[n + 1][i] for i in words], 'button': button, 'held': h, 'at': at}
     return out
 
 
@@ -668,13 +693,20 @@ def main():
     for f, button, hold in presses:
         if button in DIRECTIONS:
             by_screen.setdefault(locate(anchors, f, strict=True)[0], []).append((f, button, hold))
-    menu_directions = [d for k, ds in by_screen.items() if len(ds) <= CURSOR_PRESSES for d in ds]
-    cursor_frames = {f - 1 for f, _, _ in menu_directions} | {f + h + CURSOR_AFTER for f, _, h in menu_directions}
+    cursor_frames = set()
+    for k, ds in by_screen.items():
+        if 2 <= len(ds) <= CURSOR_PRESSES:
+            cursor_frames |= cursor_samples(ds)
     print('the port, run 2 ...', flush=True)
     run2, screens2 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-2',
                                  ram=sorted({f - 1 for f in sync} | cursor_frames))
     cursors = find_cursors(run2, by_screen, lines)
-    for f in cursor_frames - {f - 1 for f in sync}:
+    # The memory kept where no cursor was told apart (looked at by hand), removed elsewhere.
+    found_frames = set()
+    for k, ds in by_screen.items():
+        if any(f in cursors for f, _, _ in ds):
+            found_frames |= cursor_samples(ds)
+    for f in found_frames - {f - 1 for f in sync}:
         try:
             os.remove(os.path.join(run2, 'ram', f'ram_{f}.bin'))
         except OSError:
