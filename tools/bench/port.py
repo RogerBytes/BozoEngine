@@ -476,6 +476,40 @@ def follow(args, game, launch, write_result, base_env, game_dir, program):
     write_result(final, scenes, ending, card, extra)
 
 
+def record(args, game, launch, write_result, base_env, prefix):
+    """--record NAME: the port with the bench's settings (as the PCSX2 run has them: the same card, 4:3, no modern
+    start-up), its window shown, at the console's pace (SC3_PACED=1, deterministic), player 1's buttons written frame by
+    frame (SC3_PAD_RECORD, the port's own recorder: the same format as --pad-script, what Record.bat writes too). The
+    person plays, then closes the game. Kept in games/<game>/records/NAME/: pad_script.txt (the buttons), screens.txt
+    (each screen's first frame), run.txt (where it was recorded)."""
+    import re as _re
+    if not _re.fullmatch(r'[A-Za-z0-9_-]+', args.record):
+        raise SystemExit('--record: a name of letters, digits, "-" and "_"')
+    folder = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.record)
+    if os.path.exists(folder):
+        raise SystemExit(f'--record: {folder} exists already (another name, or remove it first)')
+    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+    # Written where the port's sandbox can reach (the runs' folder), then kept with the game's routes.
+    target = os.path.join(game['runs'], f'record-{args.record}.txt')
+    if os.path.exists(target):
+        os.remove(target)
+    base_env['SC3_PACED'] = '1'
+    base_env['SC3_PAD_RECORD'] = windows_path(target, prefix)
+    print(f'record "{args.record}": the game opens; play with the pad, then close the game (its window).', flush=True)
+    run, scenes, ending, card = launch(10 ** 9, f'record-{args.record}')
+    if not os.path.isfile(target):
+        raise SystemExit(f'record: no buttons written ({ending}; see {run}/port.log)')
+    os.makedirs(folder)
+    shutil.move(target, os.path.join(folder, 'pad_script.txt'))
+    with open(os.path.join(folder, 'screens.txt'), 'w', encoding='utf-8') as f:
+        f.writelines(f'frame {frame} scene 0x{scene:x}\n' for frame, scene in scenes)
+    with open(os.path.join(folder, 'run.txt'), 'w', encoding='utf-8') as f:
+        f.write(f'recorded {stamp} in {run}\ncard {card}\n{ending}\n')
+    text = open(os.path.join(folder, 'pad_script.txt'), encoding='utf-8').read()
+    presses = len([p_ for p_ in re.split(r'[,\s]+', text) if ':' in p_])
+    print(f'record "{args.record}": {presses} presses, {len(scenes)} screens, kept in {folder}', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--frames', type=int, help="the game's frames to run (default 3000; with a route, how far past "
@@ -492,6 +526,10 @@ def main():
     parser.add_argument('--real-time', action='store_true',
                         help='the port on the PC\'s clock as players run it (not deterministic): to tell a difference of '
                              'the deterministic mode from one of the port')
+    parser.add_argument('--record', metavar='NAME',
+                        help="a person plays the port with the pad, its window shown, at the console's pace, with the bench's "
+                             "settings: player 1's buttons written as a pad script, with the run's screens, to "
+                             "games/<game>/records/NAME/ (replayed later: --pad-script, and by the bench)")
     parser.add_argument('--route', help='a route to follow (route.py): its presses found from the port\'s screens')
     parser.add_argument('--follow', help="a PCSX2 run's timeline (probe.py's results/<game>/pcsx2_timeline.json) done "
                                          "again in the port")
@@ -503,6 +541,8 @@ def main():
     parser.add_argument('--show', action='store_true', help='print the command and stop')
     bench_game.add_argument(parser)
     args = parser.parse_args()
+    if args.record:  # someone plays: the window, the sound, all the time it takes
+        args.visible, args.sound, args.timeout = True, True, max(args.timeout, 4 * 3600.0)
     args.hidden = not args.visible
     game = bench_game.load(args.game)
     if args.card is None and game['card']:
@@ -663,6 +703,10 @@ def main():
 
     if args.follow:
         follow(args, game, launch, write_result, base_env, game_dir, program)
+        return
+
+    if args.record:
+        record(args, game, launch, write_result, base_env, prefix)
         return
 
     if not args.route:
