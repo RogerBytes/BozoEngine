@@ -221,7 +221,7 @@ def follow_plan(timeline):
 # The same number of frames from a screen's start is not the same picture in both: the game counts its frames through
 # the loads a screen starts with, which take the console's time in PCSX2 and next to none in the port (2026-12-12: the
 # port's picture closest to PCSX2's was 20 to 30 frames earlier on the menus). The port captures every frame from
-# WINDOW[0] to WINDOW[1] around each moment (name~<frame>.png); follow() finds the one closest to PCSX2's picture
+# WINDOW[0] to WINDOW[1] around each moment (name__at<frame>.png); follow() finds the one closest to PCSX2's picture
 # (shots.align), shifts that screenshot and what comes after it on the same screen (the memory readings, the presses)
 # by the lag found, and runs the port again: the same picture, and the memory read at the same point of the game.
 WINDOW = (-90, 30)
@@ -236,7 +236,7 @@ def window_shots(actions, placed, windows=None):
         if a['kind'] == 'shot' and i in placed:
             low, high = (windows or {}).get(i, WINDOW)
             out.append((a['what'], placed[i]))
-            out += [(f'{a["what"]}~{placed[i] + d}', placed[i] + d) for d in range(low, high + 1) if d and placed[i] + d > 0]
+            out += [(f'{a["what"]}__at{placed[i] + d}', placed[i] + d) for d in range(low, high + 1) if d and placed[i] + d > 0]
     return out
 
 
@@ -614,7 +614,7 @@ def main():
                 os.remove(os.path.join(run, 'shots', name))
             with open(os.path.join(run, 'shots', 'frames.json'), 'w', encoding='utf-8') as f:
                 json.dump(shown, f, indent=0)
-            missing = [label for label, _ in shots if label not in shown and '~' not in label]
+            missing = [label for label, _ in shots if label not in shown and '~' not in label and '__at' not in label]
             if missing:
                 ending += f'; no capture for {", ".join(missing)}'
         return run, scenes, ending, card

@@ -268,44 +268,54 @@ def colour_gain(a, b):
 
 def align(pcsx2_dir, port_dir):
     """Each PCSX2 screenshot given the port's capture closest to it among the frames captured around its moment
-    (port.py's name~<frame>.png): copied as the port's <name>.png. {name: {'asked', 'chosen', 'lag', 'mean'}} (lag: how
+    (port.py's name__at<frame>.png: no '~', which some file bridges refuse): copied as the port's <name>.png. {name: {'asked', 'chosen', 'lag', 'mean'}} (lag: how
     many frames after its moment PCSX2's picture was taken), also written to the port's shots/aligned.json."""
     import json
     frames_path = os.path.join(port_dir, 'frames.json')
     frames = json.load(open(frames_path, encoding='utf-8')) if os.path.isfile(frames_path) else {}
     out = {}
     for name in sorted(f[:-4] for f in os.listdir(pcsx2_dir) if f.endswith('.png') and '~' not in f and '__' not in f):
-        candidates = [f[:-4] for f in os.listdir(port_dir) if f.startswith(name + '~') and f.endswith('.png')]
+        candidates = [f[:-4] for f in os.listdir(port_dir) if f.startswith(name + '__at') and f.endswith('.png')]
         if not candidates or not os.path.isfile(os.path.join(port_dir, name + '.png')):
             continue
         reference = prepare(os.path.join(pcsx2_dir, name + '.png'))
-        offset = find_offset(reference, prepare(os.path.join(port_dir, name + '.png')))
-        # Every fourth frame first, then the frames around the closest one.
         ordered = sorted(candidates + [name], key=lambda l: frames.get(l, 0))
-        scores = {}
-
-        def score(label):
-            if label not in scores:
-                _, _, mean, _, _ = measure(reference, moved(prepare(os.path.join(port_dir, label + '.png')), offset))
-                scores[label] = mean
-            return scores[label]
-        for label in ordered[::4]:
-            score(label)
-        best = min(scores, key=scores.get)
-        at = ordered.index(best)
-        for label in ordered[max(0, at - 3):at + 4]:
-            score(label)
         asked = frames.get(name, 0)
-        # Of the pictures as close as the closest (a still screen, an animation that holds a few frames), the one nearest
-        # the moment: a lag only where the picture says so (else the port was moved back and forth a frame or two).
-        best = min(scores.values())
-        tolerance = 0.02 * (max(scores.values()) - best)  # "as close": within 2 % of how much the window's pictures vary
-        label = min((l for l, v in scores.items() if v <= best + tolerance), key=lambda l: abs(frames.get(l, 0) - asked))
-        mean, chosen = scores[label], frames.get(label, 0)
+
+        def pick(offset):
+            """The closest picture with the port's moved by offset: every fourth frame first, then the frames around
+            the closest one; of pictures as close as the closest (a still screen, an animation that holds a few
+            frames), the one nearest the moment (else the port was moved back and forth a frame or two)."""
+            scores = {}
+
+            def score(label):
+                if label not in scores:
+                    _, _, mean, _, _ = measure(reference, moved(prepare(os.path.join(port_dir, label + '.png')), offset))
+                    scores[label] = mean
+                return scores[label]
+            for label in ordered[::4]:
+                score(label)
+            at = ordered.index(min(scores, key=scores.get))
+            for label in ordered[max(0, at - 3):at + 4]:
+                score(label)
+            best = min(scores.values())
+            tolerance = 0.02 * (max(scores.values()) - best)  # "as close": within 2 % of how much the pictures vary
+            label = min((l for l, v in scores.items() if v <= best + tolerance), key=lambda l: abs(frames.get(l, 0) - asked))
+            return label, scores[label]
+        # Where the picture sits (found on the moment's picture), the closest moment with it, then where the picture sits
+        # on that moment's and the closest moment again: a lag in time first taken for an offset (an object moving) is
+        # put right by the second pass.
+        offset = find_offset(reference, prepare(os.path.join(port_dir, name + '.png')))
+        label, mean = pick(offset)
+        second = find_offset(reference, prepare(os.path.join(port_dir, label + '.png')))
+        if second != offset:
+            offset = second
+            label, mean = pick(offset)
+        chosen = frames.get(label, 0)
         edge = label in (ordered[0], ordered[-1])
         if label != name:
             import shutil
-            shutil.copy(os.path.join(port_dir, name + '.png'), os.path.join(port_dir, name + '~asked.png'))
+            shutil.copy(os.path.join(port_dir, name + '.png'), os.path.join(port_dir, name + '__asked.png'))
             shutil.copy(os.path.join(port_dir, label + '.png'), os.path.join(port_dir, name + '.png'))
         out[name] = {'asked': asked, 'chosen': chosen, 'lag': chosen - asked, 'mean': round(mean, 2), 'edge': edge,
                      'offset': list(offset)}
