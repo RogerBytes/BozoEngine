@@ -46,7 +46,6 @@ INTO = 300                # frames into the title screen before the first screen
 SHOTS = 20                # consecutive frames
 REACH = 100               # the port's captures this far either side of the same moments
 MEMORY_BEFORE, MEMORY_AFTER = 60, 20  # the port's memory written at each frame this far around the first moment
-PICK = 5                  # the sheet to choose from by eye: the frame the memory chose and this many either side
 
 
 def pcsx2_shots(game, lines, hidden=False):
@@ -330,91 +329,79 @@ def main():
         verdict += f' (port frames without a new picture: {len(gaps)})'
     say(verdict)
     if memories:
-        memory_choice(game, say, memories, memory, moments[0], run_q, taken[0], port, shots_q, shown)
+        clock_search(game, say, memories, memory, results, run_q)
     write(game, lines, run_p, run_q)
 
 
-def memory_choice(game, say, memories, memory, moment, run_q, first_shot, port, shots_q, shown):
-    """The port's frame chosen by the game's memory, not its picture: the counters among the executable's own variables
-    (going up by one a frame in PCSX2) compared with the port's memory at each frame around the first moment; the frame
-    where most of them hold PCSX2's values. Then a sheet to check it by eye: PCSX2's
-    picture and the port's frames around that one, numbered (which one the memory chose is not shown)."""
-    import shutil
+def clock_search(game, say, memories, memory, results, run_q):
+    """The game's clock in its memory: the 32-bit variables of the executable's own (.data, .sdata, .sbss, .bss: at
+    the same address on both sides) that hold the same value in PCSX2 and in the port on the frames the pictures pair up
+    (the comparison validated by eye, 12/12), and that change from one of these frames to the next (a clock, not a
+    constant). Each one found also gets the port frames, around, where it holds PCSX2's value: one frame, the paired
+    one, makes it a clock to line the two up by. Written to results/<game>/clock_candidates.txt."""
     import struct
-    (at, first), rest = memories[0], memories[1:]
-    start, end = memory['start'], memory['end']
-    # Only the executable's own variables (.data, .sdata, .sbss, .bss): at the same address on both sides (what the
-    # game makes as it runs, the asteroids, sits elsewhere in each: 12/12, comparing all memory chose noise). Among them
-    # the counters: 32-bit words going up by one a frame over PCSX2's three frames. A counter of the screen's own time
-    # holds the same value at the same moment of the game on both sides.
-    fixed = [(addr, size) for name, addr, size in memory.get('sections', [])
-             if name in ('.data', '.sdata', '.sbss', '.bss')]
-    words = lambda data, off: struct.unpack_from('<I', data, off)[0]
-    counters = []
-    if len(rest) >= 2:
-        (_, b1), (_, b2) = rest[0], rest[1]
-        for addr, size in fixed:
-            for a_ in range(addr - addr % 4, addr + size - 3, 4):
-                off = a_ - start
-                if 0 <= off and off + 4 <= len(first):
-                    v0, v1, v2 = words(first, off), words(b1, off), words(b2, off)
-                    if v1 == v0 + 1 and v2 == v1 + 1:
-                        counters.append(off)
-    if not counters:
-        say("memory: no counter among the game's own variables in PCSX2's first frames: no choice by the memory")
+    pairs = {at: best for at, _, best, _, _ in results}
+    pcsx2 = [(at, data) for at, data in memories if at in pairs]
+    if len(pcsx2) < 2:
+        say('clock: too few PCSX2 frames with their port frame to search the clock')
         return
     ram_dir = os.path.join(run_q, 'ram')
-    scores, values = {}, {}
-    for name in sorted(os.listdir(ram_dir)) if os.path.isdir(ram_dir) else []:
-        if not (name.startswith('ram_') and name.endswith('.bin')):
-            continue
-        frame = int(name[4:-4])
-        with open(os.path.join(ram_dir, name), 'rb') as f:
+    start, end = memory['start'], memory['end']
+
+    def port_ram(frame):
+        path = os.path.join(ram_dir, f'ram_{frame}.bin')
+        if not os.path.isfile(path):
+            return None
+        with open(path, 'rb') as f:
             f.seek(start)
-            data = f.read(end - start)
-        scores[frame] = sum(1 for off in counters if words(data, off) == words(first, off))
-        values[frame] = [words(data, off) for off in counters[:8]]
+            return f.read(end - start)
+    word = lambda data, off: struct.unpack_from('<I', data, off)[0]
+    fixed = [(addr, size) for name, addr, size in memory.get('sections', [])
+             if name in ('.data', '.sdata', '.sbss', '.bss')]
+    offsets = [a_ - start for addr, size in fixed for a_ in range(addr - addr % 4, addr + size - 3, 4)
+               if 0 <= a_ - start and a_ - start + 4 <= end - start]
+    changing = [off for off in offsets if len({word(data, off) for _, data in pcsx2}) > 1]
+
+    def matches(shift):
+        """The changing variables holding PCSX2's values on the port's paired frames moved by shift (the memory may be
+        written a frame before or after the picture it goes with)."""
+        port = {at: port_ram(pairs[at] + shift) for at, _ in pcsx2}
+        if any(v is None for v in port.values()):
+            return None
+        return [off for off in changing if all(word(port[at], off) == word(data, off) for at, data in pcsx2)]
+    by_shift = {d: matches(d) for d in range(-2, 3)}
+    say(f'clock: {len(changing)} variables of the game\'s own change on PCSX2\'s frames; holding the same values in the '
+        'port on the paired frames moved by -2..+2: '
+        + ', '.join(f'{d:+d}: {"-" if v is None else len(v)}' for d, v in by_shift.items()))
+    shift = max((d for d, v in by_shift.items() if v), key=lambda d: len(by_shift[d]), default=0)
+    found = by_shift.get(shift) or []
+    pairs = {at: f + shift for at, f in pairs.items()}
+    lines = [f'paired frames (PCSX2 -> port by the pictures, the memory moved {shift:+d}): '
+             + ', '.join(f'{at}->{pairs[at]}' for at, _ in pcsx2)]
+    if not found:
+        say('clock: no variable of the game\'s own holds the same changing value on both sides on the paired frames')
+    # Each one: where in the port's frames around it holds PCSX2's first value (the paired frame only: a clock).
+    frames = sorted(int(n[4:-4]) for n in os.listdir(ram_dir) if n.startswith('ram_') and n.endswith('.bin'))
+    rams = {f: port_ram(f) for f in frames}
+    at0, data0 = pcsx2[0]
+    for off in found:
+        values = [word(data, off) for _, data in pcsx2]
+        hits = [f for f in frames if word(rams[f], off) == values[0]]
+        steps = [values[k + 1] - values[k] for k in range(len(values) - 1)]
+        line = (f'0x{start + off:08x}: PCSX2 {values} (steps {steps}); in the port, PCSX2 frame {at0}\'s value at frames '
+                f'{hits[:6]}{" ..." if len(hits) > 6 else ""}')
+        lines.append(line)
+    clocks = [l for l in lines[1:] if f'at frames [{pairs[at0]}]' in l]
+    say(f'clock: {len(found)} variables hold the same changing value on both sides; {len(clocks)} of them only on the '
+        f'paired frame (a clock to line the two up by)')
+    for l in clocks[:10]:
+        say('  ' + l)
+    out = os.path.join(game['results'], 'clock_candidates.txt')
+    with open(out, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+    say(f'clock: every variable found: {out}')
+    import shutil
     shutil.rmtree(ram_dir, ignore_errors=True)  # 32 MiB a frame: not kept
-    if not scores:
-        say('memory: the port wrote no memory')
-        return
-    say(f'memory: {len(counters)} counters among the game\'s own variables; PCSX2 frame {at}: '
-        + ', '.join(f'0x{start + off:x}={words(first, off)}' for off in counters[:8]))
-    best = max(scores, key=scores.get)
-    ranked = sorted(scores.values(), reverse=True)
-    say(f'memory: the port\'s frame {best} holds the values of {scores[best]} of the {len(counters)} counters (next '
-        f'best {ranked[1] if len(ranked) > 1 else 0}), lag {best - moment:+d}; the frames around it: '
-        + ', '.join(f'{f}:{scores[f]}' for f in range(best - 3, best + 4) if f in scores))
-    say(f'memory: the port\'s counters at frame {best}: ' + ', '.join(str(v) for v in values[best]))
-    if scores[best] == 0:
-        say('memory: no counter holds PCSX2\'s value at any of these frames: no choice by the memory')
-        return
-    # The sheet: PCSX2 at the top, the port's frames best-PICK..best+PICK numbered 1.. (by their shown frame).
-    from PIL import Image, ImageDraw
-    by_frame = {}
-    for label, frame in shown.items():
-        by_frame.setdefault(frame, os.path.join(shots_q, f'{label}.png'))
-    frames = [f for f in range(best - PICK, best + PICK + 1) if f in by_frame]
-    w, h = 400, 300
-    cols = 4
-    rows = 1 + (len(frames) + cols - 1) // cols
-    sheet = Image.new('RGB', (cols * w, rows * (h + 24)), (25, 25, 25))
-    d = ImageDraw.Draw(sheet)
-    with Image.open(first_shot[1]) as im:
-        sheet.paste(im.convert('RGB').resize((w, h)), (0, 24))
-    d.text((6, 5), f'PCSX2 frame {first_shot[0]}', fill=(255, 255, 0))
-    numbers = []
-    for n, frame in enumerate(frames, 1):
-        x, y = ((n - 1) % cols) * w, (1 + (n - 1) // cols) * (h + 24)
-        with Image.open(by_frame[frame]) as im:
-            sheet.paste(im.convert('RGB').resize((w, h)), (x, y + 24))
-        d.text((x + 6, y + 5), f'{n}', fill=(255, 255, 255))
-        numbers.append(f'{n}={frame}')
-    out = os.path.join(game['results'], 'capture_test_pick.png')
-    sheet.save(out)
-    with open(os.path.join(game['results'], 'capture_test_pick.txt'), 'w', encoding='utf-8') as f:
-        f.write(f'PCSX2 frame {first_shot[0]}; memory chose {best}; numbers: {" ".join(numbers)}\n')
-    say(f'the sheet to check by eye: {out} (the numbers: capture_test_pick.txt)')
 
 
 def write(game, lines, run_p, run_q):
