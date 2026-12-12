@@ -157,6 +157,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('name', help='the record (games/<game>/records/NAME, made by port.py --record NAME)')
     parser.add_argument('--visible', action='store_true', help='the window shown')
+    parser.add_argument('--force', action='store_true', help='replace games/<game>/state.txt when one is there')
     bench_game.add_argument(parser)
     args = parser.parse_args()
     game = bench_game.load(args.game)
@@ -223,6 +224,9 @@ def main():
         print(f'random state: 0x{address:08x} ({size} bytes, {name}; steps a frame: ' +
               ' | '.join(' '.join(str(n) for n in g) for g in got) + ')')
     address, size, name, _ = found[0]
+    if os.path.isfile(state_path) and not args.force:
+        print(f'kept: {state_path} (already there; --force to replace it)')
+        return
     os.makedirs(os.path.dirname(state_path), exist_ok=True)
     with open(state_path, 'w', encoding='utf-8') as f:
         f.write(f'# found by discover.py {args.name} on {datetime.date.today()}\n')

@@ -93,14 +93,28 @@ def masked_difference(reference, picture, mask, offset):
 
 
 def load_state(path):
-    """(address, size) of the game's random state found by discover.py, None when not found yet."""
+    """The game's random state (games/<game>/state.txt: discover.py, or read in the game's code): its parts, each
+    {'pointer': the address of a pointer to it or None, 'address': its address (or offset from the pointer's value),
+    'size'}. None when not known yet. A line: "random <address> <size> [what]", the address "0x...", or "*0x...+0x..."
+    (a pointer's value plus an offset)."""
     if not os.path.isfile(path):
         return None
+    parts = []
     for line in open(path, encoding='utf-8'):
-        m = re.match(r'random\s+0x([0-9a-fA-F]+)\s+(\d+)', line)
+        m = re.match(r'random\s+(\*?)0x([0-9a-fA-F]+)(?:\+0x([0-9a-fA-F]+))?\s+(\d+)', line)
         if m:
-            return int(m.group(1), 16), int(m.group(2))
-    return None
+            if m.group(1):
+                parts.append({'pointer': int(m.group(2), 16), 'address': int(m.group(3) or '0', 16),
+                              'size': int(m.group(4))})
+            else:
+                parts.append({'pointer': None, 'address': int(m.group(2), 16), 'size': int(m.group(4))})
+    return parts or None
+
+
+def describe_part(part):
+    if part['pointer'] is not None:
+        return f"*0x{part['pointer']:08x}+0x{part['address']:x} ({part['size']} bytes)"
+    return f"0x{part['address']:08x} ({part['size']} bytes)"
 
 
 def load_record(folder):
@@ -431,14 +445,19 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if now > target:
                     lines.append(f'PCSX2 went past the frame of a press: {now} for {target} (port frame {port_frame})')
                 if downs and random_at and port_frame in random_at:  # the port's random state, as it was then
-                    address, size, value = random_at[port_frame]
-                    had = pine.read32(address) | ((pine.read32(address + 4) << 32) if size == 8 else 0)
-                    if had != value:
-                        pine.write32(address, value & 0xFFFFFFFF)
-                        if size == 8:
-                            pine.write32(address + 4, value >> 32)
-                        lines.append(f'press at the port\'s frame {port_frame}: random state given (PCSX2 had '
-                                     f'0x{had:x}, the port 0x{value:x})')
+                    given = 0
+                    for part, data in random_at[port_frame]:
+                        address = part['address'] + (pine.read32(part['pointer']) if part['pointer'] is not None else 0)
+                        if address % 8 == 0 and len(data) % 8 == 0:
+                            had = pine.read_block(address, len(data))
+                        else:
+                            had = b''.join(pine.read32(address + k).to_bytes(4, 'little') for k in range(0, len(data), 4))
+                        for k in range(0, len(data), 4):
+                            if had[k:k + 4] != data[k:k + 4]:
+                                pine.write32(address + k, int.from_bytes(data[k:k + 4], 'little'))
+                                given += 1
+                    if given:
+                        lines.append(f'press at the port\'s frame {port_frame}: random state given ({given} words differed)')
                 for kind, what in todo[port_frame]:
                     if kind == 'shot':
                         continue
@@ -535,15 +554,23 @@ def main():
                                  ram=[f - 1 for f in sync])
     random_at = {}
     if random_state:
-        address, size = random_state
         for f in sync:
             path = os.path.join(run2, 'ram', f'ram_{f - 1}.bin')
             if os.path.isfile(path):
                 with open(path, 'rb') as fh:
-                    fh.seek(address & 0x1FFFFFF)
-                    random_at[f] = (address, size, int.from_bytes(fh.read(size), 'little'))
+                    memory = fh.read()
                 os.remove(path)
-        lines.append(f'random state 0x{address:08x}: given to PCSX2 at {len(random_at)} presses')
+                taken_parts = []
+                for part in random_state:
+                    address = part['address']
+                    if part['pointer'] is not None:
+                        p = part['pointer'] & 0x1FFFFFF
+                        address += int.from_bytes(memory[p:p + 4], 'little')
+                    address &= 0x1FFFFFF
+                    taken_parts.append((part, memory[address:address + part['size']]))
+                random_at[f] = taken_parts
+        lines.append('random state ' + ', '.join(describe_part(p) for p in random_state) +
+                     f': given to PCSX2 at {len(random_at)} presses')
     else:
         lines.append('random state not known (discover.py): PCSX2 draws its own')
     print(lines[-1], flush=True)

@@ -1,0 +1,7 @@
+# The game's random state (12/12), read in its code (SCES_533.12): its random library (0x153138-0x154300) draws from
+# the C library's rand() (newlib: a 64-bit state in the reentrancy structure, *0x579de0 + 0xa8), from a Mersenne
+# twister (MT19937, seeded the 1998 way: 624 words at 0x5f9a98, its index at 0x4b5c10) and from a TT800 (25 words at
+# 0x5fa460, its index at 0x5fa4c4); its other variables sit at 0x4b5c10-0x4b5c57. All of it given to PCSX2 by replay.py.
+random *0x579de0+0xa8 8 newlib-rand
+random 0x4b5c10 72 random-library-variables
+random 0x5f9a98 2608 mt19937-and-tt800
