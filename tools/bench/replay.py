@@ -42,8 +42,10 @@ SHOT_AFTER = 120    # a screenshot this many frames into each screen
 SHOT_EVERY = 300    # and every this many frames in screens this long or longer
 GATE_GAP = 30       # a press this many frames or more after the one before waits for PCSX2 to be where the port was
 STILL_BEFORE = 10   # a screen standing still: its picture this many frames before the press nearly the same
-STILL_DIFF = 2.0    # (mean difference, 0-255)
-GATE_MAX = 30       # (its picture this close to the port's at the press, 0-255, and no longer getting closer)
+GATE_MAX = 20       # (its fixed parts this close to the port's, 0-255, and no longer getting closer: the same menu ~10, another one or a load 34 and up)
+FIXED_DIFF = 6      # a pixel of the port's picture that changes less than this in STILL_BEFORE frames: a fixed part
+FIXED_DARK = 16     # and brighter than this (a black part would also match a black load)
+FIXED_SHARE = 0.5   # a press waits when its picture is at least this share fixed parts (a menu 0.6-0.9; a match 0.1-0.25: never waits)
 RETRY_AFTER = 120   # a screen the port reached by a press, still not there in PCSX2 this many frames after: pressed again
 RETRIES = 5
 GATE_SECONDS = 20   # at most this long waiting for a press's picture
@@ -65,6 +67,29 @@ def screen_triggers(anchors, presses):
             f, b, h = near[-1]
             out[k] = (b, h, frame - f)
     return out
+
+
+def fixed_parts(before, at):
+    """The fixed parts of the port's picture just before a press (a menu, its text; not a moving background: that one
+    follows time, not the game's logic, and differs in PCSX2 at the same frame): a mask (255 fixed), its share."""
+    from PIL import ImageChops
+    still = ImageChops.difference(before, at).point(lambda v: 255 if v < FIXED_DIFF else 0)
+    lit = before.point(lambda v: 255 if v > FIXED_DARK else 0)
+    mask = ImageChops.multiply(still, lit)
+    share = sum(1 for v in mask.getdata() if v) / (mask.width * mask.height)
+    return mask, share
+
+
+def masked_difference(reference, picture, mask, offset):
+    """Mean difference (0-255) over the mask, the picture moved by offset."""
+    from PIL import ImageChops, ImageStat
+    import shots as pictures
+    dx, dy = offset
+    w, h = pictures.FRAME_SIZE
+    box_a = (max(0, dx), max(0, dy), w + min(0, dx), h + min(0, dy))
+    box_b = (max(0, -dx), max(0, -dy), w + min(0, -dx), h + min(0, -dy))
+    diff = ImageChops.difference(reference.crop(box_a), picture.crop(box_b))
+    return ImageStat.Stat(diff, mask.crop(box_a)).mean[0]
 
 
 def load_record(folder):
@@ -338,10 +363,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots):
             the screen on, running until PCSX2's picture is the port's just before it (STILL_BEFORE frames: the press's
             own effect left out), close and no longer getting closer, at most GATE_SECONDS (a picture that never
             matches, a moving background: pressed anyway). Then paused: the frame this press goes on."""
-            name = f'frame_{port_frame - STILL_BEFORE}.png'
-            if not os.path.isfile(os.path.join(port_shots, name)):
-                name = f'frame_{port_frame}.png'
-            reference = pictures.frame_picture(os.path.join(port_shots, name))
+            reference, mask = gates[port_frame]
             offset_px, history = None, []
             resume()
             deadline = time.monotonic() + GATE_SECONDS
@@ -355,7 +377,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots):
                     continue
                 if offset_px is None:
                     offset_px = pictures.frame_offset(reference, [picture])
-                d = pictures.frame_difference(reference, picture, offset_px)
+                d = masked_difference(reference, picture, mask, offset_px)
                 history.append(d)
                 if d < GATE_MAX and len(history) >= 2 and abs(history[-2] - d) < 1.0:
                     break
@@ -469,12 +491,14 @@ def main():
     port_frames = sorted(set(shots) | candidates | {f - STILL_BEFORE for f in candidates if f > STILL_BEFORE})
     run1, screens1 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-1')
     import shots as pictures
-    gates = set()  # only the presses on a screen standing still (a moving one, a film: its picture never matches)
-    for f in candidates:
+    gates = {}  # press frame -> (the port's picture just before it, its fixed parts)
+    for f in sorted(candidates):
         a, b = (os.path.join(run1, 'shots', f'frame_{g}.png') for g in (f - STILL_BEFORE, f))
-        if os.path.isfile(a) and os.path.isfile(b) and \
-                pictures.frame_difference(pictures.frame_picture(a), pictures.frame_picture(b)) < STILL_DIFF:
-            gates.add(f)
+        if os.path.isfile(a) and os.path.isfile(b):
+            before = pictures.frame_picture(a)
+            mask, share = fixed_parts(before, pictures.frame_picture(b))
+            if share >= FIXED_SHARE:
+                gates[f] = (before, mask)
     lines.append(f'presses that wait for PCSX2 to be there: {len(gates)} (' + ', '.join(str(f) for f in sorted(gates)) + ')')
     print(lines[-1], flush=True)
     print('the port, run 2 ...', flush=True)
