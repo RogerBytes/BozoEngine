@@ -84,7 +84,9 @@ PAD_SETTINGS = {
 # The second pad: PCSX2's hotkeys for an exact frame (PINE has no pause, no frame advance): pause and frame advance on
 # its face buttons. Its own USB product id; PCSX2's port 2 is empty, so the game never sees it.
 CONTROL_PRODUCT = 0x5344
-EXACT_HOTKEYS = {'TogglePause': 'SDL-1/FaceSouth', 'FrameAdvance': 'SDL-1/FaceEast'}
+# ToggleFrameLimit: the speed limit off between the exact moments, on for them: without it, a frame advanced while
+# paused is not shown, so its screenshot is not written (12/12: written only once PCSX2 ran on).
+EXACT_HOTKEYS = {'TogglePause': 'SDL-1/FaceSouth', 'FrameAdvance': 'SDL-1/FaceEast', 'ToggleFrameLimit': 'SDL-1/FaceWest'}
 PAD_ENVIRONMENT = {
     'SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT': f'0x{vpad.KIND_VENDOR:04x}/0x{vpad.KIND_PRODUCT:04x}',
     'SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS': '1',
@@ -189,7 +191,7 @@ def main():
         f.write(memcard.build_card(saves))
     settings = dict(SETTINGS)
     exact = not args.live
-    if args.fast or exact:
+    if args.fast:
         settings['Framerate'] = {'NominalScalar': '0'}
         settings['EmuCore/GS'] = {'VsyncEnable': 'false'}
     # Muted by default (the sound is still emulated: the game runs the same), at 15 % with --sound.
@@ -345,8 +347,17 @@ def main():
             time.sleep(0.01)
         return False
 
+    fast = [False]  # the speed limit taken off (exact mode, between the exact moments)
+
+    def set_fast(on):
+        if exact and control and fast[0] != on:
+            control.tap('SQUARE', 0.05)  # ToggleFrameLimit (SDL-1/FaceWest)
+            fast[0] = on
+            time.sleep(0.1)
+
     def pause():
-        """Paused; the frame it holds."""
+        """Paused, at the console's speed (frames advanced then are shown); the frame it holds."""
+        set_fast(False)
         if pine.status() != 1:
             control.tap('CROSS', 0.05)
             if not wait_status(1):
@@ -358,6 +369,7 @@ def main():
             control.tap('CROSS', 0.05)
             if not wait_status(0):
                 raise RuntimeError('PCSX2 did not run again (its TogglePause hotkey on the control pad)')
+        set_fast(True)
 
     def advance():
         """One frame on (paused): the game's counter after it."""
@@ -381,7 +393,7 @@ def main():
         pad.tap('GUIDE', 0.05)
         time.sleep(0.1)
         at = advance()
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
             new = [f for f in os.listdir(shots_dir) if f not in before and f not in known and f.endswith('.png')]
             if new and png_whole(os.path.join(shots_dir, new[0])):
@@ -471,6 +483,8 @@ def main():
                 try:  # the disc's serial, once PCSX2 has it running (asked too early, PINE says no)
                     serial = pine.game_id()
                     lines.append(f'game {serial}')
+                    if exact and control:
+                        set_fast(True)  # without the speed limit until the first exact moment
                     if serial != game['game']['serial']:
                         lines.append(f'not the game of {game["path"]} ({game["game"]["serial"]}): stopped')
                         break
