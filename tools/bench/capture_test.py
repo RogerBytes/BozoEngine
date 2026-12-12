@@ -43,6 +43,7 @@ SKIP = 0xC                # the intro film, skipped: START SKIP_AFTER frames int
 SKIP_AFTER = 60
 SKIP_HELD = 6
 INTO = 300                # frames into the title screen before the first screenshot
+LATE = 520                # frames into it for the later screenshot (the console's time checked there)
 SHOTS = 20                # consecutive frames
 REACH = 100               # the port's captures this far either side of the same moments
 
@@ -88,13 +89,7 @@ def pcsx2_shots(game, lines, hidden=False):
         lines.append(f'PCSX2 hidden: weston headless ({compositor.renderer})')
     pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, env=environment)
-    taken, memories = [], []
-    import ps2_disc
-    try:
-        memory = ps2_disc.game_memory(iso)
-    except (OSError, ValueError) as e:
-        memory = None
-        lines.append(f'PCSX2: the game\'s memory will not be read ({e})')
+    taken, late = [], None
     try:
         pine = Pine(timeout=60.0)
 
@@ -147,7 +142,8 @@ def pcsx2_shots(game, lines, hidden=False):
             raise SystemExit('PCSX2 did not pause (its TogglePause hotkey on the second pad)')
         lines.append(f'PCSX2: paused at frame {pine.read32(frame_word)}')
         known = set(os.listdir(shots_dir))
-        for k in range(SHOTS):
+
+        def shot():
             pad.tap('GUIDE', 0.15)  # the screenshot, written with the next picture shown
             time.sleep(0.5)
             at = advance()
@@ -162,9 +158,18 @@ def pcsx2_shots(game, lines, hidden=False):
                 time.sleep(0.01)
             if path is None:
                 raise SystemExit(f'PCSX2: the screenshot at frame {at} was never written')
-            taken.append((at, path))
-            if memory is not None and k < 3:  # the game's memory there (paused): the first frame, and two after it
-                memories.append((at, pine.read_block(memory['start'], memory['end'] - memory['start'])))
+            return at, path
+        for k in range(SHOTS):
+            taken.append(shot())
+        # Later on the same screen, where the pictures alone chose wrong (12/12: the bench at 520 frames in): one exact
+        # screenshot, its port frame then given by the console's time (the vblanks) and shown to be checked by eye.
+        control.tap('CROSS', 0.05)  # running again
+        while pine.read32(frame_word) < came + LATE - 2:
+            time.sleep(0.002)
+        control.tap('CROSS', 0.05)  # paused
+        if not status_is(1):
+            raise SystemExit('PCSX2 did not pause again')
+        late = shot()
         pine.close()
     finally:
         pad.close()
@@ -176,10 +181,10 @@ def pcsx2_shots(game, lines, hidden=False):
             pcsx2.kill()
         if compositor:
             compositor.close()
-    return run, came, taken, memories, memory
+    return run, came, taken, late
 
 
-def port_run(game_arg, frames, shots, name, script=None, hidden=False, ram=None):
+def port_run(game_arg, frames, shots, name, script=None, hidden=False, ram=None, vblanks=False):
     """port.py run once: (run folder, {scene: first frame}). shots: game frames to capture; script: its pad script."""
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name]
     if game_arg:
@@ -197,6 +202,8 @@ def port_run(game_arg, frames, shots, name, script=None, hidden=False, ram=None)
         command += ['--shots', ','.join(str(f) for f in shots)]
     if ram:
         command += ['--ram', ','.join(str(f) for f in ram)]
+    if vblanks:
+        command.append('--vblank-log')
     try:
         out = subprocess.run(command, capture_output=True, text=True)
     finally:
@@ -210,7 +217,14 @@ def port_run(game_arg, frames, shots, name, script=None, hidden=False, ram=None)
         m = re.match(r'\s*frame\s+(\d+)\s+scene\s+0x([0-9a-f]+)', line)
         if m:
             scenes.setdefault(int(m.group(2), 16), int(m.group(1)))
-    return run, scenes
+    times = {}
+    log = os.path.join(run, 'port.log')
+    if vblanks and os.path.isfile(log):
+        for raw in open(log, encoding='utf-8', errors='replace'):
+            m = re.search(r'\[bench\] frame (\d+) vblanks (\d+)', raw)
+            if m:
+                times[int(m.group(1))] = int(m.group(2))
+    return run, scenes, times
 
 
 # The comparison: shots.py's, the one the bench chooses its frames with (one function for both: 12/12, the bench had
@@ -236,17 +250,17 @@ def main():
         print(text, flush=True)
 
     print('PCSX2 ...', flush=True)
-    run_p, came_p, taken, memories, memory = pcsx2_shots(game, lines, args.hidden)
+    run_p, came_p, taken, late = pcsx2_shots(game, lines, args.hidden)
     for line in lines:
         print(line, flush=True)
     print('the port ...', flush=True)
     # The intro skipped the same way: START SKIP_AFTER frames into it (the port's frames to it found first).
-    _, scenes = port_run(args.game, came_p + 200, None, 'capture-test-intro', hidden=args.hidden)
+    _, scenes, _ = port_run(args.game, came_p + 200, None, 'capture-test-intro', hidden=args.hidden)
     if SKIP not in scenes:
         raise SystemExit(f'the port: screen 0x{SKIP:x} (the intro) never came')
     script = f'{scenes[SKIP] + SKIP_AFTER}:START/{SKIP_HELD}'
     say(f'the port: intro at frame {scenes[SKIP]}, skipped with START at frame {scenes[SKIP] + SKIP_AFTER}')
-    _, scenes = port_run(args.game, scenes[SKIP] + SKIP_AFTER + INTO + SHOTS + 200, None, 'capture-test-scenes', script,
+    _, scenes, _ = port_run(args.game, scenes[SKIP] + SKIP_AFTER + LATE + 200, None, 'capture-test-scenes', script,
                          hidden=args.hidden)
     if SCREEN not in scenes:
         raise SystemExit(f'the port: screen 0x{SCREEN:x} never came')
@@ -254,9 +268,12 @@ def main():
     say(f'the port: screen 0x{SCREEN:x} at frame {came_q}')
     # The same moments in the port (counted from the screen), REACH either side.
     moments = [came_q + (at - came_p) for at, _ in taken]
+    late_moment = came_q + (late[0] - came_p)
     wanted = list(range(max(1, moments[0] - REACH), moments[-1] + REACH + 1))
+    wanted += [f for f in range(late_moment - REACH, late_moment + REACH + 1) if f not in wanted]
     ram_frames = []  # (12/12: no clock shared by both sides in the game's memory: the frames are found by pictures)
-    run_q, _ = port_run(args.game, wanted[-1] + 5, wanted, 'capture-test', script, hidden=args.hidden, ram=ram_frames)
+    run_q, _, times = port_run(args.game, max(wanted) + 5, wanted, 'capture-test', script, hidden=args.hidden,
+                                ram=ram_frames, vblanks=True)
     import json
     shots_q = os.path.join(run_q, 'shots')
     shown = json.load(open(os.path.join(shots_q, 'frames.json'), encoding='utf-8'))
@@ -338,7 +355,50 @@ def main():
     if gaps:
         verdict += f' (port frames without a new picture: {len(gaps)})'
     say(verdict)
+    if chosen is not None:
+        late_check(game, say, times, came_p, came_q, pcsx2[0][0], chosen, late, late_moment, shown, shots_q)
     write(game, lines, run_p, run_q)
+
+
+def late_check(game, say, times, came_p, came_q, first_p, first_q, late, late_moment, shown, shots_q):
+    """The console's time as the way to line the two up: on the frames the pictures pair up (first_p -> first_q, the
+    burst), how many vblanks the port counted from the screen's start against PCSX2's frames from it (PCSX2 runs a frame
+    a vblank there); the same difference carried to the later moment gives its port frame. A sheet of PCSX2's later
+    picture beside that port frame, to be checked by eye (results/<game>/capture_test_late.png)."""
+    if not times or came_q not in times or first_q not in times:
+        say('time: the port logged no vblanks (the --vblank-log build is needed)')
+        return
+    since_q = lambda f: times[f] - times[came_q]
+    gap = since_q(first_q) - (first_p - came_p)  # the port's vblanks from the screen's start, beyond PCSX2's frames
+    want = (late[0] - came_p) + gap
+    candidates = [f for f in times if f >= came_q and f in shown.values()]
+    if not candidates:
+        say('time: no port capture around the later moment')
+        return
+    by_time = min(candidates, key=lambda f: (abs(since_q(f) - want), f))
+    by_frame = late_moment + (first_q - (came_q + (first_p - came_p)))
+    say(f'time: at the pair {first_p} -> {first_q} the port had counted {since_q(first_q)} vblanks from the screen\'s '
+        f'start against PCSX2\'s {first_p - came_p} frames ({gap:+d}); PCSX2\'s later frame {late[0]} '
+        f'({late[0] - came_p} frames in): the port\'s frame by the time {by_time} ({since_q(by_time)} vblanks in), by the '
+        f'frames (the same lag) {by_frame}')
+    say(f'time: the port\'s vblanks a frame from the screen\'s start to the later moment: '
+        f'{(since_q(by_time)) / max(1, by_time - came_q):.3f}')
+    from PIL import Image, ImageDraw
+    path = next((os.path.join(shots_q, f'{label}.png') for label, f in shown.items() if f == by_time), None)
+    if not path:
+        return
+    w, h = 640, 480
+    sheet = Image.new('RGB', (2 * w, h + 24), (25, 25, 25))
+    d = ImageDraw.Draw(sheet)
+    with Image.open(late[1]) as im:
+        sheet.paste(im.convert('RGB').resize((w, h)), (0, 24))
+    with Image.open(path) as im:
+        sheet.paste(im.convert('RGB').resize((w, h)), (w, 24))
+    d.text((6, 5), f'PCSX2 frame {late[0]}', fill=(255, 255, 0))
+    d.text((w + 6, 5), f'port frame {by_time} (by the time)', fill=(255, 255, 0))
+    out = os.path.join(game['results'], 'capture_test_late.png')
+    sheet.save(out)
+    say(f'time: the sheet to check by eye: {out}')
 
 
 def write(game, lines, run_p, run_q):
