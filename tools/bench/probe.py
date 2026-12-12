@@ -353,7 +353,7 @@ def main():
         if exact and control and fast[0] != on:
             control.tap('SQUARE', 0.05)  # ToggleFrameLimit (SDL-1/FaceWest)
             fast[0] = on
-            time.sleep(0.1)
+            time.sleep(0.3)
 
     def pause():
         """Paused, at the console's speed (frames advanced then are shown); the frame it holds."""
@@ -390,8 +390,11 @@ def main():
         paused). Left paused. The frame, or None."""
         pause()
         before = set(os.listdir(shots_dir))
-        pad.tap('GUIDE', 0.05)
-        time.sleep(0.1)
+        # The screenshot's button held long enough for PCSX2 to see it while paused (it reads its inputs at its own
+        # pace, slower when paused): asked after the frame advance, it waits for the next picture, which comes only
+        # once PCSX2 runs again (12/12: 0.1 s was too short, the trial's 0.2 s was enough).
+        pad.tap('GUIDE', 0.15)
+        time.sleep(0.5)
         at = advance()
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
