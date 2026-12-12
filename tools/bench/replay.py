@@ -68,9 +68,11 @@ def anchors_of(screens):
     return out
 
 
-def locate(anchors, frame):
-    """(the anchor's index, frames since it) of a port frame."""
-    k = max((n for n, (f, _) in enumerate(anchors) if f <= frame), default=0)
+def locate(anchors, frame, strict=False):
+    """(the anchor's index, frames since it) of a port frame. strict: a moment on the very frame a screen begins counts
+    in the screen before (a press on that frame is what changed the screen: 12/12, CROSS at the title's first frame;
+    counted in the title, PCSX2 waited for the title, which only that press brings: it never came)."""
+    k = max((n for n, (f, _) in enumerate(anchors) if (f < frame if strict else f <= frame)), default=0)
     return k, frame - anchors[k][0]
 
 
@@ -232,7 +234,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines):
             lines.append(f'PCSX2: the screenshot for the port\'s frame {port_frame} was never written')
 
         for n, port_frame in enumerate(order):
-            k, delta = locate(anchors, port_frame)
+            k, delta = locate(anchors, port_frame, strict=any(kind == 'down' for kind, _ in todo[port_frame]))
             # Its screen first (PCSX2 runs until then).
             while k not in anchor_at:
                 if time.monotonic() - started > 3600:
@@ -264,8 +266,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines):
             for kind, what in todo[port_frame]:
                 if kind == 'shot':
                     shot(what)
-            if n % 20 == 0:
-                print(f'PCSX2: {n}/{len(order)} moments done (frame {pine.read32(frame_word)})', flush=True)
+            spent = time.monotonic() - started
+            left = spent / (n + 1) * (len(order) - n - 1)
+            print(f'\rPCSX2: {n + 1}/{len(order)} moments (frame {pine.read32(frame_word)}), about {left / 60:.0f} min left   ',
+                  end='', flush=True)
+        print(flush=True)
         pine.close()
     finally:
         pad.close()
