@@ -469,6 +469,7 @@ def main():
     parser.add_argument('--card', help='a .ps2 card or a port card folder to start with (default: an empty card)')
     parser.add_argument('--pad-script', help="the port's pad script (frame:BUTTON/frames lines), default none")
     parser.add_argument('--shots', help="screenshots at these game frames (comma-separated): the run's shots/frame_N.png")
+    parser.add_argument('--ram', help="the game's memory written at these frames (comma-separated): the run's ram/ram_N.bin")
     parser.add_argument('--lutris-game', help="the game's slug in Lutris (default: the game's settings', else the game "
                                               "whose folder holds the port's program)")
     parser.add_argument('--name', default='port', help='the run folder\'s name after its date (default "port")')
@@ -649,7 +650,8 @@ def main():
     if not args.route:
         shots = [(f'frame_{int(n)}', int(n)) for n in args.shots.split(',') if n.strip()] if args.shots else []
         script = open(args.pad_script, encoding='utf-8').read().strip() if args.pad_script else None
-        run, scenes, ending, card = launch(args.frames or 3000, args.name, shots, script)
+        ram = [int(n) for n in args.ram.split(',') if n.strip()] if args.ram else []
+        run, scenes, ending, card = launch(args.frames or 3000, args.name, shots, script, ram=ram)
         write_result(run, scenes, ending, card)
         return
 

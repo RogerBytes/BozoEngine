@@ -45,6 +45,8 @@ SKIP_HELD = 6
 INTO = 300                # frames into the title screen before the first screenshot
 SHOTS = 20                # consecutive frames
 REACH = 100               # the port's captures this far either side of the same moments
+MEMORY_BEFORE, MEMORY_AFTER = 60, 20  # the port's memory written at each frame this far around the first moment
+PICK = 5                  # the sheet to choose from by eye: the frame the memory chose and this many either side
 
 
 def pcsx2_shots(game, lines, hidden=False):
@@ -88,7 +90,13 @@ def pcsx2_shots(game, lines, hidden=False):
         lines.append(f'PCSX2 hidden: weston headless ({compositor.renderer})')
     pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, env=environment)
-    taken = []
+    taken, memories = [], []
+    import ps2_disc
+    try:
+        memory = ps2_disc.game_memory(iso)
+    except (OSError, ValueError) as e:
+        memory = None
+        lines.append(f'PCSX2: the game\'s memory will not be read ({e})')
     try:
         pine = Pine(timeout=60.0)
 
@@ -157,6 +165,8 @@ def pcsx2_shots(game, lines, hidden=False):
             if path is None:
                 raise SystemExit(f'PCSX2: the screenshot at frame {at} was never written')
             taken.append((at, path))
+            if memory is not None and k < 3:  # the game's memory there (paused): the first frame, and two after it
+                memories.append((at, pine.read_block(memory['start'], memory['end'] - memory['start'])))
         pine.close()
     finally:
         pad.close()
@@ -168,10 +178,10 @@ def pcsx2_shots(game, lines, hidden=False):
             pcsx2.kill()
         if compositor:
             compositor.close()
-    return run, came, taken
+    return run, came, taken, memories, memory
 
 
-def port_run(game_arg, frames, shots, name, script=None, hidden=False):
+def port_run(game_arg, frames, shots, name, script=None, hidden=False, ram=None):
     """port.py run once: (run folder, {scene: first frame}). shots: game frames to capture; script: its pad script."""
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name]
     if game_arg:
@@ -187,6 +197,8 @@ def port_run(game_arg, frames, shots, name, script=None, hidden=False):
         command += ['--pad-script', script_path]
     if shots:
         command += ['--shots', ','.join(str(f) for f in shots)]
+    if ram:
+        command += ['--ram', ','.join(str(f) for f in ram)]
     try:
         out = subprocess.run(command, capture_output=True, text=True)
     finally:
@@ -226,7 +238,7 @@ def main():
         print(text, flush=True)
 
     print('PCSX2 ...', flush=True)
-    run_p, came_p, taken = pcsx2_shots(game, lines, args.hidden)
+    run_p, came_p, taken, memories, memory = pcsx2_shots(game, lines, args.hidden)
     for line in lines:
         print(line, flush=True)
     print('the port ...', flush=True)
@@ -245,7 +257,8 @@ def main():
     # The same moments in the port (counted from the screen), REACH either side.
     moments = [came_q + (at - came_p) for at, _ in taken]
     wanted = list(range(max(1, moments[0] - REACH), moments[-1] + REACH + 1))
-    run_q, _ = port_run(args.game, wanted[-1] + 5, wanted, 'capture-test', script, hidden=args.hidden)
+    ram_frames = list(range(max(1, moments[0] - MEMORY_BEFORE), moments[0] + MEMORY_AFTER + 1)) if memories else []
+    run_q, _ = port_run(args.game, wanted[-1] + 5, wanted, 'capture-test', script, hidden=args.hidden, ram=ram_frames)
     import json
     shots_q = os.path.join(run_q, 'shots')
     shown = json.load(open(os.path.join(shots_q, 'frames.json'), encoding='utf-8'))
@@ -316,7 +329,68 @@ def main():
     if gaps:
         verdict += f' (port frames without a new picture: {len(gaps)})'
     say(verdict)
+    if memories:
+        memory_choice(game, say, memories, memory, moments[0], run_q, taken[0], port, shots_q, shown)
     write(game, lines, run_p, run_q)
+
+
+def memory_choice(game, say, memories, memory, moment, run_q, first_shot, port, shots_q, shown):
+    """The port's frame chosen by the game's memory, not its picture: the bytes that change between PCSX2's first
+    frames (timers, positions: what tells one frame from the next) compared with the port's memory at each frame around
+    the first moment; the frame where most of them hold PCSX2's values. Then a sheet to check it by eye: PCSX2's
+    picture and the port's frames around that one, numbered (which one the memory chose is not shown)."""
+    import shutil
+    (at, first), rest = memories[0], memories[1:]
+    moving = sorted({i for _, other in rest for i in range(len(first)) if other[i] != first[i]}) if rest else []
+    if not moving:
+        say('memory: nothing changes between PCSX2\'s first frames: no choice by the memory')
+        return
+    ram_dir = os.path.join(run_q, 'ram')
+    start, end = memory['start'], memory['end']
+    scores = {}
+    for name in sorted(os.listdir(ram_dir)) if os.path.isdir(ram_dir) else []:
+        if not (name.startswith('ram_') and name.endswith('.bin')):
+            continue
+        frame = int(name[4:-4])
+        with open(os.path.join(ram_dir, name), 'rb') as f:
+            f.seek(start)
+            data = f.read(end - start)
+        scores[frame] = sum(1 for i in moving if data[i] == first[i])
+    shutil.rmtree(ram_dir, ignore_errors=True)  # 32 MiB a frame: not kept
+    if not scores:
+        say('memory: the port wrote no memory')
+        return
+    best = max(scores, key=scores.get)
+    ranked = sorted(scores.values(), reverse=True)
+    say(f'memory: PCSX2 frame {at}: {len(moving)} bytes that change; the port\'s frame {best} holds {scores[best]} of '
+        f'them (next best {ranked[1] if len(ranked) > 1 else 0}), lag {best - moment:+d}; the frames around it: '
+        + ', '.join(f'{f}:{scores[f]}' for f in range(best - 3, best + 4) if f in scores))
+    # The sheet: PCSX2 at the top, the port's frames best-PICK..best+PICK numbered 1.. (by their shown frame).
+    from PIL import Image, ImageDraw
+    by_frame = {}
+    for label, frame in shown.items():
+        by_frame.setdefault(frame, os.path.join(shots_q, f'{label}.png'))
+    frames = [f for f in range(best - PICK, best + PICK + 1) if f in by_frame]
+    w, h = 400, 300
+    cols = 4
+    rows = 1 + (len(frames) + cols - 1) // cols
+    sheet = Image.new('RGB', (cols * w, rows * (h + 24)), (25, 25, 25))
+    d = ImageDraw.Draw(sheet)
+    with Image.open(first_shot[1]) as im:
+        sheet.paste(im.convert('RGB').resize((w, h)), (0, 24))
+    d.text((6, 5), f'PCSX2 frame {first_shot[0]}', fill=(255, 255, 0))
+    numbers = []
+    for n, frame in enumerate(frames, 1):
+        x, y = ((n - 1) % cols) * w, (1 + (n - 1) // cols) * (h + 24)
+        with Image.open(by_frame[frame]) as im:
+            sheet.paste(im.convert('RGB').resize((w, h)), (x, y + 24))
+        d.text((x + 6, y + 5), f'{n}', fill=(255, 255, 255))
+        numbers.append(f'{n}={frame}')
+    out = os.path.join(game['results'], 'capture_test_pick.png')
+    sheet.save(out)
+    with open(os.path.join(game['results'], 'capture_test_pick.txt'), 'w', encoding='utf-8') as f:
+        f.write(f'PCSX2 frame {first_shot[0]}; memory chose {best}; numbers: {" ".join(numbers)}\n')
+    say(f'the sheet to check by eye: {out} (the numbers: capture_test_pick.txt)')
 
 
 def write(game, lines, run_p, run_q):
