@@ -254,7 +254,9 @@ def lag_corrections(actions, placed, pcsx2_shots, port_shots):
         if found.get('edge'):
             edges[i] = -1 if found['lag'] < 0 else 1
             continue
-        if abs(found['lag']) < 1:
+        # Two frames or less: the same picture to within what matching on an animation can tell (12/12: -2 found again
+        # after each move, the port moved back two frames a round); the report compares the closest one anyway.
+        if abs(found['lag']) <= 2:
             continue
         following = [j for j, b in enumerate(actions) if b['anchor'] == a['anchor'] and b['frame'] >= a['frame'] and j >= i]
         stop = next((j for j in following if j != i and actions[j]['kind'] == 'shot'), None)
