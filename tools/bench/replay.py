@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""A play recorded in the port (port.py --record NAME) played again: twice in the port (both runs must be the same:
+determinism) and once in PCSX2, each press at its exact frame, then their screenshots side by side.
+
+  python3 replay.py partie1          the record games/<game>/records/partie1 (about 10 minutes; nothing to watch)
+  python3 replay.py partie1 --visible   the windows shown
+
+Lined up on the game's logic, as the bench is: a press the recording has N frames into a screen (its screens.txt, the
+port's) is pressed N frames into the same screen in PCSX2 (the loads before a screen differ: the screens' starts are
+the anchors). PCSX2 runs at its own pace between presses and is held on the exact frame for each (paused, frame by frame
+up to it: probe.py's way, its hotkeys on a second virtual pad). Screenshots: SHOT_AFTER frames into each screen, and
+every SHOT_EVERY frames in the long ones (a match), the same moments on all three runs.
+
+Written to results/<game>/replay_<NAME>/: replay.txt (each press's frame on both sides, the screens, the verdicts),
+determinism.txt (the port's two runs compared: pictures and screens), and for each screenshot <n>_<name>.png: PCSX2's
+picture beside the port's.
+"""
+import datetime
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import bench_game  # noqa: E402
+import probe  # noqa: E402
+import vpad  # noqa: E402
+from pine import Pine  # noqa: E402
+
+CONTROL_PRODUCT = 0x5344
+TRANSIENT = 8       # a screen this many frames long or less is passed through, not an anchor
+MARGIN = 8          # PCSX2 paused this many frames before a press, then advanced frame by frame to it
+CLOSE = 40          # presses this close stay paused between them (frame by frame) instead of running
+SHOT_AFTER = 120    # a screenshot this many frames into each screen
+SHOT_EVERY = 300    # and every this many frames in screens this long or longer
+DIRECTIONS = {'UP': 'Y', 'DOWN': 'Y', 'LEFT': 'X', 'RIGHT': 'X'}
+
+
+def load_record(folder):
+    """(presses [(frame, button, held)], screens [(frame, scene)]) of a record's folder."""
+    text = open(os.path.join(folder, 'pad_script.txt'), encoding='utf-8').read()
+    presses = []
+    for item in re.split(r'[,\s]+', text):
+        m = re.fullmatch(r'(\d+):([A-Z0-9]+)/(\d+)', item.strip())
+        if m:
+            presses.append((int(m.group(1)), m.group(2), int(m.group(3))))
+    screens = []
+    for line in open(os.path.join(folder, 'screens.txt'), encoding='utf-8'):
+        m = re.match(r'frame (\d+) scene 0x([0-9a-f]+)', line)
+        if m:
+            screens.append((int(m.group(1)), int(m.group(2), 16)))
+    return sorted(presses), screens
+
+
+def anchors_of(screens):
+    """The screens a moment is counted from: the passing ones (TRANSIENT frames or fewer) left out, the same one twice in
+    a row merged (port.py's follow_plan does the same)."""
+    out = []
+    for i, (frame, scene) in enumerate(screens):
+        if i + 1 < len(screens) and screens[i + 1][0] - frame <= TRANSIENT:
+            continue
+        if out and out[-1][1] == scene:
+            continue
+        out.append((frame, scene))
+    return out
+
+
+def locate(anchors, frame):
+    """(the anchor's index, frames since it) of a port frame."""
+    k = max((n for n, (f, _) in enumerate(anchors) if f <= frame), default=0)
+    return k, frame - anchors[k][0]
+
+
+def shot_moments(anchors, end):
+    """The port's frames of the screenshots: SHOT_AFTER into each screen (from the title on), every SHOT_EVERY in long
+    ones."""
+    out = []
+    for n, (frame, scene) in enumerate(anchors):
+        stop = anchors[n + 1][0] if n + 1 < len(anchors) else end
+        f = frame + SHOT_AFTER
+        while f < stop - 10:
+            out.append(f)
+            f += SHOT_EVERY
+    return out
+
+
+def port_replay(args, game, script_path, frames, shots, name):
+    command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name,
+               '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path']]
+    if args.visible:
+        command.append('--visible')
+    out = subprocess.run(command, capture_output=True, text=True)
+    run = next((line.split('the run:', 1)[1].strip() for line in out.stdout.splitlines() if 'the run:' in line), None)
+    if out.returncode != 0 or not run:
+        raise SystemExit(f'the port did not run:\n{out.stdout}\n{out.stderr}')
+    screens = [(int(m.group(1)), int(m.group(2), 16)) for m in
+               (re.match(r'\s*frame\s+(\d+)\s+scene\s+0x([0-9a-f]+)', l) for l in out.stdout.splitlines()) if m]
+    return run, screens
+
+
+def pcsx2_replay(args, game, presses, anchors, shots, lines):
+    """PCSX2 from the boot, each press on its frame (counted from its screen), a screenshot at each moment. (run folder,
+    {port frame of a screenshot: (PCSX2 frame, path)}, the PCSX2 screens seen)."""
+    iso = game.get('pcsx2', {}).get('iso', '')
+    frame_word, scene_word = game['anchors']['frame'], game['anchors']['scene']
+    for path, what in ((probe.APPIMAGE, 'the PCSX2 AppImage'), (iso, "the game's ISO"), (probe.INI, "PCSX2's settings")):
+        if not path or not os.path.exists(path):
+            raise SystemExit(f'not found: {what}: {path}')
+    backup = probe.INI + '.bench-backup'
+    if not os.path.exists(backup):
+        shutil.copy2(probe.INI, backup)
+    memcard = bench_game.memcard()
+    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+    run = os.path.join(game['runs'], f'{stamp}-pcsx2-replay-{args.name}')
+    cards, shots_dir = os.path.join(run, 'memcards'), os.path.join(run, 'shots')
+    for d in (cards, shots_dir):
+        os.makedirs(d)
+    with open(os.path.join(cards, 'Mcd001.ps2'), 'wb') as f:
+        f.write(memcard.build_card(bench_game.card_saves(game['card'], memcard)))
+    settings = dict(probe.SETTINGS)
+    settings['SPU2/Output'] = {'OutputMuted': 'true', 'OutputVolume': '100'}
+    settings.update(probe.PAD_SETTINGS)
+    settings['Hotkeys'] = {'Screenshot': 'SDL-0/Guide', 'TogglePause': 'SDL-1/FaceSouth', 'FrameAdvance': 'SDL-1/FaceEast'}
+    settings['Folders'] = {'MemoryCards': cards, 'Snapshots': shots_dir}
+    settings['MemoryCards'] = {'Slot1_Enable': 'true', 'Slot1_Filename': 'Mcd001.ps2', 'Slot2_Enable': 'false'}
+    environment = dict(os.environ)
+    environment.update(probe.PAD_ENVIRONMENT)
+    environment['SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT'] = (f'0x{vpad.KIND_VENDOR:04x}/0x{vpad.KIND_PRODUCT:04x},'
+                                                               f'0x{vpad.KIND_VENDOR:04x}/0x{CONTROL_PRODUCT:04x}')
+    # The moments in the port's frames: presses down and up, screenshots (taken a frame before: written with the next).
+    todo = {}
+    for frame, button, held in presses:
+        todo.setdefault(frame, []).append(('down', button))
+        todo.setdefault(frame + held, []).append(('up', button))
+    for f in shots:
+        todo.setdefault(f - 1, []).append(('shot', f))
+    order = sorted(todo)
+
+    pad = vpad.VirtualPad()
+    time.sleep(0.5)
+    control = vpad.VirtualPad(product=CONTROL_PRODUCT, name=b'BozoEngine bench control')
+    probe.set_ini(probe.INI, settings)
+    compositor = None
+    if not args.visible:
+        import headless
+        compositor = headless.Compositor()
+        environment = compositor.environment(environment)
+    pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, env=environment)
+    taken, seen, held = {}, [], set()
+    started = time.monotonic()
+    try:
+        pine = Pine(timeout=60.0)
+        state = {'paused': False}
+
+        def status_is(want):
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if pine.status() == want:
+                    return True
+                time.sleep(0.02)
+            return False
+
+        def pause():
+            if not state['paused']:
+                control.tap('CROSS', 0.05)
+                if not status_is(1):
+                    raise SystemExit('PCSX2 did not pause')
+                state['paused'] = True
+
+        def resume():
+            if state['paused']:
+                control.tap('CROSS', 0.05)
+                if not status_is(0):
+                    raise SystemExit('PCSX2 did not run again')
+                state['paused'] = False
+
+        def advance():
+            before = pine.read32(frame_word)
+            control.tap('CIRCLE', 0.05)
+            deadline = time.monotonic() + 3
+            after = before
+            while after == before and time.monotonic() < deadline:
+                time.sleep(0.01)
+                after = pine.read32(frame_word)
+            time.sleep(0.05)
+            note_scene()
+            return pine.read32(frame_word)
+
+        anchor_at = {}  # anchor index -> PCSX2 frame it came on
+
+        def note_scene():
+            frame, scene = pine.read32(frame_word), pine.read32(scene_word)
+            if not seen or seen[-1][1] != scene:
+                seen.append((frame, scene))
+            # The next anchor of the recording, once PCSX2 is on its screen (in the recording's order).
+            k = len(anchor_at)
+            if k < len(anchors) and scene == anchors[k][1]:
+                anchor_at[k] = frame
+                lines.append(f'PCSX2 frame {frame:6d}: screen 0x{scene:x} (the port\'s {anchors[k][0]})')
+
+        def apply_directions():
+            for axis in 'XY':
+                pair = [d for d, a in DIRECTIONS.items() if a == axis]
+                on = [d for d in pair if d in held]
+                if on:
+                    pad.set(on[-1], True)
+                else:
+                    pad.set(pair[0], False)
+
+        def shot(port_frame):
+            before = set(os.listdir(shots_dir))
+            pad.tap('GUIDE', 0.15)
+            time.sleep(0.5)
+            at = advance()
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                new = [f for f in os.listdir(shots_dir) if f not in before and f.endswith('.png')]
+                if new and probe.png_whole(os.path.join(shots_dir, new[0])):
+                    path = os.path.join(shots_dir, f'at_{port_frame}.png')
+                    os.rename(os.path.join(shots_dir, new[0]), path)
+                    taken[port_frame] = (at, path)
+                    return
+                time.sleep(0.01)
+            lines.append(f'PCSX2: the screenshot for the port\'s frame {port_frame} was never written')
+
+        for n, port_frame in enumerate(order):
+            k, delta = locate(anchors, port_frame)
+            # Its screen first (PCSX2 runs until then).
+            while k not in anchor_at:
+                if time.monotonic() - started > 3600:
+                    raise SystemExit(f'PCSX2: screen 0x{anchors[k][1]:x} never came')
+                resume()
+                note_scene()
+                time.sleep(0.002)
+            target = anchor_at[k] + delta
+            now = pine.read32(frame_word)
+            if now < target - MARGIN and not (state['paused'] and target - now <= CLOSE):
+                resume()
+                while pine.read32(frame_word) < target - MARGIN:
+                    note_scene()
+                    time.sleep(0.002)
+            pause()
+            now = pine.read32(frame_word)
+            while now < target:
+                now = advance()
+            if now > target:
+                lines.append(f'PCSX2 went past the frame of a press: {now} for {target} (port frame {port_frame})')
+            for kind, what in todo[port_frame]:
+                if kind == 'shot':
+                    continue
+                (held.add if kind == 'down' else held.discard)(what)
+                if what in DIRECTIONS:
+                    apply_directions()
+                else:
+                    pad.set(what, kind == 'down')
+            for kind, what in todo[port_frame]:
+                if kind == 'shot':
+                    shot(what)
+            if n % 20 == 0:
+                print(f'PCSX2: {n}/{len(order)} moments done (frame {pine.read32(frame_word)})', flush=True)
+        pine.close()
+    finally:
+        pad.close()
+        control.close()
+        pcsx2.terminate()
+        try:
+            pcsx2.wait(15)
+        except subprocess.TimeoutExpired:
+            pcsx2.kill()
+        if compositor:
+            compositor.close()
+    return run, taken, seen
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('name', help='the record (games/<game>/records/NAME, made by port.py --record NAME)')
+    parser.add_argument('--visible', action='store_true', help='the windows shown')
+    bench_game.add_argument(parser)
+    args = parser.parse_args()
+    game = bench_game.load(args.game)
+    folder = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.name)
+    if not os.path.isdir(folder):
+        raise SystemExit(f'no record: {folder} (port.py --record {args.name})')
+    presses, screens = load_record(folder)
+    anchors = anchors_of(screens)
+    end = max([f + h for f, _, h in presses] + [screens[-1][0]]) + 120
+    shots = shot_moments(anchors, end)
+    out_dir = os.path.join(game['results'], f'replay_{args.name}')
+    if os.path.isdir(out_dir):
+        shutil.rmtree(out_dir)
+    os.makedirs(out_dir)
+    lines = [f'record {args.name}: {len(presses)} presses, {len(anchors)} screens, {len(shots)} screenshots, up to the '
+             f'port\'s frame {end}']
+    print(lines[0], flush=True)
+
+    # The port, twice (the same script both times: the runs must be the same).
+    script_path = os.path.join(game['runs'], f'replay-{args.name}.txt')
+    shutil.copy(os.path.join(folder, 'pad_script.txt'), script_path)
+    print('the port, run 1 ...', flush=True)
+    run1, screens1 = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-1')
+    print('the port, run 2 ...', flush=True)
+    run2, screens2 = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-2')
+    same_screens = screens1 == screens2
+    differ = []
+    for f in shots:
+        a, b = (os.path.join(r, 'shots', f'frame_{f}.png') for r in (run1, run2))
+        if not (os.path.isfile(a) and os.path.isfile(b)) or open(a, 'rb').read() != open(b, 'rb').read():
+            differ.append(f)
+    determinism = ('the port\'s two runs: ' + ('the same screens' if same_screens else 'NOT the same screens') + '; '
+                   + (f'{len(shots)} of {len(shots)} pictures the same to the bit' if not differ else
+                      f'pictures differing at frames {differ}'))
+    lines.append(determinism)
+    print(determinism, flush=True)
+    rec_anchors = anchors_of(screens1)
+    if [s for _, s in rec_anchors] != [s for _, s in anchors]:
+        lines.append('the replay did not go through the recording\'s screens: ' +
+                     ' '.join(f'0x{s:x}' for _, s in rec_anchors) + ' (recorded: ' +
+                     ' '.join(f'0x{s:x}' for _, s in anchors) + ')')
+
+    print('PCSX2 ...', flush=True)
+    run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines)
+    pcsx2_scenes = ' '.join(f'0x{s:x}@{f}' for f, s in seen)
+    lines.append(f'PCSX2\'s screens: {pcsx2_scenes}')
+
+    # Side by side: PCSX2 and the port's run 1, at each moment.
+    from PIL import Image, ImageDraw
+    w, h = 640, 480
+    for n, f in enumerate(shots, 1):
+        port_path = os.path.join(run1, 'shots', f'frame_{f}.png')
+        if f not in taken or not os.path.isfile(port_path):
+            lines.append(f'screenshot {n} (port frame {f}): missing on a side')
+            continue
+        k, delta = locate(anchors, f)
+        sheet = Image.new('RGB', (2 * w, h + 24), (25, 25, 25))
+        d = ImageDraw.Draw(sheet)
+        with Image.open(taken[f][1]) as im:
+            sheet.paste(im.convert('RGB').resize((w, h)), (0, 24))
+        with Image.open(port_path) as im:
+            sheet.paste(im.convert('RGB').resize((w, h)), (w, 24))
+        d.text((6, 5), f'PCSX2 frame {taken[f][0]}', fill=(255, 255, 0))
+        d.text((w + 6, 5), f'port frame {f} (screen 0x{anchors[k][1]:x} + {delta})', fill=(255, 255, 0))
+        name = f'{n:02d}_screen{anchors[k][1]:x}_{delta}.png'
+        sheet.save(os.path.join(out_dir, name))
+        lines.append(f'screenshot {n}: {name}')
+    lines.append(f'PCSX2 run: {run_p}\nport runs: {run1}, {run2}')
+    with open(os.path.join(out_dir, 'replay.txt'), 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+    with open(os.path.join(out_dir, 'determinism.txt'), 'w', encoding='utf-8') as f:
+        f.write(determinism + '\n')
+    print('\n'.join(lines[1:]))
+    print(f'written: {out_dir}')
+
+
+if __name__ == '__main__':
+    main()
