@@ -990,7 +990,8 @@ namespace bozo::app
             const int gameRate = measured > 0.0 ? static_cast<int>(std::lround(measured)) : 0;
             std::vector<std::pair<int, std::string>> rates = {
                 {0, gameRate > 0 ? "Game's (" + std::to_string(gameRate) + ")" : std::string("Game's")},
-                {-1, refresh > 0 ? "Monitor's (" + std::to_string(refresh) + ")" : std::string("Monitor's")}};
+                {-1, refresh > 0 ? "Monitor's (" + std::to_string(refresh) + ")" : std::string("Monitor's")},
+                {render::Renderer::kFrameRateUnlimited, "Unlimited"}};
             for (const int set : {current.frameRate, edited.frameRate})
                 if (set > 0 && std::none_of(rates.begin(), rates.end(), [&](const auto &r) { return r.first == set; }))
                     rates.emplace_back(set, std::to_string(set));
@@ -1004,7 +1005,7 @@ namespace bozo::app
             }
             const std::string note = "Above the game's rate, the frames between its own are drawn: smoother on a fast monitor, one "
                                      "frame (" + std::to_string(gameRate > 0 ? static_cast<int>(std::lround(1000.0 / gameRate)) : 17) +
-                                     " ms) more input lag. Experimental.";
+                                     " ms) more input lag. Unlimited draws as many as the PC can, without vsync. Experimental.";
             if (ui::choiceRow("Frame rate", withEnv(note, "PS2X_FRAME_RATE").c_str(), &index, names.data(), static_cast<int>(names.size())))
                 edited.frameRate = rates[static_cast<size_t>(index)].first;
         }

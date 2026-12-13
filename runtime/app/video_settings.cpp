@@ -105,7 +105,9 @@ namespace bozo::app::video
 
         void sanitize(Settings &settings)
         {
-            if (settings.frameRate > 0)
+            if (settings.frameRate >= render::Renderer::kFrameRateUnlimited)
+                settings.frameRate = render::Renderer::kFrameRateUnlimited;
+            else if (settings.frameRate > 0)
                 settings.frameRate = std::clamp(settings.frameRate, 30, 1000);
             else if (settings.frameRate < 0)
                 settings.frameRate = -1;
@@ -269,6 +271,8 @@ namespace bozo::app::video
             rate = 0;
         else if (value == "monitor")
             rate = -1;
+        else if (value == "unlimited" || value == "max")
+            rate = render::Renderer::kFrameRateUnlimited;
         else if (const int n = std::atoi(text); n > 0)
             rate = n;
         else
@@ -276,7 +280,10 @@ namespace bozo::app::video
         return true;
     }
 
-    std::string frameRateName(int rate) { return rate == 0 ? "game" : rate < 0 ? "monitor" : std::to_string(rate); }
+    std::string frameRateName(int rate)
+    {
+        return rate == 0 ? "game" : rate < 0 ? "monitor" : rate >= render::Renderer::kFrameRateUnlimited ? "unlimited" : std::to_string(rate);
+    }
 
     bool parseFastForward(const std::string &text, int &percent)
     {
@@ -355,19 +362,6 @@ namespace bozo::app::video
             return path;
         const std::filesystem::path &dir = userDirectory();
         return (dir.empty() ? std::filesystem::path("video.ini") : dir / "video.ini").string();
-    }
-
-    bool defaultVsync()
-    {
-#if defined(__linux__) || defined(_WIN32)
-        // The settings load before SDL selects a video driver. Keep sync on for X11 and unknown sessions,
-        // including Wine/Proton when the host session has not been passed through.
-        const char *session = std::getenv("XDG_SESSION_TYPE");
-        const char *display = std::getenv("WAYLAND_DISPLAY");
-        return !(session && std::string_view(session) == "wayland" && display && *display);
-#else
-        return true;
-#endif
     }
 
     void loadAtStartup(int defaultWidth, int defaultHeight)
@@ -601,7 +595,8 @@ namespace bozo::app::video
                 "# that many times the window's size each way (0.25 to 4). gs_scale: the PS2Recomp build's GS renderer scale\n"
                 "# (1 to 4; BozoEngine has no GS and keeps it as it is). frame_rate: game (60, each game frame shown once),\n"
                 "# monitor (the monitor's refresh with vsync, the frames between the game's drawn interpolated, one game frame\n"
-                "# later) or a number (that many a second, interpolated, without vsync). texture_upscale: the game's textures\n"
+                "# later), a number (that many a second, interpolated, without vsync) or unlimited (as many as the PC draws,\n"
+                "# interpolated, without vsync). texture_upscale: the game's textures\n"
                 "# drawn from copies made 2x or 4x as large (off, 2x or 4x; PS2X_TEXTURE_UPSCALE), texture_filter: how they are\n"
                 "# made (edge: sharp edges kept, smooth: bicubic; PS2X_TEXTURE_FILTER). texture_pack: a folder of texture\n"
                 "# replacements, <identity>.png files the player made (off: none; unset: texture_pack in this folder when it\n"

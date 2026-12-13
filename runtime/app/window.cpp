@@ -712,7 +712,7 @@ namespace bozo::app
             }
             else
             {
-                if (rate > 0)
+                if (rate > 0 && rate < render::Renderer::kFrameRateUnlimited) // unlimited: no wait at all
                 {
                     // Sleep most of the wait, then spin the last stretch (as the frame pacer); a late present starts the
                     // schedule again from now.

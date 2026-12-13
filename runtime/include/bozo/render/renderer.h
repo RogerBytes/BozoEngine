@@ -400,6 +400,9 @@ namespace bozo::render
         // the rate. present() then draws the window's clock one game frame behind the newest frame: each keyed object
         // found in the older frame too with its matrix between the two (setKey, setParts), each tracked triangle with
         // its corners between (drawTracked). Moved from the fork's native_renderer (phase 4, M4b).
+        // kFrameRateUnlimited: no cap and no vsync, the next present drawn as soon as the last is out (a picture
+        // between the game's each time, as fast as the PC draws them).
+        static constexpr int kFrameRateUnlimited = 1000000;
         void setFrameRate(int rate) { m_frameRate.store(rate, std::memory_order_relaxed); }
         int frameRate() const { return m_frameRate.load(std::memory_order_relaxed); }
         // The game's own frame rate as it publishes (its frames a second, smoothed; 0 before two frames came in a row).

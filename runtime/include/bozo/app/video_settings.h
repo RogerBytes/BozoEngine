@@ -22,7 +22,9 @@
 
 #include "bozo/render/texture_upscale.h"
 
+#include <cstdlib>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -38,8 +40,20 @@ namespace bozo::app::video
         Borderless, // a window without borders over the whole monitor, at the monitor's own size
     };
 
-    // Off only in a detected Wayland session. X11 may present directly without a compositor.
-    bool defaultVsync();
+    // Off only in a detected Wayland session. X11 may present directly without a compositor. Inline (the environment
+    // only): a port's headless program builds Settings without linking bozo_app.
+    inline bool defaultVsync()
+    {
+#if defined(__linux__) || defined(_WIN32)
+        // The settings load before SDL selects a video driver. Keep sync on for X11 and unknown sessions,
+        // including Wine/Proton when the host session has not been passed through.
+        const char *session = std::getenv("XDG_SESSION_TYPE");
+        const char *display = std::getenv("WAYLAND_DISPLAY");
+        return !(session && std::string_view(session) == "wayland" && display && *display);
+#else
+        return true;
+#endif
+    }
 
     struct Settings
     {
@@ -48,7 +62,8 @@ namespace bozo::app::video
         float renderScale = 1.0f; // the renderer's 3D against the window's size (live)
         int gsScale = 1;          // the fork's GS renderer's scale: kept for the file, unused
         // The window's frame rate (live): 0 the game's 60 (the default), -1 the monitor's refresh with vsync, n that many
-        // a second without vsync; above the game's, the renderer draws frames between the game's.
+        // a second without vsync, render::Renderer::kFrameRateUnlimited as many as the PC draws (no vsync, no cap);
+        // above the game's, the renderer draws frames between the game's.
         int frameRate = 0;
         render::TextureUpscale textureUpscale; // texture assets drawn from copies 2 or 4 times as large (live); off by default
         // Texture smoothing (Renderer::setTextureSmoothing, live): 0 off (the default: as the console samples), 1 trilinear
