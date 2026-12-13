@@ -17,6 +17,23 @@ namespace bozo::libs
 
     namespace
     {
+        void applyButtons(PadInputState &out)
+        {
+            // The D-pad moves the left stick to its end; every pressed button reports full pressure.
+            if (out.buttons & kPadLeft)
+                out.lx = 0x00;
+            if (out.buttons & kPadRight)
+                out.lx = 0xFF;
+            if (out.buttons & kPadUp)
+                out.ly = 0x00;
+            if (out.buttons & kPadDown)
+                out.ly = 0xFF;
+            // The reference's order puts R1 after L2 (match1p: L1 at byte 16, R1 at byte 18); L2 and R2 are never pressed
+            // in the reference runs, so their places (17, 19) are the remaining ones.
+            for (int i = 0; i < 12; ++i)
+                out.pressure[static_cast<size_t>(i)] = (out.buttons & kPadPressureOrder[i]) ? 0xFF : 0x00;
+        }
+
         uint16_t buttonByName(const std::string &n)
         {
             static const std::pair<const char *, uint16_t> names[] = {
@@ -96,23 +113,82 @@ namespace bozo::libs
         for (const Press &p : it->second)
             if (frame >= p.from && frame < p.until)
                 out.buttons |= p.button;
-        // The D-pad moves the left stick to its end; every pressed button reports full pressure.
-        if (out.buttons & kPadLeft)
-            out.lx = 0x00;
-        if (out.buttons & kPadRight)
-            out.lx = 0xFF;
-        if (out.buttons & kPadUp)
-            out.ly = 0x00;
-        if (out.buttons & kPadDown)
-            out.ly = 0xFF;
+        applyButtons(out);
         // Stick entries after the D-pad: they win on their axis.
         for (const Press &p : it->second)
             if (p.axis && frame >= p.from && frame < p.until)
                 (p.axis == 1 ? out.lx : p.axis == 2 ? out.ly : p.axis == 3 ? out.rx : out.ry) = p.value;
-        // The reference's order puts R1 after L2 (match1p: L1 at byte 16, R1 at byte 18); L2 and R2 are never pressed
-        // in the reference runs, so their places (17, 19) are the remaining ones.
-        for (int i = 0; i < 12; ++i)
-            out.pressure[static_cast<size_t>(i)] = (out.buttons & kPadPressureOrder[i]) ? 0xFF : 0x00;
+    }
+
+    // ---- RecordInput ---------------------------------------------------------------------------------------------
+
+    bool RecordInput::open(const std::string &path, std::string &error)
+    {
+        close();
+        file_ = std::fopen(path.c_str(), "wb");
+        if (!file_)
+            error = "cannot write the pad record " + path;
+        held_ = 0, last_ = 0, any_ = false, sampled_ = false;
+        return file_ != nullptr;
+    }
+
+    void RecordInput::read(uint32_t frame, int player, PadInputState &out)
+    {
+        if (!file_)
+        {
+            inner_->read(frame, player, out);
+            return;
+        }
+        if (player != 0)
+        {
+            out = PadInputState{};
+            return;
+        }
+        if (frame == last_ && sampled_)
+        {
+            out = latched_;
+            return;
+        }
+        PadInputState device;
+        inner_->read(frame, player, device);
+        latched_ = PadInputState{};
+        latched_.connected = true;
+        latched_.buttons = device.buttons;
+        applyButtons(latched_);
+        sampled_ = true;
+        last_ = frame;
+        out = latched_;
+        for (int bit = 0; bit < 16; ++bit)
+        {
+            const uint16_t mask = static_cast<uint16_t>(1u << bit);
+            if ((device.buttons & mask) && !(held_ & mask))
+                since_[bit] = frame;
+            else if (!(device.buttons & mask) && (held_ & mask))
+                write(bit, frame);
+        }
+        held_ = device.buttons;
+    }
+
+    void RecordInput::write(int bit, uint32_t until)
+    {
+        static const char *const names[16] = {"SELECT", "L3",  "R3", "START", "UP", "RIGHT", "DOWN",   "LEFT",
+                                              "L2",     "R2",  "L1", "R1",    "TRIANGLE", "CIRCLE", "CROSS", "SQUARE"};
+        const uint32_t frames = until > since_[bit] ? until - since_[bit] : 1u;
+        std::fprintf(file_, "%s%u:%s/%u", any_ ? "," : "", since_[bit], names[bit], frames);
+        std::fflush(file_);
+        any_ = true;
+    }
+
+    void RecordInput::close()
+    {
+        if (!file_)
+            return;
+        for (int bit = 0; bit < 16; ++bit)
+            if (held_ & (1u << bit))
+                write(bit, last_ + 1u);
+        std::fprintf(file_, "\n");
+        std::fclose(file_);
+        file_ = nullptr;
     }
 
     void LiveScriptInput::read(uint32_t frame, int player, PadInputState &out)

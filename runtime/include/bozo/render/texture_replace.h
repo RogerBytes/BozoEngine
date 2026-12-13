@@ -24,6 +24,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -49,6 +50,14 @@ namespace bozo::render
         // The replacement of this texture: its copy when loaded; null with `loading` set while a worker reads it (queued on
         // the first call); null without it when there is none (no file, or one refused).
         std::shared_ptr<const Texture> find(const std::shared_ptr<const Texture> &source, bool &loading);
+
+        // With an active pack, a port can supply a replacement for an asset with no matching file.
+        // Return null if unavailable and set loading while a dependency is pending. The callback runs
+        // unlocked and may call find for another texture. Keep those lookups acyclic.
+        // Cache each result by source and generation() so repeated draws reuse the same Texture object.
+        // Pass an empty callback to unregister. A lookup already in progress may still finish.
+        using Derived = std::function<std::shared_ptr<const Texture>(const std::shared_ptr<const Texture> &source, bool &loading)>;
+        void setDerived(Derived derived);
 
         // Tests and checks: returns once the queue is empty and no worker is busy.
         void waitIdle();

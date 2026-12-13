@@ -10,6 +10,7 @@
 
 #include "bozo/app/app.h"
 #include "bozo/app/recomp_launcher.h"
+#include "bozo/app/settings_tabs.h"
 #include "bozo/render/renderer.h"
 #include "bozo/render/texture_replace.h"
 
@@ -168,7 +169,20 @@ namespace bozo::app::video
                     parseSwitch(value, settings.widescreen);
                 else if (name == "fast_forward")
                     parseFastForward(value, settings.fastForward);
+                else if (name == "vsync")
+                    parseSwitch(value, settings.vsync);
             }
+        }
+
+        // Keep the player's factor for when the pack is turned off. A port may register after startup.
+        bool g_disableUpscaleWithPack = false;
+        void applyUpscale(const Settings &settings)
+        {
+            g_disableUpscaleWithPack = ui::upscaleOffWithTexturePack();
+            auto upscale = settings.textureUpscale;
+            if (g_disableUpscaleWithPack && !texturePackFolder(settings.texturePack).empty())
+                upscale.factor = 1;
+            render::Renderer::instance().setTextureUpscale(upscale);
         }
 
         // The replacements' folder from the setting ("" the user folder's texture_pack if it exists, "off" none), and with
@@ -343,6 +357,19 @@ namespace bozo::app::video
         return (dir.empty() ? std::filesystem::path("video.ini") : dir / "video.ini").string();
     }
 
+    bool defaultVsync()
+    {
+#if defined(__linux__) || defined(_WIN32)
+        // The settings load before SDL selects a video driver. Keep sync on for X11 and unknown sessions,
+        // including Wine/Proton when the host session has not been passed through.
+        const char *session = std::getenv("XDG_SESSION_TYPE");
+        const char *display = std::getenv("WAYLAND_DISPLAY");
+        return !(session && std::string_view(session) == "wayland" && display && *display);
+#else
+        return true;
+#endif
+    }
+
     void loadAtStartup(int defaultWidth, int defaultHeight)
     {
         Settings settings;
@@ -381,6 +408,8 @@ namespace bozo::app::video
             parseSwitch(wide, settings.widescreen);
         if (const char *fast = std::getenv("PS2X_FAST_FORWARD"); fast && *fast)
             parseFastForward(fast, settings.fastForward);
+        if (const char *vsync = std::getenv("PS2X_VSYNC"); vsync && *vsync)
+            parseSwitch(vsync, settings.vsync);
         sanitize(settings);
         g_current = settings;
         g_current.mode = WindowMode::Windowed; // the window opens as a window; applyAtStartup goes on from there
@@ -396,7 +425,7 @@ namespace bozo::app::video
             applyWindow(g_current, target);
         render::Renderer::instance().setRenderScale(target.renderScale);
         render::Renderer::instance().setFrameRate(target.frameRate);
-        render::Renderer::instance().setTextureUpscale(target.textureUpscale);
+        applyUpscale(target);
         render::Renderer::instance().setTextureSmoothing(target.textureSmoothing);
         render::Renderer::instance().setAntiAliasing(target.antiAliasing);
         render::Renderer::instance().setSharpPixels(target.sharpPixels);
@@ -492,6 +521,8 @@ namespace bozo::app::video
             g_applyPending = false;
             apply();
         }
+        else if (g_disableUpscaleWithPack != ui::upscaleOffWithTexturePack())
+            applyUpscale(g_current);
         if (posted && posted->second && !save())
             std::fprintf(stderr, "[video] could not write %s\n", configPath().c_str());
     }
@@ -538,7 +569,7 @@ namespace bozo::app::video
             applyWindow(g_current, g_edited);
         render::Renderer::instance().setRenderScale(g_edited.renderScale);
         render::Renderer::instance().setFrameRate(g_edited.frameRate);
-        render::Renderer::instance().setTextureUpscale(g_edited.textureUpscale);
+        applyUpscale(g_edited);
         render::Renderer::instance().setTextureSmoothing(g_edited.textureSmoothing);
         render::Renderer::instance().setAntiAliasing(g_edited.antiAliasing);
         render::Renderer::instance().setSharpPixels(g_edited.sharpPixels);
@@ -583,6 +614,8 @@ namespace bozo::app::video
                 "# this one is minimised) or off (it runs on; PS2X_PAUSE_IN_BACKGROUND). fast_forward: the game's speed while\n"
                 "# fast forward is held (input.ini fast_forward; ` by default): 2x .. 10x or unlimited (as fast as the PC goes; PS2X_FAST_FORWARD).\n"
                 "# widescreen: on (a 16:9 picture where the game can show more at the sides; PS2X_WIDESCREEN) or off.\n"
+                "# vsync: on waits for the monitor. Off may reduce latency but can cause tearing (PS2X_VSYNC).\n"
+                "# Defaults to off in a detected Wayland session and on elsewhere. Applies at the game's frame rate.\n"
                 "\n[video]\n"
              << "size = " << s.width << "x" << s.height << "\n"
              << "mode = " << modeName(s.mode) << "\n"
@@ -597,6 +630,8 @@ namespace bozo::app::video
              << "pause_in_background = " << (s.pauseInBackground ? "on" : "off") << "\n"
              << "fast_forward = " << fastForwardName(s.fastForward) << "\n"
              << "widescreen = " << (s.widescreen ? "on" : "off") << "\n";
+        if (s.vsync != defaultVsync()) // written only when it differs from the system's default (unset: that default)
+            file << "vsync = " << (s.vsync ? "on" : "off") << "\n";
         if (!s.texturePack.empty())
             file << "texture_pack = " << s.texturePack << "\n";
         return static_cast<bool>(file);
