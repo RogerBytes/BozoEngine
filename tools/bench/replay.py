@@ -1416,7 +1416,7 @@ def main():
         first = min(f for k in match_screens for f in press_screens[k])
         a, size = match_clock
         print('the port, run 3 (the match\'s clock) ...', flush=True)
-        run3, _ = port_replay(args, game, script_path, end, [], f'replay-{args.name}-3', watch=[(a & ~3, 4)],
+        run3, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3', watch=[(a & ~3, 4)],
                               watch_frames=[(first - 4, end)])
         for f, found in ranges_by_frame(run3).items():
             if (a & ~3) in found:
@@ -1457,6 +1457,30 @@ def main():
                       f'pictures differing at frames {differ}'))
     lines.append(determinism)
     print(determinism, flush=True)
+    # A third run (the match's clock) told apart too: the port is not always the same (14/12: one run in four or five
+    # went otherwise in the match, at another frame each time: a defect of the port, told here). The pictures compared
+    # with PCSX2's are those two runs agree on.
+    reference = run1
+    if match_clock and match_screens:
+        def same(r1, r2):
+            return all(os.path.isfile(os.path.join(r, 'shots', f'frame_{f}.png')) for r in (r1, r2) for f in shots) and \
+                all(open(os.path.join(r1, 'shots', f'frame_{f}.png'), 'rb').read()
+                    == open(os.path.join(r2, 'shots', f'frame_{f}.png'), 'rb').read() for f in shots)
+        agree = {(1, 2): not differ, (1, 3): same(run1, run3), (2, 3): same(run2, run3)}
+        if not all(agree.values()):
+            odd = next((n for n in (1, 2, 3) if all(not v for k, v in agree.items() if n in k)
+                        and any(v for k, v in agree.items() if n not in k)), None)
+            lines.append('THE PORT IS NOT DETERMINISTIC: its runs ' + ', '.join(
+                f'{a} and {b} {"agree" if v else "differ"}' for (a, b), v in agree.items())
+                + (f' (run {odd} went otherwise: the other two are the reference)' if odd else ''))
+            if odd == 1:
+                reference = run2
+            if odd == 2:
+                lines.append('the random state and the pad were taken from run 2, the odd one: this replay is not '
+                             'to be trusted')
+            if odd == 3:
+                lines.append('the match\'s clock was taken from run 3, the odd one: this replay is not to be trusted')
+            print(lines[-1], flush=True)
     rec_anchors = anchors_of(screens1)
     if [s for _, s in rec_anchors] != [s for _, s in anchors]:
         lines.append('the replay did not go through the recording\'s screens: ' +
@@ -1465,7 +1489,7 @@ def main():
 
     pad_trace = []
     print('PCSX2 ...', flush=True)
-    run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(run1, 'shots'),
+    run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(reference, 'shots'),
                                       random_at, cursors, random_anchor, random_draw, random_frames, clocks,
                                       match_words, (match_clock, clock_values, match_screens), pad_word,
                                       pad_trace)
@@ -1504,7 +1528,7 @@ def main():
     from PIL import Image, ImageDraw
     w, h = 640, 480
     for n, f in enumerate(shots, 1):
-        port_path = os.path.join(run1, 'shots', f'frame_{f}.png')
+        port_path = os.path.join(reference, 'shots', f'frame_{f}.png')
         if f not in taken or not os.path.isfile(port_path):
             lines.append(f'screenshot {n} (port frame {f}): missing on a side')
             continue
