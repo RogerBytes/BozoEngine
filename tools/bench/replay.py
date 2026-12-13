@@ -1063,7 +1063,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     now = advance()
                 if now > target:
                     lines.append(f'PCSX2 went past the frame of a press: {now} for {target} (port frame {port_frame})')
-                if (downs and counters and counters[0] and k in counters[2]
+                if (counters and counters[0] and k in counters[2]
                         and all(g in counters[1] for g in (port_frame - 3, port_frame - 2, port_frame - 1))):
                     # A press of a match made when PCSX2's clock of the match is the port's at the frame before it
                     # (14/12: the fighters' frame count, PCSX2 2 frames behind the port at the round's start while the
@@ -1080,13 +1080,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             for _ in range(d):
                                 now = advance()
                             gate_ref = (k, port_frame, now)
+                            target = now  # the frames followed after this moment counted from here
                             counted['moved'] += 1
-                            lines.append(f'press at the port\'s frame {port_frame}: PCSX2 {d} frame(s) behind by the '
-                                         f'match\'s clock, pressed at its frame {now}')
-                        elif d < 0:
+                            lines.append(f'moment at the port\'s frame {port_frame}: PCSX2 {d} frame(s) behind by the '
+                                         f'match\'s clock (a frame its logic did not run), now at its frame {now}')
+                        elif -CLOCK_SPAN <= d < 0:
                             counted['unsure'] += 1
-                            lines.append(f'press at the port\'s frame {port_frame}: PCSX2 {-d} frame(s) AHEAD by the '
-                                         f'match\'s clock (pressed late)')
+                            lines.append(f'moment at the port\'s frame {port_frame}: PCSX2 {-d} frame(s) AHEAD by the '
+                                         f'match\'s clock (late)')
                         elif d == 0:
                             counted['ok'] += 1
                 if match_words and port_frame in match_words:
