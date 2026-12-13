@@ -30,3 +30,9 @@ skip 0x153ef0 random-stirring-while-waiting
 # at 0 for a button held: ffdf RIGHT, 7fdf RIGHT+SQUARE, ef9f RIGHT+TRIANGLE+DOWN). In the port, a press made for the
 # frame f shows there at the end of f+1. Read at every frame on both sides to see each press reach the game.
 pad 0x4733a0 player-1-buttons
+# The fighters' own frame count (14/12): a halfword at 0x4ba6d0 in fighter 1 (ShadowFighter1 0x4ba07c + 0x654, the
+# same at 0x4d7e50 in fighter 2), +1 at each frame of the match's logic, back to 0 at a new phase (the round's start).
+# PCSX2 was 10 frames behind the port by it in the intro and 2 at the round's start, while the presses kept the
+# port's spacing in PCSX2's frames (pad.txt: the same spacing): the computer then played otherwise. Each press of a
+# match is made when PCSX2's count is the port's at the frame before it.
+clock 0x4ba6d0 2 fighter-1-frame-count
