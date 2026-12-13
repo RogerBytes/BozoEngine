@@ -610,12 +610,22 @@ namespace bozo::app
                                        ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
         if (ImGui::Begin("##fps", nullptr, flags))
         {
-            // The game's frames a second: what the player gets (the presents can only show those).
+            // The pictures a second the player sees: the game's frames, or the presents while frames are drawn between
+            // them (a frame rate above the game's). Its colour is the game's own rate (the game's speed): green at 59 and
+            // over, yellow at 50, red below.
             const ImVec4 colour = gameFps >= 59.0 ? ImVec4(0.55f, 1.0f, 0.55f, 1.0f)
                                   : gameFps >= 50.0 ? ImVec4(1.0f, 0.85f, 0.35f, 1.0f)
                                                     : ImVec4(1.0f, 0.45f, 0.4f, 1.0f);
-            ImGui::TextColored(colour, "%.1f FPS", gameFps);
-            ImGui::TextDisabled("%.1f ms a frame, %.0f presents/s", frameMs, presentFps);
+            if (render::Renderer::instance().interpolating())
+            {
+                ImGui::TextColored(colour, "%.0f FPS", presentFps);
+                ImGui::TextDisabled("game %.1f a second, %.1f ms a frame", gameFps, frameMs);
+            }
+            else
+            {
+                ImGui::TextColored(colour, "%.1f FPS", gameFps);
+                ImGui::TextDisabled("%.1f ms a frame, %.0f pictures shown a second", frameMs, presentFps);
+            }
         }
         ImGui::End();
     }
@@ -990,7 +1000,8 @@ namespace bozo::app
             const int gameRate = measured > 0.0 ? static_cast<int>(std::lround(measured)) : 0;
             std::vector<std::pair<int, std::string>> rates = {
                 {0, gameRate > 0 ? "Game's (" + std::to_string(gameRate) + ")" : std::string("Game's")},
-                {-1, refresh > 0 ? "Monitor's (" + std::to_string(refresh) + ")" : std::string("Monitor's")}};
+                {-1, refresh > 0 ? "Monitor's (" + std::to_string(refresh) + ")" : std::string("Monitor's")},
+                {render::Renderer::kFrameRateUnlimited, "Unlimited"}};
             for (const int set : {current.frameRate, edited.frameRate})
                 if (set > 0 && std::none_of(rates.begin(), rates.end(), [&](const auto &r) { return r.first == set; }))
                     rates.emplace_back(set, std::to_string(set));
@@ -1004,7 +1015,7 @@ namespace bozo::app
             }
             const std::string note = "Above the game's rate, the frames between its own are drawn: smoother on a fast monitor, one "
                                      "frame (" + std::to_string(gameRate > 0 ? static_cast<int>(std::lround(1000.0 / gameRate)) : 17) +
-                                     " ms) more input lag. Experimental.";
+                                     " ms) more input lag. Unlimited draws as many as the PC can, without vsync. Experimental.";
             if (ui::choiceRow("Frame rate", withEnv(note, "PS2X_FRAME_RATE").c_str(), &index, names.data(), static_cast<int>(names.size())))
                 edited.frameRate = rates[static_cast<size_t>(index)].first;
         }

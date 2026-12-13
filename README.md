@@ -25,7 +25,8 @@ without writing them:
   - [texture upscaling](docs/texture-upscale.md) (2x, 4x) and the player's own
     [texture packs](docs/texture-replace.md) (PNG or BC7 DDS files drawn instead of the game's textures, made from the
     texture dump's files: `PS2X_TEXTURE_DUMP=1`);
-  - the frame rate: the game's, or the monitor's with the frames between interpolated.
+  - the frame rate: the game's, the monitor's, a set rate or unlimited (as many as the PC draws, without vsync),
+    above the game's with the frames between interpolated.
 - **A settings window made for a controller** (F2, or the gamepad's middle button): the game dimmed behind a panel,
   its sections on the left (LB / RB step through them), each setting a row saying what it does, switches and side by
   side choices instead of drop-down lists; `PS2X_UI_FONT` picks its font (the system's interface font by default).
