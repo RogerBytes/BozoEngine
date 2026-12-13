@@ -53,6 +53,7 @@ CURSOR_AFTER = 4    # PCSX2 run this many frames after a direction pressed again
 CURSOR_SETTLE = 20  # the port's memory after a screen's last direction, its cursor settled
 SETTLED_FRAMES = 15 # a menu's words standing still this long: set up, its first direction can go
 ANCHOR_AFTER_PRESS = 120  # a screen this soon after a press: its random state given at its first frame
+DRAW_SETTLE = 4     # frames a draw may take to write all its words
 DRAW_STEPS = 600    # frames PCSX2 is taken one by one, the random state held, waiting for its draw
 DRAW_WINDOW = 30    # the port's draw looked for up to this many frames after the screen's first frame
 ANCHOR_STEPS = 600  # frames PCSX2 is taken one by one to a screen whose first frame gets the random state
@@ -505,6 +506,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             return [pine.read_block(a - a % 8, ((a % 8 + n + 7) // 8) * 8)[a % 8:a % 8 + n] for a, n in words]
 
         draw_ref = {}  # screen index -> (the port's frame of its draw, PCSX2's)
+        draw_count = {'same': 0, 'other': 0}
 
         def held_draw(k):
             """The draw that comes with screen k (an opponent, a stage): the port drew it a little before its first
@@ -523,12 +525,23 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 advance()
                 now_values = draw_values(words)
                 if now_values != start:
-                    same = now_values == port_drawn
                     draw_ref[k] = (port_frame_drawn, frame_now())  # the screen lined up on its draw from here on
+                    for _ in range(DRAW_SETTLE):  # the drawn words may be written over a few frames
+                        if now_values == port_drawn:
+                            break
+                        advance()
+                        now_values = draw_values(words)
+                    same = now_values == port_drawn
                     lines.append(f'screen 0x{anchors[k][1]:x}: PCSX2 drew {steps + 1} frame(s) in, the random state held '
                                  f'at the port\'s: ' + ('the same draw' if same else 'ANOTHER draw (' + ' '.join(
                                      v.hex() for v in now_values) + ', the port: ' + ' '.join(
-                                     v.hex() for v in port_drawn) + ')'))
+                                     v.hex() for v in port_drawn) + '), the port\'s written over it so that the rest '
+                                     'can be compared (the draw itself differs: to look into)'))
+                    draw_count['same' if same else 'other'] += 1
+                    if not same:
+                        for (a, n), v in zip(words, port_drawn):
+                            for i in range(0, n, 4):
+                                pine.write32(a + i, int.from_bytes(v[i:i + 4], 'little'))
                     return
             lines.append(f'screen 0x{anchors[k][1]:x}: PCSX2 never drew within {DRAW_STEPS} frames')
 
@@ -789,6 +802,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             lines.append(message)
             print('\n' + message, flush=True)
         print(flush=True)
+        if random_draw:
+            lines.append(f'DRAWS: {draw_count["same"]} the same as the port\'s, {draw_count["other"]} different '
+                         f'(written over with the port\'s)')
         pine.close()
     finally:
         pad.close()
