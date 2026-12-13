@@ -64,6 +64,14 @@ namespace bozo::libs::mcimage
     // one, else write time, then the name), dates from their write times. Missing folder: none. More bytes than a
     // card holds: CardError.
     std::vector<Entry> readFolder(const std::filesystem::path &folder);
+    // The folder's saves without their bytes, in the same order (the settings window's list).
+    struct SaveInfo
+    {
+        std::string name;
+        uint64_t bytes = 0;
+        McDate modified;
+    };
+    std::vector<SaveInfo> listFolder(const std::filesystem::path &folder);
     // Whether a host folder on any system takes the name as it is: printable ASCII, none of \ / : * ? " < > |, no
     // space at either end, no dot at the end, not a Windows device's name (CON, NUL, COM1 ...), 31 bytes at most.
     bool hostName(const std::string &name);
@@ -88,6 +96,8 @@ namespace bozo::libs::mcimage
     // on are left as they are (CardError). Written whole to <card>.tmp, then renamed. Returns the saves written.
     std::vector<std::string> exportSaves(const std::filesystem::path &folder, const std::filesystem::path &card);
 
+    // A card's name as text to show (its bytes may be anything): what is not printable ASCII as "?".
+    std::string nameText(const std::string &name);
     // The current time on the card's clock (Japan time), and a card date as text ("2026-12-11 18:41").
     McDate nowOnCard();
     std::string dateText(const McDate &date);

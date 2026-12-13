@@ -364,7 +364,12 @@ namespace bozo::app
         };
         if (game.saveState && game.loadState)
             registerStateTab(saveState, loadState);
-        registerMemoryCardTab(game.memoryCards, [&game] { game.stop(); });
+        // (the window's own way out: a paused or held game is let go to reach its stop)
+        registerMemoryCardTab(game.memoryCards, [] {
+            SDL_Event quit{};
+            quit.type = SDL_EVENT_QUIT;
+            SDL_PushEvent(&quit);
+        });
         registerProfilerTab();
         profiler::registerThread("window"); // (this thread: the draw lists, the present)
         if (!normalPriority())

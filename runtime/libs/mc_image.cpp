@@ -183,16 +183,6 @@ namespace bozo::libs::mcimage
                    name.find('\0') == std::string::npos;
         }
 
-        // A name as text: a card's bytes may be anything.
-        std::string shown(const std::string &name)
-        {
-            std::string out = name.substr(0, 32);
-            for (char &c : out)
-                if (static_cast<unsigned char>(c) < 0x20 || static_cast<unsigned char>(c) > 0x7E)
-                    c = '?';
-            return out;
-        }
-
         std::string lowered(std::string name)
         {
             for (char &c : name)
@@ -205,7 +195,7 @@ namespace bozo::libs::mcimage
         void checkHostNames(const Entry &entry, int depth = 0)
         {
             if (!hostName(entry.name))
-                throw CardError("a name a host folder cannot take: " + shown(entry.name));
+                throw CardError("a name a host folder cannot take: " + nameText(entry.name));
             if (depth > 8)
                 throw CardError("folders nested too deep");
             std::set<std::string> names;
@@ -213,7 +203,7 @@ namespace bozo::libs::mcimage
             {
                 checkHostNames(child, depth + 1);
                 if (!names.insert(lowered(child.name)).second)
-                    throw CardError("two entries named " + shown(child.name) + " in " + shown(entry.name));
+                    throw CardError("two entries named " + nameText(child.name) + " in " + nameText(entry.name));
             }
         }
 
@@ -243,6 +233,15 @@ namespace bozo::libs::mcimage
             if (!out)
                 throw CardError(path.string() + ": cannot be written");
         }
+    }
+
+    std::string nameText(const std::string &name)
+    {
+        std::string out = name.substr(0, 32);
+        for (char &c : out)
+            if (static_cast<unsigned char>(c) < 0x20 || static_cast<unsigned char>(c) > 0x7E)
+                c = '?';
+        return out;
     }
 
     uint64_t Entry::size() const
@@ -476,7 +475,7 @@ namespace bozo::libs::mcimage
                 {
                     uint8_t *e = entries.data() + size_t(index) * 512;
                     if (!cardName(child.name))
-                        throw CardError("a name a card cannot take: " + shown(child.name));
+                        throw CardError("a name a card cannot take: " + nameText(child.name));
                     if (child.directory)
                     {
                         const uint32_t count = uint32_t(child.children.size() + 2);
@@ -638,6 +637,44 @@ namespace bozo::libs::mcimage
         return walk(folder, 0);
     }
 
+    std::vector<SaveInfo> listFolder(const fs::path &folder)
+    {
+        size_t entries = 0;
+        std::function<uint64_t(const fs::path &, int)> bytesOf = [&](const fs::path &dir, int depth) {
+            uint64_t total = 0;
+            if (depth > 8)
+                return total;
+            for (const Found &f : scan(dir))
+            {
+                if (++entries > kFolderEntries)
+                    throw CardError(folder.string() + ": more entries than a card holds");
+                std::error_code ec;
+                if (f.directory)
+                    total += bytesOf(f.path, depth + 1);
+                else if (const uintmax_t size = fs::file_size(f.path, ec); !ec)
+                    total += size;
+            }
+            return total;
+        };
+        std::vector<SaveInfo> out;
+        std::error_code ec;
+        if (!fs::is_directory(folder, ec))
+            return out;
+        for (const Found &f : scan(folder))
+        {
+            ++entries;
+            SaveInfo info;
+            info.name = f.name;
+            info.modified = fileDate(f.path);
+            if (f.directory)
+                info.bytes = bytesOf(f.path, 1);
+            else if (const uintmax_t size = fs::file_size(f.path, ec); !ec)
+                info.bytes = size;
+            out.push_back(std::move(info));
+        }
+        return out;
+    }
+
     bool hostName(const std::string &name)
     {
         if (!cardName(name) || name.front() == ' ' || name.back() == ' ' || name.back() == '.')
@@ -696,7 +733,7 @@ namespace bozo::libs::mcimage
         {
             if (!names.empty() && std::find(names.begin(), names.end(), save.name) == names.end())
                 continue;
-            const std::string name = shown(save.name);
+            const std::string name = nameText(save.name);
             try
             {
                 if (!taken.insert(lowered(save.name)).second)
