@@ -361,12 +361,14 @@ def shot_moments(anchors, end):
     return out
 
 
-def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=()):
+def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=()):
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name,
                '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path'],
                '--native-rand']
     if watch:
         command += ['--watch', ','.join(f'{a:x}' for a in watch)]
+        if watch_frames:
+            command += ['--watch-frames', ','.join(f'{a}-{b}' for a, b in watch_frames)]
     if ram:
         command += ['--ram', ','.join(str(f) for f in sorted(set(ram)))]
     if args.visible:
@@ -1005,7 +1007,8 @@ def main():
     run2, screens2 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-2',
                                  ram=sorted({f - 1 for f in sync} | cursor_frames | {anchors[k][0] for k in anchor_random}
                                             | {f for fs in draw_frames.values() for f in fs}),
-                                 watch=random_words(random_state) if random_state else ())
+                                 watch=random_words(random_state) if random_state else (),
+                                 watch_frames=[(f - 1, f + FOLLOW_AFTER) for f in sync])
     random_frames = random_by_frame(run2, random_state, {g for f in sync for g in range(f - 1, f + FOLLOW_AFTER)}) \
         if random_state else {}
     lines.append(f'random state at every frame\'s end in the port\'s run 2: {len(random_frames)} frames')
