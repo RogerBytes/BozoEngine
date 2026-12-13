@@ -352,6 +352,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         todo.setdefault(check['at'], []).append(('cursor', f))
     order = sorted(todo)
     triggers = screen_triggers(anchors, presses)
+    # the random state held from the last moment before each of the port's draws (13/12: PCSX2 drew before its screen
+    # came in one run, after it in another: its loads vary)
+    hold_after = {}
+    for k, draw in (random_draw or {}).items():
+        before = [m for m in order if m < draw[4]]
+        if before:
+            hold_after[max(before)] = k
 
     pad = vpad.VirtualPad()
     time.sleep(0.5)
@@ -547,8 +554,6 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             lines.append(f'screen 0x{anchors[k][1]:x}: PCSX2\'s memory written (ram/pcsx2_'
                                          f'{anchors[k][0]}.bin, its frame {frame_now()})')
                         give_random(random_anchor[k], f'screen 0x{anchors[k][1]:x} (the port\'s {anchors[k][0]})')
-                        if random_draw and k in random_draw:
-                            held_draw(k)
                         return
             resume()
             base = anchor_at.get(k - 1, 0)
@@ -769,6 +774,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 for kind, what in todo[port_frame]:
                     if kind == 'shot':
                         shot(what)
+                if port_frame in hold_after:
+                    held_draw(hold_after[port_frame])
                 spent = time.monotonic() - started
                 left = spent / (n + 1) * (len(order) - n - 1)
                 print(f'\rPCSX2: {n + 1}/{len(order)} moments (frame {frame_now()}), about {left / 60:.0f} min left   ',
@@ -865,6 +872,11 @@ def main():
     # the screens that come soon after a press (a menu's choice, a match after the character select): the random
     # state given at their first frame
     draws = load_draws(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    # The drawn words are given with the random state too (13/12: in an arena fight the computer's cursor walks at
+    # random over the characters during the whole character select and its pick is drawn from where it stands: the
+    # same random state with its cursor elsewhere still gave another opponent).
+    if random_state and draws:
+        random_state = random_state + [{'pointer': None, 'address': a, 'size': n} for a, n in draws]
     anchor_random = sorted(k for k in range(1, len(anchors)) if any(
         0 <= anchors[k][0] - f <= ANCHOR_AFTER_PRESS for f, _, _ in presses)) if random_state else []
     # the port's memory on every frame from the last press before such a screen to a little after its first frame:
@@ -929,6 +941,9 @@ def main():
             path = os.path.join(run2, 'ram', f'ram_{anchors[k][0]}.bin')
             if os.path.isfile(path):
                 random_anchor[k] = state_parts(path, random_state)
+                if k in random_draw:  # its draw is held and checked, never written over (a wrong draw stays visible)
+                    random_anchor[k] = [(part, data) for part, data in random_anchor[k]
+                                        if (part['address'], part['size']) not in draws]
                 if not args.state_dumps:
                     os.remove(path)
         lines.append('random state ' + ', '.join(describe_part(p) for p in random_state) +
