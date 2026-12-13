@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""The bench's command queue: runs the bench's own tools, one after another, from files dropped in a folder.
+
+  python3 bench_queue.py      leave it running in a terminal; Ctrl+C stops it (and the command it is running)
+
+Each request is a file queue/<name>.cmd holding one line: a bench tool and its arguments, e.g.
+  port.py --pad-script games/sc3_pal/records/partie1/pad_script.txt --frames 1800 --shots 1792 --name test
+Only the bench's tools are run (ALLOWED below), as `python3 <tool> <arguments>` in the bench's folder, never through
+a shell: no other program, no pipes, no redirections. The built-in "kill-port" (nothing else on the line) stops a
+port left running (sc3.exe) before the next run.
+
+While it runs, the request is renamed <name>.running; its output (standard output and errors) goes to <name>.out as
+it comes; at the end <name>.done holds "exit <code>" and the time it took. Requests run in their names' order.
+"""
+import os
+import shlex
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+QUEUE = os.path.join(HERE, 'queue')
+ALLOWED = {'port.py', 'replay.py', 'build.py', 'discover.py', 'probe.py', 'capture_test.py', 'exact_test.py'}
+POLL = 1.0
+
+
+def say(text):
+    print(time.strftime('%H:%M:%S ') + text, flush=True)
+
+
+def parse(line):
+    """(argv, None) for a request allowed, (None, why) otherwise."""
+    try:
+        words = shlex.split(line)
+    except ValueError as e:
+        return None, f'unreadable: {e}'
+    if not words:
+        return None, 'empty'
+    if words == ['kill-port']:
+        return ['pkill', '-f', r'sc3\.exe'], None
+    tool = words[0]
+    if tool not in ALLOWED or os.path.basename(tool) != tool:
+        return None, f'not a bench tool: {tool} (allowed: {", ".join(sorted(ALLOWED))})'
+    if not os.path.isfile(os.path.join(HERE, tool)):
+        return None, f'not found: {tool}'
+    return [sys.executable, os.path.join(HERE, tool)] + words[1:], None
+
+
+def run(name):
+    base = os.path.join(QUEUE, name)
+    running = base + '.running'
+    try:
+        os.rename(base + '.cmd', running)
+    except OSError:
+        return
+    line = open(running, encoding='utf-8').read().strip().splitlines()
+    line = line[0] if line else ''
+    argv, why = parse(line)
+    started = time.monotonic()
+    with open(base + '.out', 'w', encoding='utf-8') as out:
+        if argv is None:
+            out.write(f'refused: {why}\n')
+            code = 'refused'
+            say(f'{name}: refused ({why})')
+        else:
+            say(f'{name}: {line}')
+            process = subprocess.Popen(argv, cwd=HERE, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                       start_new_session=True)
+            try:
+                code = process.wait()
+            except KeyboardInterrupt:
+                os.killpg(process.pid, signal.SIGINT)
+                try:
+                    process.wait(20)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                with open(base + '.done', 'w', encoding='utf-8') as done:
+                    done.write(f'exit interrupted after {time.monotonic() - started:.0f} s\n')
+                os.remove(running)
+                raise
+    seconds = time.monotonic() - started
+    with open(base + '.done', 'w', encoding='utf-8') as done:
+        done.write(f'exit {code} after {seconds:.0f} s\n')
+    os.remove(running)
+    say(f'{name}: exit {code} after {seconds:.0f} s')
+
+
+def main():
+    os.makedirs(QUEUE, exist_ok=True)
+    for f in os.listdir(QUEUE):  # a request left running by a stop: told as interrupted
+        if f.endswith('.running'):
+            name = f[:-len('.running')]
+            with open(os.path.join(QUEUE, name + '.done'), 'w', encoding='utf-8') as done:
+                done.write('exit interrupted (the queue stopped)\n')
+            os.remove(os.path.join(QUEUE, f))
+    say(f'waiting for requests in {QUEUE} (Ctrl+C to stop)')
+    try:
+        while True:
+            names = sorted(f[:-len('.cmd')] for f in os.listdir(QUEUE) if f.endswith('.cmd'))
+            for name in names:
+                run(name)
+            if not names:
+                time.sleep(POLL)
+    except KeyboardInterrupt:
+        say('stopped')
+
+
+if __name__ == '__main__':
+    main()
