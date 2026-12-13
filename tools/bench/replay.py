@@ -265,39 +265,32 @@ def native_rand(run):
 
 
 def random_words(random_state):
-    """The 32-bit words of the random state at fixed addresses (watched in the port at every frame's end)."""
-    out = []
-    for part in random_state:
-        if part['pointer'] is None and not part.get('native'):
-            out += [part['address'] + i for i in range(0, part['size'], 4)]
-    return out
+    """[(address, bytes)] of the random state's blocks at fixed addresses (watched in the port at every frame's end)."""
+    return [(part['address'], part['size']) for part in random_state
+            if part['pointer'] is None and not part.get('native')]
 
 
 def random_by_frame(run, random_state, wanted):
     """{frame: [(part, its bytes)]} of the random state at the end of the frames wanted in a port run (its log:
-    "[bench] frame N watch" for the words, "[bench] frame N rand" for a native rand): what PCSX2 is given frame by
-    frame."""
+    "[bench] frame N range 0xADDRESS <hex>" for the blocks, "[bench] frame N rand" for a native rand): what PCSX2 is
+    given frame by frame (wanted None: every frame)."""
     log = os.path.join(run, 'port.log')
-    words, native = {}, native_rand(run)
+    blocks, native = {}, native_rand(run)
     if os.path.isfile(log):
         for line in open(log, encoding='utf-8', errors='replace'):
-            m = re.match(r'\[bench\] frame (\d+) watch (.*)', line)
-            if m and int(m.group(1)) in wanted:
-                words[int(m.group(1))] = {int(a, 16): int(v, 16) for a, v in re.findall(r'0x([0-9a-f]+)=0x([0-9a-f]+)',
-                                                                                    m.group(2))}
+            m = re.match(r'\[bench\] frame (\d+) range 0x([0-9a-f]+) ([0-9a-f]*)', line)
+            if m and (wanted is None or int(m.group(1)) in wanted):
+                blocks.setdefault(int(m.group(1)), {})[int(m.group(2), 16)] = bytes.fromhex(m.group(3))
     out = {}
-    for f, values in words.items():
+    for f, found in blocks.items():
         parts = []
         for part in random_state:
             if part.get('native'):
                 if f in native:
                     parts.append((part, native[f].to_bytes(8, 'little')[:part['size']]))
                 continue
-            if part['pointer'] is not None:
-                continue
-            data = b''.join(values.get((part['address'] + i) & 0x1FFFFFC, 0).to_bytes(4, 'little')
-                            for i in range(0, part['size'], 4))
-            parts.append((part, data))
+            if part['pointer'] is None and (part['address'] & 0x1FFFFFF) in found:
+                parts.append((part, found[part['address'] & 0x1FFFFFF][:part['size']]))
         out[f] = parts
     return out
 
@@ -381,7 +374,7 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
                '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path'],
                '--native-rand']
     if watch:
-        command += ['--watch', ','.join(f'{a:x}' for a in watch)]
+        command += ['--watch-ranges', ','.join(f'{a:x}:{n:x}' for a, n in watch)]
         if watch_frames:
             command += ['--watch-frames', ','.join(f'{a}-{b}' for a, b in watch_frames)]
     if ram:
@@ -888,7 +881,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 # speed allows: given once at the press, it was another by the opponent's draw 14 frames later):
                 # PCSX2 one frame at a time up to the next moment, the port's state at the same frame given before each.
                 if downs and random_at and port_frame in random_at:
-                    follow_until = port_frame + FOLLOW_AFTER
+                    follow_until = 10 ** 9 if args.follow_all else port_frame + FOLLOW_AFTER
                 if random_frames and port_frame < follow_until:
                     stop = min(order[n + 1] if n + 1 < len(order) else port_frame + 1, follow_until)
                     pause()
@@ -940,6 +933,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('name', help='the record (games/<game>/records/NAME, made by port.py --record NAME)')
     parser.add_argument('--visible', action='store_true', help='the windows shown')
+    parser.add_argument('--follow-all', action='store_true',
+                        help="the random state given to PCSX2 at every frame from the first press given it to the end "
+                             "(default: FOLLOW_AFTER frames after each): slower, for a match whose computer draws as it "
+                             "fights")
     parser.add_argument('--state-dumps', action='store_true',
                         help="the game's whole memory kept on both sides at the first frame of each screen that follows "
                              "a press (the port's run 2: ram/ram_<frame>.bin; PCSX2's run: ram/pcsx2_<port's frame>.bin, "
@@ -1022,12 +1019,13 @@ def main():
         for k in anchor_random:
             last = max(f for f, _, _ in presses if f <= anchors[k][0])
             draw_frames[k] = list(range(last, anchors[k][0] + DRAW_WINDOW + 1))
+    follow_wanted = {g for f in sync for g in range(f - 1, f + FOLLOW_AFTER)}
     run2, screens2 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-2',
                                  ram=sorted({f - 1 for f in sync} | cursor_frames | {anchors[k][0] for k in anchor_random}
                                             | {f for fs in draw_frames.values() for f in fs}),
                                  watch=random_words(random_state) if random_state else (),
-                                 watch_frames=[(f - 1, f + FOLLOW_AFTER) for f in sync])
-    random_frames = random_by_frame(run2, random_state, {g for f in sync for g in range(f - 1, f + FOLLOW_AFTER)}) \
+                                 watch_frames=[] if args.follow_all else [(f - 1, f + FOLLOW_AFTER) for f in sync])
+    random_frames = random_by_frame(run2, random_state, None if args.follow_all else follow_wanted) \
         if random_state else {}
     lines.append(f'random state at every frame\'s end in the port\'s run 2: {len(random_frames)} frames')
     random_draw = {}

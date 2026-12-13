@@ -522,7 +522,10 @@ def main():
     parser.add_argument('--vblank-log', action='store_true', help="each frame's vblanks in the port's log (PS2X_VBLANK_LOG)")
     parser.add_argument('--watch', help="these words of the game's memory (hexadecimal, comma-separated) in the port's log "
                                         "at each frame's end (PS2X_WATCH; a build with patches/bozoengine-watch-poke)")
-    parser.add_argument('--watch-frames', help="FIRST-LAST[,...]: --watch's words written on these frames only "
+    parser.add_argument('--watch-ranges', help="ADDRESS:BYTES[,...] (hexadecimal): these blocks of the game's memory in "
+                                               "the port's log at each frame's end, one hexadecimal run each "
+                                               "(PS2X_WATCH_RANGES; a build with patches/bozoengine-watch-ranges)")
+    parser.add_argument('--watch-frames', help="FIRST-LAST[,...]: --watch's words and --watch-ranges' blocks written on these frames only "
                                                "(PS2X_WATCH_FRAMES; a build with patches/bozoengine-watch-frames)")
     parser.add_argument('--poke', help="FRAME:ADDRESS=VALUE[,...] (address and value hexadecimal): written into the game's "
                                        "memory at the end of that frame (PS2X_POKE; the same build)")
@@ -590,6 +593,8 @@ def main():
         base_env['PS2X_VBLANK_LOG'] = '1'
     if args.watch:
         base_env['PS2X_WATCH'] = args.watch
+    if args.watch_ranges:
+        base_env['PS2X_WATCH_RANGES'] = args.watch_ranges
     if args.watch_frames:
         base_env['PS2X_WATCH_FRAMES'] = args.watch_frames
     if args.poke:
