@@ -365,8 +365,20 @@ namespace
         };
         const uint32_t attr[5] = {0u, 0x90000u}, read[5] = {0u, 0x90100u};
         const auto ram16 = [&](uint32_t at) { return host.r32(at) & 0xFFFFu; };
-        effect(2u, 0x1111u, 0x2222u, 5u, 6u);
+        for (const uint32_t mode : {7u, 2u, 8u, 3u})
+        {
+            effect(mode, 0x1111u, 0x2222u, 5u, 6u);
+            eq("sceSdSetEffectAttr", sd.call(23u, attr, 0u, r) && r == 0u, 1);
+            sd.call(24u, read, 0u, r);
+            const bool timed = mode == 7u || mode == 8u;
+            eq("SetEffectAttr: delay", host.r32(0x9010Cu), timed ? 5 : 0);
+            eq("SetEffectAttr: feedback", host.r32(0x90110u), timed ? 6 : 0);
+        }
+        effect(10u, 0u, 0u, 0u, 0u);
         sd.call(23u, attr, 0u, r);
+        eq("SetEffectAttr: a bad mode", static_cast<int32_t>(r), -100);
+        sd.call(24u, read, 0u, r);
+        eq("SetEffectAttr: invalid mode preserves the effect", host.r32(0x90104u), 3);
         effect(3u, 0x3333u, 0x3333u, 7u, 8u);
         eq("sceSdSetEffectMode", sd.call(32u, attr, 0u, r) && r == 0u, 1);
         sd.call(24u, read, 0u, r);
