@@ -31,6 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bench_game  # noqa: E402
 import probe  # noqa: E402
+import ps2_disc  # noqa: E402
 import vpad  # noqa: E402
 from pine import Pine  # noqa: E402
 
@@ -54,6 +55,7 @@ CURSOR_SETTLE = 20  # the port's memory after a screen's last direction, its cur
 SETTLED_FRAMES = 15 # a menu's words standing still this long: set up, its first direction can go
 CLOCK_WORDS = 200   # in-game counters (+1 a frame) read in PCSX2 to put a press on the port's frame exactly
 CLOCK_SPAN = 120    # a counter this far from the port's value or nearer is taken (a whole-run counter is far off)
+CLOCK_AGREE = 3     # the counters' frame taken only this near the screen's own count (14/12: menu counters misled)
 FOLLOW_AFTER = 60   # frames after each press given the random state: PCSX2 frame by frame, the port's state each frame
 ANCHOR_AFTER_PRESS = 120  # a screen this soon after a press: its random state given at its first frame
 DRAW_SETTLE = 4     # frames a draw may take to write all its words
@@ -143,6 +145,35 @@ def load_decided(path):
         if m:
             out.append((int(m.group(1), 16), int(m.group(2))))
     return out
+
+
+def load_skips(path):
+    """[(address, what)] of the game's functions made to return at once on both sides during the bench's runs
+    (games/<game>/state.txt: "skip <address> [what]"): the port through its PS2X_SKIP (port.py --skip), PCSX2 through a
+    patch (a .pnach in the run's cheats folder: "jr ra" and "nop" at the function's first two words). For a function
+    whose work depends on the machine's speed and changes the game's state (14/12, Soulcalibur III's 0x153ef0: the
+    random generators stirred as long as the game waits), which no frame-exact replay can match otherwise."""
+    if not os.path.isfile(path):
+        return []
+    out = []
+    for line in open(path, encoding='utf-8'):
+        m = re.match(r'skip\s+0x([0-9a-fA-F]+)\s*([^#]*)', line)
+        if m:
+            out.append((int(m.group(1), 16), m.group(2).strip()))
+    return out
+
+
+SKIP_WORDS = (0x03E00008, 0x00000000)  # jr ra; nop
+
+
+def skip_pnach(skips):
+    """The .pnach lines of the skips (a patch applied at every frame, from PCSX2's documented pnach format)."""
+    lines = ['// The bench (tools/bench/replay.py): game functions made to return at once, as in the port (PS2X_SKIP).']
+    for address, what in skips:
+        lines.append(f'// {what or "skip"}')
+        for i, word in enumerate(SKIP_WORDS):
+            lines.append(f'patch=1,EE,{address + 4 * i:08X},word,{word:08X}')
+    return '\n'.join(lines) + '\n'
 
 
 def load_draws(path):
@@ -397,6 +428,8 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name,
                '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path'],
                '--native-rand']
+    if getattr(args, 'skips', None):
+        command += ['--skip', ','.join(f'{a:x}' for a, _ in args.skips)]
     if watch:
         command += ['--watch-ranges', ','.join(f'{a:x}:{n:x}' for a, n in watch)]
         if watch_frames:
@@ -443,6 +476,26 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     settings['Hotkeys'] = {'Screenshot': 'SDL-0/Guide', 'TogglePause': 'SDL-1/FaceSouth', 'FrameAdvance': 'SDL-1/FaceEast'}
     settings['Folders'] = {'MemoryCards': cards, 'Snapshots': shots_dir}
     settings['MemoryCards'] = {'Slot1_Enable': 'true', 'Slot1_Filename': 'Mcd001.ps2', 'Slot2_Enable': 'false'}
+    skips = getattr(args, 'skips', None) or []
+    restore = {}
+    if skips:  # the skips as a patch in the run's own cheats folder, cheats on for this run only (put back after)
+        cheats = os.path.join(run, 'cheats')
+        os.makedirs(cheats)
+        name, elf = ps2_disc.boot_elf(iso)
+        crc = ps2_disc.elf_crc(elf)
+        for address, _ in skips:
+            had = ps2_disc.elf_words(elf, address, len(SKIP_WORDS))
+            if had is None or tuple(had) == SKIP_WORDS:
+                raise SystemExit(f'skip 0x{address:x}: not a function of {name} (its words: {had})')
+        for file_name in (f'{game["game"]["serial"]}_{crc:08X}.pnach', f'{crc:08X}.pnach'):
+            with open(os.path.join(cheats, file_name), 'w', encoding='utf-8') as fh:
+                fh.write(skip_pnach(skips))
+        restore = {'EmuCore': {'EnableCheats': probe.get_ini(probe.INI, 'EmuCore', 'EnableCheats') or 'false'},
+                   'Folders': {'Cheats': probe.get_ini(probe.INI, 'Folders', 'Cheats') or 'cheats'}}
+        settings['EmuCore'] = dict(settings['EmuCore'], EnableCheats='true')
+        settings['Folders']['Cheats'] = cheats
+        lines.append('skipped on both sides: ' + ', '.join(f'0x{a:x} ({w})' for a, w in skips)
+                     + f' (PCSX2: patch {crc:08X} in the run\'s cheats folder)')
     environment = dict(os.environ)
     environment.update(probe.PAD_ENVIRONMENT)
     environment['SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT'] = (f'0x{vpad.KIND_VENDOR:04x}/0x{vpad.KIND_PRODUCT:04x},'
@@ -533,6 +586,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             if k < len(anchors) and scene == anchors[k][1]:
                 anchor_at[k] = frame
                 lines.append(f'PCSX2 frame {frame:6d}: screen 0x{scene:x} (the port\'s {anchors[k][0]})')
+                if k == 0:
+                    for address, _ in skips:  # the patch really there: else the two sides would draw otherwise
+                        got = tuple(pine.read32(address + 4 * i) for i in range(len(SKIP_WORDS)))
+                        if got != SKIP_WORDS:
+                            raise SystemExit(f'PCSX2 did not take the skip patch at 0x{address:x} (its words: '
+                                             + ' '.join(f'{w:08x}' for w in got) + '): cheats folder or name')
+                    if skips:
+                        lines.append('PCSX2: skip patch in place')
 
         def apply_directions():
             for axis in 'XY':
@@ -868,6 +929,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     run_to(target - MARGIN)
                     pause()
                     off = clock_offset(clocks[port_frame])
+                    if off is not None and abs(frame_now() + off - target) > CLOCK_AGREE:
+                        lines.append(f'press at the port\'s frame {port_frame}: the game\'s counters say PCSX2 frame '
+                                     f'{frame_now() + off}, the screen\'s count {target}: not taken')
+                        off = None
                     if off is not None:
                         if off < 0:
                             lines.append(f'press at the port\'s frame {port_frame}: PCSX2 {-off} frame(s) past the '
@@ -979,6 +1044,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             pcsx2.kill()
         if compositor:
             compositor.close()
+        if restore:
+            probe.set_ini(probe.INI, restore)
     return run, taken, seen
 
 
@@ -1019,6 +1086,9 @@ def main():
              f'port\'s frame {end}']
     print(lines[0], flush=True)
 
+    args.skips = load_skips(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    if args.skips:
+        lines.append('skipped on both sides (state.txt): ' + ', '.join(f'0x{a:x}' for a, _ in args.skips))
     # The port, twice (the same script both times: the runs must be the same).
     script_path = os.path.join(game['runs'], f'replay-{args.name}.txt')
     shutil.copy(os.path.join(folder, 'pad_script.txt'), script_path)

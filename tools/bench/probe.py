@@ -130,6 +130,21 @@ def png_whole(path):
         return False
 
 
+def get_ini(path, section, key):
+    """A key's value in a section, or None."""
+    if not os.path.exists(path):
+        return None
+    inside = False
+    for line in open(path, encoding='utf-8').read().split('\n'):
+        if line.startswith('['):
+            inside = line.strip() == f'[{section}]'
+        elif inside:
+            m = re.match(rf'{re.escape(key)}\s*=\s*(.*)', line)
+            if m:
+                return m.group(1).strip()
+    return None
+
+
 def set_ini(path, settings):
     """Each key set in its section (added when missing); the rest of the file as it was."""
     lines = open(path, encoding='utf-8').read().split('\n') if os.path.exists(path) else []

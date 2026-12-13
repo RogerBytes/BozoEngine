@@ -91,6 +91,27 @@ def elf_layout(elf):
     return (start, end), sorted(sections, key=lambda s: s[1])
 
 
+def elf_crc(elf):
+    """PCSX2's number for a game's executable (the name of its .pnach files): every 32-bit little-endian word of the
+    file XORed together."""
+    crc = 0
+    for (word,) in struct.iter_unpack('<I', elf[:len(elf) // 4 * 4]):
+        crc ^= word
+    return crc
+
+
+def elf_words(elf, address, count):
+    """The executable's `count` words at a memory address (from its loaded segments), or None."""
+    phoff = struct.unpack_from('<I', elf, 0x1C)[0]
+    phentsize, phnum = struct.unpack_from('<HH', elf, 0x2A)
+    for i in range(phnum):
+        kind, offset, vaddr, _, filesz, _ = struct.unpack_from('<IIIIII', elf, phoff + i * phentsize)
+        if kind == 1 and vaddr <= address and address + 4 * count <= vaddr + filesz:
+            at = offset + address - vaddr
+            return list(struct.unpack_from(f'<{count}I', elf, at))
+    return None
+
+
 def game_memory(iso_path):
     """{'elf': name, 'start', 'end', 'sections': [[name, address, size]]} for the disc's game."""
     name, elf = boot_elf(iso_path)

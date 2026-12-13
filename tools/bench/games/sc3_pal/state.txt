@@ -20,3 +20,9 @@ decided 0x4d77e0 16 opponent-numbers
 decided 0x4f6bc8 16 opponent-numbers-2
 decided 0x4f2e48 8 opponent-other-numbering
 decided 0xc48800 4 opponent-byte
+# The random library's 0x153ef0 (14/12), called by the game's wait loops (0x12e7f0, 0x12ec68, 0x219698): it reseeds the
+# twister from rand() at each new frame and stirs every generator as long as the game waits, as many times as the
+# machine's speed allows (about 11,000 times a frame in the port, another count in PCSX2, also within a frame). No
+# frame-exact replay can match that: the computer's fight went another way. Made to return at once on both sides
+# during the bench's runs (the port: PS2X_SKIP; PCSX2: a patch); its callers do not read its result.
+skip 0x153ef0 random-stirring-while-waiting
