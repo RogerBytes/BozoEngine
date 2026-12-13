@@ -65,6 +65,7 @@ DRAW_WINDOW = 30    # the port's draw looked for up to this many frames after th
 ANCHOR_STEPS = 600  # frames PCSX2 is taken one by one to a screen whose first frame gets the random state
 CURSOR_LARGEST = 4096  # a cursor's word stays below this
 CURSOR_STEP = 16    # and moves by at most this much a direction
+PAD_SETTLE = 0.25   # seconds between a change of the virtual pad and the next frame let go (PCSX2 paused)
 MATCH_PRESSES = 30  # a screen with more presses than this is a match: its presses put on the game's own counters
 COUNTER_VOTES = 3   # counters that must agree to move a press in a match
 CURSOR_PRESSES = 12 # cursors looked for on screens with at most this many direction presses (a menu, not a match)
@@ -1128,6 +1129,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         apply_directions()
                     else:
                         pad.set(what, kind == 'down')
+                if any(kind in ('down', 'up') for kind, _ in todo[port_frame]):
+                    # PCSX2 paused: its input read the virtual pad before the next frame is let go (14/12: pressed and
+                    # advanced at once, a change reached the game a frame late one time in several, by pad.txt)
+                    time.sleep(PAD_SETTLE)
                 for kind, what in todo[port_frame]:
                     if kind == 'cursor':
                         moved_at = check_cursor(what, cursors[what], port_frame)
