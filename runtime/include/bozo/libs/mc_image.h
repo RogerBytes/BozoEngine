@@ -46,16 +46,24 @@ namespace bozo::libs::mcimage
     void pageSpare(const uint8_t *page, uint8_t out[kSpare]);
 
     // The card's saves (the root's entries, in their order). badPages: the pages whose ECC is wrong (page 1, the
-    // superblock cluster's second page, left out: PCSX2's own cards keep bytes there under an empty page's ECC).
+    // superblock cluster's second page, left out: PCSX2's own cards keep bytes there under an empty page's ECC). The
+    // file is not trusted: another size, a field or a cluster chain out of bounds, a cluster two entries share (a loop
+    // among them), a folder too large or nested too deep is a CardError; no entry's name is checked here (writeSave
+    // does).
     std::vector<Entry> readCard(const std::vector<uint8_t> &image, std::vector<uint32_t> *badPages = nullptr);
     std::vector<Entry> readCardFile(const std::filesystem::path &path);
     // A newly formatted card holding these saves, with its ECC (CardError when they do not fit).
     std::vector<uint8_t> buildCard(const std::vector<Entry> &saves);
 
     // A port's card folder (mc0): its saves, files in the order McCard lists them (creation time where the host keeps
-    // one, else write time, then the name), dates from their write times. Missing folder: none.
+    // one, else write time, then the name), dates from their write times. Missing folder: none. More bytes than a
+    // card holds: CardError.
     std::vector<Entry> readFolder(const std::filesystem::path &folder);
-    // A save written as <folder>/<name>, its files' write times its dates. A name a host folder cannot take: CardError.
+    // Whether a host folder on any system takes the name as it is: printable ASCII, none of \ / : * ? " < > |, no
+    // space at either end, no dot at the end, not a Windows device's name (CON, NUL, COM1 ...), 31 bytes at most.
+    bool hostName(const std::string &name);
+    // A save written as <folder>/<name>, its files' write times its dates. A name hostName refuses, its own or one
+    // inside it, or two names in a folder that differ by case only: CardError, before anything is written.
     void writeSave(const Entry &save, const std::filesystem::path &folder);
 
     // The saves named (all when `names` is empty) copied from a card into a card folder. A save already there is
