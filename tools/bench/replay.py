@@ -1216,6 +1216,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         if compositor:
             compositor.close()
         if restore:
+            # PCSX2 writes its settings back when it quits, from the AppImage's own process (still running once the
+            # launcher is gone): waited for, then the settings put back (14/12: put back too soon, they were written
+            # over with this run's).
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and subprocess.run(['pgrep', '-f', '-i', 'pcsx2'], capture_output=True).returncode == 0:
+                time.sleep(0.5)
+            time.sleep(1)
             probe.set_ini(probe.INI, {sec: {k: v for k, v in kv.items() if v is not None} for sec, kv in restore.items()})
             for sec, kv in restore.items():
                 for k, v in kv.items():
