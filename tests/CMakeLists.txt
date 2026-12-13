@@ -54,7 +54,7 @@ add_test(NAME frame_pacer_pause COMMAND bozo-frame-pacer-pause-tests)
 
 # RecompLauncher's variables (bozo/app/recomp_launcher.h): present only with RECOMPLAUNCHER=1, its mode and controller.
 add_executable(bozo-recomp-launcher-tests app/recomp_launcher_tests.cpp)
-target_include_directories(bozo-recomp-launcher-tests PRIVATE ${PROJECT_SOURCE_DIR}/runtime/include)
+target_include_directories(bozo-recomp-launcher-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../runtime/include)
 if(MINGW)
   target_link_options(bozo-recomp-launcher-tests PRIVATE -static)
 endif()
@@ -633,9 +633,9 @@ if(BOZO_PS1)
     OUTPUT ${ps1_lift_dir}/t_00.cpp ${ps1_lift_dir}/t_table.cpp ${ps1_lift_dir}/t_funcs.h
     COMMAND ${CMAKE_COMMAND} -E make_directory ${ps1_lift_dir}
     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/lifter_case.py ${ps1_lift_dir}/case.exe
-    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${ps1_lift_dir}/case.exe ${ps1_lift_dir}
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift.py ${ps1_lift_dir}/case.exe ${ps1_lift_dir}
             --prefix t --files 1
-    DEPENDS ps1/lifter_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    DEPENDS ps1/lifter_case.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_mips.py
     COMMENT "Lifting the PS1 lifter's test program")
   add_executable(bozo-ps1-lifter-tests ps1/lifter_tests.cpp ${ps1_lift_dir}/t_00.cpp ${ps1_lift_dir}/t_table.cpp)
   target_include_directories(bozo-ps1-lifter-tests PRIVATE ${ps1_lift_dir})
@@ -651,10 +651,10 @@ if(BOZO_PS1)
   add_custom_command(
     OUTPUT ${ps1_lift_dir}/mod_case.cpp
     COMMAND ${CMAKE_COMMAND} -E make_directory ${ps1_lift_dir}
-    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/module_case.py ${PROJECT_SOURCE_DIR}/tools/ps1
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/module_case.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1
             ${ps1_lift_dir}
-    DEPENDS ps1/module_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift_module.py
-            ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    DEPENDS ps1/module_case.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift_module.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_mips.py
     COMMENT "Lifting the PS1 module lifter's test module")
   add_executable(bozo-ps1-module-tests ps1/module_tests.cpp ${ps1_lift_dir}/mod_case.cpp)
   target_link_libraries(bozo-ps1-module-tests PRIVATE bozo_ps1)
@@ -671,9 +671,9 @@ if(BOZO_PS1)
   add_custom_command(
     OUTPUT ${ps1_state_dir}/s_00.cpp ${ps1_state_dir}/s_table.cpp ${ps1_state_dir}/s_funcs.h ${ps1_state_dir}/case.cue
     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/state_case.py ${ps1_state_dir}
-    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${ps1_state_dir}/case.exe ${ps1_state_dir}
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift.py ${ps1_state_dir}/case.exe ${ps1_state_dir}
             --prefix s --files 1 --externals ${ps1_state_dir}/externals.txt
-    DEPENDS ps1/state_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    DEPENDS ps1/state_case.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_mips.py
     COMMENT "Lifting the PS1 save state test's program")
   add_executable(bozo-ps1-state-tests ps1/state_tests.cpp ${ps1_state_dir}/s_00.cpp ${ps1_state_dir}/s_table.cpp)
   target_include_directories(bozo-ps1-state-tests PRIVATE ${ps1_state_dir})
@@ -694,9 +694,9 @@ if(BOZO_PS1)
   add_custom_command(
     OUTPUT ${ps1_rcnt_dir}/r_00.cpp ${ps1_rcnt_dir}/r_table.cpp ${ps1_rcnt_dir}/r_funcs.h ${ps1_rcnt_dir}/case.cue
     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/rcnt_case.py ${ps1_rcnt_dir}
-    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${ps1_rcnt_dir}/case.exe ${ps1_rcnt_dir}
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift.py ${ps1_rcnt_dir}/case.exe ${ps1_rcnt_dir}
             --prefix r --files 1 --externals ${ps1_rcnt_dir}/externals.txt
-    DEPENDS ps1/rcnt_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    DEPENDS ps1/rcnt_case.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_mips.py
     COMMENT "Lifting the PS1 root counter test's program")
   add_executable(bozo-ps1-rcnt-tests ps1/rcnt_tests.cpp ${ps1_rcnt_dir}/r_00.cpp ${ps1_rcnt_dir}/r_table.cpp)
   target_include_directories(bozo-ps1-rcnt-tests PRIVATE ${ps1_rcnt_dir})
@@ -710,6 +710,6 @@ if(BOZO_PS1)
 
   # bozo-recomp's R3000A profile against the Python lifter, on the four programs above: the same output
   add_test(NAME ps1_r3000a_profile COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/test_r3000a_profile.py
-           $<TARGET_FILE:bozo-recomp> ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/ps1_r3000a)
+           $<TARGET_FILE:bozo-recomp> ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_CURRENT_BINARY_DIR}/ps1_r3000a)
   set_tests_properties(ps1_r3000a_profile PROPERTIES TIMEOUT 60)
 endif()
