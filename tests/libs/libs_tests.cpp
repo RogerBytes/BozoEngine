@@ -435,10 +435,13 @@ void recordInput() {
     const auto path=std::filesystem::temp_directory_path()/
         ("bozo-pad-record-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     bozo::libs::ScriptInput device;std::string error;
-    eq("device script parses",device.load(0,"3:CROSS/4,5:LEFT/6,20:START/2,30:SQUARE/50",error),true);
+    eq("device script parses",device.load(0,"0:RUP/3,3:CROSS/4,5:LEFT/6,5:LRIGHT/3,20:START/2,30:SQUARE/50",error),true);
     std::vector<bozo::libs::PadInputState> given;
     {
         bozo::libs::RecordInput record(&device);
+        bozo::libs::PadInputState before;
+        record.read(0,0,before);
+        eq("stick input passes through before recording",before.ry,0);
         eq("record opens",record.open(path.string(),error),true);
         for (uint32_t frame=0;frame<40;++frame)
             for (int read=0;read<2;++read) {
@@ -448,6 +451,8 @@ void recordInput() {
                 eq("no other player while recording",other.buttons,0);
             }
     }
+    eq("recording centres the right stick",given[0].ry,0x80);
+    eq("while recording only the D-pad moves the left stick",given[5].lx,0);
     std::string text;
     {
         // Closed before the file is removed (Windows refuses to remove an open file).
@@ -460,7 +465,7 @@ void recordInput() {
     for (uint32_t frame=0;frame<40;++frame) {
         bozo::libs::PadInputState s;replay.read(frame,0,s);
         const bozo::libs::PadInputState &g=given[frame];
-        same=same&&s.buttons==g.buttons&&s.lx==g.lx&&s.ly==g.ly&&s.rx==g.rx&&s.ry==g.ry&&s.pressure==g.pressure;
+        same=same&&s.connected==g.connected&&s.buttons==g.buttons&&s.lx==g.lx&&s.ly==g.ly&&s.rx==g.rx&&s.ry==g.ry&&s.pressure==g.pressure;
     }
     eq("the replay gives the recorded reads",same,true);
     eq("a press held at close kept to the last frame",text.find("30:SQUARE/10")!=std::string::npos,true);

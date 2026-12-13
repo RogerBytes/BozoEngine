@@ -16,6 +16,23 @@ namespace bozo::libs
 
     namespace
     {
+        void applyButtons(PadInputState &out)
+        {
+            // The D-pad moves the left stick to its end; every pressed button reports full pressure.
+            if (out.buttons & kPadLeft)
+                out.lx = 0x00;
+            if (out.buttons & kPadRight)
+                out.lx = 0xFF;
+            if (out.buttons & kPadUp)
+                out.ly = 0x00;
+            if (out.buttons & kPadDown)
+                out.ly = 0xFF;
+            // The reference's order puts R1 after L2 (match1p: L1 at byte 16, R1 at byte 18); L2 and R2 are never pressed
+            // in the reference runs, so their places (17, 19) are the remaining ones.
+            for (int i = 0; i < 12; ++i)
+                out.pressure[static_cast<size_t>(i)] = (out.buttons & kPadPressureOrder[i]) ? 0xFF : 0x00;
+        }
+
         uint16_t buttonByName(const std::string &n)
         {
             static const std::pair<const char *, uint16_t> names[] = {
@@ -95,23 +112,11 @@ namespace bozo::libs
         for (const Press &p : it->second)
             if (frame >= p.from && frame < p.until)
                 out.buttons |= p.button;
-        // The D-pad moves the left stick to its end; every pressed button reports full pressure.
-        if (out.buttons & kPadLeft)
-            out.lx = 0x00;
-        if (out.buttons & kPadRight)
-            out.lx = 0xFF;
-        if (out.buttons & kPadUp)
-            out.ly = 0x00;
-        if (out.buttons & kPadDown)
-            out.ly = 0xFF;
+        applyButtons(out);
         // Stick entries after the D-pad: they win on their axis.
         for (const Press &p : it->second)
             if (p.axis && frame >= p.from && frame < p.until)
                 (p.axis == 1 ? out.lx : p.axis == 2 ? out.ly : p.axis == 3 ? out.rx : out.ry) = p.value;
-        // The reference's order puts R1 after L2 (match1p: L1 at byte 16, R1 at byte 18); L2 and R2 are never pressed
-        // in the reference runs, so their places (17, 19) are the remaining ones.
-        for (int i = 0; i < 12; ++i)
-            out.pressure[static_cast<size_t>(i)] = (out.buttons & kPadPressureOrder[i]) ? 0xFF : 0x00;
     }
 
     // ---- RecordInput ---------------------------------------------------------------------------------------------
@@ -145,20 +150,10 @@ namespace bozo::libs
         }
         PadInputState device;
         inner_->read(frame, player, device);
-        // What ScriptInput gives for these buttons.
-        ScriptInput none;
-        none.read(frame, 0, latched_);
+        latched_ = PadInputState{};
+        latched_.connected = true;
         latched_.buttons = device.buttons;
-        if (device.buttons & kPadLeft)
-            latched_.lx = 0x00;
-        if (device.buttons & kPadRight)
-            latched_.lx = 0xFF;
-        if (device.buttons & kPadUp)
-            latched_.ly = 0x00;
-        if (device.buttons & kPadDown)
-            latched_.ly = 0xFF;
-        for (int i = 0; i < 12; ++i)
-            latched_.pressure[static_cast<size_t>(i)] = (device.buttons & kPadPressureOrder[i]) ? 0xFF : 0x00;
+        applyButtons(latched_);
         sampled_ = true;
         last_ = frame;
         out = latched_;

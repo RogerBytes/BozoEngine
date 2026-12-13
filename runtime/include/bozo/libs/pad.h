@@ -99,6 +99,8 @@ namespace bozo::libs
     {
     public:
         explicit RecordInput(PadInput *inner) : inner_(inner) {}
+        RecordInput(const RecordInput &) = delete;
+        RecordInput &operator=(const RecordInput &) = delete;
         ~RecordInput() override { close(); }
         // Starts writing to `path`; false with `error` when the file cannot be made (the input then passes through).
         bool open(const std::string &path, std::string &error);
