@@ -66,6 +66,7 @@ ANCHOR_STEPS = 600  # frames PCSX2 is taken one by one to a screen whose first f
 CURSOR_LARGEST = 4096  # a cursor's word stays below this
 CURSOR_STEP = 16    # and moves by at most this much a direction
 PAD_SETTLE = 0.25   # seconds between a change of the virtual pad and the next frame let go (PCSX2 paused)
+RESYNC_ULPS = 64    # --resync: a float this many last-bit steps from the port's is the same number computed otherwise
 MATCH_PRESSES = 30  # a screen with more presses than this is a match: its presses put on the game's own counters
 COUNTER_VOTES = 3   # counters that must agree to move a press in a match
 CURSOR_PRESSES = 12 # cursors looked for on screens with at most this many direction presses (a menu, not a match)
@@ -596,6 +597,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         todo.setdefault(f - 1, []).append(('shot', f))
     for f in getattr(args, 'dump_frames', []):  # --dumps: PCSX2's whole memory there (the port's at f - 1)
         todo.setdefault(f, []).append(('dump', f))
+    for f in getattr(args, 'resync_frames', []):  # --resync: the port's float values given to PCSX2 there
+        todo.setdefault(f, []).append(('resync', f))
     for f, check in (cursors or {}).items():  # a menu's cursor checked after each direction
         todo.setdefault(check['at'], []).append(('cursor', f))
     order = sorted(todo)
@@ -750,6 +753,36 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             while frame_now() < start + max(held, 2):
                 time.sleep(0.002)
             pad.set(button, False)
+
+        resynced = {'moments': 0, 'words': 0}
+
+        def resync_floats(port_frame):
+            """The port's memory at the end of the frame before (run 2's ram dump) laid over PCSX2's where a word is the
+            same float but for its last bits (same sign and exponent, the mantissas at most RESYNC_ULPS apart): the
+            float arithmetic's last-bit differences (14/12: PCSX2's FPU is not the console's to the bit, the engine's
+            is; in a match they grew until a hit landed on one side only) taken away, nothing else touched (pointers,
+            counters, states)."""
+            path = os.path.join(args.resync_dir, f'ram_{port_frame - 1}.bin')
+            if not os.path.isfile(path):
+                lines.append(f'resync at the port\'s frame {port_frame}: no memory of the port')
+                return
+            with open(path, 'rb') as fh:
+                port_mem = fh.read()
+            mine = pine.read_block(0, len(port_mem))
+            written = 0
+            for page in range(0x100000, len(port_mem), 4096):
+                a, b = port_mem[page:page + 4096], mine[page:page + 4096]
+                if a == b:
+                    continue
+                for i in range(0, 4096, 4):
+                    if a[i:i + 4] == b[i:i + 4]:
+                        continue
+                    x, y = int.from_bytes(a[i:i + 4], 'little'), int.from_bytes(b[i:i + 4], 'little')
+                    if (x >> 23) == (y >> 23) and (x >> 23) & 0xFF and abs((x & 0x7FFFFF) - (y & 0x7FFFFF)) <= RESYNC_ULPS:
+                        pine.write32(page + i, x)
+                        written += 1
+            resynced['moments'] += 1
+            resynced['words'] += written
 
         def give_random(parts, label):
             """The port's random state written into PCSX2 (only the words that differ)."""
@@ -1120,6 +1153,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                  f'{best} (expected {port_frame - 1}: {best - port_frame + 1:+d}), '
                                  + ' '.join(f'{g}:{100 * scores[g] / total:.1f}%' for g in sorted(scores))
                                  + f' of {len(alike)} words alike in some frame ({len(offsets)} moving)')
+                if any(kind == 'resync' for kind, _ in todo[port_frame]):
+                    resync_floats(port_frame)
                 if any(kind == 'dump' for kind, _ in todo[port_frame]):
                     os.makedirs(os.path.join(run, 'ram'), exist_ok=True)
                     with open(os.path.join(run, 'ram', f'pcsx2_at_{port_frame}.bin'), 'wb') as fh:
@@ -1140,7 +1175,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if downs and random_at and port_frame in random_at:  # the port's random state, as it was then
                     give_random(random_at[port_frame], f'press at the port\'s frame {port_frame}')
                 for kind, what in todo[port_frame]:
-                    if kind in ('shot', 'cursor', 'dump'):
+                    if kind in ('shot', 'cursor', 'dump', 'resync'):
                         continue
                     (held.add if kind == 'down' else held.discard)(what)
                     if kind == 'down':
@@ -1196,6 +1231,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             lines.append(message)
             print('\n' + message, flush=True)
         print(flush=True)
+        if resynced['moments']:
+            lines.append(f'floats resynced from the port at {resynced["moments"]} moments: {resynced["words"]} words '
+                         f'({resynced["words"] // resynced["moments"]} a time)')
         if counters and counters[0]:
             lines.append(f'match presses on the match\'s clock: {counted["ok"]} on time, {counted["moved"]} moved '
                          f'(PCSX2 behind), {counted["unsure"]} with PCSX2 ahead')
@@ -1247,6 +1285,10 @@ def main():
     parser.add_argument('--pcsx2-set', action='append', metavar='SECTION/KEY=VALUE',
                         help="one of PCSX2's settings for this run only (PCSX2.ini; put back after), e.g. "
                              "EmuCore/CPU/VU0.Roundmode=0")
+    parser.add_argument('--resync', type=int, default=0, metavar='FRAMES',
+                        help="from the last screen on, every FRAMES frames: PCSX2's floats that differ from the port's in "
+                             "their last bits only set to the port's (the FPU's rounding differs between PCSX2 and the "
+                             "console): a long match compared further")
     parser.add_argument('--dumps', help="FRAME[,...]: PCSX2's whole memory at these port frames (run/ram/pcsx2_at_F.bin) "
                                         "and the port's at the end of the frame before (run 2's ram/ram_<F-1>.bin)")
     parser.add_argument('--state-dumps', action='store_true',
@@ -1257,6 +1299,7 @@ def main():
     bench_game.add_argument(parser)
     args = parser.parse_args()
     args.dump_frames = [int(x) for x in args.dumps.split(',')] if args.dumps else []
+    args.resync_frames, args.resync_dir = [], ''
     game = bench_game.load(args.game)
     folder = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.name)
     if not os.path.isdir(folder):
@@ -1318,6 +1361,8 @@ def main():
     for k, ds in by_screen.items():
         if 2 <= len(ds) <= CURSOR_PRESSES:
             cursor_frames |= cursor_samples(ds)
+    if args.resync:  # from the last screen (a match) on, every RESYNC frames
+        args.resync_frames = list(range(anchors[-1][0] + args.resync, end - 1, args.resync))
     print('the port, run 2 ...', flush=True)
     # the screens that come soon after a press (a menu's choice, a match after the character select): the random
     # state given at their first frame
@@ -1349,7 +1394,8 @@ def main():
                                  ram=sorted({g for f in sync for g in (f - 3, f - 2, f - 1)} | cursor_frames
                                             | {anchors[k][0] for k in anchor_random}
                                             | {f for fs in draw_frames.values() for f in fs} | match_ram
-                                            | {f - 1 for f in args.dump_frames}),
+                                            | {f - 1 for f in args.dump_frames}
+                                            | {f - 1 for f in args.resync_frames}),
                                  watch=(random_words(random_state) if random_state else []) + (
                                      [(pad_word, 4)] if pad_word is not None else []),
                                  watch_frames=[] if args.follow_all else [(f - 1, f + FOLLOW_AFTER) for f in sync])
@@ -1373,6 +1419,7 @@ def main():
     if match_moments:
         lines.append(f'memory matched at {len(match_words)} moments: '
                      + ', '.join(f'{m} ({len(match_words[m][0])} words)' for m in sorted(match_words)))
+    args.resync_dir = os.path.join(run2, 'ram')
     random_frames = random_by_frame(run2, random_state, None if args.follow_all else follow_wanted) \
         if random_state else {}
     lines.append(f'random state at every frame\'s end in the port\'s run 2: {len(random_frames)} frames')
