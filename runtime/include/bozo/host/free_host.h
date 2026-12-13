@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -156,6 +157,9 @@ namespace bozo::host
 
     private:
         port::InstructionHandler instructionHandler_ = nullptr;
+        struct Diagnostics;
+        std::unique_ptr<Diagnostics> diagnostics_;
+        void measureState();
         bool transfersAlwaysDone_ = false;
         std::vector<BozoFunctionEntry> vu0Programs_;
         // The port's VU0 programs by pair (VCALLMS targets in the 16 KB a micro memory can hold), found without a search:

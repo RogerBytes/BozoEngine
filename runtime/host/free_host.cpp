@@ -2,6 +2,7 @@
 #include "bozo/host/free_host.h"
 
 #include "bozo/app/determinism.h"
+#include "bozo/app/log_later.h"
 #include "bozo/hash.h"
 #include "bozo/ops_mem.h"
 #include "bozo/render/renderer.h"
@@ -17,6 +18,9 @@
 #include <fstream>
 #include <filesystem>
 #include <iterator>
+#include <cstdlib>
+#include <set>
+#include <utility>
 
 namespace bozo::host
 {
@@ -25,9 +29,145 @@ namespace bozo::host
         uint32_t gpr(const R5900Context *ctx, int n) { return ctx->r[n].uw[0]; }
     }
 
-    FreeHost::FreeHost(const FreeOptions &options) : opt_(options) {}
+    struct FreeHost::Diagnostics
+    {
+        static uint64_t interval(const char *name)
+        {
+            const char *s = std::getenv(name);
+            return s && *s ? std::strtoull(s, nullptr, 10) : 0;
+        }
 
-    FreeHost::~FreeHost() { stopSoundWatcher(); }
+        uint64_t benchEvery = interval("BOZO_STATE_BENCH"), hashEvery = interval("BOZO_STATE_HASH");
+        std::set<uint64_t> dumps;
+        bool bench = false, hash = false, dump = false;
+        uint64_t previousFrame = 0;
+        std::vector<uint8_t> previous;
+        double sum = 0, worst = 0;
+        unsigned counted = 0;
+        std::map<uint64_t, uint64_t> expected;
+        size_t checkpoints = 0;
+        uint64_t firstDifference = 0;
+
+        Diagnostics()
+        {
+            if (const char *p = std::getenv("BOZO_STATE_DUMP"))
+                while (*p)
+                {
+                    char *end = nullptr;
+                    const auto frame = std::strtoull(p, &end, 10);
+                    if (end == p)
+                        break;
+                    dumps.insert(frame);
+                    p = *end == ',' ? end + 1 : end;
+                }
+            const char *path = std::getenv("BOZO_STATE_REFERENCE");
+            if (!path || !*path)
+                return;
+            std::ifstream in(path);
+            std::string line;
+            while (std::getline(in, line))
+            {
+                unsigned long long frame = 0, value = 0;
+                if (std::sscanf(line.c_str(), "state %llu %llx", &frame, &value) == 2)
+                    expected[frame] = value;
+            }
+            checkpoints = expected.size();
+            app::logLater("[state] reference: %zu checkpoints read from %s\n", checkpoints, path);
+        }
+
+        void finish()
+        {
+            if (firstDifference)
+                app::logLater("[state] reference: DIFFERENT from frame %llu\n", static_cast<unsigned long long>(firstDifference));
+            else if (checkpoints)
+                app::logLater("[state] reference: %s (%zu of %zu checkpoints identical)\n",
+                              expected.empty() ? "OK" : "INCOMPLETE", checkpoints - expected.size(), checkpoints);
+        }
+
+        void sample(double ms)
+        {
+            if (ms < 0 || ms >= 1000)
+                return;
+            sum += ms;
+            worst = std::max(worst, ms);
+            if (++counted == 120)
+            {
+                app::logLater("[latency] pad read to frame done: mean %.2f ms, worst %.2f ms (120 frames)\n", sum / counted, worst);
+                sum = worst = 0;
+                counted = 0;
+            }
+        }
+
+        bool schedule(uint64_t frame)
+        {
+            bench = benchEvery >= 2 && frame >= benchEvery && frame % benchEvery <= 1;
+            hash = hashEvery && frame % hashEvery == 0;
+            dump = !dumps.empty() && *dumps.begin() <= frame;
+            return bench || hash || dump;
+        }
+
+        void compare(uint64_t frame, const std::vector<uint8_t> &data)
+        {
+            const uint64_t h = hash::xxh64(data.data(), data.size(), 0);
+            app::logLater("[state] hash frame %llu guest %016llx (%zu bytes)\n", static_cast<unsigned long long>(frame),
+                          static_cast<unsigned long long>(h), data.size());
+            const auto it = expected.find(frame);
+            if (it != expected.end())
+            {
+                if (it->second != h && !firstDifference)
+                    firstDifference = frame;
+                expected.erase(it);
+            }
+        }
+
+        void writeDump(uint64_t frame, const std::vector<uint8_t> &data)
+        {
+            const std::string name = std::format("state_{}.bin", frame);
+            // The player can choose this exact path for a save. Never truncate an existing file.
+            std::FILE *out = std::fopen(name.c_str(), "wbx");
+            bool ok = false;
+            if (out)
+            {
+                const size_t written = std::fwrite(data.data(), 1, data.size(), out);
+                ok = std::fclose(out) == 0 && written == data.size();
+            }
+            if (!ok)
+                app::logLater("[state] cannot create dump: %s\n", name.c_str());
+            else
+                app::logLater("[state] dump frame %llu: %s (%zu bytes)\n", static_cast<unsigned long long>(frame), name.c_str(), data.size());
+            dumps.erase(dumps.begin(), dumps.upper_bound(frame));
+        }
+
+        void benchmark(uint64_t frame, const std::vector<uint8_t> &now, double ms)
+        {
+            std::string changed = "-";
+            if (previousFrame + 1 == frame && previous.size() == now.size())
+            {
+                size_t pages = 0;
+                for (size_t at = 0; at < now.size(); at += 4096u)
+                    pages += std::memcmp(&now[at], &previous[at], std::min<size_t>(4096u, now.size() - at)) != 0 ? 1u : 0u;
+                changed = std::format("{} pages of 4 KB ({:.2f} MB) of {}", pages, pages * 4096.0 / 1048576.0, (now.size() + 4095u) / 4096u);
+            }
+            app::logLater("[state] bench: frame %llu, saved in memory in %.2f ms, %.2f MB; changed since the frame before: %s\n",
+                          static_cast<unsigned long long>(frame), ms, now.size() / 1048576.0, changed.c_str());
+            previous = now;
+            previousFrame = frame;
+        }
+    };
+
+    FreeHost::FreeHost(const FreeOptions &options) : diagnostics_(std::make_unique<Diagnostics>()), opt_(options)
+    {
+        libs_.pad.measureLatency = Diagnostics::interval("BOZO_LATENCY") != 0;
+    }
+
+    FreeHost::~FreeHost()
+    {
+        stopSoundWatcher();
+        diagnostics_->finish();
+        if (diagnostics_->checkpoints || diagnostics_->hashEvery || diagnostics_->benchEvery || libs_.pad.measureLatency ||
+            std::getenv("BOZO_STATE_DUMP"))
+            app::flushLogLater(std::chrono::seconds(1));
+    }
 
     bool FreeHost::setUp(ee::Dispatcher &d, const BozoExternalEntry *externals, size_t count, const port::Registry *registry,
                          std::string &error)
@@ -715,6 +855,8 @@ namespace bozo::host
             frameSound(hash, count);
         }
         frameEndNs_.store(steadyNs(), std::memory_order_relaxed);
+        if (const auto read = std::exchange(libs_.pad.lastReadNs, 0))
+            diagnostics_->sample((frameEndNs_.load(std::memory_order_relaxed) - read) / 1e6);
         soundDue_.store(false, std::memory_order_relaxed);
         ++stats_.frames;
         framesEnded_.store(stats_.frames, std::memory_order_relaxed);
@@ -728,6 +870,8 @@ namespace bozo::host
             requestLoad(opt_.loadState);
             opt_.loadStateFrame = 0; // once (the loaded state may pass this frame again)
         }
+        if (diagnostics_->schedule(stats_.frames))
+            d_->safePointDue.store(true, std::memory_order_relaxed);
         if (onFrame)
             onFrame(frame, ctx);
         if (opt_.frames && stats_.frames >= opt_.frames)
@@ -741,10 +885,7 @@ namespace bozo::host
             throw ee::EndRun{};
         }
     }
-}
 
-namespace bozo::host
-{
     // ---- Save states ----
     void FreeHost::requestSave(const std::string &path)
     {
@@ -803,6 +944,9 @@ namespace bozo::host
             libs_.framesEnded = static_cast<uint32_t>(stats_.frames);
             det::frameCounter().store(stats_.frames, std::memory_order_relaxed);
             audio_.clear();
+            libs_.pad.lastReadNs = 0;
+            diagnostics_->previous.clear();
+            diagnostics_->bench = diagnostics_->hash = diagnostics_->dump = false;
             render::Renderer::instance().takeFrameDraws();
             frameEndNs_.store(steadyNs(), std::memory_order_relaxed);
         }
@@ -888,6 +1032,42 @@ namespace bozo::host
             {
                 report(false, e.what());
             }
+        }
+        measureState();
+    }
+
+    void FreeHost::measureState()
+    {
+        auto &m = *diagnostics_;
+        const bool hash = std::exchange(m.hash, false);
+        const bool dump = std::exchange(m.dump, false);
+        const bool bench = std::exchange(m.bench, false);
+        if (!hash && !dump && !bench)
+            return;
+        try
+        {
+            if (!unsaveable().empty())
+                return;
+            if (hash || dump)
+            {
+                state::Archive a;
+                d_->serialize(a);
+                if (hash)
+                    m.compare(stats_.frames, a.data());
+                if (dump)
+                    m.writeDump(stats_.frames, a.data());
+            }
+            if (bench)
+            {
+                const auto start = std::chrono::steady_clock::now();
+                state::Archive a;
+                serializeAll(a);
+                m.benchmark(stats_.frames, a.data(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+            }
+        }
+        catch (const std::exception &e)
+        {
+            app::logLater("[state] measurement failed: %s\n", e.what());
         }
     }
 }
