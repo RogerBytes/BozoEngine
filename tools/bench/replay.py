@@ -1070,16 +1070,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         # the most counters on one difference, twice as many as on any other (some of the port's
                         # counters are other words in PCSX2's memory)
                         if counts[d] >= COUNTER_VOTES and counts[d] >= 2 * second:
-                            if d > 0:
-                                for _ in range(d):
-                                    now = advance()
-                                lines.append(f'press at the port\'s frame {port_frame}: PCSX2 {d} frame(s) behind by '
-                                             f'the game\'s counters ({counts[d]} of {len(live)}), pressed at {now}')
-                            elif d < 0:
-                                lines.append(f'press at the port\'s frame {port_frame}: PCSX2 {-d} frame(s) AHEAD by '
-                                             f'the game\'s counters ({counts[d]} of {len(live)}): pressed late')
+                            # Only told (14/12, pad.txt: the presses kept at the same spacing reached the game at
+                            # the same spacing as in the port; the one moved by a counter's frame was then a frame off)
+                            if d:
+                                lines.append(f'press at the port\'s frame {port_frame}: the game\'s counters say PCSX2 '
+                                             f'{d:+d} frame(s) ({counts[d]} of {len(live)}): not moved')
                             counted['ok' if d == 0 else 'moved'] += 1
-                            gate_ref = (k, port_frame, now - 0)
                         else:
                             counted['unsure'] += 1
                 if match_words and port_frame in match_words:
