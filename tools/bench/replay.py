@@ -179,6 +179,28 @@ def skip_pnach(skips):
     return '\n'.join(lines) + '\n'
 
 
+def load_pad(path):
+    """The address of the game's copy of the pad's buttons (games/<game>/state.txt: "pad <address> [what]"), or None:
+    read at every frame on both sides (the port's run 2, PCSX2 when stepped frame by frame) to see whether each press
+    reaches the game at the same frame."""
+    if not os.path.isfile(path):
+        return None
+    for line in open(path, encoding='utf-8'):
+        m = re.match(r'pad\s+0x([0-9a-fA-F]+)', line)
+        if m:
+            return int(m.group(1), 16) & ~3
+    return None
+
+
+def transitions(trace):
+    """[(frame, value)] where the value changes, from [(frame, value)] in order."""
+    out = []
+    for f, v in trace:
+        if not out or out[-1][1] != v:
+            out.append((f, v))
+    return out
+
+
 def load_draws(path):
     """[(address, size)] of the words a draw writes (games/<game>/state.txt: "draw <address> <size> [what]"): the
     random state is held at the port's value from just before the draw until PCSX2 has drawn too."""
@@ -492,7 +514,7 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
 
 def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, random_at=None, cursors=None,
                  random_anchor=None, random_draw=None, random_frames=None, clocks=None, match_words=None,
-                 counters=None):
+                 counters=None, pad_word=None, pad_trace=None):
     """PCSX2 from the boot, each press on its frame (counted from its screen), a screenshot at each moment. (run folder,
     {port frame of a screenshot: (PCSX2 frame, path)}, the PCSX2 screens seen)."""
     iso = game.get('pcsx2', {}).get('iso', '')
@@ -613,7 +635,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 after = pine.read32(frame_word)
             time.sleep(0.05)
             note_scene()
-            return pine.read32(frame_word)
+            now_frame = pine.read32(frame_word)
+            if pad_word is not None:
+                pad_trace.append((now_frame, pine.read32(pad_word)))
+            return now_frame
 
         anchor_at = {}  # anchor index -> PCSX2 frame it came on
         pressed_at = {}  # button -> PCSX2 frame of its last press
@@ -1236,6 +1261,7 @@ def main():
     # The game's random state (discover.py): the port's value just before each press on a menu (the first on each
     # screen, those that wait), given to PCSX2 at that press: the same draws (an opponent, a stage).
     random_state = load_state(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    pad_word = load_pad(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     decided = load_decided(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     if random_state and decided:
         random_state = random_state + [{'pointer': None, 'address': a, 'size': n} for a, n in decided]
@@ -1281,7 +1307,8 @@ def main():
                                  ram=sorted({g for f in sync for g in (f - 3, f - 2, f - 1)} | cursor_frames
                                             | {anchors[k][0] for k in anchor_random}
                                             | {f for fs in draw_frames.values() for f in fs} | match_ram),
-                                 watch=random_words(random_state) if random_state else (),
+                                 watch=(random_words(random_state) if random_state else []) + (
+                                     [(pad_word, 4)] if pad_word is not None else []),
                                  watch_frames=[] if args.follow_all else [(f - 1, f + FOLLOW_AFTER) for f in sync])
     match_words = {}  # moment -> (offsets, {port frame: its values})
     base_ram = ({g for f in sync for g in (f - 3, f - 2, f - 1)} | cursor_frames
@@ -1417,10 +1444,40 @@ def main():
                      ' '.join(f'0x{s:x}' for _, s in rec_anchors) + ' (recorded: ' +
                      ' '.join(f'0x{s:x}' for _, s in anchors) + ')')
 
+    pad_trace = []
     print('PCSX2 ...', flush=True)
     run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(run1, 'shots'),
                                       random_at, cursors, random_anchor, random_draw, random_frames, clocks,
-                                      match_words, (counter_words, counter_values, match_screens))
+                                      match_words, (counter_words, counter_values, match_screens), pad_word,
+                                      pad_trace)
+    if pad_word is not None and pad_trace:
+        # The pad as the game saw it, both sides: its changes in order, and the frames between them (the same gaps:
+        # each press reached the game at the same spacing; another gap: where the presses' timing went apart).
+        port_pad = sorted((f, int.from_bytes(found[pad_word][:4], 'little'))
+                          for f, found in ranges_by_frame(run2).items() if pad_word in found)
+        first = pad_trace[0][0]
+        pcsx2_changes = transitions(sorted(set(pad_trace)))
+        port_changes = [c for c in transitions(port_pad)]
+        with open(os.path.join(out_dir, 'pad.txt'), 'w', encoding='utf-8') as fh:
+            fh.write('PCSX2 (its frame, pad):\n' + '\n'.join(f'{f} {v:08x}' for f, v in pcsx2_changes)
+                     + '\nport (its frame, pad):\n' + '\n'.join(f'{f} {v:08x}' for f, v in port_changes) + '\n')
+        # paired by value in order, from the port's change that has PCSX2's first value
+        start = next((i for i, (_, v) in enumerate(port_changes) if v == pcsx2_changes[0][1]), None)
+        report = []
+        if start is not None:
+            for n, ((pf, pv), (qf, qv)) in enumerate(zip(pcsx2_changes, port_changes[start:])):
+                if pv != qv:
+                    report.append(f'pad change {n}: PCSX2 {pv:08x} at {pf}, the port {qv:08x} at {qf}: not the same '
+                                  'buttons any more')
+                    break
+                if n:
+                    gap_p, gap_q = pf - pcsx2_changes[n - 1][0], qf - port_changes[start + n - 1][0]
+                    if gap_p != gap_q:
+                        report.append(f'pad change {n} ({pv:08x}): {gap_p} frames after the one before in PCSX2, '
+                                      f'{gap_q} in the port (the port\'s frame {qf})')
+        lines.append(f'pad seen by the game from PCSX2\'s frame {first}: {len(pcsx2_changes)} changes; '
+                     + (f'{len(report)} gap(s) not the same (pad.txt)' if report else 'the same gaps as the port\'s'))
+        lines += report[:40]
     pcsx2_scenes = ' '.join(f'0x{s:x}@{f}' for f, s in seen)
     lines.append(f'PCSX2\'s screens: {pcsx2_scenes}')
 

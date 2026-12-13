@@ -26,3 +26,7 @@ decided 0xc48800 4 opponent-byte
 # frame-exact replay can match that: the computer's fight went another way. Made to return at once on both sides
 # during the bench's runs (the port: PS2X_SKIP; PCSX2: a patch); its callers do not read its result.
 skip 0x153ef0 random-stirring-while-waiting
+# The game's copy of player 1's buttons (14/12, found in the port's memory around presses: 0x4733a2, 16 bits, a bit
+# at 0 for a button held: ffdf RIGHT, 7fdf RIGHT+SQUARE, ef9f RIGHT+TRIANGLE+DOWN). In the port, a press made for the
+# frame f shows there at the end of f+1. Read at every frame on both sides to see each press reach the game.
+pad 0x4733a0 player-1-buttons
