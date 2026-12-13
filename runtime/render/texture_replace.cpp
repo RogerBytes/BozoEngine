@@ -179,6 +179,8 @@ namespace bozo::render
         uint64_t generation = 0;
         size_t budget = size_t(512) << 20;
         Stats stats;
+        std::shared_ptr<const Derived> derived;
+        uint64_t derivedGeneration = 0; // changing the port hook must not cancel pending file loads
 
         uint64_t identityOf(const std::shared_ptr<const Texture> &texture)
         {
@@ -395,19 +397,15 @@ namespace bozo::render
     uint64_t TextureReplacements::generation() const
     {
         std::lock_guard<std::mutex> lock(m_state->mutex);
-        return m_state->generation;
-    }
-
-    namespace
-    {
-        std::mutex g_derivedMutex;
-        TextureReplacements::Derived g_derived;
+        return m_state->generation + m_state->derivedGeneration;
     }
 
     void TextureReplacements::setDerived(Derived derived)
     {
-        std::lock_guard<std::mutex> lock(g_derivedMutex);
-        g_derived = std::move(derived);
+        auto next = derived ? std::make_shared<const Derived>(std::move(derived)) : nullptr;
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        ++m_state->derivedGeneration;
+        m_state->derived.swap(next); // release the previous callback after unlocking
     }
 
     std::shared_ptr<const Texture> TextureReplacements::find(const std::shared_ptr<const Texture> &source, bool &loading)
@@ -421,13 +419,9 @@ namespace bozo::render
         const auto file = s.files.find(identity);
         if (file == s.files.end())
         {
+            const auto derived = s.derived;
             lock.unlock();
-            Derived derived;
-            {
-                std::lock_guard<std::mutex> hold(g_derivedMutex);
-                derived = g_derived;
-            }
-            return derived ? derived(source, loading) : nullptr;
+            return derived ? (*derived)(source, loading) : nullptr;
         }
         const auto found = s.entries.find(identity);
         if (found != s.entries.end())

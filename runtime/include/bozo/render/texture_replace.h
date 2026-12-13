@@ -51,9 +51,11 @@ namespace bozo::render
         // the first call); null without it when there is none (no file, or one refused).
         std::shared_ptr<const Texture> find(const std::shared_ptr<const Texture> &source, bool &loading);
 
-        // A port's replacement made from another one, asked for a texture with no file of its own (a texture its game
-        // recoloured: the replacement of its first colours, recoloured as the game did); null: none (`loading`: not yet).
-        // Called without the replacements' lock held (it may call find).
+        // With an active pack, a port can supply a replacement for an asset with no matching file.
+        // Return null if unavailable and set loading while a dependency is pending. The callback runs
+        // unlocked and may call find for another texture. Keep those lookups acyclic.
+        // Cache each result by source and generation() so repeated draws reuse the same Texture object.
+        // Pass an empty callback to unregister. A lookup already in progress may still finish.
         using Derived = std::function<std::shared_ptr<const Texture>(const std::shared_ptr<const Texture> &source, bool &loading)>;
         void setDerived(Derived derived);
 
