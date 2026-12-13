@@ -530,6 +530,9 @@ def main():
     parser.add_argument('--native-rand', action='store_true',
                         help="the port's native rand state (kept by the engine, not in the game's memory) in its log at "
                              "each frame's end (PS2X_RAND_STATE; a build with patches/bozoengine-native-rand)")
+    parser.add_argument('--rand-poke', help="FRAME:STATE[,...] (state hexadecimal): the port's native rand state set at "
+                                            "the end of that frame (PS2X_RAND_POKE; a build with "
+                                            "patches/bozoengine-native-rand-poke)")
     parser.add_argument('--lutris-game', help="the game's slug in Lutris (default: the game's settings', else the game "
                                               "whose folder holds the port's program)")
     parser.add_argument('--name', default='port', help='the run folder\'s name after its date (default "port")')
@@ -591,6 +594,8 @@ def main():
         base_env['PS2X_RANDOM_LOG'] = '1'
     if args.native_rand:
         base_env['PS2X_RAND_STATE'] = '1'
+    if args.rand_poke:
+        base_env['PS2X_RAND_POKE'] = args.rand_poke
     # Silent by default: the port's sound sent to a silent output of the sound server (a "null sink", made for the
     # bench and removed after it; PULSE_SINK sends a program there). SDL's dummy driver did nothing under Proton (tried),
     # so the sound is still worked out by the game and the port the same way, only nobody hears it.
