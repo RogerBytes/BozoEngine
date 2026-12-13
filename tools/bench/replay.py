@@ -1000,13 +1000,25 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     memory = pine.read_block(0, 32 * 1024 * 1024)
                     mine = [memory[o:o + 4] for o in offsets]
                     del memory
-                    scores = {g: sum(a == b for a, b in zip(mine, v)) for g, v in ports.items()}
+                    folder = os.path.join(run, 'match')
+                    os.makedirs(folder, exist_ok=True)
+                    with open(os.path.join(folder, f'{port_frame}_offsets.bin'), 'wb') as fh:
+                        fh.write(b''.join(o.to_bytes(4, 'little') for o in offsets))
+                    with open(os.path.join(folder, f'{port_frame}_pcsx2.bin'), 'wb') as fh:
+                        fh.write(b''.join(mine))
+                    for g, v in ports.items():
+                        with open(os.path.join(folder, f'{port_frame}_port_{g}.bin'), 'wb') as fh:
+                            fh.write(b''.join(v))
+                    # only the words PCSX2 has as one of these port frames has them (the rest is never alike: the
+                    # pictures being built, the port's own data)
+                    alike = [i for i, a in enumerate(mine) if any(a == v[i] for v in ports.values())]
+                    scores = {g: sum(mine[i] == v[i] for i in alike) for g, v in ports.items()}
                     best = max(scores, key=lambda g: scores[g])
-                    total = max(len(offsets), 1)
+                    total = max(len(alike), 1)
                     lines.append(f'match at the port\'s frame {port_frame} (PCSX2 {now}): closest to the port\'s '
                                  f'{best} (expected {port_frame - 1}: {best - port_frame + 1:+d}), '
                                  + ' '.join(f'{g}:{100 * scores[g] / total:.1f}%' for g in sorted(scores))
-                                 + f' of {len(offsets)} moving words')
+                                 + f' of {len(alike)} words alike in some frame ({len(offsets)} moving)')
                 if downs and cursors and port_frame in cursors:
                     if cursors[port_frame]['first']:  # the menu settled before its first direction
                         settled_at = wait_settled(port_frame, cursors[port_frame]['words'])
