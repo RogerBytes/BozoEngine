@@ -464,7 +464,7 @@ namespace bozo::libs
             }
             ++l.pad.reads;
             ++l.pad.socketReads[g.arg(0)][g.arg(1)];
-            if (g.arg(0) == 0u && g.arg(1) == 0u)
+            if (l.pad.measureLatency && g.arg(0) == 0u && g.arg(1) == 0u)
                 l.pad.lastReadNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
             uint8_t d[20] = {};
             const uint16_t released = static_cast<uint16_t>(~st.buttons);

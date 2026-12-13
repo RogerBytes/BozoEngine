@@ -5,6 +5,7 @@
 #include "bozo/port.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -191,6 +192,49 @@ int main()
         expect(!ended, "a missing state file does not end the run");
         expect(reported && !reportedOk, "it is reported as failed");
         expect(host.endReason().empty(), "with no end reason");
+    }
+    {
+        const auto cwd = std::filesystem::current_path();
+        std::filesystem::current_path(dir);
+        const auto set = [](const char *key, const char *value) {
+#ifdef _WIN32
+            _putenv_s(key, value);
+#else
+            setenv(key, value, 1);
+#endif
+        };
+        set("BOZO_STATE_BENCH", "2");
+        set("BOZO_STATE_HASH", "2");
+        set("BOZO_STATE_DUMP", "2");
+        set("BOZO_LATENCY", "1");
+        options.saveState = "player.state";
+        options.saveStateFrame = 2;
+        for (int run = 0; run < 2; ++run)
+        {
+            bozo::host::FreeHost host(options);
+            bozo::ee::Dispatcher d(host);
+            std::string error;
+            expect(host.setUp(d, nullptr, 0, nullptr, error), "set up measurements");
+            int snapshots = 0;
+            host.stateSections()->add({"test", [&](bozo::state::Archive &) { ++snapshots; }, {}});
+            R5900Context ctx{};
+            host.libraries().pad.lastReadNs = 1;
+            host.frameEnd(&d.runtime(), &ctx);
+            expect(host.libraries().pad.lastReadNs == 0, "a read contributes to only one frame");
+            host.frameEnd(&d.runtime(), &ctx);
+            d.safePoint();
+            expect(std::filesystem::exists("player.state"), "measurements leave the player save intact");
+            expect(std::filesystem::exists("state_2.bin"), "the dump runs alongside the player save");
+            expect(snapshots == 2, "benchmark and player save both serialize the host");
+            d.safePoint();
+            expect(snapshots == 2, "no repeat at an unrelated safe point");
+            host.frameEnd(&d.runtime(), &ctx);
+            d.safePoint();
+            expect(snapshots == 3, "second benchmark frame");
+            std::filesystem::remove("player.state");
+            std::filesystem::remove("state_2.bin");
+        }
+        std::filesystem::current_path(cwd);
     }
     std::filesystem::remove_all(dir);
     if (failures == 0)
