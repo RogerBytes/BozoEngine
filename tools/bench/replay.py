@@ -477,7 +477,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     settings['Folders'] = {'MemoryCards': cards, 'Snapshots': shots_dir}
     settings['MemoryCards'] = {'Slot1_Enable': 'true', 'Slot1_Filename': 'Mcd001.ps2', 'Slot2_Enable': 'false'}
     skips = getattr(args, 'skips', None) or []
-    restore = {}
+    restore, skip_original = {}, {}
     if skips:  # the skips as a patch in the run's own cheats folder, cheats on for this run only (put back after)
         cheats = os.path.join(run, 'cheats')
         os.makedirs(cheats)
@@ -487,6 +487,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             had = ps2_disc.elf_words(elf, address, len(SKIP_WORDS))
             if had is None or tuple(had) == SKIP_WORDS:
                 raise SystemExit(f'skip 0x{address:x}: not a function of {name} (its words: {had})')
+            skip_original[address] = had
         for file_name in (f'{game["game"]["serial"]}_{crc:08X}.pnach', f'{crc:08X}.pnach'):
             with open(os.path.join(cheats, file_name), 'w', encoding='utf-8') as fh:
                 fh.write(skip_pnach(skips))
@@ -586,14 +587,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             if k < len(anchors) and scene == anchors[k][1]:
                 anchor_at[k] = frame
                 lines.append(f'PCSX2 frame {frame:6d}: screen 0x{scene:x} (the port\'s {anchors[k][0]})')
-                if k == 0:
-                    for address, _ in skips:  # the patch really there: else the two sides would draw otherwise
-                        got = tuple(pine.read32(address + 4 * i) for i in range(len(SKIP_WORDS)))
-                        if got != SKIP_WORDS:
-                            raise SystemExit(f'PCSX2 did not take the skip patch at 0x{address:x} (its words: '
-                                             + ' '.join(f'{w:08x}' for w in got) + '): cheats folder or name')
-                    if skips:
-                        lines.append('PCSX2: skip patch in place')
+
 
         def apply_directions():
             for axis in 'XY':
@@ -909,6 +903,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             return None
 
         moment_n = 0
+        skip_checked = False
         follow_until = -1
         followed = {'frames': 0}
         try:
@@ -918,6 +913,26 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 downs = any(kind == 'down' for kind, _ in todo[port_frame])
                 k, delta = locate(anchors, port_frame, strict=downs)
                 reach(k)
+                if downs and skips and not skip_checked:
+                    # the patch really there (checked at the first press: at the first screens the game's code may not
+                    # be loaded yet, 14/12: zeros read there); else the two sides would draw otherwise
+                    skip_checked = True
+                    for address, _ in skips:
+                        got = tuple(pine.read32(address + 4 * i) for i in range(len(SKIP_WORDS)))
+                        if got == SKIP_WORDS:
+                            lines.append(f'PCSX2: skip patch at 0x{address:x} in place (its frame {frame_now()})')
+                            continue
+                        if list(got) != skip_original[address]:
+                            raise SystemExit(f'PCSX2: neither the game\'s code nor the skip patch at 0x{address:x} '
+                                             '(its words: ' + ' '.join(f'{w:08x}' for w in got) + ')')
+                        # the patch not taken: its words written through PINE (the same change, from here on)
+                        for i, word in enumerate(SKIP_WORDS):
+                            pine.write32(address + 4 * i, word)
+                        got = tuple(pine.read32(address + 4 * i) for i in range(len(SKIP_WORDS)))
+                        if got != SKIP_WORDS:
+                            raise SystemExit(f'PCSX2: the skip at 0x{address:x} could not be written')
+                        lines.append(f'PCSX2: skip patch at 0x{address:x} NOT taken from the cheats folder, written '
+                                     f'through PINE at its frame {frame_now()}')
                 if gate_ref and gate_ref[0] == k:  # after a press that waited: the same spacing from it
                     target = gate_ref[2] + port_frame - gate_ref[1]
                 elif k in draw_ref:  # after the screen's draw: the same spacing from it (13/12: PCSX2 draws later)
