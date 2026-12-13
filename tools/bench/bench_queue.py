@@ -98,9 +98,9 @@ def main():
     try:
         while True:
             names = sorted(f[:-len('.cmd')] for f in os.listdir(QUEUE) if f.endswith('.cmd'))
-            for name in names:
-                run(name)
-            if not names:
+            if names:  # one at a time, the folder read again after each (a request added meanwhile keeps its order)
+                run(names[0])
+            else:
                 time.sleep(POLL)
     except KeyboardInterrupt:
         say('stopped')

@@ -52,6 +52,8 @@ GATE_SECONDS = 20   # at most this long waiting for a press's picture
 CURSOR_AFTER = 4    # PCSX2 run this many frames after a direction pressed again, before its cursor is read
 CURSOR_SETTLE = 20  # the port's memory after a screen's last direction, its cursor settled
 SETTLED_FRAMES = 15 # a menu's words standing still this long: set up, its first direction can go
+CLOCK_WORDS = 200   # in-game counters (+1 a frame) read in PCSX2 to put a press on the port's frame exactly
+CLOCK_SPAN = 120    # a counter this far from the port's value or nearer is taken (a whole-run counter is far off)
 FOLLOW_AFTER = 60   # frames after each press given the random state: PCSX2 frame by frame, the port's state each frame
 ANCHOR_AFTER_PRESS = 120  # a screen this soon after a press: its random state given at its first frame
 DRAW_SETTLE = 4     # frames a draw may take to write all its words
@@ -170,6 +172,28 @@ def cursor_samples(directions):
         out |= {f - 4, f - 1}
     f, _, h = directions[-1]
     out.add(f + h + CURSOR_SETTLE)
+    return out
+
+
+def find_clocks(paths):
+    """[(address, value at the last)] of the 32-bit words that grow by exactly 1 from each of these memories to the
+    next (the port's memory at 3 frames in a row): the game's own counters (a round's time, a screen's frames)."""
+    import array
+    data = []
+    for path in paths:
+        a = array.array('I')
+        with open(path, 'rb') as fh:
+            a.frombytes(fh.read())
+        data.append(a)
+    page = 1024  # words
+    out = []
+    for start in range(0, len(data[0]), page):
+        chunks = [d[start:start + page] for d in data]
+        if chunks[0] == chunks[1] or chunks[1] == chunks[2]:
+            continue
+        for i, (a, b, c) in enumerate(zip(*chunks)):
+            if b == (a + 1) & 0xFFFFFFFF and c == (b + 1) & 0xFFFFFFFF:
+                out.append(((start + i) * 4, c))
     return out
 
 
@@ -391,7 +415,7 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
 
 
 def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, random_at=None, cursors=None,
-                 random_anchor=None, random_draw=None, random_frames=None):
+                 random_anchor=None, random_draw=None, random_frames=None, clocks=None):
     """PCSX2 from the boot, each press on its frame (counted from its screen), a screenshot at each moment. (run folder,
     {port frame of a screenshot: (PCSX2 frame, path)}, the PCSX2 screens seen)."""
     iso = game.get('pcsx2', {}).get('iso', '')
@@ -558,6 +582,20 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             except RuntimeError:  # the boot: the game not running yet
                 time.sleep(0.05)
                 return 0
+
+        def clock_offset(words):
+            """Frames PCSX2 is before the port's frame by the game's counters (negative: past it), None when they do
+            not agree: the difference most of them give, among those within CLOCK_SPAN."""
+            counts = {}
+            for address, value in words:
+                d = (value - pine.read32(address)) & 0xFFFFFFFF
+                d = d - (1 << 32) if d >= 1 << 31 else d
+                if abs(d) <= CLOCK_SPAN:
+                    counts[d] = counts.get(d, 0) + 1
+            if not counts:
+                return None
+            best = max(counts, key=lambda d: counts[d])
+            return best if counts[best] >= 2 else None
 
         def press_again(button, held):
             """The press once more, PCSX2 running (its first one fell where the game did not take it)."""
@@ -825,7 +863,23 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     target = draw_ref[k][1] + port_frame - draw_ref[k][0]
                 else:
                     target = anchor_at[k] + delta
-                if downs and port_frame in gates:
+                clocked = False
+                if downs and clocks and port_frame in clocks:
+                    run_to(target - MARGIN)
+                    pause()
+                    off = clock_offset(clocks[port_frame])
+                    if off is not None:
+                        if off < 0:
+                            lines.append(f'press at the port\'s frame {port_frame}: PCSX2 {-off} frame(s) past the '
+                                         f'port\'s by the game\'s counters (pressed now)')
+                        target = frame_now() + max(off, 0)
+                        while frame_now() < target:
+                            advance()
+                        gate_ref = (k, port_frame, target)
+                        clocked = True
+                        lines.append(f'press at the port\'s frame {port_frame}: PCSX2 frame {target} by the game\'s '
+                                     f'counters (screen 0x{anchors[k][1]:x} + {target - anchor_at[k]}, the port: + {delta})')
+                if downs and port_frame in gates and not clocked:
                     run_to(target - MARGIN)
                     pause()
                     while frame_now() < target:  # on its frame counted in the screen: looked at there first
@@ -1021,7 +1075,8 @@ def main():
             draw_frames[k] = list(range(last, anchors[k][0] + DRAW_WINDOW + 1))
     follow_wanted = {g for f in sync for g in range(f - 1, f + FOLLOW_AFTER)}
     run2, screens2 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-2',
-                                 ram=sorted({f - 1 for f in sync} | cursor_frames | {anchors[k][0] for k in anchor_random}
+                                 ram=sorted({g for f in sync for g in (f - 3, f - 2, f - 1)} | cursor_frames
+                                            | {anchors[k][0] for k in anchor_random}
                                             | {f for fs in draw_frames.values() for f in fs}),
                                  watch=random_words(random_state) if random_state else (),
                                  watch_frames=[] if args.follow_all else [(f - 1, f + FOLLOW_AFTER) for f in sync])
@@ -1059,6 +1114,22 @@ def main():
             os.remove(os.path.join(run2, 'ram', f'ram_{f}.bin'))
         except OSError:
             pass
+    # The game's counters just before each press given the random state (3 frames in a row in the port): PCSX2 put
+    # on the frame whose counters are the port's, not on a picture close enough (13/12: in a match, a picture "close
+    # and no longer getting closer" was 1 or 2 frames off, the poses already apart).
+    clocks = {}
+    for f in sync:
+        paths = [os.path.join(run2, 'ram', f'ram_{g}.bin') for g in (f - 3, f - 2, f - 1)]
+        if all(os.path.isfile(p) for p in paths):
+            found = find_clocks(paths)
+            if found:
+                clocks[f] = found[:CLOCK_WORDS] if len(found) <= CLOCK_WORDS else found[::len(found) // CLOCK_WORDS + 1]
+        for g in (f - 3, f - 2):
+            try:
+                os.remove(os.path.join(run2, 'ram', f'ram_{g}.bin'))
+            except OSError:
+                pass
+    lines.append(f'the game\'s counters found before {len(clocks)} of {len(sync)} presses')
     random_at, random_anchor = {}, {}
     if random_state:
         for f in sync:
@@ -1100,7 +1171,7 @@ def main():
 
     print('PCSX2 ...', flush=True)
     run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(run1, 'shots'),
-                                      random_at, cursors, random_anchor, random_draw, random_frames)
+                                      random_at, cursors, random_anchor, random_draw, random_frames, clocks)
     pcsx2_scenes = ' '.join(f'0x{s:x}@{f}' for f, s in seen)
     lines.append(f'PCSX2\'s screens: {pcsx2_scenes}')
 
