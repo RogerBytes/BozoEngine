@@ -497,12 +497,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         def draw_values(words):
             return [pine.read_block(a - a % 8, ((a % 8 + n + 7) // 8) * 8)[a % 8:a % 8 + n] for a, n in words]
 
+        draw_ref = {}  # screen index -> (the port's frame of its draw, PCSX2's)
+
         def held_draw(k):
             """The draw that comes with screen k (an opponent, a stage): the port drew it a little before its first
             frame, PCSX2 after (13/12: its load is longer). PCSX2 frame by frame, the port's random state from just
             before its draw written before each frame, until PCSX2's drawn words change: it then drew from the same
             state. Its result set beside the port's."""
-            words, before_parts, port_drawn, port_before = random_draw[k]
+            words, before_parts, port_drawn, port_before, port_frame_drawn = random_draw[k]
             start = draw_values(words)
             if start != port_before:  # PCSX2 drew already (before its screen came), or holds something else
                 lines.append(f'screen 0x{anchors[k][1]:x}: PCSX2\'s drawn words already ' + ' '.join(v.hex() for v in start)
@@ -515,6 +517,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 now_values = draw_values(words)
                 if now_values != start:
                     same = now_values == port_drawn
+                    draw_ref[k] = (port_frame_drawn, frame_now())  # the screen lined up on its draw from here on
                     lines.append(f'screen 0x{anchors[k][1]:x}: PCSX2 drew {steps + 1} frame(s) in, the random state held '
                                  f'at the port\'s: ' + ('the same draw' if same else 'ANOTHER draw (' + ' '.join(
                                      v.hex() for v in now_values) + ', the port: ' + ' '.join(
@@ -717,6 +720,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 reach(k)
                 if gate_ref and gate_ref[0] == k:  # after a press that waited: the same spacing from it
                     target = gate_ref[2] + port_frame - gate_ref[1]
+                elif k in draw_ref:  # after the screen's draw: the same spacing from it (13/12: PCSX2 draws later)
+                    target = draw_ref[k][1] + port_frame - draw_ref[k][0]
                 else:
                     target = anchor_at[k] + delta
                 if downs and port_frame in gates:
@@ -883,7 +888,7 @@ def main():
                 memory = fh.read()
             values = [memory[a & 0x1FFFFFF:(a & 0x1FFFFFF) + n] for a, n in draws]
             if previous is not None and values != previous[1] and k not in random_draw:
-                random_draw[k] = (draws, state_parts(previous[0], random_state), values, previous[1])
+                random_draw[k] = (draws, state_parts(previous[0], random_state), values, previous[1], f)
                 lines.append(f'screen 0x{anchors[k][1]:x}: the port drew at its frame {f} ('
                              + ' '.join(v.hex() for v in previous[1]) + ' -> ' + ' '.join(v.hex() for v in values) + ')')
             if previous is not None and previous[0] != path and not previous[0].endswith(f'ram_{anchors[k][0]}.bin'):
