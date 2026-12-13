@@ -767,6 +767,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             gate_ref = (k, port_frame, settled_at)
                             now = settled_at
                     cursor_start[port_frame] = cursor_values(cursors[port_frame]['words'])  # to see it taken
+                if downs and random_at and port_frame in random_at and args.state_dumps:
+                    os.makedirs(os.path.join(run, 'ram'), exist_ok=True)
+                    with open(os.path.join(run, 'ram', f'pcsx2_press_{port_frame}.bin'), 'wb') as fh:
+                        fh.write(pine.read_block(0, 32 * 1024 * 1024))
                 if downs and random_at and port_frame in random_at:  # the port's random state, as it was then
                     give_random(random_at[port_frame], f'press at the port\'s frame {port_frame}')
                 for kind, what in todo[port_frame]:
@@ -825,9 +829,10 @@ def main():
     parser.add_argument('name', help='the record (games/<game>/records/NAME, made by port.py --record NAME)')
     parser.add_argument('--visible', action='store_true', help='the windows shown')
     parser.add_argument('--state-dumps', action='store_true',
-                        help="the game's whole memory kept at the first frame of each screen that follows a press, on "
-                             "both sides (the port's run 2: ram/ram_<frame>.bin; PCSX2's run: ram/pcsx2_<port's "
-                             "frame>.bin, read through PINE): to find what differs (a draw)")
+                        help="the game's whole memory kept on both sides at the first frame of each screen that follows "
+                             "a press (the port's run 2: ram/ram_<frame>.bin; PCSX2's run: ram/pcsx2_<port's frame>.bin, "
+                             "read through PINE) and just before each press the random state is given at (the port: "
+                             "ram/ram_<press - 1>.bin; PCSX2: ram/pcsx2_press_<press>.bin): to find what differs")
     bench_game.add_argument(parser)
     args = parser.parse_args()
     game = bench_game.load(args.game)
@@ -943,7 +948,8 @@ def main():
             if os.path.isfile(path):
                 with open(path, 'rb') as fh:
                     memory = fh.read()
-                os.remove(path)
+                if not args.state_dumps:
+                    os.remove(path)
                 taken_parts = []
                 for part in random_state:
                     address = part['address']
