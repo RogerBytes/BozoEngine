@@ -847,10 +847,19 @@ namespace bozo::libs::mcimage
             throw;
         }
         fs::rename(tmp, card, ec);
-        if (ec)
+        if (ec && existed)
+        {
+            // A host whose rename does not replace a file: the card goes first (its copy is <card>.bak).
+            fs::remove(card, ec);
+            fs::rename(tmp, card, ec);
+            if (ec)
+                throw CardError(card.string() + " cannot be replaced: the card as it was is " + bak.string() + ", the new one " +
+                                tmp.string());
+        }
+        else if (ec)
         {
             fs::remove(tmp, ec);
-            throw CardError(card.string() + ": cannot be replaced");
+            throw CardError(card.string() + ": cannot be written");
         }
         return written;
     }
