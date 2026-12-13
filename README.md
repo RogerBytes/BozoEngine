@@ -111,7 +111,7 @@ A port builds on a released version, not on a commit. Each release `vX.Y.Z` on
 
 ```cmake
 FetchContent_Declare(BozoEngine
-  URL https://github.com/TheBozos/BozoEngine/releases/download/v0.7.58/BozoEngine-0.7.58.tar.gz
+  URL https://github.com/TheBozos/BozoEngine/releases/download/v0.7.59/BozoEngine-0.7.59.tar.gz
   URL_HASH SHA256=<the release's .sha256>)
 ```
 
