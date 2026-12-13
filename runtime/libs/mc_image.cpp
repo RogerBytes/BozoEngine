@@ -284,13 +284,17 @@ namespace bozo::libs::mcimage
 
     std::vector<Entry> readCard(const std::vector<uint8_t> &raw, std::vector<uint32_t> *badPages)
     {
-        if (raw.size() != kCardBytes)
-            throw CardError(std::to_string(raw.size()) + " bytes: not an 8 MB card with its ECC");
-        const auto page = [&](uint32_t n) { return raw.data() + size_t(n) * kRawPage; };
+        if (raw.size() != kCardBytes && raw.size() != kCardBytesNoEcc)
+            throw CardError(std::to_string(raw.size()) + " bytes: not an 8 MB card (" + std::to_string(kCardBytes) +
+                            " bytes with its ECC, " + std::to_string(kCardBytesNoEcc) + " without)");
+        const bool hasEcc = raw.size() == kCardBytes;
+        const size_t stride = hasEcc ? kRawPage : kPage;
+        const auto page = [&](uint32_t n) { return raw.data() + size_t(n) * stride; };
 
         if (badPages)
-        {
             badPages->clear();
+        if (badPages && hasEcc)
+        {
             uint8_t spare[kSpare];
             static const std::array<uint8_t, kSpare> erased = [] { std::array<uint8_t, kSpare> a; a.fill(0xFF); return a; }();
             for (uint32_t n = 2; n < kClusters * kPagesPerCluster; ++n)
@@ -305,7 +309,7 @@ namespace bozo::libs::mcimage
         }
 
         const uint8_t *super = page(0);
-        if (std::memcmp(super, kMagic, sizeof kMagic - 1) != 0)
+        if (!formatted(raw))
             throw CardError("not a formatted PS2 card (no superblock)");
         if (get16(super + 0x28) != kPage || get16(super + 0x2A) != kPagesPerCluster)
             throw CardError("pages of another size: not supported");
@@ -409,6 +413,11 @@ namespace bozo::libs::mcimage
         return walk(rootCluster, rootCount, 0);
     }
 
+    bool formatted(const std::vector<uint8_t> &image)
+    {
+        return image.size() >= sizeof kMagic - 1 && std::memcmp(image.data(), kMagic, sizeof kMagic - 1) == 0;
+    }
+
     std::vector<Entry> readCardFile(const fs::path &path)
     {
         try
@@ -423,7 +432,7 @@ namespace bozo::libs::mcimage
 
     // ---- Writing a card ----
 
-    std::vector<uint8_t> buildCard(const std::vector<Entry> &saves)
+    std::vector<uint8_t> buildCard(const std::vector<Entry> &saves, bool withEcc)
     {
         std::vector<uint8_t> data(size_t(kClusters) * kCluster, 0); // the clusters' bytes, without the spare bytes
         std::vector<uint32_t> fatTable(kFatClusters * 256, kFatLast);
@@ -529,6 +538,11 @@ namespace bozo::libs::mcimage
             put32(data.data() + size_t(kFirstFat + i / 256) * kCluster + (i % 256) * 4, fatTable[i]);
 
         // The pages with their spare bytes; the second backup block erased.
+        if (!withEcc)
+        {
+            std::memset(data.data() + size_t(kBackupBlock2) * kPagesPerBlock * kPage, 0xFF, size_t(kPagesPerBlock) * kPage);
+            return data;
+        }
         std::vector<uint8_t> out(kCardBytes);
         uint8_t zeroSpare[kSpare];
         {
@@ -710,9 +724,11 @@ namespace bozo::libs::mcimage
         for (const Entry &s : saves)
             written.push_back(s.name);
         std::error_code ec;
+        bool withEcc = true;
         if (fs::exists(card, ec))
         {
             const std::vector<uint8_t> raw = readFile(card, kCardBytes);
+            withEcc = raw.size() != kCardBytesNoEcc;
             std::vector<Entry> kept;
             try
             {
@@ -735,7 +751,7 @@ namespace bozo::libs::mcimage
             if (ec)
                 throw CardError(card.string() + ".bak: " + ec.message());
         }
-        const std::vector<uint8_t> image = buildCard(saves);
+        const std::vector<uint8_t> image = buildCard(saves, withEcc);
         const fs::path tmp = card.string() + ".tmp";
         writeFile(tmp, image);
         fs::rename(tmp, card, ec);

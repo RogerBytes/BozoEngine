@@ -21,6 +21,7 @@ namespace bozo::libs::mcimage
     constexpr size_t kPage = 512, kSpare = 16, kRawPage = kPage + kSpare;
     constexpr uint32_t kClusters = 8192, kPagesPerCluster = 2, kCluster = kPage * kPagesPerCluster;
     constexpr size_t kCardBytes = size_t(kClusters) * kPagesPerCluster * kRawPage; // 8,650,752
+    constexpr size_t kCardBytesNoEcc = size_t(kClusters) * kCluster;               // 8,388,608: the pages alone
 
     struct CardError : std::runtime_error
     {
@@ -45,15 +46,19 @@ namespace bozo::libs::mcimage
     void chunkEcc(const uint8_t *chunk, uint8_t out[3]);
     void pageSpare(const uint8_t *page, uint8_t out[kSpare]);
 
-    // The card's saves (the root's entries, in their order). badPages: the pages whose ECC is wrong (page 1, the
-    // superblock cluster's second page, left out: PCSX2's own cards keep bytes there under an empty page's ECC). The
-    // file is not trusted: another size, a field or a cluster chain out of bounds, a cluster two entries share (a loop
+    // The card's saves (the root's entries, in their order), from an 8 MB card with its ECC (kCardBytes) or without
+    // (kCardBytesNoEcc: the pages alone, as some tools dump a card). badPages: the pages whose ECC is wrong (page 1,
+    // the superblock cluster's second page, left out: PCSX2's own cards keep bytes there under an empty page's ECC);
+    // none without ECC. The file is not trusted: another size, a field or a cluster chain out of bounds, a cluster two entries share (a loop
     // among them), a folder too large or nested too deep is a CardError; no entry's name is checked here (writeSave
     // does).
     std::vector<Entry> readCard(const std::vector<uint8_t> &image, std::vector<uint32_t> *badPages = nullptr);
     std::vector<Entry> readCardFile(const std::filesystem::path &path);
-    // A newly formatted card holding these saves, with its ECC (CardError when they do not fit).
-    std::vector<uint8_t> buildCard(const std::vector<Entry> &saves);
+    // Whether the bytes start with a formatted card's superblock.
+    bool formatted(const std::vector<uint8_t> &image);
+    // A newly formatted card holding these saves, with its ECC or without (CardError when they do not fit, or for a
+    // name a card cannot hold).
+    std::vector<uint8_t> buildCard(const std::vector<Entry> &saves, bool ecc = true);
 
     // A port's card folder (mc0): its saves, files in the order McCard lists them (creation time where the host keeps
     // one, else write time, then the name), dates from their write times. Missing folder: none. More bytes than a
