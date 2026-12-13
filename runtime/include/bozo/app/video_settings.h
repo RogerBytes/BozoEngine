@@ -38,10 +38,7 @@ namespace bozo::app::video
         Borderless, // a window without borders over the whole monitor, at the monitor's own size
     };
 
-    // The vsync setting's default: off on Linux (native, or under Wine/Proton, found by ntdll's wine_get_version), on
-    // elsewhere. Measured on Linux (a port under Proton, its own latency measure from a press to its picture): 34.4 ms
-    // on average without the game's vsync, 37.7 with it, and steadier (the picture's wait for the screen 6.8 ms
-    // against 11.9).
+    // Off only in a detected Wayland session. X11 may present directly without a compositor.
     bool defaultVsync();
 
     struct Settings
@@ -77,11 +74,8 @@ namespace bozo::app::video
         // bozo::app::setPictureAspect while it does). Off by default; offered in the Video tab once the port calls
         // offerWidescreen. A port without it ignores it.
         bool widescreen = false;
-        // The game's own vsync (live): on, each picture waits for the monitor's refresh; off, the desktop's compositor
-        // alone syncs it (Linux: KWin, Mutter, Muffin, Wayland's), one wait fewer, a picture sooner; without a compositor
-        // (or one that lets a full-screen game present directly) the picture may tear. --no-vsync turns it off whatever
-        // this says; the monitor's frame rate (frame_rate = monitor) always syncs. By default off on Linux (a native build,
-        // or a Windows one under Wine or Proton: the compositor syncs already), on elsewhere (defaultVsync).
+        // At the game's frame rate, wait for the monitor unless --no-vsync was given.
+        // Interpolation uses its own swap interval (monitor always syncs, fixed rates never do).
         bool vsync = defaultVsync();
     };
 

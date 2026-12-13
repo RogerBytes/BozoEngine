@@ -347,17 +347,12 @@ namespace bozo::app::video
 
     bool defaultVsync()
     {
-#if defined(_WIN32)
-        static const bool wine = [] {
-            SDL_SharedObject *ntdll = SDL_LoadObject("ntdll.dll");
-            const bool found = ntdll && SDL_LoadFunction(ntdll, "wine_get_version") != nullptr;
-            if (ntdll)
-                SDL_UnloadObject(ntdll);
-            return found;
-        }();
-        return !wine;
-#elif defined(__linux__)
-        return false;
+#if defined(__linux__) || defined(_WIN32)
+        // The settings load before SDL selects a video driver. Keep sync on for X11 and unknown sessions,
+        // including Wine/Proton when the host session has not been passed through.
+        const char *session = std::getenv("XDG_SESSION_TYPE");
+        const char *display = std::getenv("WAYLAND_DISPLAY");
+        return !(session && std::string_view(session) == "wayland" && display && *display);
 #else
         return true;
 #endif
@@ -605,9 +600,8 @@ namespace bozo::app::video
                 "# this one is minimised) or off (it runs on; PS2X_PAUSE_IN_BACKGROUND). fast_forward: the game's speed while\n"
                 "# fast forward is held (input.ini fast_forward; ` by default): 2x .. 10x or unlimited (as fast as the PC goes; PS2X_FAST_FORWARD).\n"
                 "# widescreen: on (a 16:9 picture where the game can show more at the sides; PS2X_WIDESCREEN) or off.\n"
-                "# vsync: on (each picture waits for the monitor's refresh) or off (the desktop's compositor alone syncs it: on\n"
-                "# Linux a wait fewer, a picture sooner; may tear without a compositor; PS2X_VSYNC). Unset: off on Linux\n"
-                "# (native, or under Wine/Proton), on elsewhere.\n"
+                "# vsync: on waits for the monitor. Off may reduce latency but can cause tearing (PS2X_VSYNC).\n"
+                "# Defaults to off in a detected Wayland session and on elsewhere. Applies at the game's frame rate.\n"
                 "\n[video]\n"
              << "size = " << s.width << "x" << s.height << "\n"
              << "mode = " << modeName(s.mode) << "\n"

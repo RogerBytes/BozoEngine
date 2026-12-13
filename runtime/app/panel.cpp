@@ -1059,7 +1059,7 @@ namespace bozo::app
         if (video::widescreenOffered())
             ui::toggleRow("Widescreen", withEnv("16:9: more of the scene at the sides where the game can show it.", "PS2X_WIDESCREEN").c_str(),
                           &edited.widescreen);
-        ui::toggleRow("VSync", withEnv("Each picture waits for the monitor. Off: a press shows sooner; may tear without a compositor.", "PS2X_VSYNC").c_str(),
+        ui::toggleRow("VSync", withEnv("Wait for the monitor at the game's frame rate. Turning this off may reduce latency or cause tearing.", "PS2X_VSYNC").c_str(),
                       &edited.vsync);
         // The player's texture pack (docs/texture-replace.md), when there is one: on or off (texture_pack = off).
         {

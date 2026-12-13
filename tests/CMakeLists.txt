@@ -278,6 +278,13 @@ add_test(NAME render_texture_dump COMMAND bozo-texture-dump-tests)
 set_tests_properties(render_texture_dump PROPERTIES TIMEOUT 30)
 
 if(BOZO_APP)
+  add_executable(bozo-vsync-tests app/vsync_tests.cpp)
+  target_link_libraries(bozo-vsync-tests PRIVATE bozo_app)
+  if(MINGW)
+    target_link_options(bozo-vsync-tests PRIVATE -static)
+  endif()
+  add_test(NAME video_vsync COMMAND bozo-vsync-tests)
+
   add_executable(bozo-image-processing-gpu-tests render/image_processing_gpu_tests.cpp)
   target_link_libraries(bozo-image-processing-gpu-tests PRIVATE bozo_render SDL3::SDL3-static)
   if(MINGW)
