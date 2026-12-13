@@ -575,6 +575,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         todo.setdefault(frame + held, []).append(('up', button))
     for f in shots:
         todo.setdefault(f - 1, []).append(('shot', f))
+    for f in getattr(args, 'dump_frames', []):  # --dumps: PCSX2's whole memory there (the port's at f - 1)
+        todo.setdefault(f, []).append(('dump', f))
     for f, check in (cursors or {}).items():  # a menu's cursor checked after each direction
         todo.setdefault(check['at'], []).append(('cursor', f))
     order = sorted(todo)
@@ -1102,6 +1104,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                  f'{best} (expected {port_frame - 1}: {best - port_frame + 1:+d}), '
                                  + ' '.join(f'{g}:{100 * scores[g] / total:.1f}%' for g in sorted(scores))
                                  + f' of {len(alike)} words alike in some frame ({len(offsets)} moving)')
+                if any(kind == 'dump' for kind, _ in todo[port_frame]):
+                    os.makedirs(os.path.join(run, 'ram'), exist_ok=True)
+                    with open(os.path.join(run, 'ram', f'pcsx2_at_{port_frame}.bin'), 'wb') as fh:
+                        fh.write(pine.read_block(0, 32 * 1024 * 1024))
+                    lines.append(f'PCSX2\'s memory at the port\'s frame {port_frame} (its {now}): '
+                                 f'ram/pcsx2_at_{port_frame}.bin, the port\'s: ram/ram_{port_frame - 1}.bin of run 2')
                 if downs and cursors and port_frame in cursors:
                     if cursors[port_frame]['first']:  # the menu settled before its first direction
                         settled_at = wait_settled(port_frame, cursors[port_frame]['words'])
@@ -1116,7 +1124,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if downs and random_at and port_frame in random_at:  # the port's random state, as it was then
                     give_random(random_at[port_frame], f'press at the port\'s frame {port_frame}')
                 for kind, what in todo[port_frame]:
-                    if kind in ('shot', 'cursor'):
+                    if kind in ('shot', 'cursor', 'dump'):
                         continue
                     (held.add if kind == 'down' else held.discard)(what)
                     if kind == 'down':
@@ -1209,6 +1217,8 @@ def main():
                         help="PCSX2's memory compared with the port's (the words the game changes there) at the "
                              "presses given the random state and before the screenshots, from the port's frame given "
                              "(default: the last screen): which port frame PCSX2 is on, and how alike they are")
+    parser.add_argument('--dumps', help="FRAME[,...]: PCSX2's whole memory at these port frames (run/ram/pcsx2_at_F.bin) "
+                                        "and the port's at the end of the frame before (run 2's ram/ram_<F-1>.bin)")
     parser.add_argument('--state-dumps', action='store_true',
                         help="the game's whole memory kept on both sides at the first frame of each screen that follows "
                              "a press (the port's run 2: ram/ram_<frame>.bin; PCSX2's run: ram/pcsx2_<port's frame>.bin, "
@@ -1216,6 +1226,7 @@ def main():
                              "ram/ram_<press - 1>.bin; PCSX2: ram/pcsx2_press_<press>.bin): to find what differs")
     bench_game.add_argument(parser)
     args = parser.parse_args()
+    args.dump_frames = [int(x) for x in args.dumps.split(',')] if args.dumps else []
     game = bench_game.load(args.game)
     folder = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.name)
     if not os.path.isdir(folder):
@@ -1307,7 +1318,8 @@ def main():
     run2, screens2 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-2',
                                  ram=sorted({g for f in sync for g in (f - 3, f - 2, f - 1)} | cursor_frames
                                             | {anchors[k][0] for k in anchor_random}
-                                            | {f for fs in draw_frames.values() for f in fs} | match_ram),
+                                            | {f for fs in draw_frames.values() for f in fs} | match_ram
+                                            | {f - 1 for f in args.dump_frames}),
                                  watch=(random_words(random_state) if random_state else []) + (
                                      [(pad_word, 4)] if pad_word is not None else []),
                                  watch_frames=[] if args.follow_all else [(f - 1, f + FOLLOW_AFTER) for f in sync])
