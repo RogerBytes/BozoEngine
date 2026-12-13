@@ -11,3 +11,12 @@ random 0x4b5c10 72 random-library-variables
 random 0x5f9a98 2608 mt19937-and-tt800
 # No "draw" line: 0x474b20/0x474b24 (13/12) proved not to be the characters (written over in PCSX2, its opponent
 # stayed the same).
+# The arena fight's opponent (13/12): drawn by 0x38fc04 (0x153c70 times the length of a list of characters) during
+# the port's frame 1523, 13 frames after the player's choice; found by changing the port's rand at 1500 (another
+# opponent) and comparing its memory at 1522 and 1524. Its internal number (Sophitia 6, Kilik 12, Xianghua 13) in
+# seven halfwords at 0x4d77e0, and beside it 0x4f6bcc/0x4f6bd2 (same number), 0x4f2e48/0x4f2e4c (another numbering:
+# 3, 15, 22) and 0xc48802. Given with the random state: PCSX2 gets the port's opponent even where its own draw differs.
+decided 0x4d77e0 16 opponent-numbers
+decided 0x4f6bc8 16 opponent-numbers-2
+decided 0x4f2e48 8 opponent-other-numbering
+decided 0xc48800 4 opponent-byte

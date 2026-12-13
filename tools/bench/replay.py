@@ -128,6 +128,21 @@ def load_state(path):
     return parts or None
 
 
+def load_decided(path):
+    """[(address, size)] of words a draw decides (games/<game>/state.txt: "decided <address> <size> [what]"): given
+    with the random state (at each press given it, frame by frame after it), the port's values over PCSX2's: what the
+    game drew stays the port's even where PCSX2's own draw differs (13/12: the game stirs its generators while it waits,
+    also within a frame, so the state given at a frame's start may not be the one a draw later in it sees)."""
+    if not os.path.isfile(path):
+        return []
+    out = []
+    for line in open(path, encoding='utf-8'):
+        m = re.match(r'decided\s+0x([0-9a-fA-F]+)\s+(\d+)', line)
+        if m:
+            out.append((int(m.group(1), 16), int(m.group(2))))
+    return out
+
+
 def load_draws(path):
     """[(address, size)] of the words a draw writes (games/<game>/state.txt: "draw <address> <size> [what]"): the
     random state is held at the port's value from just before the draw until PCSX2 has drawn too."""
@@ -975,6 +990,9 @@ def main():
     # The game's random state (discover.py): the port's value just before each press on a menu (the first on each
     # screen, those that wait), given to PCSX2 at that press: the same draws (an opponent, a stage).
     random_state = load_state(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    decided = load_decided(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    if random_state and decided:
+        random_state = random_state + [{'pointer': None, 'address': a, 'size': n} for a, n in decided]
     sync = sorted(set(firsts) | set(gates)) if random_state else []
     # A menu's cursor: the words that move with every direction on a screen and stay put between them (the port's
     # memory just before and CURSOR_AFTER frames after each), on screens with few directions (a menu, not a match).
