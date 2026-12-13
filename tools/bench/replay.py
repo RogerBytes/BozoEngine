@@ -1035,8 +1035,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         if abs(d) <= CLOCK_SPAN:
                             counts[d] = counts.get(d, 0) + 1
                     if counts:
-                        d = max(counts, key=lambda x: counts[x])
-                        if counts[d] >= COUNTER_VOTES and 2 * counts[d] >= len(live):
+                        ranked = sorted(counts, key=lambda x: -counts[x])
+                        d = ranked[0]
+                        second = counts[ranked[1]] if len(ranked) > 1 else 0
+                        if counted['unsure'] < 5 or counted['moved'] < 5:
+                            lines.append(f'press at the port\'s frame {port_frame}: counters ' + ' '.join(
+                                f'{x:+d}:{counts[x]}' for x in ranked[:6]) + f' of {len(live)} live')
+                        # the most counters on one difference, twice as many as on any other (some of the port's
+                        # counters are other words in PCSX2's memory)
+                        if counts[d] >= COUNTER_VOTES and counts[d] >= 2 * second:
                             if d > 0:
                                 for _ in range(d):
                                     now = advance()
