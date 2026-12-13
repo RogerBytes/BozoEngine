@@ -1046,14 +1046,7 @@ namespace bozo::app
             // The port's texture pack has every texture in HD (ui::setUpscaleOffWithTexturePack): off and greyed out while a
             // pack is on.
             const bool locked = ui::upscaleOffWithTexturePack() && !video::texturePackFolder(edited.texturePack).empty();
-            if (locked)
-            {
-                if (edited.textureUpscale.on())
-                    edited.textureUpscale.factor = 1;
-                if (video::current().textureUpscale.on())
-                    video::requestApply();
-            }
-            int index = std::max(0, indexOf(kFactors, edited.textureUpscale.factor));
+            int index = locked ? 0 : std::max(0, indexOf(kFactors, edited.textureUpscale.factor));
             ImGui::BeginDisabled(locked);
             if (ui::choiceRow("Texture upscaling",
                               withEnv(locked ? "Off while the texture pack is on: it has the textures in HD."
@@ -1065,7 +1058,7 @@ namespace bozo::app
             ImGui::EndDisabled();
             static const char *kFilters[] = {"Sharp edges", "Smooth"};
             int filter = edited.textureUpscale.filter == render::UpscaleFilter::Smooth ? 1 : 0;
-            ImGui::BeginDisabled(!edited.textureUpscale.on());
+            ImGui::BeginDisabled(locked || !edited.textureUpscale.on());
             if (ui::choiceRow("Upscaling filter", withEnv("", "PS2X_TEXTURE_FILTER").c_str(), &filter, kFilters, 2))
                 edited.textureUpscale.filter = filter == 1 ? render::UpscaleFilter::Smooth : render::UpscaleFilter::Edge;
             ImGui::EndDisabled();

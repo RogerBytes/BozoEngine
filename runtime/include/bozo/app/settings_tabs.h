@@ -32,7 +32,7 @@ namespace bozo::app::ui
     std::function<void()> videoOptions();
 
     // A port whose texture pack has every texture in HD: the textures' upscaling off and greyed out in the Video tab
-    // while a texture pack is on (it would only make slow copies of what the pack lacks). Off by default.
+    // while a texture pack is on. The saved factor takes effect again when the pack is off. Off by default.
     void setUpscaleOffWithTexturePack(bool on);
     bool upscaleOffWithTexturePack();
 
