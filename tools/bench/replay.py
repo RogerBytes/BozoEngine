@@ -55,6 +55,7 @@ CURSOR_SETTLE = 20  # the port's memory after a screen's last direction, its cur
 SETTLED_FRAMES = 15 # a menu's words standing still this long: set up, its first direction can go
 CLOCK_WORDS = 200   # in-game counters (+1 a frame) read in PCSX2 to put a press on the port's frame exactly
 CLOCK_SPAN = 120    # a counter this far from the port's value or nearer is taken (a whole-run counter is far off)
+MATCH_SPAN = 2      # --match: the port's frames compared with PCSX2's memory, this many either side of the expected one
 CLOCK_AGREE = 3     # the counters' frame taken only this near the screen's own count (14/12: menu counters misled)
 FOLLOW_AFTER = 60   # frames after each press given the random state: PCSX2 frame by frame, the port's state each frame
 ANCHOR_AFTER_PRESS = 120  # a screen this soon after a press: its random state given at its first frame
@@ -424,6 +425,23 @@ def shot_moments(anchors, end):
     return out
 
 
+def dynamic_words(paths):
+    """The words (byte offsets) that are not the same in all these memories (the port's ram dumps of nearby frames):
+    the game's state as it moves. Pages the same in all are skipped at once."""
+    datas = [open(p, 'rb').read() for p in paths]
+    size = min(len(d) for d in datas)
+    out = []
+    for off in range(0, size, 4096):
+        pages = [d[off:off + 4096] for d in datas]
+        if all(pg == pages[0] for pg in pages[1:]):
+            continue
+        for i in range(0, len(pages[0]), 4):
+            first = pages[0][i:i + 4]
+            if any(pg[i:i + 4] != first for pg in pages[1:]):
+                out.append(off + i)
+    return out, datas
+
+
 def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=()):
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name,
                '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path'],
@@ -448,7 +466,7 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
 
 
 def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, random_at=None, cursors=None,
-                 random_anchor=None, random_draw=None, random_frames=None, clocks=None):
+                 random_anchor=None, random_draw=None, random_frames=None, clocks=None, match_words=None):
     """PCSX2 from the boot, each press on its frame (counted from its screen), a screenshot at each moment. (run folder,
     {port frame of a screenshot: (PCSX2 frame, path)}, the PCSX2 screens seen)."""
     iso = game.get('pcsx2', {}).get('iso', '')
@@ -977,6 +995,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     now = advance()
                 if now > target:
                     lines.append(f'PCSX2 went past the frame of a press: {now} for {target} (port frame {port_frame})')
+                if match_words and port_frame in match_words:
+                    offsets, ports = match_words[port_frame]
+                    memory = pine.read_block(0, 32 * 1024 * 1024)
+                    mine = [memory[o:o + 4] for o in offsets]
+                    del memory
+                    scores = {g: sum(a == b for a, b in zip(mine, v)) for g, v in ports.items()}
+                    best = max(scores, key=lambda g: scores[g])
+                    total = max(len(offsets), 1)
+                    lines.append(f'match at the port\'s frame {port_frame} (PCSX2 {now}): closest to the port\'s '
+                                 f'{best} (expected {port_frame - 1}: {best - port_frame + 1:+d}), '
+                                 + ' '.join(f'{g}:{100 * scores[g] / total:.1f}%' for g in sorted(scores))
+                                 + f' of {len(offsets)} moving words')
                 if downs and cursors and port_frame in cursors:
                     if cursors[port_frame]['first']:  # the menu settled before its first direction
                         settled_at = wait_settled(port_frame, cursors[port_frame]['words'])
@@ -1073,6 +1103,10 @@ def main():
                         help="the random state given to PCSX2 at every frame from the first press given it to the end "
                              "(default: FOLLOW_AFTER frames after each): slower, for a match whose computer draws as it "
                              "fights")
+    parser.add_argument('--match', type=int, nargs='?', const=0, default=None,
+                        help="PCSX2's memory compared with the port's (the words the game changes there) at the "
+                             "presses given the random state and before the screenshots, from the port's frame given "
+                             "(default: the last screen): which port frame PCSX2 is on, and how alike they are")
     parser.add_argument('--state-dumps', action='store_true',
                         help="the game's whole memory kept on both sides at the first frame of each screen that follows "
                              "a press (the port's run 2: ram/ram_<frame>.bin; PCSX2's run: ram/pcsx2_<port's frame>.bin, "
@@ -1159,12 +1193,40 @@ def main():
             last = max(f for f, _, _ in presses if f <= anchors[k][0])
             draw_frames[k] = list(range(last, anchors[k][0] + DRAW_WINDOW + 1))
     follow_wanted = {g for f in sync for g in range(f - 1, f + FOLLOW_AFTER)}
+    # --match: PCSX2's memory compared with the port's at moments from the last screen on (its presses given the random
+    # state, the moments before its screenshots): which of the port's frames it is closest to (the port's memory at the
+    # end of the frame before the moment, MATCH_SPAN frames either side), on the words the game changes there.
+    match_moments = []
+    if args.match is not None:
+        start = args.match if args.match > 0 else anchors[-1][0]
+        match_moments = sorted({f for f in sync if f >= start} | {f - 1 for f in shots if f - 1 >= start})
+    match_ram = {g for m in match_moments for g in range(m - 1 - MATCH_SPAN, m + MATCH_SPAN)}
     run2, screens2 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-2',
                                  ram=sorted({g for f in sync for g in (f - 3, f - 2, f - 1)} | cursor_frames
                                             | {anchors[k][0] for k in anchor_random}
-                                            | {f for fs in draw_frames.values() for f in fs}),
+                                            | {f for fs in draw_frames.values() for f in fs} | match_ram),
                                  watch=random_words(random_state) if random_state else (),
                                  watch_frames=[] if args.follow_all else [(f - 1, f + FOLLOW_AFTER) for f in sync])
+    match_words = {}  # moment -> (offsets, {port frame: its values})
+    base_ram = ({g for f in sync for g in (f - 3, f - 2, f - 1)} | cursor_frames
+                | {anchors[k][0] for k in anchor_random} | {f for fs in draw_frames.values() for f in fs})
+    for m in match_moments:
+        frames = list(range(m - 1 - MATCH_SPAN, m + MATCH_SPAN))
+        paths = [os.path.join(run2, 'ram', f'ram_{g}.bin') for g in frames]
+        if not all(os.path.isfile(p) for p in paths):
+            lines.append(f'match at the port\'s frame {m}: its memories missing')
+            continue
+        offsets, datas = dynamic_words(paths)
+        match_words[m] = (offsets, {g: [d[o:o + 4] for o in offsets] for g, d in zip(frames, datas)})
+        del datas
+    for g in match_ram - base_ram:
+        try:
+            os.remove(os.path.join(run2, 'ram', f'ram_{g}.bin'))
+        except OSError:
+            pass
+    if match_moments:
+        lines.append(f'memory matched at {len(match_words)} moments: '
+                     + ', '.join(f'{m} ({len(match_words[m][0])} words)' for m in sorted(match_words)))
     random_frames = random_by_frame(run2, random_state, None if args.follow_all else follow_wanted) \
         if random_state else {}
     lines.append(f'random state at every frame\'s end in the port\'s run 2: {len(random_frames)} frames')
@@ -1256,7 +1318,8 @@ def main():
 
     print('PCSX2 ...', flush=True)
     run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(run1, 'shots'),
-                                      random_at, cursors, random_anchor, random_draw, random_frames, clocks)
+                                      random_at, cursors, random_anchor, random_draw, random_frames, clocks,
+                                      match_words)
     pcsx2_scenes = ' '.join(f'0x{s:x}@{f}' for f, s in seen)
     lines.append(f'PCSX2\'s screens: {pcsx2_scenes}')
 
