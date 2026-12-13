@@ -778,7 +778,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if a[i:i + 4] == b[i:i + 4]:
                         continue
                     x, y = int.from_bytes(a[i:i + 4], 'little'), int.from_bytes(b[i:i + 4], 'little')
-                    if (x >> 23) == (y >> 23) and (x >> 23) & 0xFF and abs((x & 0x7FFFFF) - (y & 0x7FFFFF)) <= RESYNC_ULPS:
+                    # floats of everyday size only (exponent 0x60-0x9f: about 1e-10 to 1e10): a pointer, a count or
+                    # a set of flags is not one (14/12: pointers into the heap, exponent 0 or 1, written over: PCSX2's
+                    # match fell further behind at each resync)
+                    if (x >> 23) == (y >> 23) and 0x60 <= (x >> 23) & 0xFF <= 0x9F and \
+                            abs((x & 0x7FFFFF) - (y & 0x7FFFFF)) <= RESYNC_ULPS:
                         pine.write32(page + i, x)
                         written += 1
             resynced['moments'] += 1
