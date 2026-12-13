@@ -1043,13 +1043,22 @@ namespace bozo::app
         {
             static const uint8_t kFactors[] = {1, 2, 4};
             static const char *kNames[] = {"Off", "2x", "4x"};
-            int index = std::max(0, indexOf(kFactors, edited.textureUpscale.factor));
-            if (ui::choiceRow("Texture upscaling", withEnv("The game's textures redrawn larger, in the background.", "PS2X_TEXTURE_UPSCALE").c_str(),
+            // The port's texture pack has every texture in HD (ui::setUpscaleOffWithTexturePack): off and greyed out while a
+            // pack is on.
+            const bool locked = ui::upscaleOffWithTexturePack() && !video::texturePackFolder(edited.texturePack).empty();
+            int index = locked ? 0 : std::max(0, indexOf(kFactors, edited.textureUpscale.factor));
+            ImGui::BeginDisabled(locked);
+            if (ui::choiceRow("Texture upscaling",
+                              withEnv(locked ? "Off while the texture pack is on: it has the textures in HD."
+                                             : "The game's textures redrawn larger, in the background.",
+                                      "PS2X_TEXTURE_UPSCALE")
+                                  .c_str(),
                               &index, kNames, IM_ARRAYSIZE(kNames)))
                 edited.textureUpscale.factor = kFactors[index];
+            ImGui::EndDisabled();
             static const char *kFilters[] = {"Sharp edges", "Smooth"};
             int filter = edited.textureUpscale.filter == render::UpscaleFilter::Smooth ? 1 : 0;
-            ImGui::BeginDisabled(!edited.textureUpscale.on());
+            ImGui::BeginDisabled(locked || !edited.textureUpscale.on());
             if (ui::choiceRow("Upscaling filter", withEnv("", "PS2X_TEXTURE_FILTER").c_str(), &filter, kFilters, 2))
                 edited.textureUpscale.filter = filter == 1 ? render::UpscaleFilter::Smooth : render::UpscaleFilter::Edge;
             ImGui::EndDisabled();
@@ -1075,6 +1084,9 @@ namespace bozo::app
                     edited.texturePack = use ? s_lastOn : "off";
             }
         }
+        // The port's own options for the picture (bozo::app::ui::registerVideoOptions), after the texture pack's.
+        if (const std::function<void()> portOptions = ui::videoOptions())
+            portOptions();
 
         ui::heading("Game speed");
         {

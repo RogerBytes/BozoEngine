@@ -9,6 +9,7 @@
 #include "imgui_internal.h" // ImGui::RenderArrow
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <mutex>
 
@@ -36,6 +37,34 @@ namespace bozo::app::ui
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         return g_tabs;
+    }
+
+    namespace
+    {
+        std::function<void()> g_videoOptions;
+        std::atomic<bool> g_upscaleOffWithPack{false};
+    }
+
+    void registerVideoOptions(std::function<void()> draw)
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_videoOptions = std::move(draw);
+    }
+
+    std::function<void()> videoOptions()
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        return g_videoOptions;
+    }
+
+    void setUpscaleOffWithTexturePack(bool on)
+    {
+        g_upscaleOffWithPack.store(on, std::memory_order_relaxed);
+    }
+
+    bool upscaleOffWithTexturePack()
+    {
+        return g_upscaleOffWithPack.load(std::memory_order_relaxed);
     }
 
     // ---- The look ----

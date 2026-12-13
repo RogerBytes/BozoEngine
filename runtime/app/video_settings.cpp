@@ -10,6 +10,7 @@
 
 #include "bozo/app/app.h"
 #include "bozo/app/recomp_launcher.h"
+#include "bozo/app/settings_tabs.h"
 #include "bozo/render/renderer.h"
 #include "bozo/render/texture_replace.h"
 
@@ -171,6 +172,17 @@ namespace bozo::app::video
                 else if (name == "vsync")
                     parseSwitch(value, settings.vsync);
             }
+        }
+
+        // Keep the player's factor for when the pack is turned off. A port may register after startup.
+        bool g_disableUpscaleWithPack = false;
+        void applyUpscale(const Settings &settings)
+        {
+            g_disableUpscaleWithPack = ui::upscaleOffWithTexturePack();
+            auto upscale = settings.textureUpscale;
+            if (g_disableUpscaleWithPack && !texturePackFolder(settings.texturePack).empty())
+                upscale.factor = 1;
+            render::Renderer::instance().setTextureUpscale(upscale);
         }
 
         // The replacements' folder from the setting ("" the user folder's texture_pack if it exists, "off" none), and with
@@ -413,7 +425,7 @@ namespace bozo::app::video
             applyWindow(g_current, target);
         render::Renderer::instance().setRenderScale(target.renderScale);
         render::Renderer::instance().setFrameRate(target.frameRate);
-        render::Renderer::instance().setTextureUpscale(target.textureUpscale);
+        applyUpscale(target);
         render::Renderer::instance().setTextureSmoothing(target.textureSmoothing);
         render::Renderer::instance().setAntiAliasing(target.antiAliasing);
         render::Renderer::instance().setSharpPixels(target.sharpPixels);
@@ -509,6 +521,8 @@ namespace bozo::app::video
             g_applyPending = false;
             apply();
         }
+        else if (g_disableUpscaleWithPack != ui::upscaleOffWithTexturePack())
+            applyUpscale(g_current);
         if (posted && posted->second && !save())
             std::fprintf(stderr, "[video] could not write %s\n", configPath().c_str());
     }
@@ -555,7 +569,7 @@ namespace bozo::app::video
             applyWindow(g_current, g_edited);
         render::Renderer::instance().setRenderScale(g_edited.renderScale);
         render::Renderer::instance().setFrameRate(g_edited.frameRate);
-        render::Renderer::instance().setTextureUpscale(g_edited.textureUpscale);
+        applyUpscale(g_edited);
         render::Renderer::instance().setTextureSmoothing(g_edited.textureSmoothing);
         render::Renderer::instance().setAntiAliasing(g_edited.antiAliasing);
         render::Renderer::instance().setSharpPixels(g_edited.sharpPixels);
