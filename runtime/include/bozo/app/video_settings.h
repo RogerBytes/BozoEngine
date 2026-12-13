@@ -38,6 +38,9 @@ namespace bozo::app::video
         Borderless, // a window without borders over the whole monitor, at the monitor's own size
     };
 
+    // Off only in a detected Wayland session. X11 may present directly without a compositor.
+    bool defaultVsync();
+
     struct Settings
     {
         int width = 0, height = 0; // the window's client area (the full-screen video mode's size)
@@ -71,6 +74,9 @@ namespace bozo::app::video
         // bozo::app::setPictureAspect while it does). Off by default; offered in the Video tab once the port calls
         // offerWidescreen. A port without it ignores it.
         bool widescreen = false;
+        // At the game's frame rate, wait for the monitor unless --no-vsync was given.
+        // Interpolation uses its own swap interval (monitor always syncs, fixed rates never do).
+        bool vsync = defaultVsync();
     };
 
     // The texture replacements' folder a texture_pack setting names ("" when off or when there is none).

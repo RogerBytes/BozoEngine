@@ -1059,6 +1059,8 @@ namespace bozo::app
         if (video::widescreenOffered())
             ui::toggleRow("Widescreen", withEnv("16:9: more of the scene at the sides where the game can show it.", "PS2X_WIDESCREEN").c_str(),
                           &edited.widescreen);
+        ui::toggleRow("VSync", withEnv("Wait for the monitor at the game's frame rate. Turning this off may reduce latency or cause tearing.", "PS2X_VSYNC").c_str(),
+                      &edited.vsync);
         // The player's texture pack (docs/texture-replace.md), when there is one: on or off (texture_pack = off).
         {
             static std::string s_lastOn; // a set folder (video.ini, PS2X_TEXTURE_PACK) given back when turned on again
