@@ -610,12 +610,22 @@ namespace bozo::app
                                        ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
         if (ImGui::Begin("##fps", nullptr, flags))
         {
-            // The game's frames a second: what the player gets (the presents can only show those).
+            // The pictures a second the player sees: the game's frames, or the presents while frames are drawn between
+            // them (a frame rate above the game's). Its colour is the game's own rate (the game's speed): green at 59 and
+            // over, yellow at 50, red below.
             const ImVec4 colour = gameFps >= 59.0 ? ImVec4(0.55f, 1.0f, 0.55f, 1.0f)
                                   : gameFps >= 50.0 ? ImVec4(1.0f, 0.85f, 0.35f, 1.0f)
                                                     : ImVec4(1.0f, 0.45f, 0.4f, 1.0f);
-            ImGui::TextColored(colour, "%.1f FPS", gameFps);
-            ImGui::TextDisabled("%.1f ms a frame, %.0f presents/s", frameMs, presentFps);
+            if (render::Renderer::instance().interpolating())
+            {
+                ImGui::TextColored(colour, "%.0f FPS", presentFps);
+                ImGui::TextDisabled("game %.1f a second, %.1f ms a frame", gameFps, frameMs);
+            }
+            else
+            {
+                ImGui::TextColored(colour, "%.1f FPS", gameFps);
+                ImGui::TextDisabled("%.1f ms a frame, %.0f pictures shown a second", frameMs, presentFps);
+            }
         }
         ImGui::End();
     }
