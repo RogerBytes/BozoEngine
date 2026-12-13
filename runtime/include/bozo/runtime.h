@@ -81,8 +81,7 @@ namespace bozo
         void setOverride(uint32_t address, RecompiledFunction fn);
         RecompiledFunction override(uint32_t address) const; // nullptr if none
         // An indirect call's target: its override if it has one (`isOverride`), else its generated function; nullptr if
-        // neither. The same answer as override() then generated(), kept in a small cache (a function pointer called
-        // again and again would otherwise search both tables each time); never cached inside the modules' span.
+        // neither. The same answer as override() then generated(), using the same thread-local cache as generated().
         RecompiledFunction callTarget(uint32_t address, bool &isOverride) const;
         void clearOverrides()
         {
@@ -104,7 +103,6 @@ namespace bozo
             modules_.clear();
             modulesLow_ = ~0u;
             modulesHigh_ = 0;
-            lastModule_ = nullptr;
         }
 
     private:
@@ -125,20 +123,10 @@ namespace bozo
             size_t resumeCount;
         };
         std::vector<Module> modules_;
-        // Lookups are made on every call: the span all modules cover (outside it, no module is asked) and the module found
-        // last (asked first: a module's code calls into itself far more than elsewhere).
         uint32_t modulesLow_ = ~0u, modulesHigh_ = 0;
-        mutable const Module *lastModule_ = nullptr;
         const Module *moduleAt(uint32_t address, bool &reserved) const;
-        struct CachedCall
-        {
-            uint32_t tag = 0; // the address + 1 (0: empty)
-            bool isOverride = false;
-            RecompiledFunction function = nullptr;
-        };
-        static constexpr uint32_t kCallCache = 4096u;
-        mutable std::unique_ptr<CachedCall[]> calls_;
-        void forgetCalls() { calls_.reset(); }
+        RecompiledFunction lookup(uint32_t address, bool *isOverride) const;
+        static void forgetCalls();
     };
 
     // ---- Services --------------------------------------------------------------------------------------------------

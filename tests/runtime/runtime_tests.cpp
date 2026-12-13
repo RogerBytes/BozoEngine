@@ -5,6 +5,7 @@
 
 #include <cstdio>
 #include <memory>
+#include <thread>
 
 namespace
 {
@@ -101,6 +102,32 @@ int main()
     eq("overrides cleared", g_calls[0], 4);
     rt->functions.setOverride(0x100100u, over);
 
+    bool overridden = false;
+    eq("indirect sees override", rt->functions.callTarget(0x100100u, overridden) == over && overridden, true);
+    eq("direct lookup bypasses cached override", rt->functions.generated(0x100100u) == fnB, true);
+    eq("direct lookup cannot hide override", rt->functions.callTarget(0x100100u, overridden) == over && overridden, true);
+    rt->functions.setOverride(0x100100u, fnA);
+    eq("replaced override", rt->functions.callTarget(0x100100u, overridden) == fnA && overridden, true);
+    rt->functions.setOverride(0x100100u, over);
+    eq("unknown clears override flag", !rt->functions.callTarget(~0u, overridden) && !overridden, true);
+
+    // Addresses alias in a direct-mapped cache. Readers share the table, never their slots.
+    rt->functions.setOverride(0x104000u, over);
+    bool correct[2] = {true, true};
+    auto reader = [&](int i) {
+        for (int j = 0; j < 100000; ++j)
+        {
+            bool flag = false;
+            auto fn = rt->functions.callTarget(i ? 0x104000u : 0x100000u, flag);
+            if (fn != (i ? over : fnA) || flag != (i != 0))
+                correct[i] = false;
+        }
+    };
+    std::thread first(reader, 0), second(reader, 1);
+    first.join();
+    second.join();
+    eq("concurrent colliding lookups", correct[0] && correct[1], true);
+
     // Two statically compiled modules share a slot. Only the resident image may execute or resume.
     const BozoFunctionEntry modA[] = {{0x200000u, fnA}};
     const BozoFunctionEntry modB[] = {{0x200000u, fnB}};
@@ -109,9 +136,11 @@ int main()
     uint8_t resident[] = {1, 2};
     rt->functions.addModule(0x200000, 0x200100, resident, {1, 2}, modA, 1, resumeA, 1);
     rt->functions.addModule(0x200000, 0x200100, resident, {3, 4}, modB, 1, resumeB, 1);
+    eq("indirect module A", rt->functions.callTarget(0x200000, overridden) == fnA && !overridden, true);
     eq("resident module A", rt->functions.generated(0x200000) == fnA, true);
     eq("resume module A", rt->functions.resumeEntry(0x200040) == &resumeA[0], true);
     resident[0] = 3; resident[1] = 4;
+    eq("indirect module B", rt->functions.callTarget(0x200000, overridden) == fnB && !overridden, true);
     eq("resident module B", rt->functions.generated(0x200000) == fnB, true);
     eq("resume module B", rt->functions.resumeEntry(0x200040) == &resumeB[0], true);
     resident[0] = 0;

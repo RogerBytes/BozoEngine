@@ -54,7 +54,7 @@ namespace bozo
     {
         // Bumped by every addModule: the lookup caches below are rebuilt when it moves (clearModules and as many modules
         // added again keep the list's storage and size).
-        std::atomic<uint64_t> g_moduleGeneration{0};
+        std::atomic<uint64_t> g_moduleGeneration{0}, g_callGeneration{0};
 
         // The identity check of a module's fast path, without a library call for the common sizes.
         bool residentMatches(const uint8_t *resident, const std::vector<uint8_t> &identity)
@@ -74,7 +74,16 @@ namespace bozo
         }
     }
 
-    RecompiledFunction FunctionTable::generated(uint32_t address) const
+    void FunctionTable::forgetCalls() { g_callGeneration.fetch_add(1, std::memory_order_relaxed); }
+
+    RecompiledFunction FunctionTable::generated(uint32_t address) const { return lookup(address, nullptr); }
+
+    RecompiledFunction FunctionTable::callTarget(uint32_t address, bool &isOverride) const
+    {
+        return lookup(address, &isOverride);
+    }
+
+    RecompiledFunction FunctionTable::lookup(uint32_t address, bool *isOverride) const
     {
         // Every indirect call asks this. The answers found, by address (direct-mapped), each with the module it came from.
         // A hit asks again which module is resident there: below the module's inner limit (no module loaded over it there)
@@ -85,6 +94,7 @@ namespace bozo
             uint32_t address = 0;
             const Module *module = nullptr;
             RecompiledFunction function = nullptr;
+            bool indirect = false, overridden = false;
             bool shared = false; // at or above the module's inner limit: another module may be resident over it
         };
         struct Cache
@@ -94,14 +104,16 @@ namespace bozo
             size_t size = 0;
             const BozoFunctionEntry *main = nullptr;
             size_t mainCount = 0;
-            uint64_t generation = 0;
+            uint64_t generation = 0, calls = 0;
             std::array<Entry, 2048> entries{};
         };
         thread_local Cache cache;
         const uint64_t generation = g_moduleGeneration.load(std::memory_order_relaxed);
-        if (cache.table != this || cache.data != modules_.data() || cache.size != modules_.size() || cache.main != table_ ||
+        const uint64_t calls = g_callGeneration.load(std::memory_order_relaxed);
+        if (cache.calls != calls || cache.table != this || cache.data != modules_.data() || cache.size != modules_.size() || cache.main != table_ ||
             cache.mainCount != count_ || cache.generation != generation)
         {
+            cache.calls = calls;
             cache.generation = generation;
             cache.table = this;
             cache.data = modules_.data();
@@ -111,8 +123,11 @@ namespace bozo
             cache.entries.fill({});
         }
         Entry &slot = cache.entries[(address >> 2) & (cache.entries.size() - 1)];
-        if (slot.function && slot.address == address)
+        const bool indirect = isOverride != nullptr;
+        if (slot.function && slot.address == address && slot.indirect == indirect)
         {
+            if (indirect)
+                *isOverride = slot.overridden;
             if (!slot.module)
                 return slot.function;
             if (!slot.shared)
@@ -128,6 +143,16 @@ namespace bozo
             }
         }
 
+        if (indirect)
+        {
+            RecompiledFunction fn = override(address);
+            *isOverride = fn != nullptr;
+            if (fn)
+            {
+                slot = {address, nullptr, fn, true, true, false};
+                return fn;
+            }
+        }
         bool reserved = false;
         const Module *module = moduleAt(address, reserved);
         const BozoFunctionEntry *table = module ? module->functions : table_;
@@ -139,7 +164,7 @@ namespace bozo
             std::lower_bound(table, end, address, [](const BozoFunctionEntry &e, uint32_t a) { return e.address < a; });
         RecompiledFunction function = it != end && it->address == address ? it->function : nullptr;
         if (function && (module || !reserved))
-            slot = {address, module, function, module && address >= module->inner};
+            slot = {address, module, function, indirect, false, module && address >= module->inner};
         return function;
     }
 
@@ -162,8 +187,6 @@ namespace bozo
         g_moduleGeneration.fetch_add(1, std::memory_order_relaxed);
         modulesLow_ = std::min(modulesLow_, start);
         modulesHigh_ = std::max(modulesHigh_, end);
-        lastModule_ = nullptr; // the vector may have moved
-        forgetCalls();
     }
 
     const FunctionTable::Module *FunctionTable::moduleAt(uint32_t address, bool &reserved) const
@@ -226,8 +249,6 @@ namespace bozo
                 throw std::runtime_error("ambiguous native module identity");
             active = module;
         }
-        if (active)
-            lastModule_ = active;
         return active;
     }
 
@@ -240,30 +261,6 @@ namespace bozo
         else
             overrides_.insert(it, BozoFunctionEntry{address, fn});
         forgetCalls();
-    }
-
-    RecompiledFunction FunctionTable::callTarget(uint32_t address, bool &isOverride) const
-    {
-        const bool cacheable = address < modulesLow_ || address >= modulesHigh_; // a module's code may change
-        CachedCall *slot = nullptr;
-        if (cacheable)
-        {
-            if (!calls_)
-                calls_.reset(new CachedCall[kCallCache]);
-            slot = &calls_[(address >> 2u) & (kCallCache - 1u)];
-            if (slot->tag == address + 1u)
-            {
-                isOverride = slot->isOverride;
-                return slot->function;
-            }
-        }
-        RecompiledFunction fn = override(address);
-        isOverride = fn != nullptr;
-        if (!fn)
-            fn = generated(address);
-        if (slot && fn)
-            *slot = CachedCall{address + 1u, isOverride, fn};
-        return fn;
     }
 
     RecompiledFunction FunctionTable::override(uint32_t address) const
@@ -282,9 +279,8 @@ void bozo_call_indirect(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t
     RecompiledFunction fn = rt->functions.callTarget(target, isOverride);
     if (fn && isOverride)
     {
-        RecompiledFunction o = fn;
         ctx->pc = target;
-        o(rdram, ctx, rt);
+        fn(rdram, ctx, rt);
         // It returned to its caller (what a tail call's caller returns to), unless a stop was deferred inside a native
         // out-call: the context's pc then says where the thread goes on, and the callers return up to the out-call.
         if (!rt->stopDeferred)
