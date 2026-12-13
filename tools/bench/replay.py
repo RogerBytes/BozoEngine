@@ -109,18 +109,21 @@ def load_state(path):
     """The game's random state (games/<game>/state.txt: discover.py, or read in the game's code): its parts, each
     {'pointer': the address of a pointer to it or None, 'address': its address (or offset from the pointer's value),
     'size'}. None when not known yet. A line: "random <address> <size> [what]", the address "0x...", or "*0x...+0x..."
-    (a pointer's value plus an offset)."""
+    (a pointer's value plus an offset). "native-rand" on the line: the port keeps this state in the engine (its own rand,
+    the game's copy in memory left at 1), read from the port's log (port.py --native-rand) instead of its memory."""
     if not os.path.isfile(path):
         return None
     parts = []
     for line in open(path, encoding='utf-8'):
         m = re.match(r'random\s+(\*?)0x([0-9a-fA-F]+)(?:\+0x([0-9a-fA-F]+))?\s+(\d+)', line)
         if m:
+            native = bool(re.search(r'\bnative-rand\b', line.split('#')[0]))
             if m.group(1):
                 parts.append({'pointer': int(m.group(2), 16), 'address': int(m.group(3) or '0', 16),
-                              'size': int(m.group(4))})
+                              'size': int(m.group(4)), 'native': native})
             else:
-                parts.append({'pointer': None, 'address': int(m.group(2), 16), 'size': int(m.group(4))})
+                parts.append({'pointer': None, 'address': int(m.group(2), 16), 'size': int(m.group(4)),
+                              'native': native})
     return parts or None
 
 
@@ -228,12 +231,38 @@ def find_cursors(run, by_screen, lines):
     return out
 
 
+NATIVE_RAND = {}
+
+
+def native_rand(run):
+    """{frame: the port's native rand state at its end} from a port run's log (port.py --native-rand)."""
+    if run not in NATIVE_RAND:
+        found = {}
+        log = os.path.join(run, 'port.log')
+        if os.path.isfile(log):
+            for line in open(log, encoding='utf-8', errors='replace'):
+                m = re.search(r'\[bench\] frame (\d+) rand 0x([0-9a-f]+)', line)
+                if m:
+                    found[int(m.group(1))] = int(m.group(2), 16)
+        NATIVE_RAND[run] = found
+    return NATIVE_RAND[run]
+
+
 def state_parts(path, random_state):
-    """[(part, its bytes)] of the random state in a memory written by the port."""
+    """[(part, its bytes)] of the random state in a memory written by the port (ram/ram_<frame>.bin): a "native-rand"
+    part from the run's log at that frame (the port's rand is the engine's: its copy in the game's memory stays at 1)."""
     with open(path, 'rb') as fh:
         memory = fh.read()
     out = []
     for part in random_state:
+        if part.get('native'):
+            m = re.search(r'ram_(\d+)\.bin$', path)
+            states = native_rand(os.path.dirname(os.path.dirname(path)))
+            if m and int(m.group(1)) in states:
+                out.append((part, states[int(m.group(1))].to_bytes(8, 'little')[:part['size']]))
+                continue
+            print(f"note: no native rand state in the port's log for {path} (a build with patches/bozoengine-native-rand); "
+                  f"its memory's copy is given instead", flush=True)
         address = part['address']
         if part['pointer'] is not None:
             p = part['pointer'] & 0x1FFFFFF
@@ -295,7 +324,8 @@ def shot_moments(anchors, end):
 
 def port_replay(args, game, script_path, frames, shots, name, ram=()):
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name,
-               '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path']]
+               '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path'],
+               '--native-rand']
     if ram:
         command += ['--ram', ','.join(str(f) for f in sorted(set(ram)))]
     if args.visible:
@@ -946,19 +976,9 @@ def main():
         for f in sync:
             path = os.path.join(run2, 'ram', f'ram_{f - 1}.bin')
             if os.path.isfile(path):
-                with open(path, 'rb') as fh:
-                    memory = fh.read()
+                random_at[f] = state_parts(path, random_state)
                 if not args.state_dumps:
                     os.remove(path)
-                taken_parts = []
-                for part in random_state:
-                    address = part['address']
-                    if part['pointer'] is not None:
-                        p = part['pointer'] & 0x1FFFFFF
-                        address += int.from_bytes(memory[p:p + 4], 'little')
-                    address &= 0x1FFFFFF
-                    taken_parts.append((part, memory[address:address + part['size']]))
-                random_at[f] = taken_parts
         for k in anchor_random:  # at the first frame of the screens reached by a press
             path = os.path.join(run2, 'ram', f'ram_{anchors[k][0]}.bin')
             if os.path.isfile(path):

@@ -2,11 +2,12 @@
 # the C library's rand() (newlib: a 64-bit state in the reentrancy structure, *0x579de0 + 0xa8), from a Mersenne
 # twister (MT19937, seeded the 1998 way: 624 words at 0x5f9a98, its index at 0x4b5c10) and from a TT800 (25 words at
 # 0x5fa460, its index at 0x5fa4c4); its other variables sit at 0x4b5c10-0x4b5c57. All of it given to PCSX2 by replay.py.
-random *0x579de0+0xa8 8 newlib-rand
+# rand() is answered natively by the engine in the port (libs::Rand, the same generator): its copy in the game's
+# memory stays at 1 there (13/12, read in the port's memory at 1280-1670), so "native-rand" takes the port's real
+# state from its log (port.py --native-rand, patches/bozoengine-native-rand). The random library's own 0x153ef0
+# reseeds the twister from rand() every frame: a wrong rand state made every later draw differ.
+random *0x579de0+0xa8 8 newlib-rand native-rand
 random 0x4b5c10 72 random-library-variables
 random 0x5f9a98 2608 mt19937-and-tt800
-# The characters of both players (13/12, found by comparing the port's memory and PCSX2's at the match's start):
-# P1 at 0x474b20, P2 (the computer's pick in an arena fight) at 0x474b24. The port writes the opponent 10-20 frames
-# before the match screen, PCSX2 after it (its load is longer): replay.py holds the random state at the port's until
-# PCSX2 has drawn too.
-draw 0x474b20 8 characters-p1-p2
+# No "draw" line: 0x474b20/0x474b24 (13/12) proved not to be the characters (written over in PCSX2, its opponent
+# stayed the same).
