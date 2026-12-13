@@ -145,6 +145,21 @@ def get_ini(path, section, key):
     return None
 
 
+def unset_ini(path, section, key):
+    """A key taken out of its section (nothing when it is not there)."""
+    if not os.path.exists(path):
+        return
+    lines = open(path, encoding='utf-8').read().split('\n')
+    inside, out = False, []
+    for line in lines:
+        if line.startswith('['):
+            inside = line.strip() == f'[{section}]'
+        elif inside and re.match(rf'{re.escape(key)}\s*=', line):
+            continue
+        out.append(line)
+    open(path, 'w', encoding='utf-8').write('\n'.join(out))
+
+
 def set_ini(path, settings):
     """Each key set in its section (added when missing); the rest of the file as it was."""
     lines = open(path, encoding='utf-8').read().split('\n') if os.path.exists(path) else []

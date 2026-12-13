@@ -558,6 +558,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     settings['MemoryCards'] = {'Slot1_Enable': 'true', 'Slot1_Filename': 'Mcd001.ps2', 'Slot2_Enable': 'false'}
     skips = getattr(args, 'skips', None) or []
     restore, skip_original = {}, {}
+    for item in getattr(args, 'pcsx2_set', None) or []:  # --pcsx2-set SECTION/KEY=VALUE: one of PCSX2's settings, this run
+        where, value = item.split('=', 1)
+        section, key = where.rsplit('/', 1)
+        restore.setdefault(section, {})[key] = probe.get_ini(probe.INI, section, key)  # None: not there, taken out after
+        settings.setdefault(section, {})[key] = value
+        lines.append(f'PCSX2 setting for this run: [{section}] {key} = {value}')
     if skips:  # the skips as a patch in the run's own cheats folder, cheats on for this run only (put back after)
         cheats = os.path.join(run, 'cheats')
         os.makedirs(cheats)
@@ -1210,7 +1216,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         if compositor:
             compositor.close()
         if restore:
-            probe.set_ini(probe.INI, restore)
+            probe.set_ini(probe.INI, {sec: {k: v for k, v in kv.items() if v is not None} for sec, kv in restore.items()})
+            for sec, kv in restore.items():
+                for k, v in kv.items():
+                    if v is None:
+                        probe.unset_ini(probe.INI, sec, k)
     return run, taken, seen
 
 
@@ -1227,6 +1237,9 @@ def main():
                         help="PCSX2's memory compared with the port's (the words the game changes there) at the "
                              "presses given the random state and before the screenshots, from the port's frame given "
                              "(default: the last screen): which port frame PCSX2 is on, and how alike they are")
+    parser.add_argument('--pcsx2-set', action='append', metavar='SECTION/KEY=VALUE',
+                        help="one of PCSX2's settings for this run only (PCSX2.ini; put back after), e.g. "
+                             "EmuCore/CPU/VU0.Roundmode=0")
     parser.add_argument('--dumps', help="FRAME[,...]: PCSX2's whole memory at these port frames (run/ram/pcsx2_at_F.bin) "
                                         "and the port's at the end of the frame before (run 2's ram/ram_<F-1>.bin)")
     parser.add_argument('--state-dumps', action='store_true',
