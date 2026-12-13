@@ -5,3 +5,8 @@
 random *0x579de0+0xa8 8 newlib-rand
 random 0x4b5c10 72 random-library-variables
 random 0x5f9a98 2608 mt19937-and-tt800
+# The characters of both players (13/12, found by comparing the port's memory and PCSX2's at the match's start):
+# P1 at 0x474b20, P2 (the computer's pick in an arena fight) at 0x474b24. The port writes the opponent 10-20 frames
+# before the match screen, PCSX2 after it (its load is longer): replay.py holds the random state at the port's until
+# PCSX2 has drawn too.
+draw 0x474b20 8 characters-p1-p2

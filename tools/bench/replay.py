@@ -53,6 +53,8 @@ CURSOR_AFTER = 4    # PCSX2 run this many frames after a direction pressed again
 CURSOR_SETTLE = 20  # the port's memory after a screen's last direction, its cursor settled
 SETTLED_FRAMES = 15 # a menu's words standing still this long: set up, its first direction can go
 ANCHOR_AFTER_PRESS = 120  # a screen this soon after a press: its random state given at its first frame
+DRAW_STEPS = 600    # frames PCSX2 is taken one by one, the random state held, waiting for its draw
+DRAW_WINDOW = 30    # the port's draw looked for up to this many frames after the screen's first frame
 ANCHOR_STEPS = 600  # frames PCSX2 is taken one by one to a screen whose first frame gets the random state
 CURSOR_LARGEST = 4096  # a cursor's word stays below this
 CURSOR_STEP = 16    # and moves by at most this much a direction
@@ -119,6 +121,19 @@ def load_state(path):
             else:
                 parts.append({'pointer': None, 'address': int(m.group(2), 16), 'size': int(m.group(4))})
     return parts or None
+
+
+def load_draws(path):
+    """[(address, size)] of the words a draw writes (games/<game>/state.txt: "draw <address> <size> [what]"): the
+    random state is held at the port's value from just before the draw until PCSX2 has drawn too."""
+    if not os.path.isfile(path):
+        return []
+    out = []
+    for line in open(path, encoding='utf-8'):
+        m = re.match(r'draw\s+0x([0-9a-fA-F]+)\s+(\d+)', line)
+        if m:
+            out.append((int(m.group(1), 16), int(m.group(2))))
+    return out
 
 
 def describe_part(part):
@@ -294,7 +309,7 @@ def port_replay(args, game, script_path, frames, shots, name, ram=()):
 
 
 def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, random_at=None, cursors=None,
-                 random_anchor=None):
+                 random_anchor=None, random_draw=None):
     """PCSX2 from the boot, each press on its frame (counted from its screen), a screenshot at each moment. (run folder,
     {port frame of a screenshot: (PCSX2 frame, path)}, the PCSX2 screens seen)."""
     iso = game.get('pcsx2', {}).get('iso', '')
@@ -476,8 +491,36 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if had[i:i + 4] != data[i:i + 4]:
                         pine.write32(address + i, int.from_bytes(data[i:i + 4], 'little'))
                         given += 1
-            if given:
+            if given and label:
                 lines.append(f'{label}: random state given ({given} words differed)')
+
+        def draw_values(words):
+            return [pine.read_block(a - a % 8, ((a % 8 + n + 7) // 8) * 8)[a % 8:a % 8 + n] for a, n in words]
+
+        def held_draw(k):
+            """The draw that comes with screen k (an opponent, a stage): the port drew it a little before its first
+            frame, PCSX2 after (13/12: its load is longer). PCSX2 frame by frame, the port's random state from just
+            before its draw written before each frame, until PCSX2's drawn words change: it then drew from the same
+            state. Its result set beside the port's."""
+            words, before_parts, port_drawn, port_before = random_draw[k]
+            start = draw_values(words)
+            if start != port_before:  # PCSX2 drew already (before its screen came), or holds something else
+                lines.append(f'screen 0x{anchors[k][1]:x}: PCSX2\'s drawn words already ' + ' '.join(v.hex() for v in start)
+                             + (' (the same draw)' if start == port_drawn else ', not the port\'s before its draw: '
+                                + ' '.join(v.hex() for v in port_before)))
+                return
+            for steps in range(DRAW_STEPS):
+                give_random(before_parts, None)
+                advance()
+                now_values = draw_values(words)
+                if now_values != start:
+                    same = now_values == port_drawn
+                    lines.append(f'screen 0x{anchors[k][1]:x}: PCSX2 drew {steps + 1} frame(s) in, the random state held '
+                                 f'at the port\'s: ' + ('the same draw' if same else 'ANOTHER draw (' + ' '.join(
+                                     v.hex() for v in now_values) + ', the port: ' + ' '.join(
+                                     v.hex() for v in port_drawn) + ')'))
+                    return
+            lines.append(f'screen 0x{anchors[k][1]:x}: PCSX2 never drew within {DRAW_STEPS} frames')
 
         def reach(k):
             """Running until PCSX2 is on the recording's screen k. A screen the port reached by a press (the press
@@ -501,6 +544,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             lines.append(f'screen 0x{anchors[k][1]:x}: PCSX2\'s memory written (ram/pcsx2_'
                                          f'{anchors[k][0]}.bin, its frame {frame_now()})')
                         give_random(random_anchor[k], f'screen 0x{anchors[k][1]:x} (the port\'s {anchors[k][0]})')
+                        if random_draw and k in random_draw:
+                            held_draw(k)
                         return
             resume()
             base = anchor_at.get(k - 1, 0)
@@ -814,10 +859,39 @@ def main():
     print('the port, run 2 ...', flush=True)
     # the screens that come soon after a press (a menu's choice, a match after the character select): the random
     # state given at their first frame
+    draws = load_draws(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     anchor_random = sorted(k for k in range(1, len(anchors)) if any(
         0 <= anchors[k][0] - f <= ANCHOR_AFTER_PRESS for f, _, _ in presses)) if random_state else []
+    # the port's memory on every frame from the last press before such a screen to a little after its first frame:
+    # when its draw happens (the drawn words change), and its random state just before
+    draw_frames = {}
+    if draws:
+        for k in anchor_random:
+            last = max(f for f, _, _ in presses if f <= anchors[k][0])
+            draw_frames[k] = list(range(last, anchors[k][0] + DRAW_WINDOW + 1))
     run2, screens2 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-2',
-                                 ram=sorted({f - 1 for f in sync} | cursor_frames | {anchors[k][0] for k in anchor_random}))
+                                 ram=sorted({f - 1 for f in sync} | cursor_frames | {anchors[k][0] for k in anchor_random}
+                                            | {f for fs in draw_frames.values() for f in fs}))
+    random_draw = {}
+    for k, frames in draw_frames.items():
+        previous = None
+        for f in frames:
+            path = os.path.join(run2, 'ram', f'ram_{f}.bin')
+            if not os.path.isfile(path):
+                continue
+            with open(path, 'rb') as fh:
+                memory = fh.read()
+            values = [memory[a & 0x1FFFFFF:(a & 0x1FFFFFF) + n] for a, n in draws]
+            if previous is not None and values != previous[1] and k not in random_draw:
+                random_draw[k] = (draws, state_parts(previous[0], random_state), values, previous[1])
+                lines.append(f'screen 0x{anchors[k][1]:x}: the port drew at its frame {f} ('
+                             + ' '.join(v.hex() for v in previous[1]) + ' -> ' + ' '.join(v.hex() for v in values) + ')')
+            if previous is not None and previous[0] != path and not previous[0].endswith(f'ram_{anchors[k][0]}.bin'):
+                try:
+                    os.remove(previous[0])
+                except OSError:
+                    pass
+            previous = (path, values)
     cursors = find_cursors(run2, by_screen, lines)
     # The memory kept where no cursor was told apart (looked at by hand), removed elsewhere.
     found_frames = set()
@@ -876,7 +950,7 @@ def main():
 
     print('PCSX2 ...', flush=True)
     run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(run1, 'shots'),
-                                      random_at, cursors, random_anchor)
+                                      random_at, cursors, random_anchor, random_draw)
     pcsx2_scenes = ' '.join(f'0x{s:x}@{f}' for f, s in seen)
     lines.append(f'PCSX2\'s screens: {pcsx2_scenes}')
 
