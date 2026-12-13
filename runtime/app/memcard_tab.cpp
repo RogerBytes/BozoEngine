@@ -385,14 +385,18 @@ namespace bozo::app
         bool failed = false;
         try
         {
-            const std::vector<std::string> lines = mci::importSaves(pending.saves, pending.names, pending.folder, stampNow());
-            for (const std::string &line : lines)
+            const mci::ImportResult done = mci::importSaves(pending.saves, pending.names, pending.folder, stampNow());
+            for (const std::string &line : done.lines)
                 text += line + "\n";
-            text += "\nStart the game again to play with them.";
+            failed = done.failed != 0;
+            if (failed)
+                text += "\nA save not imported left the port's own as it was.";
+            if (done.imported)
+                text += "\nStart the game again to play with the imported save" + std::string(done.imported > 1 ? "s." : ".");
         }
         catch (const std::exception &e)
         {
-            text = std::string("The import from ") + pending.card + " failed: " + e.what() + "\nA save not imported is as it was.";
+            text = std::string("The import from ") + pending.card + " failed: " + e.what() + "\nNo save was changed.";
             failed = true;
         }
         std::fprintf(stderr, "[memory cards] %s\n", text.c_str());

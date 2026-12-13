@@ -71,14 +71,21 @@ namespace bozo::libs::mcimage
     // inside it, or two names in a folder that differ by case only: CardError, before anything is written.
     void writeSave(const Entry &save, const std::filesystem::path &folder);
 
-    // The saves named (all when `names` is empty) copied from a card into a card folder. A save already there is
-    // moved to <folder>.backup-<stamp> first (stamp: "20261211-184959", the local time). Returns what it did, a line
-    // each.
-    std::vector<std::string> importSaves(const std::vector<Entry> &cardSaves, const std::vector<std::string> &names,
-                                         const std::filesystem::path &folder, const std::string &stamp);
+    // The saves named (all when `names` is empty) copied from a card into a card folder, each written whole beside
+    // the folder first, then moved in. A save already there is moved to <folder>.backup-<stamp> first (stamp:
+    // "20261211-184959", the local time) and put back when the new one cannot take its place. A save that fails
+    // leaves the others to be imported; `lines` says what was done and what was not, a line each.
+    struct ImportResult
+    {
+        std::vector<std::string> lines;
+        unsigned imported = 0, failed = 0;
+    };
+    ImportResult importSaves(const std::vector<Entry> &cardSaves, const std::vector<std::string> &names,
+                             const std::filesystem::path &folder, const std::string &stamp);
     // The folder's saves written to a card file: added to its own saves when it is a card already (a save of the same
-    // name replaced; the file kept as <card>.bak first), a new formatted card otherwise. Written whole to <card>.tmp,
-    // then renamed. Returns the saves written.
+    // name replaced; the file kept as <card>.bak first, and its form, with ECC or without), a new formatted card
+    // otherwise. A file of another size, a formatted card that cannot be read whole, and a card the saves do not fit
+    // on are left as they are (CardError). Written whole to <card>.tmp, then renamed. Returns the saves written.
     std::vector<std::string> exportSaves(const std::filesystem::path &folder, const std::filesystem::path &card);
 
     // The current time on the card's clock (Japan time), and a card date as text ("2026-12-11 18:41").

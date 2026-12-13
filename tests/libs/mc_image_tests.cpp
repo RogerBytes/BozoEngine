@@ -150,8 +150,8 @@ int main(int argc, char **argv)
         // An import of a save already there: the old one moved aside.
         std::vector<Entry> changed = {read[0]};
         changed[0].children[1].data = bytes(26802, 3);
-        const std::vector<std::string> lines = importSaves(changed, {"BESAMPLE-00001"}, mc0, "20261211-000001");
-        check(lines.size() == 2, "an import's lines");
+        const ImportResult done = importSaves(changed, {"BESAMPLE-00001"}, mc0, "20261211-000001");
+        check(done.lines.size() == 2 && done.imported == 1 && done.failed == 0, "an import's lines");
         const fs::path backup = tmp / "port" / "mc0.backup-20261211-000001" / "BESAMPLE-00001" / "normal.ico";
         check(fs::file_size(backup, ec) == 26802 && !fs::exists(tmp / "port" / "mc0.importing"), "the replaced save kept");
         check(same(readFolder(mc0), {changed[0], read[1]}), "the imported save in place");

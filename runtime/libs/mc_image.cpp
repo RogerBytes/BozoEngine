@@ -680,39 +680,70 @@ namespace bozo::libs::mcimage
         writeTree(save, folder);
     }
 
-    std::vector<std::string> importSaves(const std::vector<Entry> &cardSaves, const std::vector<std::string> &names,
-                                         const fs::path &folder, const std::string &stamp)
+    ImportResult importSaves(const std::vector<Entry> &cardSaves, const std::vector<std::string> &names, const fs::path &folder,
+                             const std::string &stamp)
     {
-        std::vector<std::string> done;
+        ImportResult result;
         std::error_code ec;
         fs::create_directories(folder, ec);
+        if (!fs::is_directory(folder, ec))
+            throw CardError(folder.string() + ": no such folder, and it cannot be made");
         const fs::path parent = folder.parent_path(), base = folder.filename();
         const fs::path backup = parent / (base.string() + ".backup-" + stamp);
         const fs::path staging = parent / (base.string() + ".importing");
+        std::set<std::string> taken;
         for (const Entry &save : cardSaves)
         {
             if (!names.empty() && std::find(names.begin(), names.end(), save.name) == names.end())
                 continue;
-            // Written whole beside the card's folder first, then moved in: a failure leaves the card as it was.
-            fs::remove_all(staging, ec);
-            fs::create_directories(staging, ec);
-            writeSave(save, staging);
-            const fs::path target = folder / save.name;
-            if (fs::exists(target, ec))
+            const std::string name = shown(save.name);
+            try
             {
-                fs::create_directories(backup, ec);
-                fs::rename(target, backup / save.name, ec);
+                if (!taken.insert(lowered(save.name)).second)
+                    throw CardError("the card has two saves of this name");
+                // Written whole beside the card's folder first, then moved in: a failure leaves the card as it was.
+                fs::remove_all(staging, ec);
+                fs::create_directories(staging, ec);
                 if (ec)
-                    throw CardError(target.string() + " cannot be moved aside: " + ec.message());
-                done.push_back("The port's " + save.name + " moved to " + backup.string());
+                    throw CardError(staging.string() + ": " + ec.message());
+                writeSave(save, staging);
+                const fs::path target = folder / save.name, kept = backup / save.name;
+                const bool replaces = fs::exists(fs::symlink_status(target, ec));
+                if (replaces)
+                {
+                    fs::create_directories(backup, ec);
+                    if (fs::exists(fs::symlink_status(kept, ec)))
+                        throw CardError(kept.string() + " is there already");
+                    fs::rename(target, kept, ec);
+                    if (ec)
+                        throw CardError("the port's save cannot be moved aside: " + ec.message());
+                }
+                fs::rename(staging / save.name, target, ec);
+                if (ec)
+                {
+                    const std::string why = ec.message();
+                    if (replaces)
+                    {
+                        fs::rename(kept, target, ec);
+                        if (ec)
+                            throw CardError(why + "; the port's save is now in " + backup.string());
+                    }
+                    throw CardError(why);
+                }
+                if (replaces)
+                    result.lines.push_back("The port's " + name + " moved to " + backup.string());
+                result.lines.push_back("Imported " + name);
+                ++result.imported;
             }
-            fs::rename(staging / save.name, target, ec);
-            if (ec)
-                throw CardError(target.string() + ": " + ec.message());
-            done.push_back("Imported " + save.name);
+            catch (const std::exception &e)
+            {
+                result.lines.push_back(name + " not imported: " + e.what());
+                ++result.failed;
+            }
         }
         fs::remove_all(staging, ec);
-        return done;
+        fs::remove(backup, ec); // (made for a save that then stayed: empty)
+        return result;
     }
 
     std::vector<std::string> exportSaves(const fs::path &folder, const fs::path &card)
@@ -725,20 +756,30 @@ namespace bozo::libs::mcimage
             written.push_back(s.name);
         std::error_code ec;
         bool withEcc = true;
-        if (fs::exists(card, ec))
+        const bool existed = fs::exists(card, ec);
+        if (existed)
         {
+            // A card's size, or it is some other file: left as it is, unread.
+            const uintmax_t size = fs::file_size(card, ec);
+            if (ec || (size != kCardBytes && size != kCardBytesNoEcc))
+                throw CardError(card.filename().string() + " is not an 8 MB PS2 memory card: left as it is");
             const std::vector<uint8_t> raw = readFile(card, kCardBytes);
-            withEcc = raw.size() != kCardBytesNoEcc;
+            if (raw.size() != size)
+                throw CardError(card.filename().string() + ": cannot be read");
+            withEcc = raw.size() == kCardBytes;
+            // An unformatted card (a new one PCSX2 made) takes the saves; a formatted one keeps its own, and is left
+            // as it is when they cannot all be read (building it again would lose them).
             std::vector<Entry> kept;
-            try
+            if (formatted(raw))
             {
-                kept = readCard(raw);
-            }
-            catch (const CardError &e)
-            {
-                // An unformatted card (a new one PCSX2 made) takes the saves; any other file is not overwritten.
-                if (raw.size() != kCardBytes)
-                    throw CardError(card.filename().string() + " is not a PS2 memory card (" + e.what() + ")");
+                try
+                {
+                    kept = readCard(raw);
+                }
+                catch (const CardError &e)
+                {
+                    throw CardError(card.filename().string() + " is damaged (" + e.what() + "): left as it is");
+                }
             }
             std::vector<Entry> merged;
             for (Entry &k : kept)
@@ -747,13 +788,27 @@ namespace bozo::libs::mcimage
             for (Entry &s : saves)
                 merged.push_back(std::move(s));
             saves = std::move(merged);
-            fs::copy_file(card, fs::path(card.string() + ".bak"), fs::copy_options::overwrite_existing, ec);
-            if (ec)
-                throw CardError(card.string() + ".bak: " + ec.message());
         }
+        // Built before the file is touched: saves that do not fit leave the card, and an earlier .bak, as they are.
         const std::vector<uint8_t> image = buildCard(saves, withEcc);
-        const fs::path tmp = card.string() + ".tmp";
-        writeFile(tmp, image);
+        fs::path tmp = card, bak = card;
+        tmp += ".tmp";
+        bak += ".bak";
+        if (existed)
+        {
+            fs::copy_file(card, bak, fs::copy_options::overwrite_existing, ec);
+            if (ec || fs::file_size(bak, ec) != fs::file_size(card, ec))
+                throw CardError(bak.string() + " cannot be written: the card is left as it is");
+        }
+        try
+        {
+            writeFile(tmp, image);
+        }
+        catch (const CardError &)
+        {
+            fs::remove(tmp, ec);
+            throw;
+        }
         fs::rename(tmp, card, ec);
         if (ec)
         {
