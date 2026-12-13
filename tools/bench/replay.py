@@ -494,6 +494,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 for _ in range(ANCHOR_STEPS):
                     advance()
                     if k in anchor_at:
+                        if args.state_dumps:  # its whole memory before the random state is given
+                            os.makedirs(os.path.join(run, 'ram'), exist_ok=True)
+                            with open(os.path.join(run, 'ram', f'pcsx2_{anchors[k][0]}.bin'), 'wb') as fh:
+                                fh.write(pine.read_block(0, 32 * 1024 * 1024))
+                            lines.append(f'screen 0x{anchors[k][1]:x}: PCSX2\'s memory written (ram/pcsx2_'
+                                         f'{anchors[k][0]}.bin, its frame {frame_now()})')
                         give_random(random_anchor[k], f'screen 0x{anchors[k][1]:x} (the port\'s {anchors[k][0]})')
                         return
             resume()
@@ -745,6 +751,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('name', help='the record (games/<game>/records/NAME, made by port.py --record NAME)')
     parser.add_argument('--visible', action='store_true', help='the windows shown')
+    parser.add_argument('--state-dumps', action='store_true',
+                        help="the game's whole memory kept at the first frame of each screen that follows a press, on "
+                             "both sides (the port's run 2: ram/ram_<frame>.bin; PCSX2's run: ram/pcsx2_<port's "
+                             "frame>.bin, read through PINE): to find what differs (a draw)")
     bench_game.add_argument(parser)
     args = parser.parse_args()
     game = bench_game.load(args.game)
@@ -840,7 +850,8 @@ def main():
             path = os.path.join(run2, 'ram', f'ram_{anchors[k][0]}.bin')
             if os.path.isfile(path):
                 random_anchor[k] = state_parts(path, random_state)
-                os.remove(path)
+                if not args.state_dumps:
+                    os.remove(path)
         lines.append('random state ' + ', '.join(describe_part(p) for p in random_state) +
                      f': given to PCSX2 at {len(random_at)} presses')
     else:
