@@ -3,6 +3,7 @@
 #include "bozo/ee/dispatcher.h"
 #include "bozo/host/free_host.h"
 #include "bozo/port.h"
+#include "bozo/state.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -207,10 +208,10 @@ int main()
         set("BOZO_STATE_HASH", "2");
         set("BOZO_STATE_DUMP", "2");
         set("BOZO_LATENCY", "1");
-        options.saveState = "player.state";
         options.saveStateFrame = 2;
-        for (int run = 0; run < 2; ++run)
+        for (int run = 0; run < 3; ++run)
         {
+            options.saveState = run == 2 ? "state_2.bin" : "player.state";
             bozo::host::FreeHost host(options);
             bozo::ee::Dispatcher d(host);
             std::string error;
@@ -223,7 +224,9 @@ int main()
             expect(host.libraries().pad.lastReadNs == 0, "a read contributes to only one frame");
             host.frameEnd(&d.runtime(), &ctx);
             d.safePoint();
-            expect(std::filesystem::exists("player.state"), "measurements leave the player save intact");
+            // The last run deliberately collides with the diagnostics filename.
+            const auto saved = bozo::state::readFile(options.saveState, options.gameTag);
+            expect(!saved.data().empty(), "measurements leave a readable player save");
             expect(std::filesystem::exists("state_2.bin"), "the dump runs alongside the player save");
             expect(snapshots == 2, "benchmark and player save both serialize the host");
             d.safePoint();

@@ -123,11 +123,16 @@ namespace bozo::host
         void writeDump(uint64_t frame, const std::vector<uint8_t> &data)
         {
             const std::string name = std::format("state_{}.bin", frame);
-            std::ofstream out(name, std::ios::binary);
-            out.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
-            out.close();
-            if (!out)
-                app::logLater("[state] dump failed: %s\n", name.c_str());
+            // The player can choose this exact path for a save. Never truncate an existing file.
+            std::FILE *out = std::fopen(name.c_str(), "wbx");
+            bool ok = false;
+            if (out)
+            {
+                const size_t written = std::fwrite(data.data(), 1, data.size(), out);
+                ok = std::fclose(out) == 0 && written == data.size();
+            }
+            if (!ok)
+                app::logLater("[state] cannot create dump: %s\n", name.c_str());
             else
                 app::logLater("[state] dump frame %llu: %s (%zu bytes)\n", static_cast<unsigned long long>(frame), name.c_str(), data.size());
             dumps.erase(dumps.begin(), dumps.upper_bound(frame));
