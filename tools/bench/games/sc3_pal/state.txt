@@ -70,3 +70,8 @@ vblank 0x473e10 0x473dbc vertical-blanks
 # PCSX2 and 0 in the port (a count of fields over a frame's budget?), not counts to give. Left out.
 # 0x642300-0x6423ff (14/12): looked like an object of the intro, more likely the GS's draw packets (0x81000201...,
 # set at once by the port): not compared. The analysis at a stop compares the whole memory instead.
+# The match's intro steps (14/12, the analysis at the stop at 1262): 0x4f2ee8 (the step: 7 in the port, 6 in PCSX2),
+# 0x4f2eec (its count: -1 in the port, 720 in PCSX2), 0x4f30b4, 0x50e93c: compared, to see the first frame apart.
+check 0x4f2ee0 0x20 intro-step
+check 0x4f30b0 0x10 intro-step-2
+check 0x50e938 0x10 intro-step-3
