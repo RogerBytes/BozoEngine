@@ -739,13 +739,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             pad.tap('GUIDE', 0.15)
             time.sleep(0.5)
             at = advance()
+            clock = None  # the match's clock in the frame the screenshot shows (in a match)
+            if counters and counters[0]:
+                ca, csize = counters[0]
+                clock = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & ((1 << (8 * csize)) - 1)
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
                 new = [f for f in os.listdir(shots_dir) if f not in before and f.endswith('.png')]
                 if new and probe.png_whole(os.path.join(shots_dir, new[0])):
                     path = os.path.join(shots_dir, f'at_{port_frame}.png')
                     os.rename(os.path.join(shots_dir, new[0]), path)
-                    taken[port_frame] = (at, path)
+                    taken[port_frame] = (at, path, clock)
                     return
                 time.sleep(0.01)
             lines.append(f'PCSX2: the screenshot for the port\'s frame {port_frame} was never written')
@@ -1685,7 +1689,23 @@ def main():
             sheet.paste(im.convert('RGB').resize((w, h)), (0, 24))
         with Image.open(port_path) as im:
             sheet.paste(im.convert('RGB').resize((w, h)), (w, 24))
-        d.text((6, 5), f'PCSX2 frame {taken[f][0]}', fill=(255, 255, 0))
+        # In a match: which of the port's frames PCSX2's game was at when its screenshot was taken (the match's
+        # clock, read then), beside the port's own frame: the same state, or so many frames apart (14/12: a pose
+        # "a frame or two off" could not be told apart from the captures' own timing by eye)
+        state = ''
+        clock = taken[f][2] if len(taken[f]) > 2 else None
+        if clock is not None and f in clock_values and anchors[k][0] <= f:
+            near = [g for g in range(f - 6, f + 7) if clock_values.get(g) == clock]
+            if near:
+                g = min(near, key=lambda x: abs(x - f))
+                state = (' - same game state' if g == f else f' - game state of the port\'s frame {g} ({g - f:+d})')
+                lines.append(f'screenshot at the port\'s frame {f}: PCSX2\'s clock {clock}, the port\'s {clock_values[f]}'
+                             f'{state}')
+            else:
+                state = f' - clock {clock}, the port\'s {clock_values[f]}: NOT the same state'
+                lines.append(f'screenshot at the port\'s frame {f}: PCSX2\'s clock {clock}, the port\'s '
+                             f'{clock_values[f]}, none of its frames near it: the match went otherwise')
+        d.text((6, 5), f'PCSX2 frame {taken[f][0]}{state}', fill=(255, 255, 0))
         d.text((w + 6, 5), f'port frame {f} (screen 0x{anchors[k][1]:x} + {delta})', fill=(255, 255, 0))
         name = f'{n:02d}_screen{anchors[k][1]:x}_{delta}.png'
         sheet.save(os.path.join(out_dir, name))
