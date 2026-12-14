@@ -267,6 +267,68 @@ def load_vblank(path):
     return []
 
 
+ANALYSIS_REGION = (0x100000, 0x2000000)  # the game's memory compared at a stop (its program, data and heap)
+ANALYSIS_SHOWN = 40  # suspect words listed
+
+
+def analyse_stop(args, game, script_path, lines, timers):
+    """At a stop (--stop-on-divergence): the whole of the game's memory compared, both sides, at the stop and where the
+    match was lined up. Words apart at the stop and not at the lining up (nor pointers, a float's last bits or the
+    timers) are the suspects, listed by block, with both values then and at the start. The port's memory from a run
+    of its own (port.py --ram, the same options)."""
+    run, at = args._diverged
+    lined = args._lined
+    print('analysis of the stop: the port\'s memory at the same frames ...', flush=True)
+    port_run, _ = port_replay(args, game, script_path, at + 2, [], f'replay-{args.name}-analysis', ram=[lined - 1, at - 1])
+    try:
+        x0 = open(os.path.join(run, 'ram', f'pcsx2_lined_{lined}.bin'), 'rb').read()
+        x1 = open(os.path.join(run, 'ram', f'pcsx2_diverged_{at}.bin'), 'rb').read()
+        p0 = open(os.path.join(port_run, 'ram', f'ram_{lined - 1}.bin'), 'rb').read()
+        p1 = open(os.path.join(port_run, 'ram', f'ram_{at - 1}.bin'), 'rb').read()
+    except OSError as e:
+        lines.append(f'analysis of the stop: a memory missing ({e})')
+        return
+    lo, hi = ANALYSIS_REGION
+    then = set(apart_words(x0[lo:hi], p0[lo:hi]))
+    now = apart_words(x1[lo:hi], p1[lo:hi])
+    timer_words = {t + i for t, n in timers for i in range(0, n, 4)}
+    suspects = [lo + i for i in now if i not in then and lo + i not in timer_words]
+    blocks = []
+    for a in suspects:
+        if blocks and a - blocks[-1][-1] <= 16:
+            blocks[-1].append(a)
+        else:
+            blocks.append([a])
+    lines.append(f'analysis of the stop (the game\'s memory 0x{lo:x}-0x{hi:x}): {len(now)} words apart at the port\'s '
+                 f'frame {at - 1}, {len(then)} at the lining up ({lined - 1}); {len(suspects)} new, in {len(blocks)} '
+                 f'block(s) (the port\'s run: {port_run}):')
+    shown = 0
+    for block in blocks:
+        if shown >= ANALYSIS_SHOWN:
+            lines.append(f'  ... {len(suspects) - shown} more')
+            break
+        words = ', '.join(f'0x{a:x} PCSX2 {x1[a:a + 4].hex()} port {p1[a:a + 4].hex()} (then {x0[a:a + 4].hex()})'
+                          for a in block[:4])
+        lines.append(f'  0x{block[0]:x}-0x{block[-1] + 3:x} ({len(block)} words): {words}'
+                     f'{" ..." if len(block) > 4 else ""}')
+        shown += len(block)
+    print('\n'.join(lines[-min(len(blocks), 12) - 1:]), flush=True)
+
+
+def apart_words(a, b):
+    """same_but_float_bits for megabytes (numpy): the offsets of the words apart, a float's last bits, zeros and pointers
+    on both sides left out."""
+    import numpy as np
+    u = np.frombuffer(a[:len(a) // 4 * 4], '<u4').astype(np.int64)
+    v = np.frombuffer(b[:len(b) // 4 * 4], '<u4').astype(np.int64)
+    d = u != v
+    zero = ((u | v) & 0x7FFFFFFF) == 0
+    eu = (u >> 23) & 0xFF
+    near = ((u >> 23) == (v >> 23)) & (eu > 0) & (eu < 255) & (np.abs((u & 0x7FFFFF) - (v & 0x7FFFFF)) <= RESYNC_ULPS)
+    ptr = (u >= 0x100000) & (u < 0x2000000) & (v >= 0x100000) & (v < 0x2000000) & (((u | v) & 3) == 0)
+    return [int(i) * 4 for i in np.nonzero(d & ~zero & ~near & ~ptr)[0]]
+
+
 def same_but_float_bits(a, b):
     """The word addresses (offsets) where two blocks differ, a float's last bits left out: the same sign and exponent,
     the mantissas at most RESYNC_ULPS apart, or both a zero (14/12: PCSX2's float arithmetic is not the console's to
@@ -618,7 +680,49 @@ def dynamic_words(paths):
     return out, datas
 
 
+def port_build_stamp(game):
+    """The port's program as installed (path, size, time): a pass of the port is kept while it does not change."""
+    try:
+        import port as port_mod
+        program = game['port']['program']
+        _, _, _, config = port_mod.find_game(game['port'].get('lutris_game') or None, program)
+        exe = config.get('game.exe', '')
+        st = os.stat(exe)
+        return f'{exe}:{st.st_size}:{int(st.st_mtime)}'
+    except Exception:
+        return None
+
+
 def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=()):
+    """port_replay_run, a pass kept (runs/<game>/port_cache.json) while the port's program, the recording and the
+    pass's options are the same: the port gives the same pass each time (its memory the same to the byte), its
+    pictures but now and then another frame's (all passes then kept as they were made). --no-cache: made again."""
+    import hashlib
+    import json
+    stamp = None if getattr(args, 'no_cache', False) else port_build_stamp(game)
+    if stamp is None:
+        return port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames)
+    key = hashlib.sha1(json.dumps([stamp, open(script_path, 'rb').read().hex(), frames, sorted(shots), name,
+                                   sorted(set(ram)), [list(w) for w in watch], [list(w) for w in watch_frames],
+                                   [a for a, _ in getattr(args, 'skips', None) or []],
+                                   bool(getattr(args, 'field_per_frame', False))]).encode()).hexdigest()
+    cache_path = os.path.join(game['runs'], 'port_cache.json')
+    try:
+        cache = json.load(open(cache_path))
+    except (OSError, ValueError):
+        cache = {}
+    hit = cache.get(key)
+    if hit and os.path.isdir(hit['run']):
+        print(f'  (the port\'s pass kept: {hit["run"]})', flush=True)
+        return hit['run'], [tuple(x) for x in hit['screens']]
+    run, screens = port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames)
+    cache[key] = {'run': run, 'screens': [list(x) for x in screens]}
+    with open(cache_path, 'w') as fh:
+        json.dump(cache, fh)
+    return run, screens
+
+
+def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=()):
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name,
                '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path'],
                '--native-rand']
@@ -1117,6 +1221,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 return None
             logic['done'].add(k)
             started = mark_frame + 1 + have - mark_value
+            # PCSX2's whole memory here, the start the analysis at a stop compares with (the words apart already then
+            # are not the stop's)
+            if args.stop_on_divergence and not getattr(args, '_lined', None):
+                os.makedirs(os.path.join(run, 'ram'), exist_ok=True)
+                with open(os.path.join(run, 'ram', f'pcsx2_lined_{started}.bin'), 'wb') as fh:
+                    fh.write(pine.read_block(0, 32 * 1024 * 1024))
+                args._lined = started
             lines.append(f'screen 0x{anchors[k][1]:x}: its logic under way at PCSX2\'s frame {frame_now()} (the '
                          f'match\'s clock {have}), the port\'s frame {started - 1}: lined up there (PCSX2\'s screen '
                          f'came at its frame {anchor_at[k]}, the port\'s at {anchors[k][0]})')
@@ -1727,6 +1838,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                        f'memory in ram/pcsx2_diverged_{at}.bin (the port\'s: port.py --ram {at - 1})')
             lines.append(message)
             print('\n' + message, flush=True)
+            args._diverged = (run, at)
         except Desync as e:
             k, now = e.args
             scene = seen[-1][1] if seen else 0
@@ -1790,6 +1902,8 @@ def main():
     parser.add_argument('--pcsx2-set', action='append', metavar='SECTION/KEY=VALUE',
                         help="one of PCSX2's settings for this run only (PCSX2.ini; put back after), e.g. "
                              "EmuCore/CPU/VU0.Roundmode=0")
+    parser.add_argument('--no-cache', action='store_true',
+                        help='the port\'s passes made again, not taken from runs/<game>/port_cache.json')
     parser.add_argument('--field-per-frame', action='store_true',
                         help='the port\'s frames never more than one field (port.py --field-per-frame; 14/12: the port '
                              'counted 2 fields at the match\'s load, PCSX2 one, the game\'s time a field apart)')
@@ -2091,6 +2205,8 @@ def main():
                                       random_at, cursors, random_anchor, random_draw, random_frames, clocks,
                                       match_words, (match_clock, clock_values, match_screens), pad_word,
                                       pad_trace, (check_blocks, check_values, timer_blocks, vblank_words, vblank_values))
+    if getattr(args, '_diverged', None) and getattr(args, '_lined', None):
+        analyse_stop(args, game, script_path, lines, timer_blocks)
     if pad_word is not None and pad_trace:
         # The pad as the game saw it, both sides: its changes in order, and the frames between them (the same gaps:
         # each press reached the game at the same spacing; another gap: where the presses' timing went apart).
