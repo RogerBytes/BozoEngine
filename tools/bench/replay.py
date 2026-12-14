@@ -727,7 +727,9 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
     except (OSError, ValueError):
         cache = {}
     hit = cache.get(key)
-    if hit and os.path.isdir(hit['run']):
+    # a pass whose memories the replay used and removed (run 2's, to spare the disk) is made again
+    if hit and os.path.isdir(hit['run']) and all(os.path.isfile(os.path.join(hit['run'], 'ram', f'ram_{f}.bin'))
+                                                 for f in set(ram)):
         print(f'  (the port\'s pass kept: {hit["run"]})', flush=True)
         return hit['run'], [tuple(x) for x in hit['screens']]
     run, screens = port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames)
