@@ -1691,7 +1691,9 @@ def main():
     check_values = {}
     clock_values = {}
     if match_clock and match_screens:
-        first = min(f for k in match_screens for f in press_screens[k])
+        # from the match screen's first frame (14/12: from its first press only, PCSX2 11 frames behind by its loads at
+        # that press had no earlier frame of the port to be caught up to)
+        first = min(anchors[k][0] for k in match_screens) + 4
         a, size = match_clock
         print('the port, run 3 (the match\'s clock) ...', flush=True)
         run3, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3',
