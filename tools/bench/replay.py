@@ -1332,6 +1332,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                              f'{shown}{" ..." if len(new) > 12 else ""}')
                 print(lines[-1], flush=True)
 
+        def pad_as_script(ld):
+            """After a press pressed again (--press-until-taken): its buttons put back as the port's script has them now
+            (14/12, test 426: START left down in PCSX2 from 1290 to 1313, its release at 1273 made during the presses
+            again and undone by the next one; the port's pad copy 0x4733a0 ffff7300, PCSX2's fff77300)."""
+            for b in ld['buttons']:
+                if b not in script_held:
+                    held.discard(b)
+                    if b not in DIRECTIONS:
+                        pad.set(b, False)
+            apply_directions()
+            time.sleep(PAD_SETTLE)
+
         def lined_now():
             return bool(counters and anchor_at and max(anchor_at) in counters[2] and max(anchor_at) in logic['done'])
 
@@ -1619,6 +1631,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         fields_given = {'times': 0}
         press_state = None
         pad_late = {'on': False}
+        script_held = set()  # the buttons down by the port's script (held: by what PCSX2 is given)
         late_moment, skipped_late = None, set()  # --press-until-taken: a press PCSX2 is past, not made
         last_down = None  # the last press of a lined-up match ({'port', 'buttons', 'tries'}): --press-until-taken
         saving = {'on': True}
@@ -1797,6 +1810,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if lined_now() and any(kind == 'down' for kind, _ in todo[port_frame]) and late_moment != port_frame:
                     if last_down and last_down['tries'] and not last_down.get('done'):
                         last_down['done'] = True  # pressed again and passed on: the next press a frame later
+                        pad_as_script(last_down)
                         pad_late['on'] = PAD_LATE_AFTER_RETRY  # this very press (test 422: 'next', the one after)
                     last_down = {'port': port_frame, 'tries': 0,
                                  'buttons': [w for kind, w in todo[port_frame] if kind == 'down']}
@@ -1828,6 +1842,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         skipped_late.discard(what)
                         continue
                     (held.add if kind == 'down' else held.discard)(what)
+                    (script_held.add if kind == 'down' else script_held.discard)(what)
                     if kind == 'down':
                         pressed_at[what] = now
                     if what in DIRECTIONS:
@@ -1910,6 +1925,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                 apply_directions()
                                 time.sleep(PAD_SETTLE)
                                 advance()
+                                pad_as_script(ld)  # a button the script has released since: a tap, not left down (426)
                                 # three frames of PCSX2 for the same port frame (the one that differed and the two
                                 # of the press): its lag, the port's frame `at` played again (14/12, test 407: +2 only,
                                 # the port's frame moved on each time)
@@ -1980,6 +1996,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             continue
                         if last_down and last_down['tries'] and not last_down.get('done'):
                             last_down['done'] = True  # taken: not pressed again for a later divergence (test 417)
+                            pad_as_script(last_down)
                             # the match's later presses a frame later in PCSX2 (test 416: the press at 1313 reached
                             # PCSX2's game a frame before the port's after the lining on the clock)
                             pad_late['on'] = PAD_LATE_AFTER_RETRY
