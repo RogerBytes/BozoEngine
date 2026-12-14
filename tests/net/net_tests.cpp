@@ -1,0 +1,630 @@
+// Online co-op's parts that need no game (bozo/net/, docs/netplay.md): the wire format and what a bad packet does, the
+// state compressor, the input buffer and its stall rule, the state transfer under loss, the session between two peers
+// over loopback sockets (handshake, refusal, inputs under loss, the stall, a state and the hash check), and NetInput.
+#include "bozo/net/input_queue.h"
+#include "bozo/net/lz.h"
+#include "bozo/net/netinput.h"
+#include "bozo/net/session.h"
+#include "bozo/net/transfer.h"
+#include "bozo/net/wire.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <random>
+#include <thread>
+
+using namespace bozo;
+using namespace bozo::net;
+
+namespace
+{
+    int failures = 0;
+    void check(bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            std::printf("FAIL: %s\n", what);
+            ++failures;
+        }
+    }
+
+    PadWire pad(uint16_t buttons, uint8_t lx = 0x80)
+    {
+        PadWire w;
+        w.buttons = buttons;
+        w.lx = lx;
+        return w;
+    }
+
+    // ---- wire ----
+
+    BuildId build(const char *game = "TEST")
+    {
+        BuildId b;
+        b.game = game;
+        b.engine = "1.2.3";
+        b.port = "0.1";
+        b.platform = "windows-x64";
+        b.hash = 0x1122334455667788ull;
+        return b;
+    }
+
+    void wire()
+    {
+        // The pad on the wire: pressure only when it is not what the buttons give.
+        libs::PadInputState s;
+        s.connected = true;
+        s.buttons = libs::kPadCross | libs::kPadR1;
+        s.lx = 0x10;
+        for (int i = 0; i < 12; ++i)
+            s.pressure[static_cast<size_t>(i)] = (s.buttons & libs::kPadPressureOrder[i]) ? 0xFF : 0;
+        PadWire w = toWire(s);
+        check(!w.custom, "pressure from the buttons alone is not sent");
+        libs::PadInputState back = fromWire(w);
+        check(back.buttons == s.buttons && back.lx == 0x10 && back.pressure == s.pressure && back.connected, "pad round trip");
+        s.pressure[3] = 0x77;
+        w = toWire(s);
+        check(w.custom, "other pressures are sent");
+        check(fromWire(w).pressure == s.pressure, "custom pressure round trip");
+
+        // An INPUT with frames and hashes.
+        InputBody in;
+        in.link = {123456, 654321, 17};
+        in.ack = 900;
+        in.hashAck = 840;
+        in.first = 1000;
+        for (uint32_t i = 0; i < 10; ++i)
+            in.frames.push_back(pad(static_cast<uint16_t>(i * 3), static_cast<uint8_t>(i)));
+        in.frames[4].custom = true;
+        in.frames[4].pressure = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+        in.hashes = {{960, 0xAAAAull, 0xBBBBull}, {1020, 1, 2}};
+        const Header h{Type::Input, 0xCAFEF00Du, 7};
+        const std::vector<uint8_t> bytes = encode(h, in);
+        check(bytes.size() <= kMaxDatagram, "an input fits a datagram");
+        Header h2;
+        InputBody out;
+        {
+            Reader body(nullptr, 0);
+            check(decodeHeader(bytes.data(), bytes.size(), h2, body), "header decodes");
+            check(h2.type == Type::Input && h2.session == 0xCAFEF00Du && h2.epoch == 7, "header fields");
+            check(decode(body, out), "input decodes");
+        }
+        check(out.link.sentMs == 123456 && out.link.echoMs == 654321 && out.link.echoAgeMs == 17 && out.ack == 900 &&
+                  out.hashAck == 840 && out.first == 1000 && out.frames == in.frames && out.hashes == in.hashes,
+              "input fields round trip");
+
+        // The handshake bodies.
+        HelloBody hello;
+        hello.build = build();
+        hello.wantedSlot = 2;
+        hello.name = "guest";
+        const std::vector<uint8_t> hb = encode(Header{Type::Hello, 0, 0}, hello);
+        Reader hr(nullptr, 0);
+        Header hh;
+        HelloBody hello2;
+        check(decodeHeader(hb.data(), hb.size(), hh, hr) && decode(hr, hello2) && hello2.build == hello.build &&
+                  hello2.wantedSlot == 2 && hello2.name == "guest",
+              "hello round trip");
+
+        // A datagram that is not ours, or cut anywhere, or with its bytes flipped, never decodes into garbage or crashes.
+        std::vector<uint8_t> bad = bytes;
+        bad[0] ^= 0xFF;
+        Reader br(nullptr, 0);
+        check(!decodeHeader(bad.data(), bad.size(), h2, br), "a wrong magic is dropped");
+        check(!decodeHeader(bytes.data(), 5, h2, br), "a short header is dropped");
+        int decoded = 0;
+        for (size_t n = 0; n < bytes.size(); ++n)
+        {
+            Reader r(nullptr, 0);
+            InputBody x;
+            if (decodeHeader(bytes.data(), n, h2, r) && decode(r, x))
+                ++decoded;
+        }
+        check(decoded == 0, "an input cut anywhere does not decode");
+        std::mt19937 rng(5);
+        for (int i = 0; i < 4000; ++i)
+        {
+            std::vector<uint8_t> f = bytes;
+            for (int k = 0; k < 3; ++k)
+                f[rng() % f.size()] = static_cast<uint8_t>(rng());
+            Reader r(nullptr, 0);
+            InputBody x;
+            if (decodeHeader(f.data(), f.size(), h2, r) && decode(r, x))
+                check(x.frames.size() <= kMaxInputFrames && x.hashes.size() <= 8, "a flipped packet stays bounded");
+        }
+
+        // Builds that may not play together say why.
+        std::string why;
+        check(build().compatible(build(), why), "the same build plays");
+        BuildId other = build("OTHER");
+        check(!build().compatible(other, why) && why.find("OTHER") != std::string::npos, "another game is refused, by name");
+        other = build();
+        other.engine = "9.9";
+        check(!build().compatible(other, why) && why.find("9.9") != std::string::npos, "another engine is refused");
+        other = build();
+        other.port = "0.2";
+        check(!build().compatible(other, why), "another port version is refused");
+        other = build();
+        other.platform = "linux-x64";
+        check(!build().compatible(other, why), "another platform is refused");
+        other = build();
+        other.hash = 1;
+        check(!build().compatible(other, why), "another executable is refused");
+        other = build();
+        other.cap = 50;
+        check(!build().compatible(other, why), "another frame rate is refused");
+    }
+
+    // ---- lz ----
+
+    void compressor()
+    {
+        std::mt19937 rng(9);
+        const auto roundTrip = [&](const std::vector<uint8_t> &data, const char *what)
+        {
+            const std::vector<uint8_t> packed = lz::compress(data.data(), data.size());
+            std::vector<uint8_t> out(data.size());
+            check(lz::decompress(packed.data(), packed.size(), out.data(), out.size()) && out == data, what);
+            return packed.size();
+        };
+        check(roundTrip(std::vector<uint8_t>(1 << 20, 0), "zeros") < 8000, "zeros compress");
+        std::vector<uint8_t> noise(100000);
+        for (auto &b : noise)
+            b = static_cast<uint8_t>(rng());
+        roundTrip(noise, "noise");
+        std::vector<uint8_t> mixed;
+        for (int i = 0; i < 5000; ++i)
+        {
+            const size_t n = rng() % 40;
+            for (size_t k = 0; k < n; ++k)
+                mixed.push_back(static_cast<uint8_t>(rng() % 5));
+            for (size_t k = 0; k < n * 3; ++k)
+                mixed.push_back(static_cast<uint8_t>(k));
+        }
+        roundTrip(mixed, "mixed");
+        roundTrip({}, "empty");
+        roundTrip({1}, "one byte");
+        // Corrupt or truncated input never reads or writes outside the buffers; it fails or yields other bytes.
+        const std::vector<uint8_t> packed = lz::compress(mixed.data(), mixed.size());
+        for (int i = 0; i < 3000; ++i)
+        {
+            std::vector<uint8_t> f(packed.begin(), packed.begin() + static_cast<long>(rng() % (packed.size() + 1)));
+            if (!f.empty() && i % 2)
+                f[rng() % f.size()] ^= static_cast<uint8_t>(1 + rng() % 255);
+            std::vector<uint8_t> out(mixed.size());
+            lz::decompress(f.data(), f.size(), out.data(), out.size());
+        }
+        std::vector<uint8_t> small(10);
+        check(!lz::decompress(packed.data(), packed.size(), small.data(), small.size()), "a state larger than announced fails");
+    }
+
+    // ---- input buffer ----
+
+    void inputQueue()
+    {
+        InputQueue q;
+        q.reset(100, 3, 0b11); // players 0 and 1, frames 100-102 neutral
+        check(q.ready(100) && q.ready(102), "the delayed frames are ready at once");
+        check(!q.ready(103), "no input for frame 103 yet: the game stalls");
+        check(q.put(0, 103, pad(1)), "put a new frame");
+        check(!q.put(0, 103, pad(2)), "a duplicate is ignored");
+        check(q.get(0, 103).buttons == 1, "and does not replace the first");
+        check(!q.ready(103), "one player's input is not enough");
+        check(q.put(1, 104, pad(5)) && !q.ready(103), "frames out of order wait for the missing one");
+        check(q.nextMissing(1) == 103, "the ack names the first missing frame");
+        check(q.put(1, 103, pad(4)) && q.ready(103), "both players' frames: ready");
+        check(q.nextMissing(1) == 105 && q.nextMissing(0) == 104, "the ack moves past the frames in a row");
+        check(q.get(1, 104).buttons == 5 && q.get(1, 103).buttons == 4, "inputs are by frame");
+        check(q.get(1, 110).buttons == 5, "a missing frame holds the newest earlier input");
+        check(q.newest(1) == 104, "newest");
+        check(!q.active(2) && q.active(1), "active players");
+        // The ring wraps: a long run keeps only the recent frames.
+        InputQueue r;
+        r.reset(0, 2, 0b11);
+        for (uint32_t f = 2; f < 2000; ++f)
+        {
+            r.put(0, f, pad(static_cast<uint16_t>(f)));
+            r.put(1, f, pad(static_cast<uint16_t>(f * 2)));
+            check(r.ready(f), "ready as frames arrive");
+        }
+        check(r.get(0, 1999).buttons == 1999 && r.get(1, 1999).buttons == (3998 & 0xFFFF), "wrap: the newest frames are held");
+        check(!r.has(0, 5), "wrap: an old frame is gone");
+        check(!r.put(0, 5, pad(9)), "wrap: an old frame is not taken again");
+        // A new epoch starts clean.
+        r.reset(5000, 3, 0b11);
+        check(r.ready(5002) && !r.ready(5003) && r.nextMissing(0) == 5003, "reset: the new epoch's delay frames only");
+    }
+
+    // ---- state transfer ----
+
+    void transfer()
+    {
+        std::mt19937 rng(11);
+        std::vector<uint8_t> raw(300000);
+        for (size_t i = 0; i < raw.size(); ++i)
+            raw[i] = static_cast<uint8_t>((i * 7) ^ (rng() % 3));
+        std::vector<uint8_t> packed = lz::compress(raw.data(), raw.size());
+        StateSender tx;
+        StateReceiver rx;
+        tx.begin(packed, raw.size(), 4242);
+        check(rx.begin(tx.offer()), "an offer is taken");
+        uint64_t now = 1000;
+        int rounds = 0;
+        // 30% of the chunks and of the acknowledgements are lost, some chunks come twice and out of order.
+        while (!rx.complete() || !tx.done())
+        {
+            ++rounds;
+            check(rounds < 20000, "the transfer finishes");
+            if (rounds >= 20000)
+                break;
+            std::vector<uint32_t> due;
+            tx.due(now, 40, 0, due);
+            std::shuffle(due.begin(), due.end(), rng);
+            for (uint32_t i : due)
+            {
+                if (rng() % 100 < 30)
+                    continue;
+                size_t n = 0;
+                const uint8_t *p = tx.chunk(i, n);
+                rx.onChunk(i, p, n);
+                if (rng() % 100 < 20)
+                    rx.onChunk(i, p, n);
+            }
+            if (rng() % 100 >= 30)
+                tx.onAck(rx.ack(rx.complete()));
+            now += 10;
+        }
+        check(rx.complete() && rx.verify(), "every chunk arrived and the checksum holds");
+        std::vector<uint8_t> out(raw.size());
+        check(lz::decompress(rx.packed().data(), rx.packed().size(), out.data(), out.size()) && out == raw, "the state is whole");
+        // A corrupt chunk is caught by the checksum.
+        StateReceiver bad;
+        bad.begin(tx.offer());
+        for (uint32_t i = 0; i < tx.offer().chunks; ++i)
+        {
+            size_t n = 0;
+            const uint8_t *p = tx.chunk(i, n);
+            std::vector<uint8_t> copy(p, p + n);
+            if (i == 3)
+                copy[0] ^= 1;
+            bad.onChunk(i, copy.data(), copy.size());
+        }
+        check(bad.complete() && !bad.verify(), "a flipped byte fails the checksum");
+        OfferBody absurd = tx.offer();
+        absurd.chunks = 0xFFFFFFF0u;
+        check(!StateReceiver::sane(absurd), "an absurd offer is refused before anything is allocated");
+        // The rate limit holds the chunks back.
+        StateSender slow;
+        slow.begin(packed, raw.size(), 1);
+        std::vector<uint32_t> first;
+        slow.due(5000, 500, 100000, first);
+        std::vector<uint32_t> second;
+        slow.due(5010, 500, 100000, second);
+        check(first.size() < slow.offer().chunks && first.size() + second.size() < 40, "the sender keeps to its rate");
+    }
+
+    // ---- the session ----
+
+    SessionConfig hostConfig()
+    {
+        SessionConfig c;
+        c.host = true;
+        c.port = 0;
+        c.loopbackOnly = true;
+        c.build = build();
+        c.delay = 3;
+        c.hashInterval = 8;
+        return c;
+    }
+    SessionConfig guestConfig(uint16_t port)
+    {
+        SessionConfig c;
+        c.host = false;
+        c.remote = "127.0.0.1:" + std::to_string(port);
+        c.loopbackOnly = true;
+        c.build = build();
+        c.wantedSlot = 1;
+        return c;
+    }
+    bool until(const std::function<bool()> &done, int ms)
+    {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (!done())
+        {
+            if (std::chrono::steady_clock::now() > end)
+                return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return true;
+    }
+
+    // A host and a guest connected, the state given and loaded, both Running from `frame`.
+    struct Pair
+    {
+        Session host, guest;
+        bool start(unsigned loss, unsigned reorder, uint32_t frame, const std::vector<uint8_t> &state)
+        {
+            std::string error;
+            SessionConfig hc = hostConfig();
+            hc.testLoss = loss, hc.testReorder = reorder, hc.testSeed = 3;
+            if (!host.start(hc, error))
+                return std::printf("host: %s\n", error.c_str()), false;
+            SessionConfig gc = guestConfig(host.status().port);
+            gc.testLoss = loss, gc.testReorder = reorder, gc.testSeed = 4;
+            if (!guest.start(gc, error))
+                return std::printf("guest: %s\n", error.c_str()), false;
+            if (!until([&] { return host.needsState() && guest.status().state == SessionState::Accepted; }, 8000))
+                return std::printf("no handshake: %s / %s\n", host.status().text.c_str(), guest.status().text.c_str()), false;
+            if (!host.offerState(state, frame))
+                return false;
+            std::vector<uint8_t> got;
+            uint32_t at = 0;
+            bool failed = false;
+            for (int i = 0; i < 400 && !guest.takeState(got, at, 50, failed); ++i)
+                if (failed)
+                    return false;
+            if (got != state || at != frame)
+                return std::printf("the state differs\n"), false;
+            guest.stateLoaded(true, "");
+            guest.beginEpoch(frame);
+            std::string why;
+            for (int i = 0; i < 200 && host.delivery(why, 50) == Session::Delivery::Pending; ++i)
+            {
+            }
+            if (host.delivery(why, 0) != Session::Delivery::Done)
+                return std::printf("not delivered: %s\n", why.c_str()), false;
+            host.beginEpoch(frame);
+            return true;
+        }
+    };
+
+    void handshake()
+    {
+        {
+            Session host, guest;
+            std::string error;
+            check(host.start(hostConfig(), error), "the host starts");
+            SessionConfig gc = guestConfig(host.status().port);
+            gc.build = build("OTHER");
+            check(guest.start(gc, error), "the guest starts");
+            check(until([&] { return guest.ended(); }, 5000), "a guest of another game is refused");
+            const SessionStatus s = guest.status();
+            check(s.text.find("OTHER") != std::string::npos || s.text.find("TEST") != std::string::npos, "the refusal names the games");
+            check(!host.ended(), "and the host keeps waiting");
+        }
+        {
+            Session guest;
+            std::string error;
+            SessionConfig gc = guestConfig(1); // nobody there
+            gc.timeoutMs = 1000;
+            check(guest.start(gc, error), "a guest of nobody starts");
+            guest.stop("test");
+            check(guest.ended(), "and stops at once");
+        }
+        {
+            Session s;
+            std::string error;
+            SessionConfig gc = guestConfig(0);
+            gc.remote = "not an address at all :";
+            check(!s.start(gc, error) && !error.empty(), "a bad address is refused with a reason");
+        }
+        {
+            // A port in use.
+            Session a, b;
+            std::string error;
+            check(a.start(hostConfig(), error), "a host");
+            SessionConfig hc = hostConfig();
+            hc.port = a.status().port;
+            check(!b.start(hc, error) && !error.empty(), "a second host on the same port is refused with a reason");
+        }
+    }
+
+    void inputsOverLoss(unsigned loss, unsigned reorder, const char *label)
+    {
+        Pair p;
+        std::vector<uint8_t> state(50000, 7);
+        check(p.start(loss, reorder, 500, state), label);
+        const uint32_t frames = 400;
+        std::vector<uint16_t> seenByHost, seenByGuest;
+        const auto play = [&](Session &me, uint8_t mySlot, uint8_t peerSlot, std::vector<uint16_t> &seen)
+        {
+            const uint32_t d = me.inputs().delay();
+            for (uint32_t f = 500; f < 500 + d; ++f)
+                ; // the delayed frames are neutral
+            uint32_t next = 500 + d;
+            for (uint32_t f = 500; f < 500 + frames; ++f)
+            {
+                while (next <= f + d)
+                {
+                    libs::PadInputState s;
+                    s.connected = true;
+                    s.buttons = static_cast<uint16_t>((next * (mySlot + 3)) & 0xFFFF);
+                    me.publishLocal(next, s);
+                    ++next;
+                }
+                if (me.waitFrame(f, nullptr) != Wait::Ready)
+                    return;
+                seen.push_back(me.inputs().get(peerSlot, f).buttons);
+            }
+            me.flush(3000);
+        };
+        std::thread t([&] { play(p.guest, p.guest.localSlot(), p.guest.remoteSlot(), seenByGuest); });
+        play(p.host, p.host.localSlot(), p.host.remoteSlot(), seenByHost);
+        t.join();
+        check(seenByHost.size() == frames && seenByGuest.size() == frames, "every frame ran");
+        bool hostOk = seenByHost.size() == frames, guestOk = seenByGuest.size() == frames;
+        for (uint32_t i = 3; i < frames && hostOk && guestOk; ++i)
+        {
+            const uint32_t f = 500 + i;
+            hostOk = seenByHost[i] == static_cast<uint16_t>((f * (p.guest.localSlot() + 3)) & 0xFFFF);
+            guestOk = seenByGuest[i] == static_cast<uint16_t>((f * (p.host.localSlot() + 3)) & 0xFFFF);
+        }
+        check(hostOk, "the host saw the guest's exact inputs, frame by frame");
+        check(guestOk, "the guest saw the host's exact inputs, frame by frame");
+        const SessionStatus hs = p.host.status();
+        check(!hs.ended && hs.received > 0, "the session stayed up");
+    }
+
+    void stall()
+    {
+        Pair p;
+        check(p.start(0, 0, 0, std::vector<uint8_t>(1000, 1)), "pair for the stall");
+        // The guest publishes nothing: the host's game waits at frame 3, the first frame it needs the guest's input for.
+        std::atomic<bool> released{false};
+        std::atomic<int> result{-1};
+        std::thread t(
+            [&]
+            {
+                for (uint32_t f = 3; f < 4; ++f)
+                    p.host.publishLocal(f, libs::PadInputState{});
+                result = static_cast<int>(p.host.waitFrame(3, nullptr));
+                released = true;
+            });
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        check(!released.load(), "the game stalls while the other player's input is missing");
+        libs::PadInputState s;
+        s.connected = true;
+        p.guest.publishLocal(3, s);
+        check(until([&] { return released.load(); }, 3000) && result == static_cast<int>(Wait::Ready), "and goes on when it arrives");
+        t.join();
+        check(p.host.status().stalls >= 1, "the stall is counted");
+        // abort() leaves a wait that would never end.
+        std::atomic<bool> stop{false};
+        std::thread u([&] { stop = false; });
+        u.join();
+        std::atomic<int> r2{-1};
+        std::thread w([&] { r2 = static_cast<int>(p.host.waitFrame(50, [&] { return stop.load(); })); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        stop = true;
+        w.join();
+        check(r2 == static_cast<int>(Wait::Aborted), "the wait can be aborted");
+        // The peer leaving ends the wait.
+        std::atomic<int> r3{-1};
+        std::thread v([&] { r3 = static_cast<int>(p.host.waitFrame(60, nullptr)); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        p.guest.stop("closed");
+        v.join();
+        check(r3 == static_cast<int>(Wait::Ended), "the peer leaving ends the wait");
+        check(until([&] { return p.host.ended(); }, 3000), "the host sees the Bye");
+    }
+
+    void hashes()
+    {
+        Pair p;
+        check(p.start(0, 0, 0, std::vector<uint8_t>(1000, 1)), "pair for the hashes");
+        // Feed both sides frames so inputs flow, and submit hashes: equal ones match, a differing one is a desync.
+        const auto pump = [&](Session &me, uint32_t upTo)
+        {
+            for (uint32_t f = 3; f <= upTo; ++f)
+                me.publishLocal(f, libs::PadInputState{});
+        };
+        pump(p.host, 40);
+        pump(p.guest, 40);
+        p.host.submitHash({8, 0x1111, 0x2222});
+        p.guest.submitHash({8, 0x1111, 0x2222});
+        const bool matched = until([&] { return p.host.status().lastMatchedFrame == 8 && p.guest.status().lastMatchedFrame == 8; }, 3000);
+        if (!matched)
+            std::printf("  epochs %u/%u, host rx %llu bad %llu, guest rx %llu bad %llu\n", p.host.status().epoch, p.guest.status().epoch,
+                        (unsigned long long)p.host.status().received, (unsigned long long)p.host.status().badPackets,
+                        (unsigned long long)p.guest.status().received, (unsigned long long)p.guest.status().badPackets);
+        if (!matched)
+            std::printf("  host matched %u desynced %d state %s, guest matched %u desynced %d state %s\n", p.host.status().lastMatchedFrame,
+                        p.host.status().desynced, name(p.host.status().state), p.guest.status().lastMatchedFrame,
+                        p.guest.status().desynced, name(p.guest.status().state));
+        check(matched, "equal hashes match on both sides");
+        p.host.submitHash({16, 0x1111, 0x2222});
+        p.guest.submitHash({16, 0x9999, 0x2222});
+        check(until([&] { return p.host.status().desynced && p.guest.status().desynced; }, 3000), "a differing hash is a desync on both");
+        Desync d;
+        check(p.host.takeDesync(d) && d.frame == 16 && d.ram && !d.sections, "the report names the frame and what differs");
+        check(until([&] { return p.host.needsState(); }, 3000), "the guest's Resync makes the host owe a state");
+        check(p.host.status().desyncs == 1, "counted once");
+    }
+
+    void bigState()
+    {
+        Pair p;
+        std::mt19937 rng(21);
+        std::vector<uint8_t> state(4 << 20);
+        for (size_t i = 0; i < state.size(); ++i)
+            state[i] = (i % 97 == 0) ? static_cast<uint8_t>(rng()) : static_cast<uint8_t>(i >> 12);
+        check(p.start(15, 10, 1234, state), "a 4 MB state is delivered under loss and reordering");
+        check(p.host.status().state == SessionState::Running && p.guest.status().state == SessionState::Running, "both running after it");
+    }
+
+    // ---- NetInput ----
+
+    void netInput()
+    {
+        struct Local final : libs::PadInput
+        {
+            void read(uint32_t, int player, libs::PadInputState &out) override
+            {
+                out = {};
+                out.connected = player == 0;
+                out.buttons = libs::kPadCircle;
+                last = player;
+            }
+            void rumble(int player, bool, uint8_t) override { rumbled = player; }
+            int last = -1, rumbled = -1;
+        } local;
+        InputQueue q;
+        q.reset(10, 2, 0b101); // players 0 and 2
+        NetInput n(q);
+        n.setLocal(&local, 0);
+        n.setSlots(0, 2);
+        const libs::PadInputState mine = n.sampleLocal(12);
+        check(mine.connected && mine.buttons == libs::kPadCircle && local.last == 0, "the local pad is read from the real source");
+        q.put(0, 12, toWire(mine));
+        libs::PadInputState t = {};
+        t.connected = true;
+        t.buttons = libs::kPadCross;
+        q.put(2, 12, toWire(t));
+        libs::PadInputState got;
+        n.read(12, 0, got);
+        check(got.connected && got.buttons == libs::kPadCircle, "player 1 reads the local queue entry");
+        n.read(12, 2, got);
+        check(got.connected && got.buttons == libs::kPadCross, "the remote player's pad is connected and reads its input");
+        n.read(12, 1, got);
+        check(!got.connected && got.buttons == 0, "another slot has no controller");
+        n.rumble(2, true, 9);
+        check(local.rumbled == -1, "the remote player's motors are not ours");
+        n.rumble(0, true, 9);
+        check(local.rumbled == 0, "ours are");
+        // A pad that is the first of the port is there even when the game never polled it: slot 2 reads without a port open.
+        libs::PadState pads;
+        pads.input = &n;
+        const libs::PadInputState peeked = pads.peek(2, 12);
+        check(peeked.buttons == libs::kPadCross, "PadState::peek gives a player's input without the game polling it");
+    }
+}
+
+int main()
+{
+    try
+    {
+        wire();
+        compressor();
+        inputQueue();
+        transfer();
+        handshake();
+        inputsOverLoss(0, 0, "a clean link");
+        inputsOverLoss(25, 15, "a link losing 25% and reordering 15%");
+        stall();
+        hashes();
+        bigState();
+        netInput();
+    }
+    catch (const std::exception &e)
+    {
+        std::printf("FAIL: exception %s\n", e.what());
+        return 1;
+    }
+    if (failures)
+        std::printf("%d failures\n", failures);
+    else
+        std::printf("net tests: all passed\n");
+    return failures ? 1 : 0;
+}

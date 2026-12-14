@@ -78,6 +78,8 @@ add_library(bozo_port STATIC
 target_link_libraries(bozo_port PUBLIC bozo_libs)
 target_compile_options(bozo_port PRIVATE -Wall -Wextra)
 
+find_package(Threads REQUIRED)
+
 # The free host (bozo/host/free_host.h): the game with no call log, every out-call answered by BozoEngine.
 add_library(bozo_host STATIC
   host/free_host.cpp)
@@ -89,11 +91,30 @@ set_source_files_properties(libs/vu0.cpp PROPERTIES COMPILE_OPTIONS "-frounding-
 # The Universal CRT's float sine and cosine (libs/libm.cpp): plain double operations, never fused.
 set_source_files_properties(libs/libm.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
+# Online co-op (bozo/net/, docs/netplay.md): the transport and the session over plain UDP sockets (bozo_net: no game, no
+# host, so a later bozo::net transport can reuse it), and its glue to the free host (bozo_netplay).
+add_library(bozo_net STATIC
+  net/wire.cpp
+  net/lz.cpp
+  net/udp.cpp
+  net/input_queue.cpp
+  net/transfer.cpp
+  net/session.cpp
+  net/netinput.cpp)
+target_link_libraries(bozo_net PUBLIC bozo_libs bozo_runtime_core Threads::Threads)
+if(WIN32)
+  target_link_libraries(bozo_net PUBLIC ws2_32)
+endif()
+target_compile_options(bozo_net PRIVATE -Wall -Wextra)
+add_library(bozo_netplay STATIC net/lockstep.cpp)
+target_link_libraries(bozo_netplay PUBLIC bozo_net bozo_host)
+target_compile_definitions(bozo_netplay PRIVATE BOZO_ENGINE_VERSION="${PROJECT_VERSION}")
+target_compile_options(bozo_netplay PRIVATE -Wall -Wextra)
+
 # The sampling profiler (bozo/app/profiler.h): no SDL3, so a headless program and the tests link it too.
 add_library(bozo_profiler STATIC app/profiler.cpp)
 target_include_directories(bozo_profiler PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(bozo_profiler PRIVATE -Wall -Wextra)
-find_package(Threads REQUIRED)
 target_link_libraries(bozo_profiler PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 
 # The real-time platform layer (bozo/app/: window.h, device_pad.h, input_bindings.h, app.h, png.h) on SDL3, static,
@@ -152,6 +173,10 @@ if(BOZO_APP)
     app/dxgi_present.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
+  # The settings window's Online co-op tab (bozo/net/netplay_tab.h): a port that links bozo_netplay adds it.
+  add_library(bozo_netplay_ui STATIC net/netplay_tab.cpp)
+  target_link_libraries(bozo_netplay_ui PUBLIC bozo_netplay bozo_ui)
+  target_compile_options(bozo_netplay_ui PRIVATE -Wall -Wextra)
   target_include_directories(bozo_app PRIVATE ${imgui_SOURCE_DIR}/backends)
   target_link_libraries(bozo_app PUBLIC bozo_render bozo_libs bozo_ui bozo_profiler SDL3::SDL3-static)
   target_compile_options(bozo_app PRIVATE -Wall -Wextra)

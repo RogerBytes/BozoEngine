@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Bozos (boubou666 and Arzaroth). MIT licence (see LICENSE at the repository root).
+//
+// Online co-op for the free host (docs/netplay.md): a lockstep session between two machines running the same game, the
+// only thing on the wire the controllers. This is the glue between a net::Session and a host::FreeHost:
+//   - the host's state, taken at the dispatcher's safe point, goes to the guest, who loads it; both start on that frame;
+//   - the game's frame end publishes the local pad `delay` frames ahead and stalls until the other player's input for the
+//     frame is here (never a spin: Session::waitFrame);
+//   - every `hashInterval` frames both hash EE RAM and the port's named sections and compare; a mismatch is reported and
+//     the host sends its state again;
+//   - while the session is live the game runs by the rules (no fast forward, no pause, no cheats, memory cards in
+//     memory, state loads only by the host and sent to both).
+// Online is off until a player starts a session: no socket is opened before host() or join().
+#pragma once
+
+#include "bozo/host/free_host.h"
+#include "bozo/net/netinput.h"
+#include "bozo/net/rules.h"
+#include "bozo/net/session.h"
+
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace bozo::net
+{
+    struct NetplayOptions
+    {
+        std::string gameTag;       // FreeOptions::gameTag
+        std::string portVersion;   // the port's own version ("0.9.0"); both sides must have the same
+        uint64_t buildHash = 0;    // the port's build identity; 0: the running executable's hash
+        // The port's state sections whose bytes are compared between the machines as well as EE RAM (host-only state, like
+        // a texture cache, is never named).
+        std::vector<std::string> hashSections;
+        std::function<uint32_t()> frameRate; // frames a second the game is held to (60 when unset)
+        std::string cardFolder;    // where the session's memory cards are exported (empty: nowhere)
+        std::function<void(const std::string &)> notify; // a line for the player (app::notify)
+        bool autoRepair = true;    // the host resends its state at a desync
+        bool hold = false;         // the game waits at its first frame end until the session is on (tests)
+    };
+
+    struct HostSettings
+    {
+        uint16_t port = 7777;
+        uint8_t delay = 3;         // frames of input delay (1-15)
+        uint8_t slot = 0;          // the host's pad slot
+        uint16_t hashInterval = 60;
+    };
+    struct JoinSettings
+    {
+        std::string address;       // "1.2.3.4:7777"
+        uint8_t slot = 1;          // the pad slot the guest asks for
+    };
+
+    struct LockstepStatus
+    {
+        bool hasSession = false;
+        bool live = false;         // inputs flow, the rules are on
+        SessionStatus session;
+        std::string message;       // the last thing worth telling the player (also after the session ended)
+        bool autoRepair = true;
+        std::string exportedCards; // where the session's memory cards were written, when they were
+    };
+
+    class Lockstep final : public host::SyncHooks
+    {
+    public:
+        Lockstep(host::FreeHost &host, NetplayOptions options);
+        ~Lockstep() override;
+
+        // The player starts a session (any thread). False with `error` (a port in use, an address that is not one).
+        bool startHost(const HostSettings &settings, std::string &error);
+        bool startJoin(const JoinSettings &settings, std::string &error);
+        // Leaves the session (any thread): the other player is told, the game goes on alone.
+        void leave();
+        // Host: sends the state again now (the Resync button).
+        void resync();
+        void setAutoRepair(bool on) { autoRepair_ = on; }
+        // Tests: the datagrams this session sends are dropped / reordered at these percentages.
+        void setTestLoss(unsigned dropPercent, unsigned reorderPercent) { testLoss_ = dropPercent, testReorder_ = reorderPercent; }
+        // Tests: this machine flips a byte of EE RAM once, when this many frames have ended (the desync detector must find
+        // it and the host's state repair it). 0: never.
+        void setTestCorruption(uint64_t frame) { testCorruptAt_ = frame; }
+        // Writes the session's memory cards to <cardFolder>/netplay/<time>/mc0, mc1 (game thread or a quiet game); the
+        // folder in `folder`.
+        bool exportCards(std::string &folder);
+        LockstepStatus status() const;
+        // The pad slot the remote player controls, -1 when there is no live session (the same as net::remotePlayer()).
+        int remoteSlot() const { return remotePlayer(); }
+
+        // host::SyncHooks
+        void frameEnded(uint64_t frames) override;
+        void safePoint() override;
+        bool allowLoad(const std::string &path) override;
+        void loaded() override;
+
+        // At the end of a headless run (the game's thread finished): lets the other side take the last inputs, then leaves.
+        void finish();
+
+    private:
+        std::shared_ptr<Session> session() const;
+        void attach(std::shared_ptr<Session> s);
+        void enter(Session &s);        // lockstep mode on: the host's switches, the pad source, the cards
+        void teardown(const std::string &why);
+        void hostGiveState(Session &s);
+        void guestTakeState(Session &s);
+        void startEpoch(Session &s, uint32_t frame);
+        void say(const std::string &line);
+        uint32_t frameRate() const { return options_.frameRate ? options_.frameRate() : 60u; }
+
+        host::FreeHost &host_;
+        NetplayOptions options_;
+        mutable std::mutex m_;
+        std::shared_ptr<Session> session_;
+        std::string message_, exported_;
+        std::atomic<bool> autoRepair_{true}, live_{false};
+        // The game's thread only:
+        InputQueue *queue_ = nullptr; // the session's
+        std::unique_ptr<NetInput> netInput_;
+        libs::PadInput *previousInput_ = nullptr;
+        bool entered_ = false, isHost_ = false;
+        uint32_t nextLocal_ = 0;
+        uint32_t interval_ = 60;
+        int64_t hashDue_ = -1;
+        bool waitingSafe_ = false;
+        unsigned testLoss_ = 0, testReorder_ = 0;
+        uint64_t testCorruptAt_ = 0;
+    };
+
+    // The command line's part (--net-host, --net-join ...): a port's argument loop hands each argument to consume().
+    //   --net-host [port]   host a session on that UDP port (7777)
+    //   --net-join addr     join the host at addr (1.2.3.4:7777)
+    //   --net-delay n       input delay in frames (3)       --net-slot n   the pad slot to play (host 0, guest 1)
+    //   --net-hash n        frames between state hashes (60)
+    //   --net-hold          hold the game at its first frame until the session is on (headless runs, tests)
+    //   --net-corrupt n     test: flip a byte of EE RAM on this machine at frame n (the detector must report it)
+    //   --net-loss p[,r]    test: drop p% of the datagrams, delay r% of them (also BOZO_NET_TEST_LOSS)
+    struct CommandLine
+    {
+        enum Mode { None, Host, Join } mode = None;
+        std::string address;
+        HostSettings host;
+        JoinSettings join;
+        bool hold = false;
+        unsigned loss = 0, reorder = 0;
+        uint64_t corruptAt = 0;
+        bool consume(const std::string &arg, const std::function<std::string()> &value);
+        // Starts what was asked (after the Lockstep exists, before the game runs). True when none was asked.
+        bool start(Lockstep &lockstep, std::string &error) const;
+    };
+
+    // The running executable's hash (cached): the default build identity.
+    uint64_t executableHash();
+    std::string platformName();
+}

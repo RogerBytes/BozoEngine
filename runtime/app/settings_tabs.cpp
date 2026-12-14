@@ -5,6 +5,7 @@
 // look, written fresh: the colours, ImGui's style, and the rows, switches, choices and key caps its tabs are drawn with.
 #include "bozo/app/settings_tabs.h"
 
+#include "bozo/net/rules.h"
 #include "imgui.h"
 #include "imgui_internal.h" // ImGui::RenderArrow
 
@@ -36,7 +37,14 @@ namespace bozo::app::ui
     std::vector<Tab> tabs()
     {
         std::lock_guard<std::mutex> lock(g_mutex);
-        return g_tabs;
+        // While an online session is live the "Cheats" tab is not offered (a cheat changes what only one machine computes).
+        if (!bozo::net::live())
+            return g_tabs;
+        std::vector<Tab> shown;
+        for (const Tab &tab : g_tabs)
+            if (tab.name != "Cheats")
+                shown.push_back(tab);
+        return shown;
     }
 
     namespace

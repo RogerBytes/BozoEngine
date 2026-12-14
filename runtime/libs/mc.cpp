@@ -629,6 +629,46 @@ namespace bozo::libs
         return e;
     }
 
+    size_t McCard::exportTo(const std::string &folder) const
+    {
+        size_t written = 0;
+        std::error_code ec;
+        for (const auto &[path, e] : entries_)
+        {
+            // The names come from the guest's card, and in a session from the other player's state: never outside `folder`.
+            const fs::path relative = fs::path(path).relative_path();
+            bool inside = !relative.empty() && !fs::path(path).has_root_name();
+            for (const fs::path &part : relative)
+                inside = inside && part != ".." && part != ".";
+            if (!inside)
+                continue;
+            const fs::path p = fs::path(folder) / relative;
+            if (e.directory)
+                fs::create_directories(p, ec);
+            else
+            {
+                fs::create_directories(p.parent_path(), ec);
+                std::ofstream out(p, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char *>(e.data.data()), static_cast<std::streamsize>(e.data.size()));
+                ++written;
+            }
+        }
+        return written;
+    }
+
+    void McState::makeVirtual(const McDate &when)
+    {
+        if (!formatted)
+        {
+            for (size_t p = 0; p < cards.size(); ++p)
+                cards[p].format(hostDirectory.empty() ? std::string() : hostDirectory + "/mc" + std::to_string(p), when);
+            formatted = true;
+        }
+        for (McCard &c : cards)
+            c.detachHost();
+        hostDirectory.clear();
+    }
+
     void McCard::changed(const std::string &path)
     {
         if (host_.empty())

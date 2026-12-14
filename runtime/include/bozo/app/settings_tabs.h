@@ -21,7 +21,8 @@ namespace bozo::app::ui
         std::function<void()> draw;
     };
 
-    // A second registration under the same name replaces the first.
+    // A second registration under the same name replaces the first. A tab named "Cheats" is left out of tabs() while an
+    // online session is live (bozo/net/rules.h).
     void registerTab(const std::string &name, std::function<void()> draw);
     // A copy, in registration order.
     std::vector<Tab> tabs();
