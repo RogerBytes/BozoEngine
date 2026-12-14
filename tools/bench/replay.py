@@ -37,6 +37,7 @@ from pine import Pine  # noqa: E402
 
 CONTROL_PRODUCT = 0x5344
 TRANSIENT = 8       # a screen this many frames long or less is passed through, not an anchor
+PAD_LATER = True  # a lined-up match's pad changes made a frame later in PCSX2 (its pad read a frame sooner)
 PRESS_RETRY_FRAMES = 4  # a match's press tried again when PCSX2 differs this many frames after it at most
 MARGIN = 8          # PCSX2 paused this many frames before a press, then advanced frame by frame to it
 CLOSE = 40          # presses this close stay paused between them (frame by frame) instead of running
@@ -1719,6 +1720,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         fh.write(pine.read_block(0, 32 * 1024 * 1024))
                 if downs and random_at and port_frame in random_at:  # the port's random state, as it was then
                     give_random(random_at[port_frame], f'press at the port\'s frame {port_frame}')
+                if lined and any(kind in ('down', 'up') for kind, _ in todo[port_frame]) and PAD_LATER:
+                    # In a lined-up match a change of the pad reaches PCSX2's game a frame sooner than the port's
+                    # (14/12, pad.txt: the presses at 1105, 1179 and 1260 in PCSX2's copy a frame before the port's;
+                    # the intro's START at 1260 then came before its window, not taken): PCSX2 plays this frame first.
+                    if random_frames and (port_frame - 1) in random_frames:
+                        give_random(random_frames[port_frame - 1], None)
+                    give_fields(port_frame + 1)
+                    advance()
+                    target += check_state(port_frame)  # a frame caught up there: the frames counted from it
                 for kind, what in todo[port_frame]:
                     if kind in ('shot', 'cursor', 'dump', 'resync'):
                         continue
