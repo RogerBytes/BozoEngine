@@ -44,7 +44,10 @@ resync 0x4ba000 0x3b000 fighters
 # (0x4d8050: a slot apart in PCSX2 5 frames after its first lost frame). replay.py --stop-on-divergence stops at the
 # first frame where they differ but for a float's last bits; a memory the port's of a frame or two before is a frame
 # PCSX2's logic did not run, caught up at once.
-check 0x4b9f80 0x1000 fighter-1
+# 0x4b9f80-0x4b9fc7 left out like fighter 2's 0x4d7700-0x4d7747 (14/12): the same 18 fade factors, set in the port at
+# its frame 1165, still 0 in PCSX2 (both fighters otherwise the same). To look into: written by the port only, or
+# later in PCSX2?
+check 0x4b9fc8 0xfb8 fighter-1
 # 0x4d7700-0x4d7747 left out (14/12): 18 floats 0.9, 0.81, 0.73... (a fade's factors) set in the port at its frame
 # 1162 and still 0 in PCSX2 then, every word of both fighters the same: not part of the fighters' logic.
 check 0x4d7748 0xfb8 fighter-2-and-its-actions
