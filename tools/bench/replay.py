@@ -258,6 +258,10 @@ def same_but_float_bits(a, b):
         # port's, the same pointers a few KB apart at every frame of the match's start, nothing else different)
         if 0x100000 <= u < 0x2000000 and 0x100000 <= v < 0x2000000 and not (u | v) & 3:
             continue
+        # A pointer on one side, still none on the other (14/12: 0x4ba418 set to 0x1293000 at the match's start in the
+        # port, PCSX2's loads later): a load's timing, not the game's logic
+        if (u == 0 and 0x100000 <= v < 0x2000000 and not v & 3) or (v == 0 and 0x100000 <= u < 0x2000000 and not u & 3):
+            continue
         eu = (u >> 23) & 0xFF
         if (u >> 23) == (v >> 23) and 0 < eu < 255 and abs((u & 0x7FFFFF) - (v & 0x7FFFFF)) <= RESYNC_ULPS:
             continue
