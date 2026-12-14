@@ -538,6 +538,10 @@ def main():
     parser.add_argument('--rand-poke', help="FRAME:STATE[,...] (state hexadecimal): the port's native rand state set at "
                                             "the end of that frame (PS2X_RAND_POKE; a build with "
                                             "patches/bozoengine-native-rand-poke)")
+    parser.add_argument('--save-state-at', type=int, metavar='F',
+                        help="the port's state saved when F frames have ended, as runs/<game>/states/<name>_F.bin (--save-state)")
+    parser.add_argument('--load-state', metavar='FILE', help="a state of the port loaded before its first frame "
+                                                             "(--load-state; the frames go on from the state's)")
     parser.add_argument('--field-per-frame', action='store_true',
                         help='a frame never takes more than one field (PS2X_FIELD_PER_FRAME, the engine\'s bench option: '
                              'a vblank due while the game\'s thread still runs held until it waits)')
@@ -652,6 +656,13 @@ def main():
         if disc:
             program_args += ['--iso', windows_path(os.path.join(game_dir, disc), prefix)]
         program_args += ['--card-dir', windows_path(os.path.join(run, 'cards'), prefix), '--quit-after', str(frames)]
+        if getattr(args, 'save_state_at', None):  # the port's state when F frames have ended: states/<name>_F.bin
+            states = os.path.join(game['runs'], 'states')
+            os.makedirs(states, exist_ok=True)
+            program_args += ['--save-state', windows_path(os.path.join(states, f'{args.name}_{args.save_state_at}.bin'),
+                                                          prefix), '--save-state-at', str(args.save_state_at)]
+        if getattr(args, 'load_state', None):  # a state of the port loaded before its first frame
+            program_args += ['--load-state', windows_path(os.path.abspath(args.load_state), prefix)]
         if shots:
             program_args += ['--capture-dir', windows_path(os.path.join(run, 'shots'), prefix),
                              '--capture-frames', ','.join(str(f) for f in sorted({f for _, f in shots}))]
