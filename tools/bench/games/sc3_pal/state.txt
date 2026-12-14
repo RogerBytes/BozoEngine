@@ -63,9 +63,5 @@ timer 0x4d7e50 0xf8 fighter-2-counters
 # 0x473dbc (14/12, the port's 1259 against PCSX2's: 69 and 68): the blanks counted since the screen began, one more
 # in the port, the intro's START then taken in the port and not in PCSX2: given the same fields.
 vblank 0x473e10 0x4763a8 0x473dbc vertical-blanks
-# Counts outside the fighters (14/12, the port's 1259 against PCSX2's): 0x4d5ce4 (the port 2 ahead), 0x64234c and
-# 0x6423b8 (PCSX2 2 ahead), counts of the match's frames from its load; PCSX2 then not in the same step of the intro
-# (its START at the port's 1260 not taken). Given from the port as the other timers.
-timer 0x4d5ce4 0x4 match-count
-timer 0x64234c 0x4 match-count-2
-timer 0x6423b8 0x4 match-count-3
+# 0x4d5ce4, 0x64234c, 0x6423b8 (14/12): tried as timers, no effect: 0x6423b8 and 0x64234c are 1 at each frame of
+# PCSX2 and 0 in the port (a count of fields over a frame's budget?), not counts to give. Left out.
