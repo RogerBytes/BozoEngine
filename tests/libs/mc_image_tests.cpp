@@ -226,6 +226,23 @@ namespace
             check(refused(card), "a file of 4 GB refused");
         }
         {
+            // Three folders one in the other, the middle one's entries all the same inner folder: none nested too deep,
+            // and as many walks as entries at each level (8 levels of 4094 would never end).
+            const std::vector<Entry> files = {file("a", {1}, when), file("b", {2}, when), file("c", {3}, when)};
+            std::vector<Entry> middle = {folder("INNER", files, when)};
+            middle.insert(middle.end(), files.begin(), files.end());
+            std::vector<uint8_t> card = buildCard({folder("OUTER", middle, when)});
+            // The root is clusters 0 and 1, OUTER's folder 2 to 4 (6 entries), INNER's 5 to 7 (5 entries).
+            check(same(readCard(card), {folder("OUTER", middle, when)}), "folders in folders read");
+            for (uint32_t i = 3; i < 6; ++i)
+            {
+                put32(card, kData + 2, i * 512, 0x8427);
+                put32(card, kData + 2, i * 512 + 4, 5);
+                put32(card, kData + 2, i * 512 + 0x10, 5);
+            }
+            check(refused(card), "folders sharing a folder refused");
+        }
+        {
             // Folders in folders, ten deep, each in a cluster of its own.
             Entry deep = file("f", {1}, when);
             for (int i = 0; i < 10; ++i)
@@ -475,6 +492,17 @@ int main(int argc, char **argv)
           "the card's order");
     check(!read.empty() && dateText(read[0].modified) == "2026-12-06 03:00", "a save's date");
     check(buildCard(read) == image, "the same saves, the same card");
+    {
+        // A folder's "." holds its parent's first cluster and its own entry there: the second save's folder is clusters
+        // 300 and 301 (the root's fourth entry), its "sub" 302 and 303 (its own fourth).
+        std::vector<uint8_t> card = image;
+        const auto word = [&](uint32_t c, uint32_t offset) {
+            const uint8_t *p = at(card, c, offset);
+            return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+        };
+        check(word(kData + 300, 0x10) == 0 && word(kData + 300, 0x14) == 3 && word(kData + 302, 0x10) == 300 && word(kData + 302, 0x14) == 3,
+              "a folder's own entry");
+    }
 
     const fs::path tmp = fs::temp_directory_path() / "bozo-mc-image-tests";
     std::error_code ec;
