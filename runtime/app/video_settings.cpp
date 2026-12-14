@@ -243,13 +243,24 @@ namespace bozo::app::video
             }
             case WindowMode::Fullscreen:
             {
-                // The monitor's mode nearest the chosen size (its refresh as the desktop's when it has one).
-                SDL_DisplayMode mode{};
+                // The monitor's mode for the chosen size (pickFullscreenMode).
                 const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(display());
-                if (SDL_GetClosestFullscreenDisplayMode(display(), to.width, to.height, desktop ? desktop->refresh_rate : 0.0f, true, &mode))
-                    SDL_SetWindowFullscreenMode(g_window, &mode);
+                int count = 0;
+                SDL_DisplayMode **listed = SDL_GetFullscreenDisplayModes(display(), &count);
+                std::vector<DisplayModeChoice> modes;
+                for (int i = 0; listed && i < count; ++i)
+                    modes.push_back({listed[i]->w, listed[i]->h, listed[i]->refresh_rate});
+                const DisplayModeChoice desk = desktop ? DisplayModeChoice{desktop->w, desktop->h, desktop->refresh_rate} : DisplayModeChoice{};
+                const int pick = pickFullscreenMode(modes, to.width, to.height, desk);
+                if (pick >= 0)
+                {
+                    std::fprintf(stderr, "[video] full screen mode %dx%d at %.2f Hz for %dx%d\n", listed[pick]->w, listed[pick]->h,
+                                 static_cast<double>(listed[pick]->refresh_rate), to.width, to.height);
+                    SDL_SetWindowFullscreenMode(g_window, listed[pick]);
+                }
                 else
                     SDL_SetWindowFullscreenMode(g_window, nullptr);
+                SDL_free(listed);
                 SDL_SetWindowFullscreen(g_window, true);
                 break;
             }
@@ -262,6 +273,57 @@ namespace bozo::app::video
             if (to.mode != WindowMode::Windowed)
                 g_lastFull = to.mode;
         }
+    }
+
+    int pickFullscreenMode(const std::vector<DisplayModeChoice> &modes, int width, int height, const DisplayModeChoice &desktop)
+    {
+        if (modes.empty())
+            return -1;
+        const bool knownDesktop = desktop.width > 0 && desktop.height > 0;
+        const auto fitsDesktop = [&](const DisplayModeChoice &m)
+        { return !knownDesktop || (m.width <= desktop.width && m.height <= desktop.height); };
+        const auto area = [](const DisplayModeChoice &m) { return static_cast<long long>(m.width) * m.height; };
+        // The size: the chosen one when listed, else the smallest holding it within the desktop, else the largest within
+        // the desktop, else the smallest of all.
+        int w = 0, h = 0;
+        for (const auto &m : modes)
+            if (m.width == width && m.height == height)
+                w = width, h = height;
+        if (!w)
+        {
+            const DisplayModeChoice *best = nullptr;
+            for (const auto &m : modes)
+                if (fitsDesktop(m) && m.width >= width && m.height >= height && (!best || area(m) < area(*best)))
+                    best = &m;
+            if (!best)
+                for (const auto &m : modes)
+                    if (fitsDesktop(m) && (!best || area(m) > area(*best)))
+                        best = &m;
+            if (!best)
+                for (const auto &m : modes)
+                    if (!best || area(m) < area(*best))
+                        best = &m;
+            w = best->width;
+            h = best->height;
+        }
+        // The refresh at that size: the desktop's when listed, else the highest.
+        int pick = -1;
+        for (size_t i = 0; i < modes.size(); ++i)
+        {
+            const auto &m = modes[i];
+            if (m.width != w || m.height != h)
+                continue;
+            if (pick < 0)
+            {
+                pick = static_cast<int>(i);
+                continue;
+            }
+            const float have = modes[pick].refresh;
+            const bool mDesk = std::fabs(m.refresh - desktop.refresh) < 0.5f, haveDesk = std::fabs(have - desktop.refresh) < 0.5f;
+            if ((mDesk && !haveDesk) || (mDesk == haveDesk && m.refresh > have))
+                pick = static_cast<int>(i);
+        }
+        return pick;
     }
 
     bool parseFrameRate(const char *text, int &rate)

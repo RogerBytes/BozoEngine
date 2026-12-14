@@ -113,6 +113,18 @@ namespace bozo::app::video
     std::string fastForwardName(int percent);
     std::string frameRateName(int rate);
 
+    // Exclusive full screen's video mode for a chosen size, from the monitor's modes: the size itself when the monitor
+    // has it; else the smallest mode holding it that is no larger than the desktop (a size saved from a resized window,
+    // 3840 x 1984 on a 3840 x 2160 monitor, took SDL's closest by shape: 4096 x 2160, wider than the panel); else the
+    // largest no larger than the desktop; else the smallest. At that size, the desktop's refresh when listed, else the
+    // highest. -1 without modes.
+    struct DisplayModeChoice
+    {
+        int width = 0, height = 0;
+        float refresh = 0.0f;
+    };
+    int pickFullscreenMode(const std::vector<DisplayModeChoice> &modes, int width, int height, const DisplayModeChoice &desktop);
+
     // A port that implements Settings::widescreen says so (any thread, before the window opens): the Video tab offers it.
     void offerWidescreen(bool offered);
     bool widescreenOffered();
