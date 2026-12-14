@@ -1094,7 +1094,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 mark = None
                 for f in range(f0 + 2, f0 + 120):  # the clock ticking 3 frames in a row in the port
                     if all(g in values for g in (f - 2, f - 1, f)) and values[f] - values[f - 1] == 1 \
-                            and values[f - 1] - values[f - 2] == 1 and values[f] >= 3:
+                            and values[f - 1] - values[f - 2] == 1 and 3 <= values[f] < 30:
+                        # (14/12: a clock left from the screen before, 172 and on, ticking: not the match's start)
                         mark = (f, values[f])
                         break
                 if mark is None:
