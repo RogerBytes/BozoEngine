@@ -1899,6 +1899,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                 gate_ref = (locate(anchors, base_port + frame_now() - base_pcsx2)[0],
                                             base_port + frame_now() - base_pcsx2, frame_now())
                                 if ld['tries'] == 1:
+                                    pad_late['on'] = True  # the match's later presses a frame later (see below)
                                     lines.append(f'press at the port\'s frame {ld["port"]} ({"+".join(ld["buttons"])}) '
                                                  f'not taken by PCSX2\'s game (it differed after {at}): pressed again '
                                                  'until taken (an aid to PCSX2: its disc reads slower than the port\'s); '
