@@ -565,6 +565,15 @@ def main():
         args.visible, args.sound, args.timeout = True, True, max(args.timeout, 4 * 3600.0)
     args.hidden = not args.visible
     game = bench_game.load(args.game)
+    if args.record and not args.skip:
+        # A recording runs as its replays will (14/12: recorded without the "skip" lines of state.txt, the game's
+        # random stirring on, partie2 drew Sophitia; replayed with them, Xianghua: not the fight that was played)
+        state = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+        if os.path.isfile(state):
+            skips = [m.group(1) for m in (re.match(r'skip\s+0x([0-9a-fA-F]+)', line) for line in open(state, encoding='utf-8')) if m]
+            if skips:
+                args.skip = ','.join(skips)
+                print(f'record: skipped as in the replays (state.txt): {args.skip}', flush=True)
     if args.card is None and game['card']:
         args.card = game['card']
     port = game['port']
