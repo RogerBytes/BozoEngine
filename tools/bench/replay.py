@@ -67,6 +67,8 @@ CURSOR_LARGEST = 4096  # a cursor's word stays below this
 CURSOR_STEP = 16    # and moves by at most this much a direction
 PAD_SETTLE = 0.25   # seconds between a change of the virtual pad and the next frame let go (PCSX2 paused)
 RESYNC_ULPS = 64    # --resync: a float this many last-bit steps from the port's is the same number computed otherwise
+CLOCK_MOVE = 4      # a match's clock this many frames apart at most is a frame PCSX2's logic did not run (moved)
+DIVERGE_AFTER = 15  # --stop-on-divergence: the clocks still that far apart this many frames later
 MATCH_PRESSES = 30  # a screen with more presses than this is a match: its presses put on the game's own counters
 COUNTER_VOTES = 3   # counters that must agree to move a press in a match
 CURSOR_PRESSES = 12 # cursors looked for on screens with at most this many direction presses (a menu, not a match)
@@ -635,8 +637,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     for frame, button, held in presses:
         todo.setdefault(frame, []).append(('down', button))
         todo.setdefault(frame + held, []).append(('up', button))
-    for f in shots:
-        todo.setdefault(f - 1, []).append(('shot', f))
+    for f in shots:  # taken as PCSX2 plays the port's frame f (14/12: at f - 1, the match's clock said a frame early)
+        todo.setdefault(f, []).append(('shot', f))
     for f in getattr(args, 'dump_frames', []):  # --dumps: PCSX2's whole memory there (the port's at f - 1)
         todo.setdefault(f, []).append(('dump', f))
     for f in getattr(args, 'resync_frames', []):  # --resync: the port's float values given to PCSX2 there
@@ -1085,6 +1087,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         moment_n = 0
         skip_checked = False
         counted = {'ok': 0, 'moved': 0, 'unsure': 0}
+        far_since = {'at': None}
         follow_until = -1
         followed = {'frames': 0}
         try:
@@ -1172,9 +1175,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         have = (pine.read32(a & ~3) >> (8 * (a & 3))) & ((1 << bits) - 1)
                         d = (values[port_frame - 1] - have) % (1 << bits)
                         d = d - (1 << bits) if d >= 1 << (bits - 1) else d
+                        # A large difference for one moment is a clock started again a frame apart (a new move:
+                        # the count back to 0 on one side a frame before the other), not a match gone otherwise:
+                        # only a difference still there DIVERGE_AFTER frames later stops the run
                         if args.stop_on_divergence and abs(d) >= args.stop_on_divergence:
-                            raise Diverged(port_frame, d)
-                        if 0 < d <= CLOCK_SPAN:
+                            if far_since['at'] is None:
+                                far_since['at'] = port_frame
+                            elif port_frame - far_since['at'] >= DIVERGE_AFTER:
+                                raise Diverged(port_frame, d)
+                        else:
+                            far_since['at'] = None
+                        if 0 < d <= CLOCK_MOVE:
                             for i in range(d):  # each frame caught up with its random state (the port's, that frame)
                                 if random_frames and (port_frame - 1 - d + i) in random_frames:
                                     give_random(random_frames[port_frame - 1 - d + i], None)
@@ -1184,7 +1195,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             counted['moved'] += 1
                             lines.append(f'moment at the port\'s frame {port_frame}: PCSX2 {d} frame(s) behind by the '
                                          f'match\'s clock (a frame its logic did not run), now at its frame {now}')
-                        elif -CLOCK_SPAN <= d < 0:
+                        elif -CLOCK_MOVE <= d < 0:
                             counted['unsure'] += 1
                             lines.append(f'moment at the port\'s frame {port_frame}: PCSX2 {-d} frame(s) AHEAD by the '
                                          f'match\'s clock (late)')
