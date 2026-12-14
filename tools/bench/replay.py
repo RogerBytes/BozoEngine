@@ -1996,11 +1996,21 @@ def main():
                              "a press (the port's run 2: ram/ram_<frame>.bin; PCSX2's run: ram/pcsx2_<port's frame>.bin, "
                              "read through PINE) and just before each press the random state is given at (the port: "
                              "ram/ram_<press - 1>.bin; PCSX2: ram/pcsx2_press_<press>.bin): to find what differs")
+    parser.add_argument('--save-elf', action='store_true', help="only write the disc's executable to results/<game>/")
     parser.add_argument('--retime', metavar='NEW',
                         help="only make the record NEW: NAME's presses moved to the port's pace under --port-env / "
                              "--field-per-frame (retime.py), no comparison")
     bench_game.add_argument(parser)
     args = parser.parse_args()
+    if args.save_elf:  # the disc's executable written to results/<game>/<its name> (to read the game's code)
+        game = bench_game.load(args.game)
+        name, elf = ps2_disc.boot_elf(os.path.expanduser(game.get('pcsx2', {}).get('iso', '')))
+        os.makedirs(game['results'], exist_ok=True)
+        target = os.path.join(game['results'], os.path.basename(name))
+        with open(target, 'wb') as f:
+            f.write(elf)
+        print(f'written: {target} ({len(elf)} bytes)')
+        return
     if args.retime:  # retime.py's work only (the bench's queue runs replay.py): a new record, no comparison
         import retime
         args.out = args.retime
