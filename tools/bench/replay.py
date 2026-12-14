@@ -254,6 +254,18 @@ def load_timers(path):
     return out
 
 
+def load_vblank(path):
+    """[address] of the game's count of vertical blanks (games/<game>/state.txt: "vblank <address> [<address>...]
+    [what]"): +1 a field in both, but now and then +2 in a frame of the port (its accounting of a frame's cycles, 14/12:
+    0x473e10 at the port's 1074, the match's start, +1 in PCSX2), every count of time in the game then a field apart.
+    Before PCSX2 plays such a frame, the fields more the port counted are added to PCSX2's."""
+    if os.path.isfile(path):
+        for line in open(path, encoding='utf-8'):
+            if re.match(r'vblank\s', line):
+                return [int(w, 16) for w in re.findall(r'0x([0-9a-fA-F]+)', line)]
+    return []
+
+
 def same_but_float_bits(a, b):
     """The word addresses (offsets) where two blocks differ, a float's last bits left out: the same sign and exponent,
     the mantissas at most RESYNC_ULPS apart, or both a zero (14/12: PCSX2's float arithmetic is not the console's to
@@ -1105,6 +1117,24 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                          f'came at its frame {anchor_at[k]}, the port\'s at {anchors[k][0]})')
             return started
 
+        def give_fields(port_frame):
+            """Before PCSX2 plays the port's frame port_frame: the vertical blanks the port counted more than one in it
+            added to PCSX2's count (its game then sees as much time gone by)."""
+            if not (checks and len(checks) > 4 and checks[3] and lined_now()):
+                return
+            values = checks[4]
+            if port_frame not in values or port_frame - 1 not in values:
+                return
+            more = values[port_frame][0] - values[port_frame - 1][0] - 1
+            if more <= 0 or more > 4:
+                return
+            for w in checks[3]:
+                pine.write32(w, (pine.read32(w) + more) & 0xFFFFFFFF)
+            fields_given['times'] += 1
+            if fields_given['times'] <= 20:
+                lines.append(f'before the port\'s frame {port_frame}: {more} vertical blank(s) more given to PCSX2 (the port '
+                             f'counted {more + 1} in it)')
+
         def lined_now():
             return bool(counters and anchor_at and max(anchor_at) in counters[2] and max(anchor_at) in logic['done'])
 
@@ -1352,6 +1382,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         counted = {'ok': 0, 'moved': 0, 'unsure': 0}
         far_since = {'at': None}
         lagged = {'frames': 0, 'times': 0}
+        fields_given = {'times': 0}
         press_state = None
         saving = {'on': True}
         timers_given = {'frames': 0}
@@ -1561,6 +1592,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         loading = logic_pending()
                         if (at - 1) in random_frames and not loading:
                             give_random(random_frames[at - 1], None)
+                        if not loading:
+                            give_fields(at)
                         advance()
                         steps += 1
                         if loading:
@@ -1921,6 +1954,8 @@ def main():
     check_blocks = load_checks(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     check_values = {}
     timer_blocks = load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    vblank_words = load_vblank(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    vblank_values = {}
     clock_values = {}
     if match_clock and match_screens:
         # from the match screen's first frame (14/12: from its first press only, PCSX2 11 frames behind by its loads at
@@ -1929,10 +1964,13 @@ def main():
         a, size = match_clock
         print('the port, run 3 (the match\'s clock) ...', flush=True)
         run3, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3',
-                              watch=[(a & ~3, 4)] + check_blocks, watch_frames=[(first - 4, end)])
+                              watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words],
+                              watch_frames=[(first - 4, end)])
         for f, found in ranges_by_frame(run3).items():
             if check_blocks:
                 check_values[f] = {b: found[b] for b, _ in check_blocks if b in found}
+            if vblank_words and all((w & ~7) in found for w in vblank_words):
+                vblank_values[f] = [int.from_bytes(found[w & ~7][w & 7:(w & 7) + 4], 'little') for w in vblank_words]
             if (a & ~3) in found:
                 data = found[a & ~3]
                 clock_values[f] = int.from_bytes(data[a & 3:(a & 3) + size], 'little')
@@ -2003,7 +2041,7 @@ def main():
     run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(reference, 'shots'),
                                       random_at, cursors, random_anchor, random_draw, random_frames, clocks,
                                       match_words, (match_clock, clock_values, match_screens), pad_word,
-                                      pad_trace, (check_blocks, check_values, timer_blocks))
+                                      pad_trace, (check_blocks, check_values, timer_blocks, vblank_words, vblank_values))
     if pad_word is not None and pad_trace:
         # The pad as the game saw it, both sides: its changes in order, and the frames between them (the same gaps:
         # each press reached the game at the same spacing; another gap: where the presses' timing went apart).
