@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <stdexcept>
 #include <cstring>
+#include <map>
 #include <string>
 
 namespace
@@ -655,6 +656,12 @@ void main()
         gl::GLuint dateCopy = 0;     // Material::destinationAlpha: the target so far, copied per batch
         int dateWidth = 0, dateHeight = 0;
         int copyWidth = 0, copyHeight = 0;
+        // A fromFrame draw's copy of the render target it draws on (Material::source == the target drawn): its own
+        // texture. Sharing targetCopy, a frame-sized copy, remade it at each change of size: twice a frame in the towns
+        // (a 65 x 65 target between two frame copies), each time a new 5760 x 3240 texture and its mipmaps at render
+        // scale 3, 26 ms of GPU time a frame on an RTX 5070 Ti (the stutter players saw at high render scales).
+        gl::GLuint sourceCopy = 0;
+        int sourceCopyWidth = 0, sourceCopyHeight = 0;
         struct Target {
             gl::GLuint fbo = 0, colour = 0, depth = 0;
             int width = 0, height = 0;
@@ -786,19 +793,127 @@ void main()
             g.ColorMask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
             g.BindFramebuffer(gl::kReadFramebuffer, msFbo);
             g.BindFramebuffer(gl::kDrawFramebuffer, fbo);
+            const int was = times.kind;
+            times.stamp(GpuTimes::Resolve);
             g.BlitFramebuffer(x, y, x + width, y + height, x, y, x + width, y + height, gl::kColorBufferBit, gl::kNearest);
+            times.stamp(was);
             g.BindFramebuffer(gl::kFramebuffer, fbo);
             if (scissor)
                 g.Enable(gl::kScissorTest);
             g.ColorMask(colourMask[0] ? gl::kTrue : gl::kFalse, colourMask[1] ? gl::kTrue : gl::kFalse,
                         colourMask[2] ? gl::kTrue : gl::kFalse, colourMask[3] ? gl::kTrue : gl::kFalse);
         }
-        void resolve()
+        // PS2X_GPU_TIME=1: the GPU's time for each frame (timer queries, read a few frames later), split into the draws,
+        // the shader blends, the frame copies and the multisampled frame's resolves, printed every 120 frames. =2: also
+        // the costliest batches, by what they draw (each batch timed).
+        struct GpuTimes
+        {
+            enum Kind { Draw, Resolve, Blend, Copy, End, Kinds };
+            int kind = Draw; // what the GPU does from the last stamp on
+            struct Frame { std::vector<gl::GLuint> queries; std::vector<int> kinds; std::vector<std::string> labels; size_t used = 0; bool pending = false; };
+            int level = [] { const char *v = std::getenv("PS2X_GPU_TIME"); return v ? std::atoi(v) : 0; }();
+            bool on = level > 0;
+            std::map<std::string, std::pair<double, int>> batches; // label -> ms, batches
+            Frame frames[4];
+            int current = 0;
+            double sums[Kinds] = {}, worst = 0;
+            int counted = 0, resolves = 0;
+            std::string batchLabel; // the batch being drawn (level 2): its draws after a copy or a resolve count for it
+            void stamp(int kind, std::string label = {})
+            {
+                if (!on)
+                    return;
+                if (level >= 2)
+                {
+                    if (kind == Draw && label.empty())
+                        label = batchLabel;
+                    else if (kind == Draw)
+                        batchLabel = label;
+                }
+                const gl::Api &g = gl::api();
+                Frame &f = frames[current];
+                if (!f.pending)
+                    return; // before the first begin()
+                if (f.used == f.queries.size())
+                {
+                    f.queries.push_back(0);
+                    g.GenQueries(1, &f.queries.back());
+                    f.kinds.push_back(0);
+                    f.labels.emplace_back();
+                }
+                g.QueryCounter(f.queries[f.used], gl::kTimestamp);
+                f.labels[f.used] = std::move(label);
+                f.kinds[f.used++] = kind;
+                this->kind = kind;
+                if (kind == Resolve)
+                    ++resolves;
+            }
+            // Before a frame's first draw: reads the oldest frame's results (waiting if the GPU has not finished it).
+            void begin()
+            {
+                if (!on)
+                    return;
+                current = (current + 1) % 4;
+                Frame &f = frames[current];
+                if (f.pending && f.used > 1)
+                {
+                    const gl::Api &g = gl::api();
+                    std::vector<gl::GLuint64> t(f.used);
+                    for (size_t i = 0; i < f.used; ++i)
+                        g.GetQueryObjectui64v(f.queries[i], gl::kQueryResult, &t[i]);
+                    double total = 0;
+                    for (size_t i = 0; i + 1 < f.used; ++i)
+                    {
+                        const double ms = static_cast<double>(t[i + 1] - t[i]) / 1e6;
+                        sums[f.kinds[i]] += ms;
+                        total += ms;
+                        if (!f.labels[i].empty())
+                        {
+                            auto &b = batches[f.labels[i]];
+                            b.first += ms;
+                            ++b.second;
+                        }
+                    }
+                    worst = std::max(worst, total);
+                    if (++counted == 120)
+                    {
+                        std::fprintf(stderr, "[renderer] GPU time a frame: %.2f ms (worst %.2f): draws %.2f ms, shader blends %.2f ms, frame copies %.2f ms, "
+                                     "resolves %.2f ms (%.1f a frame)\n",
+                                     (sums[Draw] + sums[Resolve] + sums[Blend] + sums[Copy]) / counted, worst, sums[Draw] / counted,
+                                     sums[Blend] / counted, sums[Copy] / counted, sums[Resolve] / counted, resolves / double(counted));
+                        if (level >= 2)
+                        {
+                            std::vector<std::pair<double, std::string>> top;
+                            for (const auto &[label, b] : batches)
+                                top.push_back({b.first, label + " x" + std::to_string(b.second / counted)});
+                            std::sort(top.rbegin(), top.rend());
+                            for (size_t i = 0; i < top.size() && i < 12; ++i)
+                                std::fprintf(stderr, "[renderer]   %6.2f ms  %s\n", top[i].first / counted, top[i].second.c_str());
+                            batches.clear();
+                        }
+                        counted = 0; resolves = 0; worst = 0;
+                        for (double &s : sums) s = 0;
+                    }
+                }
+                f.used = 0;
+                f.pending = true;
+                stamp(Draw, level >= 2 ? "(the frame's start: clear)" : "");
+            }
+        } times;
+        // withDepth false: the colour alone (a copy of the picture). A full resolve of a large multisampled target is
+        // costly (5760 x 3240 at 8 samples, render scale 3: over 1 GB moved with its depth and stencil): only the
+        // draws that read the depth take it.
+        void resolve(bool withDepth = true)
         {
             const gl::Api &g = gl::api();
             if (msSamples == 0)
             {
                 g.BindFramebuffer(gl::kFramebuffer, fbo);
+                return;
+            }
+            if (!withDepth)
+            {
+                resolveColour(0, 0, targetWidth, targetHeight);
                 return;
             }
             gl::GLint scissor = 0, depthMask = 1, colourMask[4] = {1, 1, 1, 1};
@@ -810,8 +925,11 @@ void main()
             g.ColorMask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
             g.BindFramebuffer(gl::kReadFramebuffer, msFbo);
             g.BindFramebuffer(gl::kDrawFramebuffer, fbo);
+            const int was = times.kind;
+            times.stamp(GpuTimes::Resolve);
             g.BlitFramebuffer(0, 0, targetWidth, targetHeight, 0, 0, targetWidth, targetHeight,
                               gl::kColorBufferBit | gl::kDepthBufferBit | gl::kStencilBufferBit, gl::kNearest);
+            times.stamp(was);
             g.BindFramebuffer(gl::kFramebuffer, fbo);
             if (scissor)
                 g.Enable(gl::kScissorTest);
@@ -1429,6 +1547,14 @@ void main()
             imageDepth=0;imageDepthWidth=imageDepthHeight=0;
             if(blendDestination)g.DeleteTextures(1,&blendDestination);
             blendDestination=0;blendDestinationWidth=blendDestinationHeight=0;
+            if (sourceCopy) g.DeleteTextures(1, &sourceCopy);
+            sourceCopy = 0; sourceCopyWidth = sourceCopyHeight = 0;
+            for (auto &f : times.frames)
+            {
+                if (!f.queries.empty())
+                    g.DeleteQueries(static_cast<gl::GLsizei>(f.queries.size()), f.queries.data());
+                f = GpuTimes::Frame{};
+            }
             if (depth != 0)
                 g.DeleteRenderbuffers(1, &depth);
             if (fbo != 0)
@@ -2532,6 +2658,7 @@ void main()
         m_lastPresent = info;
 
         const Screen &screen = frame->screen;
+        gpu.times.begin();
         g.BindFramebuffer(gl::kFramebuffer, gpu.drawFbo());
         g.Viewport(0, 0, w, h);
         g.Disable(gl::kScissorTest);
@@ -2595,6 +2722,35 @@ void main()
         // again over the next part's rectangle, so each triangle blends over the ones drawn before it, as on the GS.
         std::vector<std::array<float, 6>> partCorners; // each triangle's corners, the target's pixels bottom-up
         std::vector<uint8_t> partWhole;                 // a corner behind the eye: taken as covering the whole target
+        // A batch's rectangle on a width x height target (bottom-up pixels, a pixel of margin, clamped), for the copies
+        // its shader reads at the fragment's own pixel; the whole target when a vertex lies behind the eye.
+        const auto batchRect = [&](const Batch &batch, const float *matrix, int width, int height, int &x0, int &y0, int &x1, int &y1)
+        {
+            x0 = 0; y0 = 0; x1 = width; y1 = height;
+            const float sx = static_cast<float>(width) / screen.width, sy = static_cast<float>(height) / screen.height;
+            float lx = 1e30f, ly = 1e30f, hx = -1e30f, hy = -1e30f;
+            for (uint32_t k = 0; k < batch.count; ++k)
+            {
+                const size_t at = static_cast<size_t>(batch.first) + k;
+                if (at >= frame->vertices.size())
+                    return;
+                const auto &v = frame->vertices[at];
+                const float x = matrix[0] * v.x + matrix[4] * v.y + matrix[8] * v.z + matrix[12];
+                const float y = matrix[1] * v.x + matrix[5] * v.y + matrix[9] * v.z + matrix[13];
+                const float wv = matrix[3] * v.x + matrix[7] * v.y + matrix[11] * v.z + matrix[15];
+                if (!(wv > 0.0f))
+                    return;
+                const float px = (x / wv - screen.originX) * sx, py = static_cast<float>(height) - (y / wv - screen.originY) * sy;
+                lx = std::min(lx, px); hx = std::max(hx, px);
+                ly = std::min(ly, py); hy = std::max(hy, py);
+            }
+            if (!(hx >= lx && hy >= ly))
+                return;
+            x0 = std::clamp(static_cast<int>(std::floor(lx)) - 1, 0, width);
+            y0 = std::clamp(static_cast<int>(std::floor(ly)) - 1, 0, height);
+            x1 = std::clamp(static_cast<int>(std::ceil(hx)) + 1, 0, width);
+            y1 = std::clamp(static_cast<int>(std::ceil(hy)) + 1, 0, height);
+        };
         const auto drawShaderBlendParts = [&](const Batch &batch, const float *matrix)
         {
             const uint32_t triangles = batch.count / 3u;
@@ -2647,7 +2803,7 @@ void main()
                     if (hit)
                         break;
                 }
-                if (start)
+                // The copy before each part, its rectangle (the first part's too: no copy is taken before the batch).
                 {
                     int x0 = 0, y0 = 0, x1 = drawWidth, y1 = drawHeight;
                     bool whole = false;
@@ -2700,6 +2856,15 @@ void main()
             const Batch &batch = frame->batches[index];
             const float *matrix = !s_lerped.empty() && s_lerped[index].use ? s_lerped[index].matrix : batch.matrix;
             const Material &m = batch.material;
+            if (gpu.times.level >= 2)
+            {
+                char label[200];
+                std::snprintf(label, sizeof(label), "target %u source %u texture %dx%d blend %d gs %u%u%u%u from frame %d depth %d%d, %u vertices",
+                              unsigned(m.target), unsigned(m.source), batch.texture ? int(batch.texture->width) : 0,
+                              batch.texture ? int(batch.texture->height) : 0, int(m.blend), unsigned(m.blendA), unsigned(m.blendB),
+                              unsigned(m.blendC), unsigned(m.blendD), int(m.fromFrame), int(m.depthTest), int(m.depthWrite), unsigned(batch.count));
+                gpu.times.stamp(Gpu::GpuTimes::Draw, label);
+            }
             if (depthWrittenBefore)
                 depthImageCurrent = false;
             depthWrittenBefore = m.depthWrite || m.depthFromTexture || m.stencilClear;
@@ -2796,8 +2961,16 @@ void main()
             if (shaderBlend)
             {
                 g.Disable(gl::kBlend);
-                if (drawingTarget) g.BindFramebuffer(gl::kFramebuffer, gpu.auxiliary[drawingTarget].fbo);
-                else gpu.resolve();
+                // The copy the shader reads (texelFetch at the fragment's own pixel): triangle batches take it part by
+                // part, each part's rectangle only (drawShaderBlendParts); lines and single triangles the whole target.
+                // A whole-target copy for each blended batch, the multisampled frame resolved first, was most of a
+                // frame's GPU time at high render scales with anti-aliasing (12 a frame in a battle: 15 GB moved).
+                const bool byParts = !m.lines && batch.count > 3u;
+                if (!byParts)
+                {
+                    if (drawingTarget) g.BindFramebuffer(gl::kFramebuffer, gpu.auxiliary[drawingTarget].fbo);
+                    else gpu.resolve(false);
+                }
                 g.ActiveTexture(gl::kTexture0 + 3);
                 if (!gpu.blendDestination) g.GenTextures(1, &gpu.blendDestination);
                 g.BindTexture(gl::kTexture2D, gpu.blendDestination);
@@ -2808,8 +2981,11 @@ void main()
                 }
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, gl::kNearest);
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMagFilter, gl::kNearest);
-                g.CopyTexSubImage2D(gl::kTexture2D, 0, 0, 0, 0, 0, drawWidth, drawHeight);
-                g.BindFramebuffer(gl::kFramebuffer, drawingTarget ? gpu.auxiliary[drawingTarget].fbo : gpu.drawFbo());
+                if (!byParts)
+                {
+                    g.CopyTexSubImage2D(gl::kTexture2D, 0, 0, 0, 0, 0, drawWidth, drawHeight);
+                    g.BindFramebuffer(gl::kFramebuffer, drawingTarget ? gpu.auxiliary[drawingTarget].fbo : gpu.drawFbo());
+                }
                 g.Uniform1i(gpu.locBlendDestination, 3);
                 g.ActiveTexture(gl::kTexture0);
                 const float form[4] = {float(m.blendA), float(m.blendB), float(m.blendC), float(m.blendD)};
@@ -2964,7 +3140,9 @@ void main()
                     g.TexParameteri(gl::kTexture2D,gl::kTextureWrapT,gl::kClampToEdge);
                     if(!depthImageCurrent){
                         gpu.resolve();
+                        gpu.times.stamp(Gpu::GpuTimes::Copy);
                         g.CopyTexSubImage2D(gl::kTexture2D,0,0,0,0,0,w,h);
+                        gpu.times.stamp(Gpu::GpuTimes::Draw);
                         g.BindFramebuffer(gl::kFramebuffer,drawingTarget?gpu.auxiliary[drawingTarget].fbo:gpu.drawFbo());
                         depthImageCurrent=true;
                     }
@@ -3008,9 +3186,17 @@ void main()
                 g.BindTexture(gl::kTexture2D, gpu.dateCopy);
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, gl::kNearest);
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMagFilter, gl::kNearest);
+                // The test reads the copy at the fragment's own pixel: the batch's rectangle is enough. A whole-target
+                // copy for each batch (the multisampled frame resolved first) cost 11 ms a frame in the towns at render
+                // scale 3 with 8x anti-aliasing (45 shadow batches).
+                int dx0 = 0, dy0 = 0, dx1 = sw, dy1 = sh;
+                batchRect(batch, matrix, sw, sh, dx0, dy0, dx1, dy1);
                 if (!drawingTarget && gpu.msSamples)
-                    gpu.resolve();
-                g.CopyTexSubImage2D(gl::kTexture2D, 0, 0, 0, 0, 0, sw, sh);
+                    gpu.resolveColour(dx0, dy0, std::max(0, dx1 - dx0), std::max(0, dy1 - dy0));
+                gpu.times.stamp(Gpu::GpuTimes::Copy);
+                if (dx1 > dx0 && dy1 > dy0)
+                    g.CopyTexSubImage2D(gl::kTexture2D, 0, dx0, dy0, dx0, dy0, dx1 - dx0, dy1 - dy0);
+                gpu.times.stamp(Gpu::GpuTimes::Draw);
                 if (!drawingTarget && gpu.msSamples)
                     g.BindFramebuffer(gl::kFramebuffer, gpu.msFbo);
                 g.Uniform1i(gpu.locDateTex, 4);
@@ -3046,22 +3232,28 @@ void main()
                     if (m.source)
                         g.BindFramebuffer(gl::kFramebuffer,gpu.auxiliary[m.source].fbo);
                     else
-                        gpu.resolve();
-                    if (!gpu.targetCopy || gpu.copyWidth!=sw || gpu.copyHeight!=sh) {
-                        if (gpu.targetCopy) g.DeleteTextures(1,&gpu.targetCopy);
-                        gpu.targetCopy=gpu.makeTexture(nullptr,sw,sh,gl::kClampToEdge);
-                        gpu.copyWidth=sw; gpu.copyHeight=sh;
+                        gpu.resolve(false);
+                    gl::GLuint &copy=m.source ? gpu.sourceCopy : gpu.targetCopy;
+                    int &copyWidth=m.source ? gpu.sourceCopyWidth : gpu.copyWidth, &copyHeight=m.source ? gpu.sourceCopyHeight : gpu.copyHeight;
+                    if (!copy || copyWidth!=sw || copyHeight!=sh) {
+                        if (copy) g.DeleteTextures(1,&copy);
+                        copy=gpu.makeTexture(nullptr,sw,sh,gl::kClampToEdge);
+                        copyWidth=sw; copyHeight=sh;
                     }
-                    source=gpu.targetCopy;
+                    source=copy;
                     g.BindTexture(gl::kTexture2D,source);
+                    gpu.times.stamp(Gpu::GpuTimes::Copy);
                     g.CopyTexSubImage2D(gl::kTexture2D,0,0,0,0,0,sw,sh);
+                    gpu.times.stamp(Gpu::GpuTimes::Draw);
                 }
                 g.BindFramebuffer(gl::kFramebuffer,drawingTarget ? gpu.auxiliary[drawingTarget].fbo : gpu.drawFbo());
                 g.BindTexture(gl::kTexture2D,source);
                 g.TexParameteri(gl::kTexture2D,gl::kTextureMinFilter,m.nearest ? gl::kNearest : gl::kLinear);
                 g.TexParameteri(gl::kTexture2D,gl::kTextureMagFilter,m.nearest ? gl::kNearest : gl::kLinear);
                 if(m.source==0 && !m.nearest) {
+                    gpu.times.stamp(Gpu::GpuTimes::Copy, gpu.times.level >= 2 ? "(mipmaps of the frame copy)" : "");
                     g.GenerateMipmap(gl::kTexture2D);
+                    gpu.times.stamp(Gpu::GpuTimes::Draw);
                     g.TexParameteri(gl::kTexture2D,gl::kTextureMinFilter,gl::kLinearMipmapLinear);
                     g.TexParameterf(gl::kTexture2D,gl::kTextureLodBias,m.frameAverage ? 0.0f : float(m.fromFrame));
                 } else g.TexParameterf(gl::kTexture2D,gl::kTextureLodBias,0);
@@ -3090,8 +3282,10 @@ void main()
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMagFilter, filter);
                 g.TexParameterf(gl::kTexture2D,gl::kTextureLodBias,0);
                 if (!drawingTarget && gpu.msSamples)
-                    gpu.resolve();
+                    gpu.resolve(false);
+                gpu.times.stamp(Gpu::GpuTimes::Copy);
                 g.CopyTexSubImage2D(gl::kTexture2D, 0, 0, 0, 0, 0, w, h);
+                gpu.times.stamp(Gpu::GpuTimes::Draw);
                 if (!drawingTarget && gpu.msSamples)
                     g.BindFramebuffer(gl::kFramebuffer, gpu.msFbo);
                 const float toTarget[4] = {1.0f / screen.width, 0.0f, -1.0f / screen.height, 1.0f};
@@ -3156,14 +3350,19 @@ void main()
             {
                 // The GS blends each primitive over the ones before it; the shader reads the copy taken before the
                 // batch. Overlapping triangles go in separate parts, the copy taken again (their rectangle) between.
+                gpu.times.stamp(Gpu::GpuTimes::Blend);
                 drawShaderBlendParts(batch, matrix);
+                gpu.times.stamp(Gpu::GpuTimes::Draw);
                 continue;
             }
             g.DrawArrays(m.lines ? gl::kLines : gl::kTriangles, static_cast<gl::GLint>(batch.first), static_cast<gl::GLsizei>(batch.count));
         }
+        if (gpu.times.level >= 2)
+            gpu.times.stamp(Gpu::GpuTimes::Draw, "(after the batches)");
         g.Disable(gl::kStencilTest);
         g.ColorMask(gl::kTrue,gl::kTrue,gl::kTrue,gl::kTrue);
         gpu.resolve(); // the frame as it is shown: the depth tiles and the present read it
+        gpu.times.stamp(Gpu::GpuTimes::End);
         g.Viewport(0,0,w,h);
         g.Disable(gl::kScissorTest);
         g.BindVertexArray(0);
