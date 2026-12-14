@@ -37,7 +37,7 @@ from pine import Pine  # noqa: E402
 
 CONTROL_PRODUCT = 0x5344
 TRANSIENT = 8       # a screen this many frames long or less is passed through, not an anchor
-PAD_LATER = True  # a lined-up match's pad changes made a frame later in PCSX2 (its pad read a frame sooner)
+PAD_LATER = False  # tried (14/12): pad changes a frame later in a lined-up match: the press at 1105 then late. Off.
 PRESS_RETRY_FRAMES = 4  # a match's press tried again when PCSX2 differs this many frames after it at most
 MARGIN = 8          # PCSX2 paused this many frames before a press, then advanced frame by frame to it
 CLOSE = 40          # presses this close stay paused between them (frame by frame) instead of running
