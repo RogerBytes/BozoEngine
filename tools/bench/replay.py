@@ -1794,6 +1794,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         fh.write(pine.read_block(0, 32 * 1024 * 1024))
                 if downs and random_at and port_frame in random_at:  # the port's random state, as it was then
                     give_random(random_at[port_frame], f'press at the port\'s frame {port_frame}')
+                if downs and lined_now():
+                    lines.append(f'debug: press at {port_frame}: lined {lined}, last_down '
+                                 f'{(last_down or {}).get("port")} tries {(last_down or {}).get("tries")} done '
+                                 f'{(last_down or {}).get("done")}, pad_late {pad_late}')
                 if lined_now() and any(kind == 'down' for kind, _ in todo[port_frame]) and late_moment != port_frame:
                     if last_down and last_down['tries'] and not last_down.get('done'):
                         last_down['done'] = True  # pressed again and passed on: the next press a frame later
@@ -1803,6 +1807,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if downs and menu_refs and port_frame in menu_refs[0]:
                     menu_check(port_frame)
                 if lined and any(kind in ('down', 'up') for kind, _ in todo[port_frame]) and (PAD_LATER or (pad_late['on'] and any(kind == 'down' for kind, _ in todo[port_frame]))):
+                    if pad_late['on']:
+                        lines.append(f'press at the port\'s frame {port_frame}: made a frame later in PCSX2 (the first '
+                                     'press after a press pressed again)')
                     pad_late['on'] = False  # once: the first press after a press pressed again (test 420: every change
                     # a frame later, the release at 1273 too: stopped at 1274)
                     # In a lined-up match a change of the pad reaches PCSX2's game a frame sooner than the port's
