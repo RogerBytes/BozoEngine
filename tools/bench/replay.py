@@ -1840,8 +1840,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             # again in PCSX2, released a frame then down a frame, until its game takes it; the frames
                             # this costs PCSX2 are counted as its lag (caught up by check_state, said in the report).
                             ld = last_down
-                            if (getattr(args, 'press_until_taken', False) and ld and ld['tries'] < UNTIL_TAKEN_TRIES
-                                    and at - ld['port'] - ld['tries'] <= PRESS_RETRY_FRAMES):
+                            if (getattr(args, 'press_until_taken', False) and ld and (ld['tries'] or at - ld['port'] <= PRESS_RETRY_FRAMES)
+                                    and ld['tries'] < UNTIL_TAKEN_TRIES):
                                 ld['tries'] += 1
                                 for b in ld['buttons']:
                                     held.discard(b)
