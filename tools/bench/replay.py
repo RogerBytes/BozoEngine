@@ -770,7 +770,7 @@ def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=
 
 def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, random_at=None, cursors=None,
                  random_anchor=None, random_draw=None, random_frames=None, clocks=None, match_words=None,
-                 counters=None, pad_word=None, pad_trace=None, checks=None):
+                 counters=None, pad_word=None, pad_trace=None, checks=None, menu_refs=None):
     """PCSX2 from the boot, each press on its frame (counted from its screen), a screenshot at each moment. (run folder,
     {port frame of a screenshot: (PCSX2 frame, path)}, the PCSX2 screens seen)."""
     iso = game.get('pcsx2', {}).get('iso', '')
@@ -1272,6 +1272,34 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 lines.append(f'before the port\'s frame {port_frame}: {more} vertical blank(s) more given to PCSX2 (the port '
                              f'counted {more + 1} in it)')
 
+        def menu_check(port_frame):
+            """A0: the game's data (its small values) at a press of the menus, PCSX2's against the port's. The words
+            apart at the first press are the ground (the heap laid out otherwise, the sound's state...); a word apart
+            later and not then is new: listed, with both values, the press it first shows at."""
+            refs, (lo, hi) = menu_refs
+            mine = pine.read_block(lo, hi - lo)
+            theirs = refs[port_frame]
+            words = set(apart_words(mine, theirs))
+
+            def small(b, i):
+                v = int.from_bytes(b[i:i + 4], 'little')
+                return v < 100000 or v > 0xFFFF0000
+
+            words = {i for i in words if small(mine, i) and small(theirs, i)}
+            if menu_seen['ground'] is None:
+                menu_seen['ground'] = words
+                lines.append(f'menus: the game\'s data at the press of the port\'s frame {port_frame}: {len(words)} '
+                             f'small words apart (the ground: the later presses list only new ones)')
+                return
+            new = sorted(words - menu_seen['ground'] - menu_seen['listed'])
+            menu_seen['listed'] |= set(new)
+            if new:
+                shown = ', '.join(f'0x{lo + i:x} PCSX2 {int.from_bytes(mine[i:i + 4], "little")} port '
+                                  f'{int.from_bytes(theirs[i:i + 4], "little")}' for i in new[:12])
+                lines.append(f'menus: at the press of the port\'s frame {port_frame}, {len(new)} new word(s) apart: '
+                             f'{shown}{" ..." if len(new) > 12 else ""}')
+                print(lines[-1], flush=True)
+
         def lined_now():
             return bool(counters and anchor_at and max(anchor_at) in counters[2] and max(anchor_at) in logic['done'])
 
@@ -1554,6 +1582,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         counted = {'ok': 0, 'moved': 0, 'unsure': 0}
         far_since = {'at': None}
         lagged = {'frames': 0, 'times': 0}
+        menu_seen = {'ground': None, 'listed': set()}
         noted = {}  # word address -> (PCSX2's, the port's) when noted
         fields_given = {'times': 0}
         press_state = None
@@ -1723,6 +1752,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         fh.write(pine.read_block(0, 32 * 1024 * 1024))
                 if downs and random_at and port_frame in random_at:  # the port's random state, as it was then
                     give_random(random_at[port_frame], f'press at the port\'s frame {port_frame}')
+                if downs and menu_refs and port_frame in menu_refs[0]:
+                    menu_check(port_frame)
                 if lined and any(kind in ('down', 'up') for kind, _ in todo[port_frame]) and PAD_LATER:
                     # In a lined-up match a change of the pad reaches PCSX2's game a frame sooner than the port's
                     # (14/12, pad.txt: the presses at 1105, 1179 and 1260 in PCSX2's copy a frame before the port's;
@@ -1935,6 +1966,8 @@ def main():
                              "EmuCore/CPU/VU0.Roundmode=0")
     parser.add_argument('--port-env', action='append', default=[], metavar='KEY=VALUE',
                         help='an environment variable for the port\'s passes (port.py --env)')
+    parser.add_argument('--no-menu-check', action='store_true',
+                        help='no comparison of the game\'s data at the menus\' presses (A0)')
     parser.add_argument('--no-press-retry', action='store_true',
                         help='no savestate before a match\'s presses, no press tried again')
     parser.add_argument('--no-cache', action='store_true',
@@ -2177,9 +2210,18 @@ def main():
         lines.append('match screens ' + ', '.join(f'0x{anchors[k][1]:x}' for k in sorted(match_screens))
                      + f': the clock 0x{a:x} watched at {len(clock_values)} frames')
     random_at, random_anchor = {}, {}
+    # A0 (14/12): the menus checked too, press by press: the game's data as the port had it before each press of the
+    # screens before the match, compared with PCSX2's at the same press (menu_check)
+    menu_refs = {}
+    first_match = min((anchors[k][0] for k in match_screens), default=10 ** 9)
+    d_lo, d_hi = getattr(args, '_data_region', None) or DATA_REGION
     if random_state:
         for f in sync:
             path = os.path.join(run2, 'ram', f'ram_{f - 1}.bin')
+            if os.path.isfile(path) and f < first_match and not getattr(args, 'no_menu_check', False):
+                with open(path, 'rb') as fh:
+                    fh.seek(d_lo)
+                    menu_refs[f] = fh.read(d_hi - d_lo)
             if os.path.isfile(path):
                 random_at[f] = state_parts(path, random_state)
                 if not args.state_dumps:
@@ -2241,7 +2283,8 @@ def main():
     run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(reference, 'shots'),
                                       random_at, cursors, random_anchor, random_draw, random_frames, clocks,
                                       match_words, (match_clock, clock_values, match_screens), pad_word,
-                                      pad_trace, (check_blocks, check_values, timer_blocks, vblank_words, vblank_values))
+                                      pad_trace, (check_blocks, check_values, timer_blocks, vblank_words, vblank_values),
+                                      (menu_refs, (d_lo, d_hi)) if menu_refs else None)
     if getattr(args, '_diverged', None) and getattr(args, '_lined', None):
         analyse_stop(args, game, script_path, lines, timer_blocks)
     if pad_word is not None and pad_trace:
