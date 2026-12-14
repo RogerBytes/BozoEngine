@@ -1593,6 +1593,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         noted = {}  # word address -> (PCSX2's, the port's) when noted
         fields_given = {'times': 0}
         press_state = None
+        late_moment, skipped_late = None, set()  # --press-until-taken: a press PCSX2 is past, not made
         last_down = None  # the last press of a lined-up match ({'port', 'buttons', 'tries'}): --press-until-taken
         saving = {'on': True}
         timers_given = {'frames': 0}
@@ -1676,6 +1677,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     now = advance()
                 if now > target:
                     lines.append(f'PCSX2 went past the frame of a press: {now} for {target} (port frame {port_frame})')
+                    if lined and getattr(args, 'press_until_taken', False) and any(kind == 'down' for kind, _ in todo[port_frame]):
+                        # PCSX2 lined up past this press (its state already the port's after it, by the match's clock
+                        # after a press pressed again): not made late (14/12, test 412: made 16 frames late, the
+                        # computer then played otherwise)
+                        late_moment = port_frame
+                        lines.append(f'press at the port\'s frame {port_frame}: PCSX2 already past it, its state the '
+                                     'port\'s: not made')
                 if (counters and counters[0] and k in counters[2] and not lined
                         and all(g in counters[1] for g in (port_frame - 3, port_frame - 2, port_frame - 1))):
                     # A press of a match made when PCSX2's clock of the match is the port's at the frame before it
@@ -1760,7 +1768,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         fh.write(pine.read_block(0, 32 * 1024 * 1024))
                 if downs and random_at and port_frame in random_at:  # the port's random state, as it was then
                     give_random(random_at[port_frame], f'press at the port\'s frame {port_frame}')
-                if lined_now() and any(kind == 'down' for kind, _ in todo[port_frame]):
+                if lined_now() and any(kind == 'down' for kind, _ in todo[port_frame]) and late_moment != port_frame:
                     last_down = {'port': port_frame, 'tries': 0,
                                  'buttons': [w for kind, w in todo[port_frame] if kind == 'down']}
                 if downs and menu_refs and port_frame in menu_refs[0]:
@@ -1776,6 +1784,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     target += check_state(port_frame)  # a frame caught up there: the frames counted from it
                 for kind, what in todo[port_frame]:
                     if kind in ('shot', 'cursor', 'dump', 'resync'):
+                        continue
+                    if kind == 'down' and late_moment == port_frame:
+                        skipped_late.add(what)
+                        continue
+                    if kind == 'up' and what in skipped_late:
+                        skipped_late.discard(what)
                         continue
                     (held.add if kind == 'down' else held.discard)(what)
                     if kind == 'down':
