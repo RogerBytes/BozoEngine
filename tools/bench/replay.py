@@ -1806,7 +1806,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                          + ('earlier' if ps['tries'] == 1 else 'later'))
                             continue
                         # a frame before the frame ahead of a press of a match: PCSX2's state kept, to try it again
-                        if (at + 2 == stop and n + 1 < len(order) and lined_now()
+                        if (not getattr(args, 'no_press_retry', False) and at + 2 == stop and n + 1 < len(order)
+                                and lined_now()
                                 and any(kind == 'down' for kind, _ in todo[order[n + 1]])):
                             if saving['on'] and save_state():
                                 press_state = {'n': n + 1, 'pcsx2': frame_now(), 'port': stop, 'tries': 0,
@@ -1902,6 +1903,8 @@ def main():
     parser.add_argument('--pcsx2-set', action='append', metavar='SECTION/KEY=VALUE',
                         help="one of PCSX2's settings for this run only (PCSX2.ini; put back after), e.g. "
                              "EmuCore/CPU/VU0.Roundmode=0")
+    parser.add_argument('--no-press-retry', action='store_true',
+                        help='no savestate before a match\'s presses, no press tried again')
     parser.add_argument('--no-cache', action='store_true',
                         help='the port\'s passes made again, not taken from runs/<game>/port_cache.json')
     parser.add_argument('--field-per-frame', action='store_true',
