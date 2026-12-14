@@ -1048,6 +1048,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             that frame; the run stopped at the first one differing (but for a float's last bits)."""
             if not (args.stop_on_divergence and checks and checks[1].get(port_frame)):
                 return 0
+            # only once PCSX2 is on the match screen and lined up on its logic (14/12: compared at the port's frame
+            # 1060, PCSX2 still on the screen before, loading)
+            if not (counters and anchor_at and max(anchor_at) in counters[2] and max(anchor_at) in logic['done']):
+                return 0
             mine = {address: pine.read_block(address, size) for address, size in checks[0]}
 
             def differing(f):
