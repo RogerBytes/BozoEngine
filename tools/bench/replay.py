@@ -1164,7 +1164,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         d = (values[port_frame - 1] - have) % (1 << bits)
                         d = d - (1 << bits) if d >= 1 << (bits - 1) else d
                         if 0 < d <= CLOCK_SPAN:
-                            for _ in range(d):
+                            for i in range(d):  # each frame caught up with its random state (the port's, that frame)
+                                if random_frames and (port_frame - 1 - d + i) in random_frames:
+                                    give_random(random_frames[port_frame - 1 - d + i], None)
                                 now = advance()
                             gate_ref = (k, port_frame, now)
                             target = now  # the frames followed after this moment counted from here
@@ -1256,26 +1258,30 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     stop = min(order[n + 1] if n + 1 < len(order) else port_frame + 1, follow_until)
                     pause()
                     base_pcsx2, base_port = target, port_frame  # PCSX2's frame of this moment, the port's
-                    steps = 0
+                    steps, lag = 0, 0
                     while True:
                         at = base_port + frame_now() - base_pcsx2  # the port's frame PCSX2 is about to play
                         if at >= stop:
                             break
-                        given = at - 1
-                        # In a match: the port's frame whose match clock is PCSX2's now (14/12, partie3: PCSX2's logic
-                        # did not run one frame, its clock a frame behind; the state of the next port frame was given,
-                        # the computer drew from it a frame early and played otherwise)
-                        if counters and counters[0] and k in counters[2]:
-                            (ca, csize), cvalues = counters[0], counters[1]
-                            have = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & ((1 << (8 * csize)) - 1)
-                            near = [g for g in range(at - 9, at + 8) if cvalues.get(g) == have]
-                            if near:
-                                given = min(near, key=lambda g: abs(g - (at - 1)))
-                                if given != at - 1:
-                                    followed['clocked'] = followed.get('clocked', 0) + 1
+                        # In a match, a frame PCSX2's logic did not run (its match clock still, the port's moving on)
+                        # shifts what follows by one: the state given stays the port's of the frame PCSX2 is really
+                        # about to play (14/12, partie3: the next port frame's state given, the computer drew from it
+                        # a frame early and played otherwise). Taking the port's frame by its clock alone was worse:
+                        # the clock also stands still in the port (hits), several frames had the same value.
+                        given = at - 1 - lag
                         if given in random_frames:
                             give_random(random_frames[given], None)
+                        in_match = counters and counters[0] and k in counters[2]
+                        if in_match:
+                            (ca, csize), cvalues = counters[0], counters[1]
+                            cmask = (1 << (8 * csize)) - 1
+                            before_clock = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & cmask
                         advance()
+                        if in_match and given in cvalues and given + 1 in cvalues:
+                            after_clock = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & cmask
+                            if after_clock == before_clock and (cvalues[given + 1] - cvalues[given]) & cmask == 1:
+                                lag += 1
+                                followed['clocked'] = followed.get('clocked', 0) + 1
                         steps += 1
                     followed['frames'] += steps
                 spent = time.monotonic() - started
@@ -1299,7 +1305,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                          f'(PCSX2 behind), {counted["unsure"]} with PCSX2 ahead')
         if random_frames:
             lines.append(f'random state followed frame by frame: {followed["frames"]} frames'
-                         + (f' ({followed["clocked"]} of them by the match\'s clock, not by the frame count)'
+                         + (f' ({followed["clocked"]} frames PCSX2\'s logic did not run: the state held)'
                             if followed.get('clocked') else ''))
         if random_draw:
             lines.append(f'DRAWS: {draw_count["same"]} the same as the port\'s, {draw_count["other"]} different '
