@@ -1166,6 +1166,22 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             def give_timers(f):
                 theirs_all = checks[1].get(f, {})
                 for t_address, t_size in timers:
+                    if not any(b <= t_address < b + size for b, size in checks[0]):  # outside the check blocks
+                        block = theirs_all.get(t_address & ~7)
+                        if block is None:
+                            continue
+                        o = t_address & 7
+                        want = block[o:o + t_size]
+                        have = b''.join(pine.read32(t_address + i).to_bytes(4, 'little') for i in range(0, t_size, 4))
+                        if want != have:
+                            for i in range(0, t_size, 4):
+                                if want[i:i + 4] != have[i:i + 4]:
+                                    pine.write32(t_address + i, int.from_bytes(want[i:i + 4], 'little'))
+                            timers_given['frames'] += 1
+                            if timers_given['frames'] <= 20:
+                                lines.append(f'after the port\'s frame {f}: timer 0x{t_address:x} given (PCSX2\'s '
+                                             f'{have[:4].hex()}, the port\'s {want[:4].hex()})')
+                        continue
                     for address, _ in checks[0]:
                         theirs = theirs_all.get(address)
                         if theirs is None or not address <= t_address < address + len(theirs):
@@ -1955,6 +1971,9 @@ def main():
     check_values = {}
     timer_blocks = load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     vblank_words = load_vblank(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    # the timers outside the check blocks: watched on their own (8-byte aligned)
+    outside_timers = [(t & ~7, ((t & 7) + n + 7) // 8 * 8) for t, n in timer_blocks
+                      if not any(b <= t < b + size for b, size in check_blocks)]
     vblank_values = {}
     clock_values = {}
     if match_clock and match_screens:
@@ -1964,11 +1983,11 @@ def main():
         a, size = match_clock
         print('the port, run 3 (the match\'s clock) ...', flush=True)
         run3, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3',
-                              watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words],
+                              watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words] + outside_timers,
                               watch_frames=[(first - 4, end)])
         for f, found in ranges_by_frame(run3).items():
             if check_blocks:
-                check_values[f] = {b: found[b] for b, _ in check_blocks if b in found}
+                check_values[f] = {b: found[b] for b, _ in check_blocks + outside_timers if b in found}
             if vblank_words and all((w & ~7) in found for w in vblank_words):
                 vblank_values[f] = [int.from_bytes(found[w & ~7][w & 7:(w & 7) + 4], 'little') for w in vblank_words]
             if (a & ~3) in found:
