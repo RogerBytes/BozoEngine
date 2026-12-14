@@ -41,6 +41,8 @@ TRANSIENT = 8       # a screen this many frames long or less is passed through, 
 PAD_LATER = False  # tried (14/12): pad changes a frame later in a lined-up match: the press at 1105 then late. Off.
 PRESS_RETRY_FRAMES = 4
 UNTIL_TAKEN_TRIES = 60
+UNTIL_TAKEN_LINE = 2  # after a press pressed again: PCSX2 about to play the port's frame of the same clock + this (14/12,
+                      # test 416: + 1, the press at 1313 then reached PCSX2's game a frame before the port's)
 UNTIL_TAKEN_WORDS = 16  # --press-until-taken only when this few words differ (14/12: the intro's START, 13 words, the
                         # press's own flags; 48 at 1313: the fighter otherwise, not a press not taken)  # --press-until-taken: a press of the match pressed again this many times at most  # a match's press tried again when PCSX2 differs this many frames after it at most
 MARGIN = 8          # PCSX2 paused this many frames before a press, then advanced frame by frame to it
@@ -1888,7 +1890,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                     have = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & ((1 << (8 * csize)) - 1)
                                     same = [g for g in range(ld['port'], ld['port'] + 240) if counters[1].get(g) == have]
                                     if same:
-                                        base_pcsx2, base_port = frame_now(), same[0] + 1
+                                        base_pcsx2, base_port = frame_now(), same[0] + UNTIL_TAKEN_LINE
                                 # the later presses spaced from here (14/12, test 410: they came late, PCSX2 already
                                 # past their frames)
                                 gate_ref = (locate(anchors, base_port + frame_now() - base_pcsx2)[0],
