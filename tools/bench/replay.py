@@ -67,6 +67,7 @@ CURSOR_LARGEST = 4096  # a cursor's word stays below this
 CURSOR_STEP = 16    # and moves by at most this much a direction
 PAD_SETTLE = 0.25   # seconds between a change of the virtual pad and the next frame let go (PCSX2 paused)
 RESYNC_ULPS = 64    # --resync: a float this many last-bit steps from the port's is the same number computed otherwise
+CHECK_SHIFT = 30    # --stop-on-divergence: PCSX2's memory the port's of a frame this far before or after: caught up
 CLOCK_MOVE = 4      # a match's clock this many frames apart at most is a frame PCSX2's logic did not run (moved)
 DIVERGE_AFTER = 15  # --stop-on-divergence: the clocks still that far apart this many frames later
 MATCH_PRESSES = 30  # a screen with more presses than this is a match: its presses put on the game's own counters
@@ -1019,7 +1020,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # A frame PCSX2's logic did not run (14/12: its fighters' clock a frame behind now and then, the first of
             # them at the round 2's frame 2930 left as it was, the computer's actions a slot apart 5 frames later):
             # its memory the port's of a frame or two before. Caught up at once, each frame with its random state.
-            for lag in range(1, CLOCK_MOVE + 1):
+            # PCSX2 ahead (its memory the port's of a later frame): the port's frames followed without PCSX2 playing
+            # them, until they meet again.
+            for ahead in range(1, CHECK_SHIFT + 1):
+                if checks[1].get(port_frame + ahead) and not differing(port_frame + ahead):
+                    lagged['times'] += 1
+                    if lagged['times'] <= 40:
+                        lines.append(f'after the port\'s frame {port_frame}: PCSX2\'s memory the port\'s of {ahead} '
+                                     f'frame(s) later: waited for')
+                    return -ahead
+            # (14/12: the match's intro, PCSX2 10 frames behind the port by its loads)
+            for lag in range(1, CHECK_SHIFT + 1):
                 if checks[1].get(port_frame - lag) and not differing(port_frame - lag):
                     for i in range(lag):
                         f = port_frame - lag + 1 + i  # the port's frame PCSX2 plays now
@@ -1385,7 +1396,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             give_random(random_frames[at - 1], None)
                         advance()
                         steps += 1
-                        base_pcsx2 += check_state(at)
+                        shift = check_state(at)
+                        if shift:
+                            base_pcsx2 += shift
+                            # the later presses spaced from here: PCSX2 now about to play the port's frame `ahead`
+                            ahead = at + 1 + max(-shift, 0)
+                            gate_ref = (locate(anchors, ahead)[0], ahead, frame_now())
                     followed['frames'] += steps
                 spent = time.monotonic() - started
                 left = spent / (n + 1) * (len(order) - n - 1)
