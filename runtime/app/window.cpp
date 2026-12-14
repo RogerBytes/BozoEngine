@@ -42,6 +42,10 @@ namespace bozo::app
     // The settings window's Profiler tab (profiler_tab.cpp) and its reports' folder.
     void registerProfilerTab();
     std::string profilesFolder();
+    // The settings window's Memory cards tab (memcard_tab.cpp); an import confirmed there is done once the game has
+    // closed (finishMemoryCardImport, after its thread ended).
+    void registerMemoryCardTab(const std::string &cardDirectory, std::function<void()> closeGame);
+    void finishMemoryCardImport(SDL_Window *window);
 
     namespace
     {
@@ -360,6 +364,12 @@ namespace bozo::app
         };
         if (game.saveState && game.loadState)
             registerStateTab(saveState, loadState);
+        // (the window's own way out: a paused or held game is let go to reach its stop)
+        registerMemoryCardTab(game.memoryCards, [] {
+            SDL_Event quit{};
+            quit.type = SDL_EVENT_QUIT;
+            SDL_PushEvent(&quit);
+        });
         registerProfilerTab();
         profiler::registerThread("window"); // (this thread: the draw lists, the present)
         if (!normalPriority())
@@ -1150,6 +1160,7 @@ namespace bozo::app
         game.stop();
         int result = 0;
         SDL_WaitThread(gameThread, &result);
+        finishMemoryCardImport(window); // (the game closed for it: nothing writes the cards now)
         profiler::stop();
         profiler::unregisterThread();
         presenter.shutdown();
