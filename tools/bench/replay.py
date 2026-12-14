@@ -181,6 +181,19 @@ def skip_pnach(skips):
     return '\n'.join(lines) + '\n'
 
 
+def load_resync(path):
+    """[(address, size)] of the memory --resync lays the port's floats over (games/<game>/state.txt: "resync <address>
+    <size> [what]", the match's own objects), or [] (all the memory)."""
+    if not os.path.isfile(path):
+        return []
+    out = []
+    for line in open(path, encoding='utf-8'):
+        m = re.match(r'resync\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', line)
+        if m:
+            out.append((int(m.group(1), 16), int(m.group(2), 16)))
+    return out
+
+
 def load_pad(path):
     """The address of the game's copy of the pad's buttons (games/<game>/state.txt: "pad <address> [what]"), or None:
     read at every frame on both sides (the port's run 2, PCSX2 when stepped frame by frame) to see whether each press
@@ -770,11 +783,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 port_mem = fh.read()
             mine = pine.read_block(0, len(port_mem))
             written = 0
-            for page in range(0x100000, len(port_mem), 4096):
+            ranges = args.resync_ranges or [(0x100000, len(port_mem) - 0x100000)]
+            pages = sorted({p for a, n in ranges for p in range(a & ~4095, a + n, 4096)})
+            for page in pages:
                 a, b = port_mem[page:page + 4096], mine[page:page + 4096]
                 if a == b:
                     continue
                 for i in range(0, 4096, 4):
+                    if args.resync_ranges and not any(ra <= page + i < ra + rn for ra, rn in args.resync_ranges):
+                        continue
                     if a[i:i + 4] == b[i:i + 4]:
                         continue
                     x, y = int.from_bytes(a[i:i + 4], 'little'), int.from_bytes(b[i:i + 4], 'little')
@@ -1305,6 +1322,7 @@ def main():
     args.dump_frames = [int(x) for x in args.dumps.split(',')] if args.dumps else []
     args.resync_frames, args.resync_dir = [], ''
     game = bench_game.load(args.game)
+    args.resync_ranges = load_resync(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     folder = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.name)
     if not os.path.isdir(folder):
         raise SystemExit(f'no record: {folder} (port.py --record {args.name})')

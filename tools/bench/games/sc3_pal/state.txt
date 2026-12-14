@@ -36,3 +36,6 @@ pad 0x4733a0 player-1-buttons
 # port's spacing in PCSX2's frames (pad.txt: the same spacing): the computer then played otherwise. Each press of a
 # match is made when PCSX2's count is the port's at the frame before it.
 clock 0x4ba6d0 2 fighter-1-frame-count
+# The two fighters' objects (14/12: ShadowFighter1 0x4ba07c, ShadowFighter2 0x4d77fc, 0x1d780 bytes apart): what
+# --resync lays the port's floats over (PCSX2's float arithmetic differs from the console's in its last bits).
+resync 0x4ba000 0x3b000 fighters
