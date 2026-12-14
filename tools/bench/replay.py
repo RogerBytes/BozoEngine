@@ -240,6 +240,19 @@ def load_checks(path):
     return out
 
 
+def load_timers(path):
+    """[(address, bytes)] of counters the game moves by the time a frame took, not by its logic (games/<game>/state.txt:
+    "timer <address> <bytes> [what]"): inside a check block, given from the port to PCSX2 at each compared frame
+    (as the random state is), so the game reads the same on both sides."""
+    out = []
+    if os.path.isfile(path):
+        for line in open(path, encoding='utf-8'):
+            m = re.match(r'timer\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', line)
+            if m:
+                out.append((int(m.group(1), 16), int(m.group(2), 16)))
+    return out
+
+
 def same_but_float_bits(a, b):
     """The word addresses (offsets) where two blocks differ, a float's last bits left out: the same sign and exponent,
     the mantissas at most RESYNC_ULPS apart, or both a zero (14/12: PCSX2's float arithmetic is not the console's to
@@ -1061,15 +1074,53 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             if not (counters and anchor_at and max(anchor_at) in counters[2] and max(anchor_at) in logic['done']):
                 return 0
             mine = {address: pine.read_block(address, size) for address, size in checks[0]}
+            # The timers (14/12: the fighters' counters at 0x4ba6d0, +2 in one frame of the port and +1 in PCSX2 at the
+            # match's start, nothing else different): not compared; once the frame is settled, the port's values of
+            # that frame written over PCSX2's.
+            timers = checks[2] if len(checks) > 2 else []
+
+            def masked(address, data, f):
+                theirs = checks[1].get(f, {}).get(address)
+                if theirs is None:
+                    return data
+                for t_address, t_size in timers:
+                    if address <= t_address < address + len(data):
+                        o = t_address - address
+                        data = data[:o] + theirs[o:o + t_size] + data[o + t_size:]
+                return data
+
+            def give_timers(f):
+                theirs_all = checks[1].get(f, {})
+                for t_address, t_size in timers:
+                    for address, _ in checks[0]:
+                        theirs = theirs_all.get(address)
+                        if theirs is None or not address <= t_address < address + len(theirs):
+                            continue
+                        o = t_address - address
+                        want, have = theirs[o:o + t_size], mine[address][o:o + t_size]
+                        if want == have:
+                            continue
+                        for i in range(0, t_size, 4):
+                            if want[i:i + 4] != have[i:i + 4]:
+                                pine.write32(t_address + i, int.from_bytes(want[i:i + 4], 'little'))
+                        timers_given['frames'] += 1
+                        if timers_given['frames'] <= 20:
+                            lines.append(f'after the port\'s frame {f}: timer 0x{t_address:x} given (PCSX2\'s '
+                                         f'{have[:4].hex()}, the port\'s {want[:4].hex()})')
 
             def differing(f):
                 theirs = checks[1].get(f, {})
-                return [(address, same_but_float_bits(mine[address], theirs[address]))
-                        for address, _ in checks[0] if address in theirs
-                        and same_but_float_bits(mine[address], theirs[address])]
+                out = []
+                for address, _ in checks[0]:
+                    if address in theirs:
+                        words = same_but_float_bits(masked(address, mine[address], f), theirs[address])
+                        if words:
+                            out.append((address, words))
+                return out
 
             differ = differing(port_frame)
             if not differ:
+                give_timers(port_frame)
                 return 0
             # A frame PCSX2's logic did not run (14/12: its fighters' clock a frame behind now and then, the first of
             # them at the round 2's frame 2930 left as it was, the computer's actions a slot apart 5 frames later):
@@ -1099,6 +1150,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     mine = {address: pine.read_block(address, size) for address, size in checks[0]}
                     differ = differing(port_frame)
                     if not differ:
+                        give_timers(port_frame)
                         return lag
                     break
             address, words = differ[0]
@@ -1249,6 +1301,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         counted = {'ok': 0, 'moved': 0, 'unsure': 0}
         far_since = {'at': None}
         lagged = {'frames': 0, 'times': 0}
+        timers_given = {'frames': 0}
         follow_until = -1
         followed = {'frames': 0}
         try:
@@ -1754,6 +1807,7 @@ def main():
     match_clock = load_clock(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     check_blocks = load_checks(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     check_values = {}
+    timer_blocks = load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     clock_values = {}
     if match_clock and match_screens:
         # from the match screen's first frame (14/12: from its first press only, PCSX2 11 frames behind by its loads at
@@ -1836,7 +1890,7 @@ def main():
     run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(reference, 'shots'),
                                       random_at, cursors, random_anchor, random_draw, random_frames, clocks,
                                       match_words, (match_clock, clock_values, match_screens), pad_word,
-                                      pad_trace, (check_blocks, check_values))
+                                      pad_trace, (check_blocks, check_values, timer_blocks))
     if pad_word is not None and pad_trace:
         # The pad as the game saw it, both sides: its changes in order, and the frames between them (the same gaps:
         # each press reached the game at the same spacing; another gap: where the presses' timing went apart).

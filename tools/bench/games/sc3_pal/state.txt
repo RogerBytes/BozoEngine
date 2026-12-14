@@ -46,3 +46,8 @@ resync 0x4ba000 0x3b000 fighters
 # PCSX2's logic did not run, caught up at once.
 check 0x4b9f80 0x1000 fighter-1
 check 0x4d7700 0x1000 fighter-2-and-its-actions
+# The fighters' counters (14/12): 62 words from each fighter's frame count (0x4ba6d0, 0x4d7e50), +2 in one frame of the
+# port at the match's start (its 1074) and +1 in PCSX2, every other word of both fighters the same: counters moved by
+# the time a frame took, not by its logic. Given from the port to PCSX2 at each compared frame, not compared.
+timer 0x4ba6d0 0xf8 fighter-1-counters
+timer 0x4d7e50 0xf8 fighter-2-counters
