@@ -41,9 +41,10 @@ TRANSIENT = 8       # a screen this many frames long or less is passed through, 
 PAD_LATER = False  # tried (14/12): pad changes a frame later in a lined-up match: the press at 1105 then late. Off.
 PRESS_RETRY_FRAMES = 4
 UNTIL_TAKEN_TRIES = 60
-UNTIL_TAKEN_LINE = 0  # after a press pressed again: PCSX2 about to play the port's frame of the same clock + this (14/12,
+UNTIL_TAKEN_LINE = 1  # after a press pressed again: PCSX2 about to play the port's frame of the same clock + this (14/12,
                       # test 416: + 1, the press at 1313 then reached PCSX2's game a frame before the port's; 417: + 2,
-                      # PCSX2 then a frame past that press)
+                      # PCSX2 then a frame past that press; 418: + 0, the state never the port's until 1368. Kept at
+                      # + 1, the presses after it made a frame later instead: pad_late)
 UNTIL_TAKEN_WORDS = 16  # --press-until-taken only when this few words differ (14/12: the intro's START, 13 words, the
                         # press's own flags; 48 at 1313: the fighter otherwise, not a press not taken)  # --press-until-taken: a press of the match pressed again this many times at most  # a match's press tried again when PCSX2 differs this many frames after it at most
 MARGIN = 8          # PCSX2 paused this many frames before a press, then advanced frame by frame to it
@@ -1598,6 +1599,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         noted = {}  # word address -> (PCSX2's, the port's) when noted
         fields_given = {'times': 0}
         press_state = None
+        pad_late = {'on': False}
         late_moment, skipped_late = None, set()  # --press-until-taken: a press PCSX2 is past, not made
         last_down = None  # the last press of a lined-up match ({'port', 'buttons', 'tries'}): --press-until-taken
         saving = {'on': True}
@@ -1778,7 +1780,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                  'buttons': [w for kind, w in todo[port_frame] if kind == 'down']}
                 if downs and menu_refs and port_frame in menu_refs[0]:
                     menu_check(port_frame)
-                if lined and any(kind in ('down', 'up') for kind, _ in todo[port_frame]) and PAD_LATER:
+                if lined and any(kind in ('down', 'up') for kind, _ in todo[port_frame]) and (PAD_LATER or pad_late['on']):
                     # In a lined-up match a change of the pad reaches PCSX2's game a frame sooner than the port's
                     # (14/12, pad.txt: the presses at 1105, 1179 and 1260 in PCSX2's copy a frame before the port's;
                     # the intro's START at 1260 then came before its window, not taken): PCSX2 plays this frame first.
@@ -1949,6 +1951,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             continue
                         if last_down and last_down['tries'] and not last_down.get('done'):
                             last_down['done'] = True  # taken: not pressed again for a later divergence (test 417)
+                            # the match's later presses a frame later in PCSX2 (test 416: the press at 1313 reached
+                            # PCSX2's game a frame before the port's after the lining on the clock)
+                            pad_late['on'] = True
                             lines.append(f'press at the port\'s frame {last_down["port"]}: taken by PCSX2\'s game after '
                                          f'{last_down["tries"]} more press(es), the same state as the port\'s from its '
                                          f'frame {at}')
