@@ -60,4 +60,6 @@ timer 0x4d7e50 0xf8 fighter-2-counters
 # 1074 (the match's start: the engine's accounting of that frame's cycles), +1 in PCSX2. The game's counts of time
 # (0x473dbc, 0x4f3814, 0x5facc0, the fighters' counters...) then a field apart, the intro's START taken a frame later
 # in PCSX2. Before PCSX2 plays such a frame, the fields more are added to its count.
-vblank 0x473e10 0x4763a8 vertical-blanks
+# 0x473dbc (14/12, the port's 1259 against PCSX2's: 69 and 68): the blanks counted since the screen began, one more
+# in the port, the intro's START then taken in the port and not in PCSX2: given the same fields.
+vblank 0x473e10 0x4763a8 0x473dbc vertical-blanks
