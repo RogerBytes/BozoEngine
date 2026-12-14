@@ -538,6 +538,8 @@ def main():
     parser.add_argument('--rand-poke', help="FRAME:STATE[,...] (state hexadecimal): the port's native rand state set at "
                                             "the end of that frame (PS2X_RAND_POKE; a build with "
                                             "patches/bozoengine-native-rand-poke)")
+    parser.add_argument('--env', action='append', default=[], metavar='KEY=VALUE',
+                        help='an environment variable for the port (a bench option of its build), as many as needed')
     parser.add_argument('--save-state-at', type=int, metavar='F',
                         help="the port's state saved when F frames have ended, as runs/<game>/states/<name>_F.bin (--save-state)")
     parser.add_argument('--load-state', metavar='FILE', help="a state of the port loaded before its first frame "
@@ -627,6 +629,9 @@ def main():
         base_env['PS2X_SKIP'] = args.skip
     if getattr(args, 'field_per_frame', False):
         base_env['PS2X_FIELD_PER_FRAME'] = '1'
+    for item in getattr(args, 'env', None) or []:
+        key, _, value = item.partition('=')
+        base_env[key] = value or '1'
     # Silent by default: the port's sound sent to a silent output of the sound server (a "null sink", made for the
     # bench and removed after it; PULSE_SINK sends a program there). SDL's dummy driver did nothing under Proton (tried),
     # so the sound is still worked out by the game and the port the same way, only nobody hears it.

@@ -721,7 +721,8 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
     key = hashlib.sha1(json.dumps([stamp, open(script_path, 'rb').read().hex(), frames, sorted(shots), name,
                                    sorted(set(ram)), [list(w) for w in watch], [list(w) for w in watch_frames],
                                    [a for a, _ in getattr(args, 'skips', None) or []],
-                                   bool(getattr(args, 'field_per_frame', False))]).encode()).hexdigest()
+                                   bool(getattr(args, 'field_per_frame', False)),
+                                   sorted(getattr(args, 'port_env', None) or [])]).encode()).hexdigest()
     cache_path = os.path.join(game['runs'], 'port_cache.json')
     try:
         cache = json.load(open(cache_path))
@@ -748,6 +749,8 @@ def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=
         command += ['--skip', ','.join(f'{a:x}' for a, _ in args.skips)]
     if getattr(args, 'field_per_frame', False):
         command.append('--field-per-frame')
+    for item in getattr(args, 'port_env', None) or []:
+        command += ['--env', item]
     if watch:
         command += ['--watch-ranges', ','.join(f'{a:x}:{n:x}' for a, n in watch)]
         if watch_frames:
@@ -1930,6 +1933,8 @@ def main():
     parser.add_argument('--pcsx2-set', action='append', metavar='SECTION/KEY=VALUE',
                         help="one of PCSX2's settings for this run only (PCSX2.ini; put back after), e.g. "
                              "EmuCore/CPU/VU0.Roundmode=0")
+    parser.add_argument('--port-env', action='append', default=[], metavar='KEY=VALUE',
+                        help='an environment variable for the port\'s passes (port.py --env)')
     parser.add_argument('--no-press-retry', action='store_true',
                         help='no savestate before a match\'s presses, no press tried again')
     parser.add_argument('--no-cache', action='store_true',
