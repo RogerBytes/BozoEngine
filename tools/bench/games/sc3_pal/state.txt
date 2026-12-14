@@ -62,6 +62,9 @@ timer 0x4d7e50 0xf8 fighter-2-counters
 # in PCSX2. Before PCSX2 plays such a frame, the fields more are added to its count.
 # 0x473dbc (14/12, the port's 1259 against PCSX2's: 69 and 68): the blanks counted since the screen began, one more
 # in the port, the intro's START then taken in the port and not in PCSX2: given the same fields.
-vblank 0x473e10 0x4763a8 0x473dbc vertical-blanks
+# 0x4763a8 is the count at the last frame (the same as 0x473e10 at each frame's end): the game's time step (the
+# floats 0x46f80c and 0x46f850: 1/59.94, 2/59.94 at the port's 1074) is the count less it, so only the count itself
+# is given the fields more (14/12: both given, the step stayed 1/59.94 in PCSX2).
+vblank 0x473e10 0x473dbc vertical-blanks
 # 0x4d5ce4, 0x64234c, 0x6423b8 (14/12): tried as timers, no effect: 0x6423b8 and 0x64234c are 1 at each frame of
 # PCSX2 and 0 in the port (a count of fields over a frame's budget?), not counts to give. Left out.
