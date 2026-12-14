@@ -623,6 +623,8 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
                '--native-rand']
     if getattr(args, 'skips', None):
         command += ['--skip', ','.join(f'{a:x}' for a, _ in args.skips)]
+    if getattr(args, 'field_per_frame', False):
+        command.append('--field-per-frame')
     if watch:
         command += ['--watch-ranges', ','.join(f'{a:x}:{n:x}' for a, n in watch)]
         if watch_frames:
@@ -1765,6 +1767,9 @@ def main():
     parser.add_argument('--pcsx2-set', action='append', metavar='SECTION/KEY=VALUE',
                         help="one of PCSX2's settings for this run only (PCSX2.ini; put back after), e.g. "
                              "EmuCore/CPU/VU0.Roundmode=0")
+    parser.add_argument('--field-per-frame', action='store_true',
+                        help='the port\'s frames never more than one field (port.py --field-per-frame; 14/12: the port '
+                             'counted 2 fields at the match\'s load, PCSX2 one, the game\'s time a field apart)')
     parser.add_argument('--stop-on-divergence', type=int, default=0, metavar='FRAMES',
                         help="stop as soon as PCSX2's match clock is this many frames or more from the port's (the "
                              "match went otherwise), PCSX2's memory kept there: a test ended in minutes, not half an "

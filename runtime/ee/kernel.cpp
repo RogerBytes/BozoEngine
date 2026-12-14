@@ -1,4 +1,6 @@
 // BozoEngine's EE kernel. See bozo/ee/kernel.h and docs/specs/kernel.md.
+#include <cstdio>
+#include <cstdlib>
 #include "bozo/ee/kernel.h"
 #include "bozo/runtime.h"
 
@@ -41,6 +43,16 @@ namespace bozo::ee
         fieldCycles_ = fieldCycles(60000, 1001); // NTSC until the game sets its field rate
         nextStart_ = fieldCycles_;
         nextEnd_ = nextStart_ + kVblankLength;
+        fieldPerFrame_ = std::getenv("PS2X_FIELD_PER_FRAME") != nullptr;
+    }
+
+    bool Kernel::frameComputing() const
+    {
+        if (!fieldPerFrame_ || !frameThread_)
+            return false;
+        const auto it = threads_.find(frameThread_);
+        return it != threads_.end() && it->second->state != ThreadState::Waiting &&
+               it->second->state != ThreadState::WaitSuspended;
     }
 
     void Kernel::emit(uint32_t op, std::initializer_list<uint32_t> args, uint64_t wide)
@@ -437,6 +449,8 @@ namespace bozo::ee
         t->waitCompletion = completion;
         if (running_ == id)
             running_ = 0;
+        if (held_ && id == frameThread_)
+            nextStart_ = 0; // the held vblank now (processEvents)
     }
 
     void Kernel::wake(int32_t id, uint32_t result, bool completion, uint32_t reason)
@@ -931,7 +945,14 @@ namespace bozo::ee
     void Kernel::vblankStart()
     {
         ++vblankCount_;
-        nextStart_ += fieldCycles_; // a field after this one ((vblanks + 1) x the field while its length never changed)
+        if (held_)
+        {
+            held_ = false; // a held vblank (PS2X_FIELD_PER_FRAME): now, the next a field after it
+            nextStart_ = lastCycle_ + fieldCycles_;
+            nextEnd_ = lastCycle_ + kVblankLength;
+        }
+        else
+            nextStart_ += fieldCycles_; // a field after this one ((vblanks + 1) x the field while its length never changed)
         // Threads waiting for this vblank, by thread id (calllog: not in the order they blocked).
         std::vector<int32_t> woken;
         for (const auto &[id, t] : threads_)
@@ -1018,6 +1039,7 @@ namespace bozo::ee
 
     void Kernel::processEvents(uint64_t cycle)
     {
+        lastCycle_ = cycle;
         while (nextEvent() <= cycle)
             processNextEvent();
     }
@@ -1043,7 +1065,24 @@ namespace bozo::ee
             return;
         }
         if (nextStart_ <= nextEnd_)
+        {
+            if (!held_ && frameComputing())
+            {
+                // the frame's thread still running: the vblank waits for it to wait (PS2X_FIELD_PER_FRAME), a field
+                // at most (a thread that polls for the vblank instead of waiting gets it then)
+                if (!heldOnce_)
+                {
+                    heldOnce_ = true;
+                    std::fprintf(stderr, "[bench] field-per-frame: a vblank held (thread %d still running)\n",
+                                 frameThread_);
+                }
+                held_ = true;
+                nextStart_ += fieldCycles_;
+                nextEnd_ = ~0ull;
+                return;
+            }
             vblankStart();
+        }
         else
             vblankEnd();
     }

@@ -717,6 +717,7 @@ namespace bozo::host
         frameEndNs_.store(steadyNs(), std::memory_order_relaxed);
         soundDue_.store(false, std::memory_order_relaxed);
         ++stats_.frames;
+        d_->kernel().frameEnded(); // PS2X_FIELD_PER_FRAME's frame thread
         framesEnded_.store(stats_.frames, std::memory_order_relaxed);
         libs_.framesEnded = static_cast<uint32_t>(stats_.frames);
         det::frameCounter().store(stats_.frames, std::memory_order_relaxed);

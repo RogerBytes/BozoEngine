@@ -366,6 +366,11 @@ namespace bozo::ee
         int32_t releaseAlarm(int32_t id, bool interruptSafe);
         // Processes every event due at or before `cycle`, in order (origin: events).
         void processEvents(uint64_t cycle);
+        // Bench option (PS2X_FIELD_PER_FRAME set, off otherwise): a frame never takes more than one field. A vblank
+        // due while the thread that ends the frames is still running is held until that thread waits (then it comes
+        // at once, the next a field later): a frame the engine's accounting of cycles makes longer than a field (SC3,
+        // the match's load: two fields in one frame, one on PCSX2) counts one field, as on a console that kept up.
+        void frameEnded() { frameThread_ = running_; }
         // Processes the next event whatever its cycle (pinned mode: the host says when; kernel.md section 4).
         void processNextEvent();
 
@@ -437,6 +442,10 @@ namespace bozo::ee
         uint64_t fieldCycles_ = 0;
         uint32_t lines_ = 525;
         uint64_t nextStart_ = 0, nextEnd_ = 0;
+        bool fieldPerFrame_ = false, held_ = false, heldOnce_ = false; // PS2X_FIELD_PER_FRAME; a vblank held (see frameEnded)
+        int32_t frameThread_ = 0;
+        uint64_t lastCycle_ = 0;
+        bool frameComputing() const;
         struct Deadline
         {
             uint64_t cycle = 0;
