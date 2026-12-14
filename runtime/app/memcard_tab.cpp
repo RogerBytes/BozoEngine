@@ -138,18 +138,28 @@ namespace bozo::app
             return text;
         }
 
-        std::string stampNow()
+        std::string localText(std::time_t moment, const char *format)
         {
-            const std::time_t now = std::time(nullptr);
             std::tm local{};
 #ifdef _WIN32
-            localtime_s(&local, &now);
+            localtime_s(&local, &moment);
 #else
-            localtime_r(&now, &local);
+            localtime_r(&moment, &local);
 #endif
             char text[32];
-            std::strftime(text, sizeof text, "%Y%m%d-%H%M%S", &local);
+            std::strftime(text, sizeof text, format, &local);
             return text;
+        }
+
+        std::string stampNow()
+        {
+            return localText(std::time(nullptr), "%Y%m%d-%H%M%S");
+        }
+
+        // A save's date in the player's own time (a card's dates are Japan time).
+        std::string dateText(const libs::McDate &date)
+        {
+            return localText(mci::hostTime(date), "%Y-%m-%d %H:%M");
         }
 
         // The folder a dialog opens in: the last one a card file was picked in, else PCSX2's cards folder where one
@@ -329,7 +339,7 @@ namespace bozo::app
                 for (const mci::SaveInfo &save : cards[c].saves)
                 {
                     ui::beginRow(save.name.c_str(), nullptr);
-                    rowText(sizeText(save.bytes) + "    " + mci::dateText(save.modified));
+                    rowText(sizeText(save.bytes) + "    " + dateText(save.modified));
                     ui::endRow();
                 }
                 ui::beginRow("PS2 card file (.ps2)", "Import copies a card file's saves to this card (the game closes first). Export "
@@ -383,7 +393,7 @@ namespace bozo::app
                     const mci::Entry &save = importSaves[i];
                     bool on = ticked[i] != 0;
                     const bool takes = mci::hostName(save.name), exists = onCard(folder(importCard), save.name);
-                    const std::string label = mci::nameText(save.name) + "    " + sizeText(save.size()) + "    " + mci::dateText(save.modified) +
+                    const std::string label = mci::nameText(save.name) + "    " + sizeText(save.size()) + "    " + dateText(save.modified) +
                                               (!takes ? "    (a name a folder cannot take)" : exists ? "    (replaces the port's save)" : "") +
                                               "##" + std::to_string(i);
                     ImGui::BeginDisabled(!takes);

@@ -878,6 +878,11 @@ namespace bozo::libs::mcimage
         return text;
     }
 
+    std::time_t hostTime(const McDate &d)
+    {
+        return std::time_t(toSys(d).time_since_epoch().count());
+    }
+
     std::string productCode(const std::string &bootElf)
     {
         // "SCES_533.12" -> "SCES-53312": four letters, then the digits.

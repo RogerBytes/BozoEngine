@@ -491,6 +491,7 @@ int main(int argc, char **argv)
     check(!read.empty() && read[0].name == "BESAMPLE-00001" && read[0].children.size() == 3 && read[0].children[0].name == "icon.sys",
           "the card's order");
     check(!read.empty() && dateText(read[0].modified) == "2026-12-06 03:00", "a save's date");
+    check(!read.empty() && hostTime(read[0].modified) == std::time_t(1796493608), "a save's date on the host's clock");
     check(buildCard(read) == image, "the same saves, the same card");
     {
         // A folder's "." holds its parent's first cluster and its own entry there: the second save's folder is clusters

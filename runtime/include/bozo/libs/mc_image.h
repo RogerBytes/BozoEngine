@@ -11,6 +11,7 @@
 #include "bozo/libs/mc.h"
 
 #include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -101,6 +102,8 @@ namespace bozo::libs::mcimage
     // The current time on the card's clock (Japan time), and a card date as text ("2026-12-11 18:41").
     McDate nowOnCard();
     std::string dateText(const McDate &date);
+    // The moment a card date names, as the host's clock counts it (to show in the player's own time).
+    std::time_t hostTime(const McDate &date);
     // "SCES-53312" from a boot ELF's name ("SCES_533.12"), the code a game's save folders carry ("BESCES-53312SC3");
     // empty when it has none.
     std::string productCode(const std::string &bootElf);
