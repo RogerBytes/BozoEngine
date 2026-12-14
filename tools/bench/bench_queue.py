@@ -21,7 +21,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 QUEUE = os.path.join(HERE, 'queue')
-ALLOWED = {'port.py', 'replay.py', 'build.py', 'discover.py', 'probe.py', 'capture_test.py', 'exact_test.py'}
+ALLOWED = {'port.py', 'replay.py', 'build.py', 'discover.py', 'probe.py', 'capture_test.py', 'exact_test.py', 'retime.py'}
 POLL = 1.0
 
 

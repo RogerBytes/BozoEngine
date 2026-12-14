@@ -1996,8 +1996,16 @@ def main():
                              "a press (the port's run 2: ram/ram_<frame>.bin; PCSX2's run: ram/pcsx2_<port's frame>.bin, "
                              "read through PINE) and just before each press the random state is given at (the port: "
                              "ram/ram_<press - 1>.bin; PCSX2: ram/pcsx2_press_<press>.bin): to find what differs")
+    parser.add_argument('--retime', metavar='NEW',
+                        help="only make the record NEW: NAME's presses moved to the port's pace under --port-env / "
+                             "--field-per-frame (retime.py), no comparison")
     bench_game.add_argument(parser)
     args = parser.parse_args()
+    if args.retime:  # retime.py's work only (the bench's queue runs replay.py): a new record, no comparison
+        import retime
+        args.out = args.retime
+        retime.retime(args, bench_game.load(args.game))
+        return
     args.dump_frames = [int(x) for x in args.dumps.split(',')] if args.dumps else []
     args.resync_frames, args.resync_dir = [], ''
     game = bench_game.load(args.game)
