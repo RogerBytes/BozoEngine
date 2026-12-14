@@ -474,7 +474,8 @@ namespace bozo::app
         const auto written = std::filesystem::last_write_time(path, ec);
         if (ec)
             return "Slot " + std::to_string(slot) + ": empty";
-        const auto system = std::chrono::clock_cast<std::chrono::system_clock>(written);
+        const auto system = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+            std::chrono::file_clock::to_sys(written));
         const std::time_t t = std::chrono::system_clock::to_time_t(system);
         char when[32] = "";
         if (const std::tm *local = std::localtime(&t))

@@ -4,6 +4,9 @@
 #include "bozo/ee/dispatcher.h"
 #include "bozo/libs/libraries.h"
 
+#include <algorithm>
+#include <iterator>
+
 namespace bozo::libs
 {
     using state::fields;
