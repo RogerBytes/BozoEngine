@@ -1609,7 +1609,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         if (at - 1) in random_frames and not loading:
                             give_random(random_frames[at - 1], None)
                         if not loading:
-                            give_fields(at)
+                            # a frame ahead (14/12: given before the frame itself, PCSX2's game had taken its time step
+                            # already at the frame's start, its counters +1 still): counted at the end of the frame before
+                            give_fields(at + 1)
                         advance()
                         steps += 1
                         if loading:
