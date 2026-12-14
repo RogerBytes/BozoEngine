@@ -354,8 +354,9 @@ both ways, written from the card's published layout (no emulator's or other tool
   8192 clusters, files from cluster 41 for 8135 clusters, the root at 0, backup blocks 1023 and 1022, the indirect FAT
   cluster 8, card type 2, flags `0x2B`); the indirect FAT cluster lists the FAT clusters (9 to 40); a FAT entry is free
   (`0x7FFFFFFF`), the next cluster (`0x80000000 |`) or the last (`0xFFFFFFFF`). A folder is a chain of 512-byte entries
-  (mode, length, created date, first cluster, `.`'s index in its parent, modified date, attributes, name at `0x40`),
-  `.` and `..` first; dates are the console's clock, Japan time.
+  (mode, length, created date, first cluster, modified date, attributes, name at `0x40`), `.` and `..` first; a
+  folder's `.` holds its parent's first cluster and its own entry's index there, the root's `.` the root's number of
+  entries; dates are the console's clock, Japan time.
 - **The ECC.** 3 bytes per 128 data bytes in the page's spare bytes (then 4 zero): a column parity starting at `0x77`
   (bits 0-2 the parities of the bits masked `0x55`, `0x33`, `0x0F` over the chunk, bits 4-6 of `0xAA`, `0xCC`, `0xF0`)
   and two line parities starting at `0x7F`, xored with the index (inverted for the first) of each byte with an odd
