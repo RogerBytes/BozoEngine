@@ -1870,6 +1870,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                     same = [g for g in range(ld['port'], ld['port'] + 240) if counters[1].get(g) == have]
                                     if same:
                                         base_pcsx2, base_port = frame_now(), same[0] + 1
+                                # the later presses spaced from here (14/12, test 410: they came late, PCSX2 already
+                                # past their frames)
+                                gate_ref = (locate(anchors, base_port + frame_now() - base_pcsx2)[0],
+                                            base_port + frame_now() - base_pcsx2, frame_now())
                                 if ld['tries'] == 1:
                                     lines.append(f'press at the port\'s frame {ld["port"]} ({"+".join(ld["buttons"])}) '
                                                  f'not taken by PCSX2\'s game (it differed after {at}): pressed again '
