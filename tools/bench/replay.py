@@ -20,6 +20,7 @@ determinism.txt (the port's two runs compared: pictures and screens), and for ea
 picture beside the port's.
 """
 import datetime
+import hashlib
 import os
 import re
 import shutil
@@ -703,8 +704,13 @@ def port_build_stamp(game):
         program = game['port']['program']
         _, _, _, config = port_mod.find_game(game['port'].get('lutris_game') or None, program)
         exe = config.get('game.exe', '')
-        st = os.stat(exe)
-        return f'{exe}:{st.st_size}:{int(st.st_mtime)}'
+        # Its content's hash (14/12: a new build with the same size and an install keeping the time had reused a pass
+        # made by the program before it).
+        digest = hashlib.sha1()
+        with open(exe, 'rb') as fh:
+            for chunk in iter(lambda: fh.read(1 << 22), b''):
+                digest.update(chunk)
+        return f'{exe}:{digest.hexdigest()}'
     except Exception:
         return None
 
