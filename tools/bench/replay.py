@@ -71,7 +71,7 @@ MATCH_PRESSES = 30  # a screen with more presses than this is a match: its press
 COUNTER_VOTES = 3   # counters that must agree to move a press in a match
 CURSOR_PRESSES = 12 # cursors looked for on screens with at most this many direction presses (a menu, not a match)
 CURSOR_WORDS = 64   # more words than this moving with the presses: no cursor told apart (the check left out)
-CURSOR_TRIES = 60   # a direction not taken by PCSX2 (still loading): pressed again up to this many times
+CURSOR_TRIES = 8    # a direction not taken by PCSX2 (still loading): pressed again up to this many times
 DIRECTIONS = {'UP': 'Y', 'DOWN': 'Y', 'LEFT': 'X', 'RIGHT': 'X'}
 
 
@@ -281,7 +281,7 @@ def find_clocks(paths):
     return out
 
 
-def find_cursors(run, by_screen, lines):
+def find_cursors(run, by_screen, lines, static_end=None):
     """{direction's frame: {'words', 'before', 'after' (their values in the port), 'button', 'held', 'at' (the port's
     frame of the check)}} for the menus whose cursor is told apart: the words that stand still just before each
     direction (4 frames before and 1 frame before: the same) and are different before each next one (the cursor moved:
@@ -329,6 +329,11 @@ def find_cursors(run, by_screen, lines):
             moving -= differing(a, b)
         keep = set()
         for i in moving or ():
+            # the game's own variables only (its executable's data, below static_end): a word in the memory the game
+            # allocates is elsewhere in PCSX2 (14/12, partie2: the arena select's cursor taken at 0x88e6a0 and
+            # 0x8b0040, never moving in PCSX2: RIGHT pressed again 60 times, PCSX2 another arena, then the demo)
+            if static_end and i * 4 >= static_end:
+                continue
             values = [m[i] for m in settled]
             if max(values) >= CURSOR_LARGEST:
                 continue
@@ -1465,7 +1470,11 @@ def main():
                 except OSError:
                     pass
             previous = (path, values)
-    cursors = find_cursors(run2, by_screen, lines)
+    try:
+        static_end = ps2_disc.game_memory(game.get('pcsx2', {}).get('iso', ''))['end']
+    except (OSError, ValueError):
+        static_end = None
+    cursors = find_cursors(run2, by_screen, lines, static_end)
     # The memory kept where no cursor was told apart (looked at by hand), removed elsewhere.
     found_frames = set()
     for k, ds in by_screen.items():
@@ -1559,16 +1568,13 @@ def main():
         if not all(agree.values()):
             odd = next((n for n in (1, 2, 3) if all(not v for k, v in agree.items() if n in k)
                         and any(v for k, v in agree.items() if n not in k)), None)
-            lines.append('THE PORT IS NOT DETERMINISTIC: its runs ' + ', '.join(
+            lines.append('the port\'s pictures differ between runs ' + ', '.join(
                 f'{a} and {b} {"agree" if v else "differ"}' for (a, b), v in agree.items())
-                + (f' (run {odd} went otherwise: the other two are the reference)' if odd else ''))
+                + (f' (run {odd}\'s: the other two are the reference)' if odd else '')
+                + ' (14/12: the game\'s memory is the same to the byte in such runs; the capture of a picture now and '
+                'then is not the frame\'s own: a defect of the port\'s captures, not of the game)')
             if odd == 1:
                 reference = run2
-            if odd == 2:
-                lines.append('the random state and the pad were taken from run 2, the odd one: this replay is not '
-                             'to be trusted')
-            if odd == 3:
-                lines.append('the match\'s clock was taken from run 3, the odd one: this replay is not to be trusted')
             print(lines[-1], flush=True)
     rec_anchors = anchors_of(screens1)
     if [s for _, s in rec_anchors] != [s for _, s in anchors]:
