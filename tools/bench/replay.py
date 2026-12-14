@@ -37,6 +37,7 @@ from pine import Pine  # noqa: E402
 
 CONTROL_PRODUCT = 0x5344
 TRANSIENT = 8       # a screen this many frames long or less is passed through, not an anchor
+PRESS_RETRY_FRAMES = 4  # a match's press tried again when PCSX2 differs this many frames after it at most
 MARGIN = 8          # PCSX2 paused this many frames before a press, then advanced frame by frame to it
 CLOSE = 40          # presses this close stay paused between them (frame by frame) instead of running
 SHOT_AFTER = 120    # a screenshot this many frames into each screen
@@ -654,8 +655,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     # screen was there: the character select's cursor never moved). The game's logic is not touched.
     settings['EmuCore/Speedhacks'] = {'fastCDVD': 'true'}
     settings.update(probe.PAD_SETTINGS)
-    settings['Hotkeys'] = {'Screenshot': 'SDL-0/Guide', 'TogglePause': 'SDL-1/FaceSouth', 'FrameAdvance': 'SDL-1/FaceEast'}
-    settings['Folders'] = {'MemoryCards': cards, 'Snapshots': shots_dir}
+    # SaveStateToSlot / LoadStateFromSlot on the control pad too: a press of a match the game did not take on its frame
+    # tried again from just before it (14/12: START at the port's 1260 not seen by PCSX2's logic that frame)
+    settings['Hotkeys'] = {'Screenshot': 'SDL-0/Guide', 'TogglePause': 'SDL-1/FaceSouth', 'FrameAdvance': 'SDL-1/FaceEast',
+                           'SaveStateToSlot': 'SDL-1/FaceNorth', 'LoadStateFromSlot': 'SDL-1/FaceWest'}
+    states_dir = os.path.join(run, 'sstates')
+    os.makedirs(states_dir)
+    settings['Folders'] = {'MemoryCards': cards, 'Snapshots': shots_dir, 'Savestates': states_dir}
     settings['MemoryCards'] = {'Slot1_Enable': 'true', 'Slot1_Filename': 'Mcd001.ps2', 'Slot2_Enable': 'false'}
     skips = getattr(args, 'skips', None) or []
     restore, skip_original = {}, {}
@@ -742,6 +748,36 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if not status_is(1):
                     raise SystemExit('PCSX2 did not pause')
                 state['paused'] = True
+
+        def save_state():
+            """PCSX2's state now (paused) in its slot, written before going on."""
+            before = {f: os.path.getmtime(os.path.join(states_dir, f)) for f in os.listdir(states_dir)}
+            control.tap('TRIANGLE', 0.05)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                time.sleep(0.05)
+                now_files = {f: os.path.getmtime(os.path.join(states_dir, f)) for f in os.listdir(states_dir)}
+                changed = [f for f, t in now_files.items() if before.get(f) != t]
+                if changed:
+                    size = -1
+                    while size != os.path.getsize(os.path.join(states_dir, changed[0])):
+                        size = os.path.getsize(os.path.join(states_dir, changed[0]))
+                        time.sleep(0.1)
+                    return True
+            return False
+
+        def load_state(frame):
+            """PCSX2 back to the state saved at its frame `frame` (paused there)."""
+            control.tap('SQUARE', 0.05)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                time.sleep(0.05)
+                if frame_now() == frame:
+                    time.sleep(0.3)
+                    if frame_now() == frame:
+                        state['paused'] = True
+                        return True
+            return False
 
         def resume():
             if state['paused']:
@@ -1064,6 +1100,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                          f'came at its frame {anchor_at[k]}, the port\'s at {anchors[k][0]})')
             return started
 
+        def lined_now():
+            return bool(counters and anchor_at and max(anchor_at) in counters[2] and max(anchor_at) in logic['done'])
+
         def check_state(port_frame):
             """PCSX2 having just played the port's frame port_frame: the check blocks against the port's at the end of
             that frame; the run stopped at the first one differing (but for a float's last bits)."""
@@ -1308,6 +1347,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         counted = {'ok': 0, 'moved': 0, 'unsure': 0}
         far_since = {'at': None}
         lagged = {'frames': 0, 'times': 0}
+        press_state = None
+        saving = {'on': True}
         timers_given = {'frames': 0}
         follow_until = -1
         followed = {'frames': 0}
@@ -1518,16 +1559,70 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         advance()
                         steps += 1
                         if loading:
-                            started = logic_started()
-                            if started is None:
+                            begun = logic_started()
+                            if begun is None:
                                 continue  # PCSX2 still loading the screen: nothing compared
-                            # PCSX2 now about to play the port's frame `started`: the frames counted from here
-                            base_pcsx2, base_port = frame_now(), started
-                            gate_ref = (locate(anchors, started)[0], started, frame_now())
-                            if started >= stop:
+                            # PCSX2 now about to play the port's frame `begun`: the frames counted from here
+                            base_pcsx2, base_port = frame_now(), begun
+                            gate_ref = (locate(anchors, begun)[0], begun, frame_now())
+                            if begun >= stop:
                                 break
                             continue
-                        shift = check_state(at)
+                        try:
+                            shift = check_state(at)
+                        except Diverged:
+                            # The press of this moment not taken by the game on its frame: tried again from the state
+                            # saved a frame before it, pressed a frame earlier, then a frame later
+                            ps = press_state
+                            if not (ps and ps['n'] == n and at - ps['port'] <= PRESS_RETRY_FRAMES and ps['tries'] < 2):
+                                raise
+                            ps['tries'] += 1
+                            if not load_state(ps['pcsx2']):
+                                lines.append(f'press at the port\'s frame {ps["port"]}: PCSX2\'s state not loaded back')
+                                raise
+                            held.clear()
+                            held.update(ps['held'])
+                            for b in ps['buttons']:
+                                if b not in DIRECTIONS and b not in ps['held']:
+                                    pad.set(b, False)
+                            apply_directions()
+                            time.sleep(PAD_SETTLE)
+
+                            def press_now():
+                                for b in ps['buttons']:
+                                    held.add(b)
+                                    if b in DIRECTIONS:
+                                        apply_directions()
+                                    else:
+                                        pad.set(b, True)
+                                time.sleep(PAD_SETTLE)
+
+                            first = ps['port'] - 1  # the port's frame PCSX2 is about to play once loaded back
+                            if ps['tries'] == 1:  # a frame earlier
+                                press_now()
+                            else:  # a frame later
+                                for f in (first, first + 1):
+                                    if (f - 1) in random_frames:
+                                        give_random(random_frames[f - 1], None)
+                                    advance()
+                                first += 2
+                                press_now()
+                            base_pcsx2, base_port = frame_now(), first
+                            gate_ref = (locate(anchors, first)[0], first, frame_now())
+                            lines.append(f'press at the port\'s frame {ps["port"]} not taken on its frame (PCSX2 '
+                                         f'differed after {at}): tried again a frame '
+                                         + ('earlier' if ps['tries'] == 1 else 'later'))
+                            continue
+                        # a frame before the frame ahead of a press of a match: PCSX2's state kept, to try it again
+                        if (at + 2 == stop and n + 1 < len(order) and lined_now()
+                                and any(kind == 'down' for kind, _ in todo[order[n + 1]])):
+                            if saving['on'] and save_state():
+                                press_state = {'n': n + 1, 'pcsx2': frame_now(), 'port': stop, 'tries': 0,
+                                               'held': set(held),
+                                               'buttons': [w for kind, w in todo[order[n + 1]] if kind == 'down']}
+                            elif saving['on']:
+                                saving['on'] = False
+                                lines.append('PCSX2: its state could not be saved (SaveStateToSlot): presses not tried again')
                         if shift:
                             base_pcsx2 += shift
                             # the later presses spaced from here: PCSX2 now about to play the port's frame `ahead`
