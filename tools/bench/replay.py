@@ -226,6 +226,40 @@ def load_clock(path):
     return None
 
 
+def load_checks(path):
+    """[(address, bytes)] of the blocks compared at every frame of a match (games/<game>/state.txt: "check <address>
+    <bytes> [what]"): the run stopped at the first frame where PCSX2's differ from the port's (--stop-on-divergence)."""
+    out = []
+    if os.path.isfile(path):
+        for line in open(path, encoding='utf-8'):
+            m = re.match(r'check\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', line)
+            if m:
+                a, n = int(m.group(1), 16), int(m.group(2), 16)
+                out.append((a & ~7, ((a & 7) + n + 7) // 8 * 8))
+    return out
+
+
+def same_but_float_bits(a, b):
+    """The word addresses (offsets) where two blocks differ, a float's last bits left out: the same sign and exponent,
+    the mantissas at most RESYNC_ULPS apart, or both a zero (14/12: PCSX2's float arithmetic is not the console's to
+    the bit; such words were all that differed up to the round 2's first real difference)."""
+    out = []
+    if a == b:
+        return out
+    for i in range(0, min(len(a), len(b)) - 3, 4):
+        x, y = a[i:i + 4], b[i:i + 4]
+        if x == y:
+            continue
+        u, v = int.from_bytes(x, 'little'), int.from_bytes(y, 'little')
+        if (u | v) & 0x7FFFFFFF == 0:  # +0 and -0
+            continue
+        eu = (u >> 23) & 0xFF
+        if (u >> 23) == (v >> 23) and 0 < eu < 255 and abs((u & 0x7FFFFF) - (v & 0x7FFFFF)) <= RESYNC_ULPS:
+            continue
+        out.append(i)
+    return out
+
+
 def transitions(trace):
     """[(frame, value)] where the value changes, from [(frame, value)] in order."""
     out = []
@@ -573,7 +607,7 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
 
 def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, random_at=None, cursors=None,
                  random_anchor=None, random_draw=None, random_frames=None, clocks=None, match_words=None,
-                 counters=None, pad_word=None, pad_trace=None):
+                 counters=None, pad_word=None, pad_trace=None, checks=None):
     """PCSX2 from the boot, each press on its frame (counted from its screen), a screenshot at each moment. (run folder,
     {port frame of a screenshot: (PCSX2 frame, path)}, the PCSX2 screens seen)."""
     iso = game.get('pcsx2', {}).get('iso', '')
@@ -751,7 +785,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if new and probe.png_whole(os.path.join(shots_dir, new[0])):
                     path = os.path.join(shots_dir, f'at_{port_frame}.png')
                     os.rename(os.path.join(shots_dir, new[0]), path)
-                    taken[port_frame] = (at, path, clock)
+                    taken[port_frame] = (at, path, clock, memory_state(port_frame))
                     return
                 time.sleep(0.01)
             lines.append(f'PCSX2: the screenshot for the port\'s frame {port_frame} was never written')
@@ -947,6 +981,67 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     raise Desync(k, now)
                 time.sleep(0.002)
 
+        def memory_state(port_frame):
+            """For a screenshot (PCSX2 having just played the port's frame port_frame): the words of the check blocks
+            differing from the port's at that frame (a float's last bits left out), and the port's frame near it whose
+            memory PCSX2's is (None: none of them). None without check blocks."""
+            if not (checks and checks[0] and checks[1].get(port_frame)):
+                return None
+            mine = {address: pine.read_block(address, size) for address, size in checks[0]}
+
+            def count(f):
+                theirs = checks[1].get(f)
+                if not theirs:
+                    return None
+                return sum(len(same_but_float_bits(mine[a], theirs[a])) for a, _ in checks[0] if a in theirs)
+
+            n = count(port_frame)
+            same = [g for g in sorted(range(port_frame - 6, port_frame + 7), key=lambda x: abs(x - port_frame))
+                    if count(g) == 0]
+            return n, (same[0] if same else None)
+
+        def check_state(port_frame):
+            """PCSX2 having just played the port's frame port_frame: the check blocks against the port's at the end of
+            that frame; the run stopped at the first one differing (but for a float's last bits)."""
+            if not (args.stop_on_divergence and checks and checks[1].get(port_frame)):
+                return 0
+            mine = {address: pine.read_block(address, size) for address, size in checks[0]}
+
+            def differing(f):
+                theirs = checks[1].get(f, {})
+                return [(address, same_but_float_bits(mine[address], theirs[address]))
+                        for address, _ in checks[0] if address in theirs
+                        and same_but_float_bits(mine[address], theirs[address])]
+
+            differ = differing(port_frame)
+            if not differ:
+                return 0
+            # A frame PCSX2's logic did not run (14/12: its fighters' clock a frame behind now and then, the first of
+            # them at the round 2's frame 2930 left as it was, the computer's actions a slot apart 5 frames later):
+            # its memory the port's of a frame or two before. Caught up at once, each frame with its random state.
+            for lag in range(1, CLOCK_MOVE + 1):
+                if checks[1].get(port_frame - lag) and not differing(port_frame - lag):
+                    for i in range(lag):
+                        f = port_frame - lag + 1 + i  # the port's frame PCSX2 plays now
+                        if random_frames and (f - 1) in random_frames:
+                            give_random(random_frames[f - 1], None)
+                        advance()
+                    lagged['frames'] += lag
+                    lagged['times'] += 1
+                    if lagged['times'] <= 40:
+                        lines.append(f'after the port\'s frame {port_frame}: PCSX2\'s memory the port\'s of {lag} '
+                                     f'frame(s) before (a frame its logic did not run): caught up')
+                    mine = {address: pine.read_block(address, size) for address, size in checks[0]}
+                    differ = differing(port_frame)
+                    if not differ:
+                        return lag
+                    break
+            address, words = differ[0]
+            shown_words = ' '.join(f'0x{address + i:x}' for i in words[:12])
+            raise Diverged(port_frame + 1, f'PCSX2\'s memory differs from the port\'s after its frame {port_frame}: '
+                           f'{sum(len(w) for _, w in differ)} word(s), in the block 0x{address:x}: {shown_words}'
+                           f'{" ..." if len(words) > 12 else ""}')
+
         def run_to(frame):
             if frame_now() < frame:
                 resume()
@@ -1088,6 +1183,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         skip_checked = False
         counted = {'ok': 0, 'moved': 0, 'unsure': 0}
         far_since = {'at': None}
+        lagged = {'frames': 0, 'times': 0}
         follow_until = -1
         followed = {'frames': 0}
         try:
@@ -1182,7 +1278,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             if far_since['at'] is None:
                                 far_since['at'] = port_frame
                             elif port_frame - far_since['at'] >= DIVERGE_AFTER:
-                                raise Diverged(port_frame, d)
+                                raise Diverged(port_frame, f'PCSX2\'s match clock {d:+d} frames from the port\'s')
                         else:
                             far_since['at'] = None
                         if 0 < d <= CLOCK_MOVE:
@@ -1289,6 +1385,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             give_random(random_frames[at - 1], None)
                         advance()
                         steps += 1
+                        base_pcsx2 += check_state(at)
                     followed['frames'] += steps
                 spent = time.monotonic() - started
                 left = spent / (n + 1) * (len(order) - n - 1)
@@ -1303,8 +1400,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             os.makedirs(os.path.join(run, 'ram'), exist_ok=True)
             with open(os.path.join(run, 'ram', f'pcsx2_diverged_{at}.bin'), 'wb') as fh:
                 fh.write(pine.read_block(0, 32 * 1024 * 1024))
-            message = (f'DIVERGED at the port\'s frame {at}: PCSX2\'s match clock {d:+d} frames from the port\'s '
-                       f'(--stop-on-divergence {args.stop_on_divergence}); PCSX2 at its frame {frame_now()}, its '
+            message = (f'DIVERGED at the port\'s frame {at}: {d}; PCSX2 at its frame {frame_now()}, its '
                        f'memory in ram/pcsx2_diverged_{at}.bin (the port\'s: port.py --ram {at - 1})')
             lines.append(message)
             print('\n' + message, flush=True)
@@ -1575,14 +1671,18 @@ def main():
         press_screens.setdefault(locate(anchors, f, strict=True)[0], []).append(f)
     match_screens = {k for k, fs in press_screens.items() if len(fs) > MATCH_PRESSES}
     match_clock = load_clock(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    check_blocks = load_checks(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    check_values = {}
     clock_values = {}
     if match_clock and match_screens:
         first = min(f for k in match_screens for f in press_screens[k])
         a, size = match_clock
         print('the port, run 3 (the match\'s clock) ...', flush=True)
-        run3, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3', watch=[(a & ~3, 4)],
-                              watch_frames=[(first - 4, end)])
+        run3, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3',
+                              watch=[(a & ~3, 4)] + check_blocks, watch_frames=[(first - 4, end)])
         for f, found in ranges_by_frame(run3).items():
+            if check_blocks:
+                check_values[f] = {b: found[b] for b, _ in check_blocks if b in found}
             if (a & ~3) in found:
                 data = found[a & ~3]
                 clock_values[f] = int.from_bytes(data[a & 3:(a & 3) + size], 'little')
@@ -1653,7 +1753,7 @@ def main():
     run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(reference, 'shots'),
                                       random_at, cursors, random_anchor, random_draw, random_frames, clocks,
                                       match_words, (match_clock, clock_values, match_screens), pad_word,
-                                      pad_trace)
+                                      pad_trace, (check_blocks, check_values))
     if pad_word is not None and pad_trace:
         # The pad as the game saw it, both sides: its changes in order, and the frames between them (the same gaps:
         # each press reached the game at the same spacing; another gap: where the presses' timing went apart).
@@ -1705,7 +1805,19 @@ def main():
         # "a frame or two off" could not be told apart from the captures' own timing by eye)
         state = ''
         clock = taken[f][2] if len(taken[f]) > 2 else None
-        if clock is not None and f in clock_values and anchors[k][0] <= f:
+        memory = taken[f][3] if len(taken[f]) > 3 else None
+        if memory is not None:
+            # By the fighters' memory, not the clock (14/12: the clock the same, the poses not: the match had gone
+            # otherwise already)
+            n_differ, g = memory
+            if n_differ == 0:
+                state = ' - fighters\' memory the SAME as the port\'s'
+            elif g is not None:
+                state = f' - fighters\' memory the port\'s of frame {g} ({g - f:+d})'
+            else:
+                state = f' - fighters\' memory DIFFERENT ({n_differ} words; no port frame near it)'
+            lines.append(f'screenshot at the port\'s frame {f}:{state[2:]}')
+        elif clock is not None and f in clock_values and anchors[k][0] <= f:
             near = [g for g in range(f - 6, f + 7) if clock_values.get(g) == clock]
             if near:
                 g = min(near, key=lambda x: abs(x - f))

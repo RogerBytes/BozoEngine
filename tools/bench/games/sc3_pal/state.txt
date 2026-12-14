@@ -39,3 +39,10 @@ clock 0x4ba6d0 2 fighter-1-frame-count
 # The two fighters' objects (14/12: ShadowFighter1 0x4ba07c, ShadowFighter2 0x4d77fc, 0x1d780 bytes apart): what
 # --resync lays the port's floats over (PCSX2's float arithmetic differs from the console's in its last bits).
 resync 0x4ba000 0x3b000 fighters
+# The blocks compared at every frame of a match (14/12): the start of each fighter's object (its frame count at
+# +0x654, its pose and position), and for fighter 2 (the computer) the words just before it and its queue of actions
+# (0x4d8050: a slot apart in PCSX2 5 frames after its first lost frame). replay.py --stop-on-divergence stops at the
+# first frame where they differ but for a float's last bits; a memory the port's of a frame or two before is a frame
+# PCSX2's logic did not run, caught up at once.
+check 0x4b9f80 0x1000 fighter-1
+check 0x4d7700 0x1000 fighter-2-and-its-actions
