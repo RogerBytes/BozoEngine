@@ -254,6 +254,10 @@ def same_but_float_bits(a, b):
         u, v = int.from_bytes(x, 'little'), int.from_bytes(y, 'little')
         if (u | v) & 0x7FFFFFFF == 0:  # +0 and -0
             continue
+        # Both an address in the game's memory: a block allocated elsewhere (14/12: PCSX2's heap not laid out as the
+        # port's, the same pointers a few KB apart at every frame of the match's start, nothing else different)
+        if 0x100000 <= u < 0x2000000 and 0x100000 <= v < 0x2000000 and not (u | v) & 3:
+            continue
         eu = (u >> 23) & 0xFF
         if (u >> 23) == (v >> 23) and 0 < eu < 255 and abs((u & 0x7FFFFF) - (v & 0x7FFFFF)) <= RESYNC_ULPS:
             continue
