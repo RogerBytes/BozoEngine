@@ -45,6 +45,7 @@ UNTIL_TAKEN_LINE = 1  # after a press pressed again: PCSX2 about to play the por
                       # test 416: + 1, the press at 1313 then reached PCSX2's game a frame before the port's; 417: + 2,
                       # PCSX2 then a frame past that press; 418: + 0, the state never the port's until 1368. Kept at
                       # + 1, the presses after it made a frame later instead: pad_late)
+PAD_LATE_AFTER_RETRY = False  # tried (14/12, test 420): stopped at 1274 instead of 1314. Off.
 UNTIL_TAKEN_WORDS = 16  # --press-until-taken only when this few words differ (14/12: the intro's START, 13 words, the
                         # press's own flags; 48 at 1313: the fighter otherwise, not a press not taken)  # --press-until-taken: a press of the match pressed again this many times at most  # a match's press tried again when PCSX2 differs this many frames after it at most
 MARGIN = 8          # PCSX2 paused this many frames before a press, then advanced frame by frame to it
@@ -1899,7 +1900,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                 gate_ref = (locate(anchors, base_port + frame_now() - base_pcsx2)[0],
                                             base_port + frame_now() - base_pcsx2, frame_now())
                                 if ld['tries'] == 1:
-                                    pad_late['on'] = True  # the match's later presses a frame later (see below)
+                                    pad_late['on'] = PAD_LATE_AFTER_RETRY  # the match's later presses a frame later (see below)
                                     lines.append(f'press at the port\'s frame {ld["port"]} ({"+".join(ld["buttons"])}) '
                                                  f'not taken by PCSX2\'s game (it differed after {at}): pressed again '
                                                  'until taken (an aid to PCSX2: its disc reads slower than the port\'s); '
@@ -1954,7 +1955,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             last_down['done'] = True  # taken: not pressed again for a later divergence (test 417)
                             # the match's later presses a frame later in PCSX2 (test 416: the press at 1313 reached
                             # PCSX2's game a frame before the port's after the lining on the clock)
-                            pad_late['on'] = True
+                            pad_late['on'] = PAD_LATE_AFTER_RETRY
                             lines.append(f'press at the port\'s frame {last_down["port"]}: taken by PCSX2\'s game after '
                                          f'{last_down["tries"]} more press(es), the same state as the port\'s from its '
                                          f'frame {at}')
