@@ -751,18 +751,23 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
 
         def save_state():
             """PCSX2's state now (paused) in its slot, written before going on."""
-            before = {f: os.path.getmtime(os.path.join(states_dir, f)) for f in os.listdir(states_dir)}
+            def done_files():  # PCSX2 writes a ".part" file, then renames it (14/12: read while renamed: a crash)
+                out = {}
+                for f in os.listdir(states_dir):
+                    if f.endswith('.p2s'):
+                        try:
+                            out[f] = os.path.getmtime(os.path.join(states_dir, f))
+                        except OSError:
+                            pass
+                return out
+
+            before = done_files()
             control.tap('TRIANGLE', 0.05)
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
                 time.sleep(0.05)
-                now_files = {f: os.path.getmtime(os.path.join(states_dir, f)) for f in os.listdir(states_dir)}
-                changed = [f for f, t in now_files.items() if before.get(f) != t]
-                if changed:
-                    size = -1
-                    while size != os.path.getsize(os.path.join(states_dir, changed[0])):
-                        size = os.path.getsize(os.path.join(states_dir, changed[0]))
-                        time.sleep(0.1)
+                if any(before.get(f) != t for f, t in done_files().items()):
+                    time.sleep(0.2)
                     return True
             return False
 
