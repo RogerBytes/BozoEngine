@@ -1001,6 +1001,48 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if count(g) == 0]
             return n, (same[0] if same else None)
 
+        logic = {'start': {}, 'done': set()}  # match screen index -> (port frame, clock value) its logic is on at
+
+        def logic_pending():
+            """PCSX2 on a match screen whose logic it has not been lined up on yet (its loads slower than the port's:
+            14/12, 11 frames behind at the intro). The screen's own start (the match's clock ticking) is the mark,
+            not the screen's first frame."""
+            if not (counters and counters[0] and counters[1] and anchor_at):
+                return False
+            k = max(anchor_at)
+            if k not in counters[2] or k in logic['done']:
+                return False
+            if k not in logic['start']:
+                values = counters[1]
+                f0 = anchors[k][0]
+                mark = None
+                for f in range(f0 + 2, f0 + 120):  # the clock ticking 3 frames in a row in the port
+                    if all(g in values for g in (f - 2, f - 1, f)) and values[f] - values[f - 1] == 1 \
+                            and values[f - 1] - values[f - 2] == 1 and values[f] >= 3:
+                        mark = (f, values[f])
+                        break
+                if mark is None:
+                    logic['done'].add(k)
+                    return False
+                logic['start'][k] = mark
+            return True
+
+        def logic_started():
+            """The port's frame PCSX2 is about to play once its match's clock has reached the port's mark (None: not
+            yet), the screen then lined up."""
+            k = max(anchor_at)
+            (a, size), _ = counters[0], counters[1]
+            mark_frame, mark_value = logic['start'][k]
+            have = (pine.read32(a & ~3) >> (8 * (a & 3))) & ((1 << (8 * size)) - 1)
+            if have < mark_value or have > mark_value + 30:
+                return None
+            logic['done'].add(k)
+            started = mark_frame + 1 + have - mark_value
+            lines.append(f'screen 0x{anchors[k][1]:x}: its logic under way at PCSX2\'s frame {frame_now()} (the '
+                         f'match\'s clock {have}), the port\'s frame {started - 1}: lined up there (PCSX2\'s screen '
+                         f'came at its frame {anchor_at[k]}, the port\'s at {anchors[k][0]})')
+            return started
+
         def check_state(port_frame):
             """PCSX2 having just played the port's frame port_frame: the check blocks against the port's at the end of
             that frame; the run stopped at the first one differing (but for a float's last bits)."""
@@ -1392,10 +1434,21 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         at = base_port + frame_now() - base_pcsx2  # the port's frame PCSX2 is about to play
                         if at >= stop:
                             break
-                        if (at - 1) in random_frames:
+                        loading = logic_pending()
+                        if (at - 1) in random_frames and not loading:
                             give_random(random_frames[at - 1], None)
                         advance()
                         steps += 1
+                        if loading:
+                            started = logic_started()
+                            if started is None:
+                                continue  # PCSX2 still loading the screen: nothing compared
+                            # PCSX2 now about to play the port's frame `started`: the frames counted from here
+                            base_pcsx2, base_port = frame_now(), started
+                            gate_ref = (locate(anchors, started)[0], started, frame_now())
+                            if started >= stop:
+                                break
+                            continue
                         shift = check_state(at)
                         if shift:
                             base_pcsx2 += shift
@@ -1693,7 +1746,7 @@ def main():
     if match_clock and match_screens:
         # from the match screen's first frame (14/12: from its first press only, PCSX2 11 frames behind by its loads at
         # that press had no earlier frame of the port to be caught up to)
-        first = min(anchors[k][0] for k in match_screens) + 4
+        first = min(anchors[k][0] for k in match_screens)
         a, size = match_clock
         print('the port, run 3 (the match\'s clock) ...', flush=True)
         run3, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3',
