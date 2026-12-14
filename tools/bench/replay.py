@@ -40,7 +40,7 @@ CONTROL_PRODUCT = 0x5344
 TRANSIENT = 8       # a screen this many frames long or less is passed through, not an anchor
 PAD_LATER = False  # tried (14/12): pad changes a frame later in a lined-up match: the press at 1105 then late. Off.
 PRESS_RETRY_FRAMES = 4
-UNTIL_TAKEN_TRIES = 60  # --press-until-taken: a press of the match pressed again this many times at most  # a match's press tried again when PCSX2 differs this many frames after it at most
+UNTIL_TAKEN_TRIES = 20  # --press-until-taken: a press of the match pressed again this many times at most  # a match's press tried again when PCSX2 differs this many frames after it at most
 MARGIN = 8          # PCSX2 paused this many frames before a press, then advanced frame by frame to it
 CLOSE = 40          # presses this close stay paused between them (frame by frame) instead of running
 SHOT_AFTER = 120    # a screenshot this many frames into each screen
@@ -1848,7 +1848,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             continue
                         try:
                             shift = check_state(at)
-                        except Diverged:
+                        except Diverged as why:
                             # --press-until-taken: a press of the match the port's game took and PCSX2's did not (14/12:
                             # the intro's START at 1260, PCSX2's game still reading the disc, the port's done): pressed
                             # again in PCSX2, released a frame then down a frame, until its game takes it; the frames
@@ -1891,7 +1891,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                 if ld['tries'] == 1:
                                     lines.append(f'press at the port\'s frame {ld["port"]} ({"+".join(ld["buttons"])}) '
                                                  f'not taken by PCSX2\'s game (it differed after {at}): pressed again '
-                                                 'until taken (an aid to PCSX2: its disc reads slower than the port\'s)')
+                                                 'until taken (an aid to PCSX2: its disc reads slower than the port\'s); '
+                                                 f'what differed: {str(why)[:300]}')
                                 continue
                             if ld and ld['tries']:
                                 lines.append(f'press at the port\'s frame {ld["port"]}: pressed again {ld["tries"]} '
