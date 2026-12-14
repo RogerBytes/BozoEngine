@@ -68,6 +68,7 @@ CURSOR_LARGEST = 4096  # a cursor's word stays below this
 CURSOR_STEP = 16    # and moves by at most this much a direction
 PAD_SETTLE = 0.25   # seconds between a change of the virtual pad and the next frame let go (PCSX2 paused)
 RESYNC_ULPS = 64    # --resync: a float this many last-bit steps from the port's is the same number computed otherwise
+NOTE_WORDS = 2  # --stop-on-divergence: words apart noted instead of a stop, the rest the same
 CHECK_SHIFT = 30    # --stop-on-divergence: PCSX2's memory the port's of a frame this far before or after: caught up
 CLOCK_MOVE = 4      # a match's clock this many frames apart at most is a frame PCSX2's logic did not run (moved)
 DIVERGE_AFTER = 15  # --stop-on-divergence: the clocks still that far apart this many frames later
@@ -1211,6 +1212,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if address in theirs:
                         data = masked(address, mine[address], f) if mask else mine[address]
                         words = same_but_float_bits(data, theirs[address])
+                        # a word noted (below), each side still at its value then: not a new difference
+                        words = [i for i in words if noted.get(address + i) !=
+                                 (data[i:i + 4], theirs[address][i:i + 4])]
                         if words:
                             out.append((address, words))
                 return out
@@ -1254,8 +1258,24 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         lines.append(f'after the port\'s frame {port_frame}: PCSX2\'s memory the port\'s of {ahead} '
                                      f'frame(s) later: waited for')
                     return -ahead
+            # One or two words apart, everything else the same: noted, not a stop, as long as each side keeps its value
+            # (14/12: fighter 2's 0x4d7828 -1 in PCSX2, 1 in the port, from the match's start, nothing else apart).
+            # A new difference stops the run, the noted words listed with it.
+            total = sum(len(w) for _, w in differ)
+            if total <= NOTE_WORDS and len(noted) + total <= 2 * NOTE_WORDS:
+                for address, words in differ:
+                    for i in words:
+                        a = address + i
+                        noted[a] = (mine[address][i:i + 4], checks[1][port_frame][address][i:i + 4])
+                        lines.append(f'after the port\'s frame {port_frame}: 0x{a:x} apart (PCSX2 '
+                                     f'{noted[a][0].hex()}, the port {noted[a][1].hex()}), everything else the same: '
+                                     f'noted, the run goes on')
+                give_timers(port_frame)
+                return 0
             address, words = differ[0]
             shown_words = ' '.join(f'0x{address + i:x}' for i in words[:12])
+            if noted:
+                shown_words += ' (noted before: ' + ' '.join(f'0x{a:x}' for a in noted) + ')'
             raise Diverged(port_frame + 1, f'PCSX2\'s memory differs from the port\'s after its frame {port_frame}: '
                            f'{sum(len(w) for _, w in differ)} word(s), in the block 0x{address:x}: {shown_words}'
                            f'{" ..." if len(words) > 12 else ""}')
@@ -1402,6 +1422,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         counted = {'ok': 0, 'moved': 0, 'unsure': 0}
         far_since = {'at': None}
         lagged = {'frames': 0, 'times': 0}
+        noted = {}  # word address -> (PCSX2's, the port's) when noted
         fields_given = {'times': 0}
         press_state = None
         saving = {'on': True}
