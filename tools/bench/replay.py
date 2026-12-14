@@ -45,7 +45,8 @@ UNTIL_TAKEN_LINE = 1  # after a press pressed again: PCSX2 about to play the por
                       # test 416: + 1, the press at 1313 then reached PCSX2's game a frame before the port's; 417: + 2,
                       # PCSX2 then a frame past that press; 418: + 0, the state never the port's until 1368. Kept at
                       # + 1, the presses after it made a frame later instead: pad_late)
-PAD_LATE_AFTER_RETRY = False  # tried (14/12, test 420): stopped at 1274 instead of 1314. Off.
+PAD_LATE_AFTER_RETRY = True  # the first press after a press pressed again made a frame later (test 420, every change
+                             # then: stopped at 1274; 422: the next press only)
 UNTIL_TAKEN_WORDS = 16  # --press-until-taken only when this few words differ (14/12: the intro's START, 13 words, the
                         # press's own flags; 48 at 1313: the fighter otherwise, not a press not taken)  # --press-until-taken: a press of the match pressed again this many times at most  # a match's press tried again when PCSX2 differs this many frames after it at most
 MARGIN = 8          # PCSX2 paused this many frames before a press, then advanced frame by frame to it
@@ -1794,11 +1795,16 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if downs and random_at and port_frame in random_at:  # the port's random state, as it was then
                     give_random(random_at[port_frame], f'press at the port\'s frame {port_frame}')
                 if lined_now() and any(kind == 'down' for kind, _ in todo[port_frame]) and late_moment != port_frame:
+                    if last_down and last_down['tries'] and not last_down.get('done'):
+                        last_down['done'] = True  # pressed again and passed on: the next press a frame later
+                        pad_late['next'] = PAD_LATE_AFTER_RETRY
                     last_down = {'port': port_frame, 'tries': 0,
                                  'buttons': [w for kind, w in todo[port_frame] if kind == 'down']}
                 if downs and menu_refs and port_frame in menu_refs[0]:
                     menu_check(port_frame)
-                if lined and any(kind in ('down', 'up') for kind, _ in todo[port_frame]) and (PAD_LATER or pad_late['on']):
+                if lined and any(kind in ('down', 'up') for kind, _ in todo[port_frame]) and (PAD_LATER or (pad_late['on'] and any(kind == 'down' for kind, _ in todo[port_frame]))):
+                    pad_late['on'] = False  # once: the first press after a press pressed again (test 420: every change
+                    # a frame later, the release at 1273 too: stopped at 1274)
                     # In a lined-up match a change of the pad reaches PCSX2's game a frame sooner than the port's
                     # (14/12, pad.txt: the presses at 1105, 1179 and 1260 in PCSX2's copy a frame before the port's;
                     # the intro's START at 1260 then came before its window, not taken): PCSX2 plays this frame first.
@@ -1807,6 +1813,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     give_fields(port_frame + 1)
                     advance()
                     target += check_state(port_frame)  # a frame caught up there: the frames counted from it
+                if pad_late.get('next'):
+                    pad_late['on'], pad_late['next'] = True, False
                 for kind, what in todo[port_frame]:
                     if kind in ('shot', 'cursor', 'dump', 'resync'):
                         continue
@@ -1917,7 +1925,6 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                 gate_ref = (locate(anchors, base_port + frame_now() - base_pcsx2)[0],
                                             base_port + frame_now() - base_pcsx2, frame_now())
                                 if ld['tries'] == 1:
-                                    pad_late['on'] = PAD_LATE_AFTER_RETRY  # the match's later presses a frame later (see below)
                                     lines.append(f'press at the port\'s frame {ld["port"]} ({"+".join(ld["buttons"])}) '
                                                  f'not taken by PCSX2\'s game (it differed after {at}): pressed again '
                                                  'until taken (an aid to PCSX2: its disc reads slower than the port\'s); '
