@@ -54,6 +54,7 @@ namespace bozo::render::gl
     constexpr GLbitfield kDepthBufferBit = 0x0100, kColorBufferBit = 0x4000;
     constexpr GLenum kTexture2D = 0x0DE1, kTexture0 = 0x84C0;
     constexpr GLenum kTextureMagFilter = 0x2800, kTextureMinFilter = 0x2801, kTextureWrapS = 0x2802, kTextureWrapT = 0x2803;
+    constexpr GLenum kTimestamp = 0x8E28, kQueryResult = 0x8866, kQueryResultAvailable = 0x8867;
     constexpr GLenum kNearest = 0x2600, kLinear = 0x2601, kRepeat = 0x2901, kClampToEdge = 0x812F;
     constexpr GLenum kRgb = 0x1907, kRgba = 0x1908, kRgba8 = 0x8058;
     // BC7 (GL 4.2 core, ARB_texture_compression_bptc before): texture replacements read from DDS files.
@@ -104,6 +105,11 @@ namespace bozo::render::gl
     X(GLsync, FenceSync, (GLenum condition, GLbitfield flags))                                                       \
     X(GLenum, ClientWaitSync, (GLsync sync, GLbitfield flags, GLuint64 timeout))                                     \
     X(void, DeleteSync, (GLsync sync))                                                                               \
+    X(void, GenQueries, (GLsizei n, GLuint *ids))                                                                    \
+    X(void, DeleteQueries, (GLsizei n, const GLuint *ids))                                                           \
+    X(void, QueryCounter, (GLuint id, GLenum target))                                                                \
+    X(void, GetQueryObjectiv, (GLuint id, GLenum name, GLint *value))                                                \
+    X(void, GetQueryObjectui64v, (GLuint id, GLenum name, GLuint64 *value))                                          \
     X(GLuint, CreateShader, (GLenum type))                                                                             \
     X(void, ShaderSource, (GLuint shader, GLsizei count, const GLchar *const *strings, const GLint *lengths))          \
     X(void, CompileShader, (GLuint shader))                                                                            \
