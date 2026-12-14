@@ -269,6 +269,7 @@ def load_vblank(path):
 
 ANALYSIS_REGION = (0x100000, 0x2000000)  # the game's memory compared at a stop (its program, data and heap)
 ANALYSIS_SHOWN = 40  # suspect words listed
+DATA_REGION = (0x100000, 0x2000000)  # without the disc's layout: the whole memory (the game's data: .data to the ELF's end)
 
 
 def analyse_stop(args, game, script_path, lines, timers):
@@ -293,6 +294,20 @@ def analyse_stop(args, game, script_path, lines, timers):
     now = apart_words(x1[lo:hi], p1[lo:hi])
     timer_words = {t + i for t, n in timers for i in range(0, n, 4)}
     suspects = [lo + i for i in now if i not in then and lo + i not in timer_words]
+    # The game's own state first (14/12: 300,000 words apart, the GS's and the sound's buffers mostly): its data
+    # (DATA_REGION) and small values on both sides (counters, flags, a pad's buttons), listed before the rest
+    d_lo, d_hi = getattr(args, '_data_region', None) or DATA_REGION
+
+    def small(b, a):
+        v = int.from_bytes(b[a:a + 4], 'little')
+        return v < 100000 or v > 0xFFFF0000
+
+    state = [a for a in suspects if d_lo <= a < d_hi and small(x1, a) and small(p1, a)]
+    lines.append(f'the game\'s state apart (0x{d_lo:x}-0x{d_hi:x}, small values): {len(state)} word(s)')
+    for a in state[:ANALYSIS_SHOWN]:
+        lines.append(f'  0x{a:x}: PCSX2 {int.from_bytes(x1[a:a + 4], "little")}, the port '
+                     f'{int.from_bytes(p1[a:a + 4], "little")} (both {int.from_bytes(x0[a:a + 4], "little")} at the '
+                     f'lining up)')
     blocks = []
     for a in suspects:
         if blocks and a - blocks[-1][-1] <= 16:
@@ -2080,6 +2095,8 @@ def main():
     except (OSError, ValueError):
         static_end, data_start = None, 0x100000
     cursors = find_cursors(run2, by_screen, lines, static_end, data_start)
+    if static_end:
+        args._data_region = (data_start, static_end)  # the analysis at a stop: the game's data
     # The memory kept where no cursor was told apart (looked at by hand), removed elsewhere.
     found_frames = set()
     for k, ds in by_screen.items():
