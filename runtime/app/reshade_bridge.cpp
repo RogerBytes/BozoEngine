@@ -142,6 +142,8 @@ namespace bozo::app
         g_registered = true;
     }
 
+    bool reshadeAttached() { return g_registered; }
+
     void detachReshade()
     {
         if (!g_registered)
@@ -160,5 +162,6 @@ namespace bozo::app
 {
     void attachReshade() {}
     void detachReshade() {}
+    bool reshadeAttached() { return false; }
 }
 #endif

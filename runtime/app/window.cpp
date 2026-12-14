@@ -10,6 +10,7 @@
 #include "bozo/app/frame_pacer.h"
 #include "bozo/app/input_bindings.h"
 #include "bozo/app/panel.h"
+#include "dxgi_present.h"
 #include "reshade_bridge.h"
 #include "bozo/app/png.h"
 #include "bozo/app/profiler.h"
@@ -300,6 +301,15 @@ namespace bozo::app
         std::fprintf(stderr, "[window] OpenGL %s, %s (%s)\n", reinterpret_cast<const char *>(g.GetString(render::gl::kVersion)),
                      reinterpret_cast<const char *>(g.GetString(render::gl::kRenderer)),
                      reinterpret_cast<const char *>(g.GetString(render::gl::kVendor)));
+        // The pictures through a DXGI swap chain on Windows (dxgi_present.h: right on HDR desktops in every window mode),
+        // OpenGL's own swap otherwise: elsewhere, with ReShade (it hooks that swap), for a hidden window (the tests),
+        // or BOZO_PRESENT=gl.
+        DxgiPresenter presenter;
+        {
+            const std::string how = envString("BOZO_PRESENT");
+            if (how != "gl" && (!options.hidden || how == "dxgi") && !reshadeAttached())
+                presenter.start(window, reinterpret_cast<const char *>(g.GetString(render::gl::kRenderer)));
+        }
         render::Renderer &renderer = render::Renderer::instance();
         if (videoSettings)
             video::applyAtStartup(window);
@@ -367,6 +377,7 @@ namespace bozo::app
         if (!gameThread)
         {
             std::fprintf(stderr, "[window] the game's thread: %s\n", SDL_GetError());
+            presenter.shutdown();
             panel.shutdown();
             video::detach();
             renderer.releaseGpu();
@@ -442,7 +453,9 @@ namespace bozo::app
         // The window presents into an offscreen picture (then copied to the window when it is shown) when captures must
         // not depend on the window being visible: a hidden or covered window's back buffer reads back black.
         static const bool sceneByEnv = [] { const char *v = std::getenv("PS2X_CAPTURE_SCENE"); return v && *v == '1'; }();
-        const bool offscreen = options.captureScene || options.hidden || sceneByEnv;
+        // Presenting through DXGI, the window's picture is that offscreen one too (copied into the swap chain's buffer).
+        const bool captureOffscreen = options.captureScene || options.hidden || sceneByEnv;
+        bool offscreen = captureOffscreen || presenter.active();
         writer.readOffscreen(offscreen);
         render::gl::GLuint offFbo = 0, offColour = 0, offDepth = 0;
         int offWidth = 0, offHeight = 0;
@@ -465,6 +478,7 @@ namespace bozo::app
         uint64_t seen = 0;
         uint64_t lockstepFrames = 0; // lockstep: the frames ended at the last present
         int swapRate = 0; // the frame rate the swap interval was set for
+        int swapInterval = swapVsync ? 1 : 0; // (DXGI's present takes it at each present)
         Clock::time_point nextPresent{};
         // The cursor over the game hides after a second without moving (shown again by any motion or button, and while
         // the settings window is open). PS2X_KEEP_CURSOR=1 leaves it shown.
@@ -687,7 +701,8 @@ namespace bozo::app
             const int rate = renderer.interpolating() ? renderer.frameRate() : 0;
             if (const bool vsync = vsyncWanted(); rate != swapRate || vsync != swapVsync)
             {
-                SDL_GL_SetSwapInterval(rate > 0 ? 0 : rate < 0 ? 1 : (vsync ? 1 : 0));
+                swapInterval = rate > 0 ? 0 : rate < 0 ? 1 : (vsync ? 1 : 0);
+                SDL_GL_SetSwapInterval(swapInterval);
                 if (vsync != swapVsync)
                     std::fprintf(stderr, "[window] vsync %s\n", vsync ? "on" : "off");
                 swapVsync = vsync;
@@ -947,19 +962,45 @@ namespace bozo::app
                 writer.capture(captureDir + "/" + name, pw, ph);
                 showCaptureBurst(true, ++burstPictures);
             }
-            if (offscreen)
+            // Through DXGI: the offscreen picture (the panel on it) into the swap chain's buffer, rows flipped (Direct3D's
+            // top first), presented. Failing, the presenter is gone and this picture goes by OpenGL's swap below.
+            bool presented = false;
+            const bool frameOffscreen = offscreen;
+            if (presenter.active())
             {
-                // The offscreen picture to the window (shown or not), then the panel goes on top as usual.
-                g.BindFramebuffer(render::gl::kReadFramebuffer, offFbo);
-                g.BindFramebuffer(render::gl::kDrawFramebuffer, 0);
-                g.BlitFramebuffer(0, 0, pw, ph, 0, 0, pw, ph, render::gl::kColorBufferBit, render::gl::GLenum(0x2600) /* GL_NEAREST */);
-                g.BindFramebuffer(render::gl::kFramebuffer, 0);
+                if (const render::gl::GLuint chainFbo = presenter.begin(pw, ph))
+                {
+                    g.BindFramebuffer(render::gl::kReadFramebuffer, offFbo);
+                    g.BindFramebuffer(render::gl::kDrawFramebuffer, chainFbo);
+                    g.Disable(render::gl::kScissorTest);
+                    g.BlitFramebuffer(0, 0, pw, ph, 0, ph, pw, 0, render::gl::kColorBufferBit, render::gl::GLenum(0x2600) /* GL_NEAREST */);
+                    g.BindFramebuffer(render::gl::kFramebuffer, 0);
+                    if (render::presentFlushes())
+                        g.Flush();
+                    presented = presenter.present(swapInterval);
+                }
+                if (!presenter.active())
+                {
+                    offscreen = captureOffscreen;
+                    writer.readOffscreen(offscreen);
+                }
             }
-            // The frame's last commands to the GPU on their own, not with the swap (a GPU hang with NVIDIA's driver:
-            // Renderer::present's flushes).
-            if (render::presentFlushes())
-                g.Flush();
-            SDL_GL_SwapWindow(window);
+            if (!presented)
+            {
+                if (frameOffscreen)
+                {
+                    // The offscreen picture to the window (shown or not), then the panel goes on top as usual.
+                    g.BindFramebuffer(render::gl::kReadFramebuffer, offFbo);
+                    g.BindFramebuffer(render::gl::kDrawFramebuffer, 0);
+                    g.BlitFramebuffer(0, 0, pw, ph, 0, 0, pw, ph, render::gl::kColorBufferBit, render::gl::GLenum(0x2600) /* GL_NEAREST */);
+                    g.BindFramebuffer(render::gl::kFramebuffer, 0);
+                }
+                // The frame's last commands to the GPU on their own, not with the swap (a GPU hang with NVIDIA's driver:
+                // Renderer::present's flushes).
+                if (render::presentFlushes())
+                    g.Flush();
+                SDL_GL_SwapWindow(window);
+            }
             // On the monitor's vsync at the game's rate (no frames between, not lockstep, a shown window): the present
             // waited out (glFinish after the swap returns at the refresh it lands on), so the driver queues no frames
             // ahead of the display (each one a refresh's delay to the player's input: up to three with vsync), and its
@@ -1111,6 +1152,7 @@ namespace bozo::app
         SDL_WaitThread(gameThread, &result);
         profiler::stop();
         profiler::unregisterThread();
+        presenter.shutdown();
         panel.shutdown();
         video::detach();
         renderer.releaseGpu();

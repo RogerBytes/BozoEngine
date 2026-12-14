@@ -8,4 +8,6 @@ namespace bozo::app
     void attachReshade();
     // Before the context goes.
     void detachReshade();
+    // Registered with ReShade (attachReshade): its effects hook OpenGL's own swap, so the window keeps that one.
+    bool reshadeAttached();
 }
