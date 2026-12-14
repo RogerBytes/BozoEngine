@@ -1108,12 +1108,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             lines.append(f'after the port\'s frame {f}: timer 0x{t_address:x} given (PCSX2\'s '
                                          f'{have[:4].hex()}, the port\'s {want[:4].hex()})')
 
-            def differing(f):
+            def differing(f, mask=True):
+                # unmasked for finding a frame lost or gained (14/12: the fighters standing still, the timers
+                # left out, frames 3 apart looked the same: PCSX2 put 3 frames ahead wrongly, a press then late)
                 theirs = checks[1].get(f, {})
                 out = []
                 for address, _ in checks[0]:
                     if address in theirs:
-                        words = same_but_float_bits(masked(address, mine[address], f), theirs[address])
+                        data = masked(address, mine[address], f) if mask else mine[address]
+                        words = same_but_float_bits(data, theirs[address])
                         if words:
                             out.append((address, words))
                 return out
@@ -1127,16 +1130,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # its memory the port's of a frame or two before. Caught up at once, each frame with its random state.
             # PCSX2 ahead (its memory the port's of a later frame): the port's frames followed without PCSX2 playing
             # them, until they meet again.
-            for ahead in range(1, CHECK_SHIFT + 1):
-                if checks[1].get(port_frame + ahead) and not differing(port_frame + ahead):
-                    lagged['times'] += 1
-                    if lagged['times'] <= 40:
-                        lines.append(f'after the port\'s frame {port_frame}: PCSX2\'s memory the port\'s of {ahead} '
-                                     f'frame(s) later: waited for')
-                    return -ahead
             # (14/12: the match's intro, PCSX2 10 frames behind the port by its loads)
+            caught = False
             for lag in range(1, CHECK_SHIFT + 1):
-                if checks[1].get(port_frame - lag) and not differing(port_frame - lag):
+                if checks[1].get(port_frame - lag) and not differing(port_frame - lag, False):
                     for i in range(lag):
                         f = port_frame - lag + 1 + i  # the port's frame PCSX2 plays now
                         if random_frames and (f - 1) in random_frames:
@@ -1152,7 +1149,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if not differ:
                         give_timers(port_frame)
                         return lag
+                    caught = True
                     break
+            for ahead in range(1, CHECK_SHIFT + 1):
+                if caught:
+                    break
+                if checks[1].get(port_frame + ahead) and not differing(port_frame + ahead, False):
+                    lagged['times'] += 1
+                    if lagged['times'] <= 40:
+                        lines.append(f'after the port\'s frame {port_frame}: PCSX2\'s memory the port\'s of {ahead} '
+                                     f'frame(s) later: waited for')
+                    return -ahead
             address, words = differ[0]
             shown_words = ' '.join(f'0x{address + i:x}' for i in words[:12])
             raise Diverged(port_frame + 1, f'PCSX2\'s memory differs from the port\'s after its frame {port_frame}: '
