@@ -1339,7 +1339,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 else:
                     target = anchor_at[k] + delta
                 clocked = False
-                if downs and clocks and port_frame in clocks:
+                # A match screen lined up on its logic (by memory, frame by frame since): its presses on that count
+                # alone (14/12: the press at 1105 waited for its picture, PCSX2 went 2 frames past, the fighters
+                # standing still in the intro looked the same; the computer played otherwise 56 frames later)
+                lined = k in logic['done'] and k in logic['start']
+                if lined:
+                    clocked = True
+                if downs and clocks and port_frame in clocks and not lined:
                     run_to(target - MARGIN)
                     pause()
                     off = clock_offset(clocks[port_frame])
@@ -1376,7 +1382,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     now = advance()
                 if now > target:
                     lines.append(f'PCSX2 went past the frame of a press: {now} for {target} (port frame {port_frame})')
-                if (counters and counters[0] and k in counters[2]
+                if (counters and counters[0] and k in counters[2] and not lined
                         and all(g in counters[1] for g in (port_frame - 3, port_frame - 2, port_frame - 1))):
                     # A press of a match made when PCSX2's clock of the match is the port's at the frame before it
                     # (14/12: the fighters' frame count, PCSX2 2 frames behind the port at the round's start while the
