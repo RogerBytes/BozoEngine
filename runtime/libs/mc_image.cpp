@@ -463,12 +463,13 @@ namespace bozo::libs::mcimage
             std::memcpy(e + 0x40, name.data(), std::min<size_t>(name.size(), 31));
         };
 
-        // A folder's entries (".", "..", then its children) written from cluster `first` (reserved by the caller).
-        std::function<void(const std::vector<Entry> &, const McDate &, const McDate &, uint32_t, uint16_t, uint32_t)> writeDir =
-            [&](const std::vector<Entry> &children, const McDate &created, const McDate &modified, uint32_t ownIndex,
+        // A folder's entries (".", "..", then its children) written from cluster `first` (reserved by the caller). Its
+        // "." names its place: its parent's first cluster and its own entry there.
+        std::function<void(const std::vector<Entry> &, const McDate &, const McDate &, uint32_t, uint32_t, uint16_t, uint32_t)> writeDir =
+            [&](const std::vector<Entry> &children, const McDate &created, const McDate &modified, uint32_t parentFirst, uint32_t ownIndex,
                 uint16_t parentMode, uint32_t first) {
                 std::vector<uint8_t> entries((children.size() + 2) * 512, 0);
-                dirEntry(entries.data(), kDirMode, 0, 0, ownIndex, ".", created, modified, 0);
+                dirEntry(entries.data(), kDirMode, 0, parentFirst, ownIndex, ".", created, modified, 0);
                 dirEntry(entries.data() + 512, parentMode, 0, 0, 0, "..", created, modified, 0);
                 uint32_t index = 2;
                 for (const Entry &child : children)
@@ -480,7 +481,7 @@ namespace bozo::libs::mcimage
                     {
                         const uint32_t count = uint32_t(child.children.size() + 2);
                         const uint32_t childFirst = allocate(nullptr, size_t(count) * 512);
-                        writeDir(child.children, child.created, child.modified, index, kDirMode, childFirst);
+                        writeDir(child.children, child.created, child.modified, first, index, kDirMode, childFirst);
                         dirEntry(e, child.mode ? child.mode : kDirMode, count, childFirst, 0, child.name, child.created, child.modified,
                                  child.attributes);
                     }
@@ -507,7 +508,7 @@ namespace bozo::libs::mcimage
         }
         const uint32_t rootCount = uint32_t(saves.size() + 2);
         const uint32_t rootFirst = allocate(nullptr, size_t(rootCount) * 512);
-        writeDir(saves, now, now, 0, kRootParentMode, rootFirst);
+        writeDir(saves, now, now, 0, 0, kRootParentMode, rootFirst);
         uint8_t *root = data.data() + size_t(kAllocOffset + rootFirst) * kCluster;
         std::memset(root, 0, 512);
         dirEntry(root, kDirMode, rootCount, 0, 0, ".", now, now, 0);

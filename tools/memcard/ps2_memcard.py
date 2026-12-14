@@ -294,9 +294,10 @@ def build_card(saves, ecc=True):
         e[0x40:0x40 + len(encoded)] = encoded
         return bytes(e)
 
-    def write_dir(folder, own_index, parent_mode, first):
-        """The folder's entries (".", "..", then its children) written from cluster `first` (reserved by the caller)."""
-        entries = [dir_entry(DIR_MODE, 0, 0, own_index, ".", _dates(folder)),
+    def write_dir(folder, parent_first, own_index, parent_mode, first):
+        """The folder's entries (".", "..", then its children) written from cluster `first` (reserved by the caller). Its
+        "." names its place: its parent's first cluster and its own entry there."""
+        entries = [dir_entry(DIR_MODE, 0, parent_first, own_index, ".", _dates(folder)),
                    dir_entry(parent_mode, 0, 0, 0, "..", _dates(folder))]
         for index, child in enumerate(folder.children, start=2):
             if not card_name(child.name):
@@ -304,7 +305,7 @@ def build_card(saves, ecc=True):
             if child.is_dir:
                 count = len(child.children) + 2
                 child_first = allocate(b"\0" * (count * 512))
-                write_dir(child, index, DIR_MODE, child_first)
+                write_dir(child, first, index, DIR_MODE, child_first)
                 entries.append(dir_entry(child.mode, count, child_first, 0, child.name, _dates(child), child.attr))
             else:
                 child_first = allocate(child.data) if child.data else FAT_LAST
@@ -321,7 +322,7 @@ def build_card(saves, ecc=True):
                  raw_dates=latest and latest.raw_dates and (latest.raw_dates[1], latest.raw_dates[1]))
     root_count = len(root.children) + 2
     root_first = allocate(b"\0" * (root_count * 512))
-    write_dir(root, 0, ROOT_PARENT_MODE, root_first)
+    write_dir(root, 0, 0, ROOT_PARENT_MODE, root_first)
     root_entry = dir_entry(DIR_MODE, root_count, 0, 0, ".", _dates(root))
     clusters[ALLOC_OFFSET + root_first][:512] = root_entry
 
