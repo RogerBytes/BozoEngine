@@ -1797,7 +1797,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if lined_now() and any(kind == 'down' for kind, _ in todo[port_frame]) and late_moment != port_frame:
                     if last_down and last_down['tries'] and not last_down.get('done'):
                         last_down['done'] = True  # pressed again and passed on: the next press a frame later
-                        pad_late['next'] = PAD_LATE_AFTER_RETRY
+                        pad_late['on'] = PAD_LATE_AFTER_RETRY  # this very press (test 422: 'next', the one after)
                     last_down = {'port': port_frame, 'tries': 0,
                                  'buttons': [w for kind, w in todo[port_frame] if kind == 'down']}
                 if downs and menu_refs and port_frame in menu_refs[0]:
