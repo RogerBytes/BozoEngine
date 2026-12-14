@@ -1940,6 +1940,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             # the later presses spaced from here: PCSX2 now about to play the port's frame `ahead`
                             ahead = at + 1 + max(-shift, 0)
                             gate_ref = (locate(anchors, ahead)[0], ahead, frame_now())
+                    if lined_now():
+                        # PCSX2 now about to play the port's frame base_port + (frame_now() - base_pcsx2): the next
+                        # presses spaced from there (14/12, test 411: after a press pressed again, they came late)
+                        now_at = base_port + frame_now() - base_pcsx2
+                        gate_ref = (locate(anchors, now_at)[0], now_at, frame_now())
                     followed['frames'] += steps
                 spent = time.monotonic() - started
                 left = spent / (n + 1) * (len(order) - n - 1)
