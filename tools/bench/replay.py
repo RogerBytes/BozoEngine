@@ -40,7 +40,9 @@ CONTROL_PRODUCT = 0x5344
 TRANSIENT = 8       # a screen this many frames long or less is passed through, not an anchor
 PAD_LATER = False  # tried (14/12): pad changes a frame later in a lined-up match: the press at 1105 then late. Off.
 PRESS_RETRY_FRAMES = 4
-UNTIL_TAKEN_TRIES = 60  # --press-until-taken: a press of the match pressed again this many times at most  # a match's press tried again when PCSX2 differs this many frames after it at most
+UNTIL_TAKEN_TRIES = 60
+UNTIL_TAKEN_WORDS = 16  # --press-until-taken only when this few words differ (14/12: the intro's START, 13 words, the
+                        # press's own flags; 48 at 1313: the fighter otherwise, not a press not taken)  # --press-until-taken: a press of the match pressed again this many times at most  # a match's press tried again when PCSX2 differs this many frames after it at most
 MARGIN = 8          # PCSX2 paused this many frames before a press, then advanced frame by frame to it
 CLOSE = 40          # presses this close stay paused between them (frame by frame) instead of running
 SHOT_AFTER = 120    # a screenshot this many frames into each screen
@@ -1854,7 +1856,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             # again in PCSX2, released a frame then down a frame, until its game takes it; the frames
                             # this costs PCSX2 are counted as its lag (caught up by check_state, said in the report).
                             ld = last_down
-                            if (getattr(args, 'press_until_taken', False) and ld and (ld['tries'] or at - ld['port'] <= PRESS_RETRY_FRAMES)
+                            m_words = re.search(r'(\d+) word\(s\)', str(why))
+                            few = m_words is not None and int(m_words.group(1)) <= UNTIL_TAKEN_WORDS
+                            if (getattr(args, 'press_until_taken', False) and ld
+                                    and (ld['tries'] or (at - ld['port'] <= PRESS_RETRY_FRAMES and few))
                                     and ld['tries'] < UNTIL_TAKEN_TRIES):
                                 ld['tries'] += 1
                                 for b in ld['buttons']:
