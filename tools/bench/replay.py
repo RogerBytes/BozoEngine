@@ -39,7 +39,8 @@ from pine import Pine  # noqa: E402
 CONTROL_PRODUCT = 0x5344
 TRANSIENT = 8       # a screen this many frames long or less is passed through, not an anchor
 PAD_LATER = False  # tried (14/12): pad changes a frame later in a lined-up match: the press at 1105 then late. Off.
-PRESS_RETRY_FRAMES = 4  # a match's press tried again when PCSX2 differs this many frames after it at most
+PRESS_RETRY_FRAMES = 4
+UNTIL_TAKEN_TRIES = 60  # --press-until-taken: a press of the match pressed again this many times at most  # a match's press tried again when PCSX2 differs this many frames after it at most
 MARGIN = 8          # PCSX2 paused this many frames before a press, then advanced frame by frame to it
 CLOSE = 40          # presses this close stay paused between them (frame by frame) instead of running
 SHOT_AFTER = 120    # a screenshot this many frames into each screen
@@ -1592,6 +1593,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         noted = {}  # word address -> (PCSX2's, the port's) when noted
         fields_given = {'times': 0}
         press_state = None
+        last_down = None  # the last press of a lined-up match ({'port', 'buttons', 'tries'}): --press-until-taken
         saving = {'on': True}
         timers_given = {'frames': 0}
         follow_until = -1
@@ -1758,6 +1760,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         fh.write(pine.read_block(0, 32 * 1024 * 1024))
                 if downs and random_at and port_frame in random_at:  # the port's random state, as it was then
                     give_random(random_at[port_frame], f'press at the port\'s frame {port_frame}')
+                if lined_now() and any(kind == 'down' for kind, _ in todo[port_frame]):
+                    last_down = {'port': port_frame, 'tries': 0,
+                                 'buttons': [w for kind, w in todo[port_frame] if kind == 'down']}
                 if downs and menu_refs and port_frame in menu_refs[0]:
                     menu_check(port_frame)
                 if lined and any(kind in ('down', 'up') for kind, _ in todo[port_frame]) and PAD_LATER:
@@ -1830,6 +1835,37 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         try:
                             shift = check_state(at)
                         except Diverged:
+                            # --press-until-taken: a press of the match the port's game took and PCSX2's did not (14/12:
+                            # the intro's START at 1260, PCSX2's game still reading the disc, the port's done): pressed
+                            # again in PCSX2, released a frame then down a frame, until its game takes it; the frames
+                            # this costs PCSX2 are counted as its lag (caught up by check_state, said in the report).
+                            ld = last_down
+                            if (getattr(args, 'press_until_taken', False) and ld and at - ld['port'] <= PRESS_RETRY_FRAMES + 2
+                                    and ld['tries'] < UNTIL_TAKEN_TRIES):
+                                ld['tries'] += 1
+                                for b in ld['buttons']:
+                                    held.discard(b)
+                                    if b not in DIRECTIONS:
+                                        pad.set(b, False)
+                                apply_directions()
+                                time.sleep(PAD_SETTLE)
+                                advance()
+                                for b in ld['buttons']:
+                                    held.add(b)
+                                    if b not in DIRECTIONS:
+                                        pad.set(b, True)
+                                apply_directions()
+                                time.sleep(PAD_SETTLE)
+                                advance()
+                                base_pcsx2 += 2  # two frames of PCSX2 more for the same port frame: its lag
+                                if ld['tries'] == 1:
+                                    lines.append(f'press at the port\'s frame {ld["port"]} ({"+".join(ld["buttons"])}) '
+                                                 f'not taken by PCSX2\'s game (it differed after {at}): pressed again '
+                                                 'until taken (an aid to PCSX2: its disc reads slower than the port\'s)')
+                                continue
+                            if ld and ld['tries']:
+                                lines.append(f'press at the port\'s frame {ld["port"]}: pressed again {ld["tries"]} '
+                                             'time(s), still not the port\'s state')
                             # The press of this moment not taken by the game on its frame: tried again from the state
                             # saved a frame before it, pressed a frame earlier, then a frame later
                             ps = press_state
@@ -1996,6 +2032,9 @@ def main():
                              "a press (the port's run 2: ram/ram_<frame>.bin; PCSX2's run: ram/pcsx2_<port's frame>.bin, "
                              "read through PINE) and just before each press the random state is given at (the port: "
                              "ram/ram_<press - 1>.bin; PCSX2: ram/pcsx2_press_<press>.bin): to find what differs")
+    parser.add_argument('--press-until-taken', action='store_true',
+                        help="a press of the match PCSX2's game did not take (still reading the disc) pressed again "
+                             "until it does, its lag caught up (an aid to PCSX2, said in the report)")
     parser.add_argument('--save-elf', action='store_true', help="only write the disc's executable to results/<game>/")
     parser.add_argument('--retime', metavar='NEW',
                         help="only make the record NEW: NAME's presses moved to the port's pace under --port-env / "
