@@ -1300,6 +1300,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 return v < 100000 or v > 0xFFFF0000
 
             words = {i for i in words if small(mine, i) and small(theirs, i)}
+            prev = menu_seen.get('prev')
+            menu_seen['prev'] = (mine, theirs)
             if menu_seen['ground'] is None:
                 menu_seen['ground'] = words
                 lines.append(f'menus: the game\'s data at the press of the port\'s frame {port_frame}: {len(words)} '
@@ -1307,10 +1309,25 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 return
             new = sorted(words - menu_seen['ground'] - menu_seen['listed'])
             menu_seen['listed'] |= set(new)
+            # A word that moved on both sides since the press before (a counter, an animation: the menus' time, which
+            # the loads' lengths make differ) is set apart from the others (14/12, A0: hundreds such words a press)
+            timed = []
+            if prev is not None:
+                timed = [i for i in new if mine[i:i + 4] != prev[0][i:i + 4] and theirs[i:i + 4] != prev[1][i:i + 4]]
+                new = [i for i in new if i not in set(timed)]
+            with open(os.path.join(run, 'menus.txt'), 'a', encoding='utf-8') as fh:  # every word, for the analysis
+                for i in new:
+                    fh.write(f'{port_frame} still 0x{lo + i:x} pcsx2 {mine[i:i + 4].hex()} port {theirs[i:i + 4].hex()}\n')
+                for i in timed:
+                    fh.write(f'{port_frame} timed 0x{lo + i:x} pcsx2 {mine[i:i + 4].hex()} port {theirs[i:i + 4].hex()}\n')
+            if timed:
+                lines.append(f'menus: at the press of the port\'s frame {port_frame}, {len(timed)} word(s) apart moving '
+                             'on both sides (time: counters, animations)')
             if new:
                 shown = ', '.join(f'0x{lo + i:x} PCSX2 {int.from_bytes(mine[i:i + 4], "little")} port '
                                   f'{int.from_bytes(theirs[i:i + 4], "little")}' for i in new[:12])
-                lines.append(f'menus: at the press of the port\'s frame {port_frame}, {len(new)} new word(s) apart: '
+                lines.append(f'menus: at the press of the port\'s frame {port_frame}, {len(new)} new word(s) apart, one '
+                             f'side still: '
                              f'{shown}{" ..." if len(new) > 12 else ""}')
                 print(lines[-1], flush=True)
 
