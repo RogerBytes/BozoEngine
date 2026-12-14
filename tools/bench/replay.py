@@ -1261,8 +1261,20 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         at = base_port + frame_now() - base_pcsx2  # the port's frame PCSX2 is about to play
                         if at >= stop:
                             break
-                        if (at - 1) in random_frames:
-                            give_random(random_frames[at - 1], None)
+                        given = at - 1
+                        # In a match: the port's frame whose match clock is PCSX2's now (14/12, partie3: PCSX2's logic
+                        # did not run one frame, its clock a frame behind; the state of the next port frame was given,
+                        # the computer drew from it a frame early and played otherwise)
+                        if counters and counters[0] and k in counters[2]:
+                            (ca, csize), cvalues = counters[0], counters[1]
+                            have = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & ((1 << (8 * csize)) - 1)
+                            near = [g for g in range(at - 9, at + 8) if cvalues.get(g) == have]
+                            if near:
+                                given = min(near, key=lambda g: abs(g - (at - 1)))
+                                if given != at - 1:
+                                    followed['clocked'] = followed.get('clocked', 0) + 1
+                        if given in random_frames:
+                            give_random(random_frames[given], None)
                         advance()
                         steps += 1
                     followed['frames'] += steps
@@ -1286,7 +1298,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             lines.append(f'match presses on the match\'s clock: {counted["ok"]} on time, {counted["moved"]} moved '
                          f'(PCSX2 behind), {counted["unsure"]} with PCSX2 ahead')
         if random_frames:
-            lines.append(f'random state followed frame by frame: {followed["frames"]} frames')
+            lines.append(f'random state followed frame by frame: {followed["frames"]} frames'
+                         + (f' ({followed["clocked"]} of them by the match\'s clock, not by the frame count)'
+                            if followed.get('clocked') else ''))
         if random_draw:
             lines.append(f'DRAWS: {draw_count["same"]} the same as the port\'s, {draw_count["other"]} different '
                          f'(written over with the port\'s)')
