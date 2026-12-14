@@ -1861,6 +1861,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                 # of the press): its lag, the port's frame `at` played again (14/12, test 407: +2 only,
                                 # the port's frame moved on each time)
                                 base_pcsx2 += 3
+                                # PCSX2's match clock now: the port's frame with the same clock after the press is the
+                                # one PCSX2 is compared with next (14/12, test 408: the port's frame held, PCSX2 playing on
+                                # 180 frames, never the same state)
+                                if counters and counters[0] and counters[1]:
+                                    (ca, csize) = counters[0]
+                                    have = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & ((1 << (8 * csize)) - 1)
+                                    same = [g for g in range(ld['port'], ld['port'] + 240) if counters[1].get(g) == have]
+                                    if same:
+                                        base_pcsx2, base_port = frame_now(), same[0] + 1
                                 if ld['tries'] == 1:
                                     lines.append(f'press at the port\'s frame {ld["port"]} ({"+".join(ld["buttons"])}) '
                                                  f'not taken by PCSX2\'s game (it differed after {at}): pressed again '
