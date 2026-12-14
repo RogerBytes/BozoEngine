@@ -1840,8 +1840,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             # again in PCSX2, released a frame then down a frame, until its game takes it; the frames
                             # this costs PCSX2 are counted as its lag (caught up by check_state, said in the report).
                             ld = last_down
-                            if (getattr(args, 'press_until_taken', False) and ld and at - ld['port'] <= PRESS_RETRY_FRAMES + 2
-                                    and ld['tries'] < UNTIL_TAKEN_TRIES):
+                            if (getattr(args, 'press_until_taken', False) and ld and ld['tries'] < UNTIL_TAKEN_TRIES
+                                    and at - ld['port'] - ld['tries'] <= PRESS_RETRY_FRAMES):
                                 ld['tries'] += 1
                                 for b in ld['buttons']:
                                     held.discard(b)
@@ -1857,7 +1857,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                 apply_directions()
                                 time.sleep(PAD_SETTLE)
                                 advance()
-                                base_pcsx2 += 2  # two frames of PCSX2 more for the same port frame: its lag
+                                # three frames of PCSX2 for the same port frame (the one that differed and the two
+                                # of the press): its lag, the port's frame `at` played again (14/12, test 407: +2 only,
+                                # the port's frame moved on each time)
+                                base_pcsx2 += 3
                                 if ld['tries'] == 1:
                                     lines.append(f'press at the port\'s frame {ld["port"]} ({"+".join(ld["buttons"])}) '
                                                  f'not taken by PCSX2\'s game (it differed after {at}): pressed again '
