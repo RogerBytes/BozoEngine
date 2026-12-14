@@ -26,6 +26,7 @@ import port as port_run  # noqa: E402
 
 HOME = os.path.expanduser('~')
 QUIET = False  # --quiet: a build line now and then instead of all of them
+VM_WAIT = 600  # seconds Windows is given to answer through SSH once WinBoat's container is started again
 
 
 def ssh(host, command, timeout=60, log=None):
@@ -74,6 +75,18 @@ def main():
     host, msys2 = build.get('ssh_host', 'winboat'), build.get('msys2', 'C:\\msys64')
 
     code, out = ssh(host, 'ver', timeout=20)
+    if code != 0:
+        # The VM stopped now and then (14/12): WinBoat's container started again (docker compose up -d in
+        # ~/.winboat, as in the reference setup), Windows then waited for, at most VM_WAIT seconds
+        compose = os.path.expanduser('~/.winboat')
+        if os.path.isfile(os.path.join(compose, 'docker-compose.yml')):
+            print('the VM does not answer: starting WinBoat\'s container ...', flush=True)
+            subprocess.run(['docker', 'compose', 'up', '-d'], cwd=compose, timeout=300)
+            deadline = time.monotonic() + VM_WAIT
+            while code != 0 and time.monotonic() < deadline:
+                time.sleep(15)
+                code, out = ssh(host, 'ver', timeout=20)
+            print('the VM answers' if code == 0 else 'the VM still does not answer', flush=True)
     if code != 0:
         raise SystemExit(f'the VM does not answer through SSH ({host}): {out.strip()}\n'
                          'Is WinBoat running? A WinBoat update may have removed the SSH port from '
