@@ -281,7 +281,7 @@ def find_clocks(paths):
     return out
 
 
-def find_cursors(run, by_screen, lines, static_end=None):
+def find_cursors(run, by_screen, lines, static_end=None, data_start=0x100000):
     """{direction's frame: {'words', 'before', 'after' (their values in the port), 'button', 'held', 'at' (the port's
     frame of the check)}} for the menus whose cursor is told apart: the words that stand still just before each
     direction (4 frames before and 1 frame before: the same) and are different before each next one (the cursor moved:
@@ -329,11 +329,6 @@ def find_cursors(run, by_screen, lines, static_end=None):
             moving -= differing(a, b)
         keep = set()
         for i in moving or ():
-            # the game's own variables only (its executable's data, below static_end): a word in the memory the game
-            # allocates is elsewhere in PCSX2 (14/12, partie2: the arena select's cursor taken at 0x88e6a0 and
-            # 0x8b0040, never moving in PCSX2: RIGHT pressed again 60 times, PCSX2 another arena, then the demo)
-            if static_end and i * 4 >= static_end:
-                continue
             values = [m[i] for m in settled]
             if max(values) >= CURSOR_LARGEST:
                 continue
@@ -344,18 +339,43 @@ def find_cursors(run, by_screen, lines, static_end=None):
             # each direction always the same step (a word that only flips back and forth is left out)
             if all(0 < abs(x) <= CURSOR_STEP for x in d) and all(len(v) == 1 for v in by_button.values()):
                 keep.add(i)
+        # A word in the memory the game allocates is elsewhere in PCSX2 (14/12, partie2: the character select's
+        # cursor taken at 0x88e6a0 and 0x8b0040, never moving in PCSX2: RIGHT pressed again 60 times, another
+        # character, then the demo). Such a word is found again through a pointer of the game's own variables (below
+        # static_end) that points a little before it in all these memories: read in PCSX2, plus the same offset.
+        located = {}
+        if static_end and any(i * 4 >= static_end for i in keep):
+            pointers = {}
+            first = settled[0]
+            for j in range(data_start // 4, min(static_end // 4, len(first))):  # its data, not its code
+                v = first[j]
+                if static_end <= v < 0x2000000 and all(m[j] == v for m in settled[1:]):
+                    pointers.setdefault(v, j * 4)
+            targets = sorted(pointers)
+            import bisect
+            for i in keep:
+                if i * 4 < static_end:
+                    located[i] = i * 4
+                    continue
+                at = bisect.bisect_right(targets, i * 4) - 1
+                if at >= 0 and i * 4 - targets[at] < 0x10000:
+                    located[i] = (pointers[targets[at]], i * 4 - targets[at])
+            keep = {i for i in keep if i in located}
+        else:
+            located = {i: i * 4 for i in keep}
         moving = keep
         if not moving or len(moving) > CURSOR_WORDS:
             lines.append(f'screen {k}: no cursor told apart ({len(moving or ())} words moving with its directions)')
             print(lines[-1], flush=True)
             continue
         words = sorted(moving)
-        lines.append(f'screen {k}: cursor ' + ' '.join(f'0x{i * 4:x}' for i in words) +
+        lines.append(f'screen {k}: cursor ' + ' '.join(f'0x{located[i]:x}' if isinstance(located[i], int) else
+                                                      f'*0x{located[i][0]:x}+0x{located[i][1]:x}' for i in words) +
                      f' ({len(directions)} directions checked)')
         print(lines[-1], flush=True)
         for n, (f, button, h) in enumerate(directions):
             at = directions[n + 1][0] - 2 if n + 1 < len(directions) else f + h + CURSOR_SETTLE
-            out[f] = {'words': [i * 4 for i in words], 'delta': [settled[n + 1][i] - settled[n][i] for i in words],
+            out[f] = {'words': [located[i] for i in words], 'delta': [settled[n + 1][i] - settled[n][i] for i in words],
                       'button': button, 'held': h, 'at': at, 'first': n == 0}
     return out
 
@@ -984,7 +1004,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             return frame_now()
 
         def cursor_values(words):
-            return [pine.read32(a) for a in words]
+            """A menu's words in PCSX2: at their address, or (pointer, offset): through a pointer of the game's."""
+            return [pine.read32(a) if isinstance(a, int) else pine.read32((pine.read32(a[0]) + a[1]) & 0x1FFFFFC)
+                    for a in words]
 
         cursor_start = {}  # direction's frame -> PCSX2's values of its words when it was pressed
 
@@ -1471,10 +1493,12 @@ def main():
                     pass
             previous = (path, values)
     try:
-        static_end = ps2_disc.game_memory(game.get('pcsx2', {}).get('iso', ''))['end']
+        layout = ps2_disc.game_memory(game.get('pcsx2', {}).get('iso', ''))
+        static_end = layout['end']
+        data_start = min((a for n, a, _ in layout['sections'] if n == '.data'), default=layout['start'])
     except (OSError, ValueError):
-        static_end = None
-    cursors = find_cursors(run2, by_screen, lines, static_end)
+        static_end, data_start = None, 0x100000
+    cursors = find_cursors(run2, by_screen, lines, static_end, data_start)
     # The memory kept where no cursor was told apart (looked at by hand), removed elsewhere.
     found_frames = set()
     for k, ds in by_screen.items():
