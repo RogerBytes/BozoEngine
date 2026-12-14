@@ -64,6 +64,8 @@ def main():
     parser.add_argument('--install', action='store_true', help='install the last build only')
     parser.add_argument('--check', action='store_true', help='check the VM and MSYS2, build nothing')
     parser.add_argument('--quiet', action='store_true', help='a build line now and then, not all of them')
+    parser.add_argument('--get', metavar='PATH', help="a file of the VM (path in MSYS2's form, /c/...) copied to "
+                                                    'runs/<game>/<date>-get/, nothing built (to read the VM\'s sources)')
     bench_game.add_argument(parser)
     args = parser.parse_args()
     global QUIET
@@ -97,6 +99,15 @@ def main():
     system = msys_system(host, msys2)
     print(f'VM: {out.strip().splitlines()[-1] if out.strip() else host}, MSYS2 {system}', flush=True)
     if args.check:
+        return
+    if args.get:
+        stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+        run = os.path.join(game['runs'], f'{stamp}-get')
+        os.makedirs(run)
+        local = os.path.join(run, os.path.basename(args.get))
+        done = subprocess.run(['scp', '-q', '-o', 'BatchMode=yes', f'{host}:{args.get}', local],
+                              capture_output=True, text=True)
+        print(f'copied to {local}' if done.returncode == 0 else f'not copied: {done.stderr.strip()}', flush=True)
         return
 
     stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
