@@ -79,6 +79,10 @@ class Desync(Exception):
     """PCSX2 no longer on the recording's way (a screen that never came)."""
 
 
+class Diverged(Exception):
+    """--stop-on-divergence: PCSX2's match clock this far from the port's (the match went otherwise)."""
+
+
 def screen_triggers(anchors, presses):
     """{screen index: (button, held, frames from the press to the screen in the port)} for the screens the port reached
     by a press (the last one on the screen before, at most 10 frames before it; the D-pad left out)."""
@@ -1081,6 +1085,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         followed = {'frames': 0}
         try:
             gate_ref = None  # (screen index, port frame, PCSX2 frame) of the last press that waited for its picture
+            shown = len(lines)
             for n, port_frame in enumerate(order):
                 moment_n = n
                 downs = any(kind == 'down' for kind, _ in todo[port_frame])
@@ -1163,6 +1168,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         have = (pine.read32(a & ~3) >> (8 * (a & 3))) & ((1 << bits) - 1)
                         d = (values[port_frame - 1] - have) % (1 << bits)
                         d = d - (1 << bits) if d >= 1 << (bits - 1) else d
+                        if args.stop_on_divergence and abs(d) >= args.stop_on_divergence:
+                            raise Diverged(port_frame, d)
                         if 0 < d <= CLOCK_SPAN:
                             for i in range(d):  # each frame caught up with its random state (the port's, that frame)
                                 if random_frames and (port_frame - 1 - d + i) in random_frames:
@@ -1258,36 +1265,34 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     stop = min(order[n + 1] if n + 1 < len(order) else port_frame + 1, follow_until)
                     pause()
                     base_pcsx2, base_port = target, port_frame  # PCSX2's frame of this moment, the port's
-                    steps, lag = 0, 0
+                    steps = 0
                     while True:
                         at = base_port + frame_now() - base_pcsx2  # the port's frame PCSX2 is about to play
                         if at >= stop:
                             break
-                        # In a match, a frame PCSX2's logic did not run (its match clock still, the port's moving on)
-                        # shifts what follows by one: the state given stays the port's of the frame PCSX2 is really
-                        # about to play (14/12, partie3: the next port frame's state given, the computer drew from it
-                        # a frame early and played otherwise). Taking the port's frame by its clock alone was worse:
-                        # the clock also stands still in the port (hits), several frames had the same value.
-                        given = at - 1 - lag
-                        if given in random_frames:
-                            give_random(random_frames[given], None)
-                        in_match = counters and counters[0] and k in counters[2]
-                        if in_match:
-                            (ca, csize), cvalues = counters[0], counters[1]
-                            cmask = (1 << (8 * csize)) - 1
-                            before_clock = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & cmask
+                        if (at - 1) in random_frames:
+                            give_random(random_frames[at - 1], None)
                         advance()
-                        if in_match and given in cvalues and given + 1 in cvalues:
-                            after_clock = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & cmask
-                            if after_clock == before_clock and (cvalues[given + 1] - cvalues[given]) & cmask == 1:
-                                lag += 1
-                                followed['clocked'] = followed.get('clocked', 0) + 1
                         steps += 1
                     followed['frames'] += steps
                 spent = time.monotonic() - started
                 left = spent / (n + 1) * (len(order) - n - 1)
+                # What the report says, as it comes (14/12: read only at the end, half an hour later)
+                if len(lines) > shown:
+                    print('\n' + '\n'.join(f'  {line}' for line in lines[shown:]), flush=True)
+                    shown = len(lines)
                 print(f'\rPCSX2: {n + 1}/{len(order)} moments (frame {frame_now()}), about {left / 60:.0f} min left   ',
                       end='', flush=True)
+        except Diverged as e:
+            at, d = e.args
+            os.makedirs(os.path.join(run, 'ram'), exist_ok=True)
+            with open(os.path.join(run, 'ram', f'pcsx2_diverged_{at}.bin'), 'wb') as fh:
+                fh.write(pine.read_block(0, 32 * 1024 * 1024))
+            message = (f'DIVERGED at the port\'s frame {at}: PCSX2\'s match clock {d:+d} frames from the port\'s '
+                       f'(--stop-on-divergence {args.stop_on_divergence}); PCSX2 at its frame {frame_now()}, its '
+                       f'memory in ram/pcsx2_diverged_{at}.bin (the port\'s: port.py --ram {at - 1})')
+            lines.append(message)
+            print('\n' + message, flush=True)
         except Desync as e:
             k, now = e.args
             scene = seen[-1][1] if seen else 0
@@ -1304,9 +1309,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             lines.append(f'match presses on the match\'s clock: {counted["ok"]} on time, {counted["moved"]} moved '
                          f'(PCSX2 behind), {counted["unsure"]} with PCSX2 ahead')
         if random_frames:
-            lines.append(f'random state followed frame by frame: {followed["frames"]} frames'
-                         + (f' ({followed["clocked"]} frames PCSX2\'s logic did not run: the state held)'
-                            if followed.get('clocked') else ''))
+            lines.append(f'random state followed frame by frame: {followed["frames"]} frames')
         if random_draw:
             lines.append(f'DRAWS: {draw_count["same"]} the same as the port\'s, {draw_count["other"]} different '
                          f'(written over with the port\'s)')
@@ -1353,6 +1356,10 @@ def main():
     parser.add_argument('--pcsx2-set', action='append', metavar='SECTION/KEY=VALUE',
                         help="one of PCSX2's settings for this run only (PCSX2.ini; put back after), e.g. "
                              "EmuCore/CPU/VU0.Roundmode=0")
+    parser.add_argument('--stop-on-divergence', type=int, default=0, metavar='FRAMES',
+                        help="stop as soon as PCSX2's match clock is this many frames or more from the port's (the "
+                             "match went otherwise), PCSX2's memory kept there: a test ended in minutes, not half an "
+                             "hour (0, the default: never)")
     parser.add_argument('--resync', type=int, default=0, metavar='FRAMES',
                         help="from the last screen on, every FRAMES frames: PCSX2's floats that differ from the port's in "
                              "their last bits only set to the port's (the FPU's rounding differs between PCSX2 and the "
