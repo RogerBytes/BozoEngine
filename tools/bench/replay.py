@@ -46,8 +46,10 @@ UNTIL_TAKEN_TRIES = 60
 CHECKPOINTS = True     # C1: PCSX2's state kept at each new screen and every CHECKPOINT_EVERY frames of a match
 CHECKPOINT_EVERY = 300
 DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-per-frame',), ('--no-press-retry',),
-                   ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',))
+                   ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',),
+                   ('--pcsx2-shot-later', '1'))
 PRUNE_HOURS = 2
+MENU_SHIFT = 30  # menu_frame_check: the port's frames searched for PCSX2's menu state
 PHASE_GRACE = 20  # check_state: frames after a phase change where a few words apart are given from the port
 PHASE_GIVE_WORDS = 8
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
@@ -1735,6 +1737,41 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             pause()
             return frame_now()
 
+        menu_stats = {'frames': 0, 'same': 0, 'shifted': {}, 'apart': 0, 'said': 0, 'last_shift': None}
+
+        def menu_frame_check(at):
+            """A0 (15/12): PCSX2 having played the port's frame `at` of a menu screen: the menus' counters and cursor
+            words against the port's at that frame; else the port's frame within MENU_SHIFT whose words they all are
+            (PCSX2's logic that many frames off: said when it changes); else apart (said, the run goes on)."""
+            ref = getattr(args, '_menu_frames', {})
+            theirs = ref.get(at)
+            if not theirs:
+                return
+            words = sorted(theirs)
+            mine = {a: pine.read32(a) for a in words}
+            menu_stats['frames'] += 1
+            if all(mine[a] == theirs[a] for a in words):
+                menu_stats['same'] += 1
+                menu_stats['last_shift'] = 0
+                return
+            for d in sorted(range(-MENU_SHIFT, MENU_SHIFT + 1), key=abs):
+                other = ref.get(at + d)
+                if d and other and all(mine[a] == other.get(a) for a in words):
+                    menu_stats['shifted'][d] = menu_stats['shifted'].get(d, 0) + 1
+                    if menu_stats['last_shift'] != d and menu_stats['said'] < 40:
+                        menu_stats['said'] += 1
+                        lines.append(f'A0: at the port\'s frame {at}, PCSX2\'s menu words those of the port\'s frame '
+                                     f'{at + d} ({d:+d})')
+                    menu_stats['last_shift'] = d
+                    return
+            menu_stats['apart'] += 1
+            menu_stats['last_shift'] = None
+            if menu_stats['said'] < 40:
+                menu_stats['said'] += 1
+                apart = [a for a in words if mine[a] != theirs[a]]
+                lines.append(f'A0: at the port\'s frame {at}, menu words apart: ' + ', '.join(
+                    f'0x{a:x} PCSX2 {mine[a]} port {theirs[a]}' for a in apart[:6]))
+
         def cursor_values(words):
             """A menu's words in PCSX2: at their address, or (pointer, offset): through a pointer of the game's."""
             return [pine.read32(a) if isinstance(a, int) else pine.read32((pine.read32(a[0]) + a[1]) & 0x1FFFFFC)
@@ -2235,6 +2272,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             give_fields(at + 1)
                         advance()
                         steps += 1
+                        menu_frame_check(at)
                         if loading:
                             begun = logic_started()
                             if begun is None:
@@ -2433,6 +2471,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                          f'(PCSX2 behind), {counted["unsure"]} with PCSX2 ahead')
         if random_frames:
             lines.append(f'random state followed frame by frame: {followed["frames"]} frames')
+        if menu_stats['frames']:
+            lines.append(f'A0, the menus frame by frame: {menu_stats["frames"]} frames compared, {menu_stats["same"]} the '
+                         f'same, ' + ', '.join(f'{n} a frame {d:+d} off' for d, n in sorted(menu_stats['shifted'].items()))
+                         + f', {menu_stats["apart"]} apart')
         if random_draw:
             lines.append(f'DRAWS: {draw_count["same"]} the same as the port\'s, {draw_count["other"]} different '
                          f'(written over with the port\'s)')
@@ -2790,6 +2832,22 @@ def main():
     # screens before the match, compared with PCSX2's at the same press (menu_check)
     menu_refs = {}
     first_match = min((anchors[k][0] for k in match_screens), default=10 ** 9)
+    # A0 frame by frame (15/12): the menus' own counters (MENU_COUNTERS) and their cursors' words at their address,
+    # watched at every frame of the screens before the match in a port pass of their own; PCSX2 compared with them at
+    # each frame it plays there (menu_frame_check), lined up on the screen's counter.
+    menu_words = sorted(set(MENU_COUNTERS) | {a for c in (cursors or {}).values() for a in c['words'] if isinstance(a, int)})
+    args._menu_frames = {}
+    if menu_words and first_match < 10 ** 9 and not getattr(args, 'no_menu_check', False):
+        print('the port, run 4 (the menus frame by frame) ...', flush=True)
+        menu_start = min(anchors[k][0] for k in range(len(anchors)))
+        run4, _ = port_replay(args, game, script_path, first_match, [], f'replay-{args.name}-4',
+                              watch=[(a & ~3, 4) for a in menu_words], watch_frames=[(menu_start, first_match)])
+        by_frame = ranges_by_frame(run4)
+        args._menu_frames = {f: {a: int.from_bytes(v[a & 3:(a & 3) + 4] if len(v) >= 4 else v, 'little')
+                                 for a in menu_words for b, v in [(a & ~3, blocks.get(a & ~3, b''))] if v}
+                             for f, blocks in by_frame.items() if f < first_match}
+        lines.append(f'A0, the menus frame by frame: {len(menu_words)} word(s) watched in the port at '
+                     f'{len(args._menu_frames)} frames')
     d_lo, d_hi = getattr(args, '_data_region', None) or DATA_REGION
     if random_state:
         for f in sync:
