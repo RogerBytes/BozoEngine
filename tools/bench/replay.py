@@ -1574,6 +1574,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 return out
 
             differ = differing(port_frame)
+            # the game's pad copy against the port's at this frame (15/12: a press reaching PCSX2's game a frame off
+            # was seen only 160 frames later by the fighters): said when it differs, the run goes on
+            port_pad = getattr(args, '_port_pad', {})
+            if pad_word is not None and port_frame in port_pad:
+                mine_pad = pine.read32(pad_word)
+                if mine_pad != port_pad[port_frame]:
+                    if pad_seen['said'] < 40 and pad_seen.get('last') != port_frame - 1:
+                        pad_seen['said'] += 1
+                        lines.append(f'after the port\'s frame {port_frame}: the game\'s pad copy apart (PCSX2 '
+                                     f'{mine_pad:08x}, the port {port_pad[port_frame]:08x})')
+                    pad_seen['last'] = port_frame
             if not differ:
                 give_timers(port_frame)
                 return 0
@@ -1925,6 +1936,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         menu_seen = {'ground': None, 'listed': set()}
         noted = {}  # word address -> (PCSX2's, the port's) when noted
         phase_seen = {'at': None}
+        pad_seen = {'said': 0, 'last': None}
         spacing = {'port': None, 'pcsx2': 0, 'held': 0, 'said': 0}  # the last pad change's frames, both sides  # the port's frame a phase word was last seen apart
         fields_given = {'times': 0}
         press_state = None
@@ -2833,6 +2845,8 @@ def main():
         lines.append(f'memory matched at {len(match_words)} moments: '
                      + ', '.join(f'{m} ({len(match_words[m][0])} words)' for m in sorted(match_words)))
     args.resync_dir = os.path.join(run2, 'ram')
+    args._port_pad = {f: int.from_bytes(blocks[pad_word][:4], 'little') for f, blocks in ranges_by_frame(run2).items()
+                      if pad_word is not None and pad_word in blocks}
     args._padread = None
     if padread:
         call, buf, size = padread

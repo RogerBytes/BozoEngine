@@ -34,7 +34,7 @@ pad 0x4733a0 player-1-buttons
 # 0, 0x73, the buttons, the sticks). PCSX2's virtual pad reached its game 0 or 1 frame after the bench set it (550: a
 # one-frame RIGHT lost at 1609, fighter 1 apart at 1770): once a match is lined up, the call returns 1 at once in
 # PCSX2 and the bench writes the port's 8 bytes of each frame there before PCSX2 plays it.
-padread 0x130934 0x4733a0 8 scePadRead-player-1
+# padread 0x130934 0x4733a0 8 scePadRead-player-1   (off: tests 552-556, the run went otherwise from the intro)
 # The fighters' own frame count (14/12): a halfword at 0x4ba6d0 in fighter 1 (ShadowFighter1 0x4ba07c + 0x654, the
 # same at 0x4d7e50 in fighter 2), +1 at each frame of the match's logic, back to 0 at a new phase (the round's start).
 # PCSX2 was 10 frames behind the port by it in the intro and 2 at the round's start, while the presses kept the
