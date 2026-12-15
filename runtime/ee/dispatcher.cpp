@@ -1219,3 +1219,36 @@ namespace bozo::ee
         kernel_.serialize(a);
     }
 }
+
+#include "bozo/ops_mem.h"
+
+namespace bozo
+{
+    // PS2X_WRITE_WATCH=<address>:<bytes> (hexadecimal; the bench, tools/bench): see ops_mem.h. Read once at start-up.
+    uint32_t g_writeWatchAt = 0, g_writeWatchBytes = 0;
+
+    namespace
+    {
+        const bool writeWatchRead = [] {
+            if (const char *e = std::getenv("PS2X_WRITE_WATCH"))
+            {
+                char *end = nullptr;
+                const unsigned long at = std::strtoul(e, &end, 16);
+                if (end != e && *end == ':')
+                {
+                    g_writeWatchAt = static_cast<uint32_t>(at);
+                    g_writeWatchBytes = static_cast<uint32_t>(std::strtoul(end + 1, nullptr, 16));
+                    std::fprintf(stderr, "[bench] writes to 0x%08x (+0x%x bytes) logged (PS2X_WRITE_WATCH)\n",
+                                 g_writeWatchAt, g_writeWatchBytes);
+                }
+            }
+            return true;
+        }();
+    }
+
+    void writeWatched(R5900Context *ctx, uint32_t addr, uint32_t size, uint64_t value)
+    {
+        std::fprintf(stderr, "[bench] write 0x%08x size %u value 0x%llx by function 0x%08x from 0x%08x\n", addr, size,
+                     static_cast<unsigned long long>(value), ctx->pc, ctx->r[31].uw[0]);
+    }
+}

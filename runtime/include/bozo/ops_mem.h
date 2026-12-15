@@ -84,9 +84,20 @@ namespace bozo
             return loadRaw<T>(rdram + kScratchpadInFlat + (addr - kScratchpadAt));
         return loadSlow<T>(rdram, ctx, rt, addr);
     }
+    // Bench option (PS2X_WRITE_WATCH=<address>:<bytes>, hexadecimal; off without it): each store into that range logged
+    // with the guest function storing it (ctx->pc, set at function entry) and its caller ($ra): who writes a word.
+    extern uint32_t g_writeWatchAt, g_writeWatchBytes;
+    void writeWatched(R5900Context *ctx, uint32_t addr, uint32_t size, uint64_t value);
+
     template <typename T>
     BOZO_INLINE void store(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, T v)
     {
+        if (BOZO_UNLIKELY(addr - g_writeWatchAt < g_writeWatchBytes))
+        {
+            uint64_t bits = 0;
+            std::memcpy(&bits, &v, sizeof(T));
+            writeWatched(ctx, addr, sizeof(T), bits);
+        }
         if (BOZO_LIKELY(addr <= kRamSize - sizeof(T)))
             storeRaw<T>(rdram + addr, v);
         else if (BOZO_LIKELY(addr - kScratchpadAt <= kScratchpadSize - sizeof(T)))
@@ -121,6 +132,12 @@ namespace bozo
     inline void store128(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, const void *in)
     {
         addr &= ~15u;
+        if (BOZO_UNLIKELY(g_writeWatchBytes && addr + 16u > g_writeWatchAt && addr < g_writeWatchAt + g_writeWatchBytes))
+        {
+            uint64_t bits;
+            std::memcpy(&bits, in, 8);
+            writeWatched(ctx, addr, 16u, bits);
+        }
         if (BOZO_LIKELY(addr < kRamSize))
         {
             std::memcpy(rdram + addr, in, 16);
