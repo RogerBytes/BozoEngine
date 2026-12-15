@@ -1874,6 +1874,23 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             raise SystemExit(f'PCSX2: the skip at 0x{address:x} could not be written')
                         lines.append(f'PCSX2: skip patch at 0x{address:x} NOT taken from the cheats folder, written '
                                      f'through PINE at its frame {frame_now()}')
+                # A match screen's first press, its logic not lined up yet: PCSX2 frame by frame until its match's
+                # clock starts, the press then placed from there (15/12, tests 516/517: PCSX2 ran from its screen's
+                # first frame to the press by the screen's count, 12 frames for its loads against 1 in the port; the
+                # press at 1168 made 10 frames early, fighter 1's input words apart at 1161)
+                if downs and anchor_at and max(anchor_at) == k and logic_pending():
+                    pause()
+                    begun = None
+                    for _ in range(GATE_FRAMES):
+                        advance()
+                        begun = logic_started()
+                        if begun is not None:
+                            break
+                    if begun is not None:
+                        gate_ref = (k, begun, frame_now())
+                    else:
+                        lines.append(f'press at the port\'s frame {port_frame}: PCSX2\'s match clock not started '
+                                     f'after {GATE_FRAMES} frames')
                 if gate_ref and gate_ref[0] == k:  # after a press that waited: the same spacing from it
                     target = gate_ref[2] + port_frame - gate_ref[1]
                 elif k in draw_ref:  # after the screen's draw: the same spacing from it (13/12: PCSX2 draws later)
