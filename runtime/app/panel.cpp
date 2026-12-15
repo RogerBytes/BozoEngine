@@ -14,11 +14,14 @@
 #include "bozo/app/app.h"
 #include "bozo/app/frame_pacer.h"
 #include "bozo/app/input_bindings.h"
+#include "bozo/audio/meter.h"
+#include "bozo/app/live_debug.h"
 #include "bozo/app/settings_tabs.h"
 #include "bozo/app/video_settings.h"
 #include "bozo/app/window.h"
 #include "bozo/render/gl.h"
 #include "bozo/render/renderer.h"
+#include "bozo/render/texture_replace.h"
 
 #include <SDL3/SDL.h>
 
@@ -34,7 +37,9 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <mutex>
@@ -42,6 +47,12 @@
 #include <string>
 #include <tuple>
 #include <vector>
+
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#elif defined(__x86_64__) || defined(__i386__)
+#include <cpuid.h>
+#endif
 
 namespace bozo::app
 {
@@ -255,6 +266,9 @@ namespace bozo::app
         void drawVideoFooter();
         void drawControlsTab();
         void drawControlsFooter();
+        void drawDebugTab();
+        int meterOut = 0, meterIn = 0; // the Debug tab's mixer level: the peaks of the last second (audio/meter.h)
+        std::chrono::steady_clock::time_point meterSince{};
         void drawOverlay();
     };
 
@@ -692,7 +706,9 @@ namespace bozo::app
         const std::vector<ui::Tab> portTabs = ui::tabs();
         std::vector<std::string> sections = {"Video", "Controls"};
         for (const ui::Tab &tab : portTabs)
-            sections.push_back(tab.name);
+            if (tab.name != "Debug") // a port's Debug tab: drawn in the engine's (drawDebugTab)
+                sections.push_back(tab.name);
+        sections.push_back("Debug");
         // PS2X_SETTINGS_OPEN's section, once ("Controls/Keyboard" or "Controls/Controller": that page of Controls).
         if (!openTab.empty())
         {
@@ -839,6 +855,13 @@ namespace bozo::app
             drawVideoTab();
         else if (section == "Controls")
             drawControlsTab();
+        else if (section == "Debug")
+        {
+            drawDebugTab();
+            for (const ui::Tab &tab : portTabs)
+                if (tab.name == "Debug" && tab.draw)
+                    tab.draw();
+        }
         else
             for (const ui::Tab &tab : portTabs)
                 if (tab.name == section && tab.draw)
@@ -1138,6 +1161,92 @@ namespace bozo::app
             video::requestApply();
             notify(video::save() ? "Video settings saved to " + video::configPath() : "Could not write " + video::configPath());
         }
+    }
+
+    namespace
+    {
+        // The processor's name (its brand string), for a report: "" where it cannot be read.
+        std::string processorName()
+        {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+            uint32_t words[12] = {};
+            for (uint32_t i = 0; i < 3; ++i)
+            {
+                uint32_t r[4] = {};
+#if defined(_MSC_VER)
+                int got[4] = {};
+                __cpuid(got, static_cast<int>(0x80000002u + i));
+                for (int j = 0; j < 4; ++j)
+                    r[j] = static_cast<uint32_t>(got[j]);
+#else
+                __get_cpuid(0x80000002u + i, &r[0], &r[1], &r[2], &r[3]); // (MinGW's intrin.h has its own __cpuid)
+#endif
+                std::memcpy(words + 4 * i, r, sizeof(r));
+            }
+            std::string name(reinterpret_cast<const char *>(words), sizeof(words));
+            name.resize(std::strlen(name.c_str()));
+            const size_t first = name.find_first_not_of(' ');
+            return first == std::string::npos ? std::string() : name.substr(first);
+#else
+            return {};
+#endif
+        }
+
+        // A measure's switch: on as the window set it, else as its environment variable (read once) set it.
+        void measureRow(const char *label, const char *description, std::atomic<int> &flag, bool fromEnvironment)
+        {
+            bool on = debug::on(flag, fromEnvironment);
+            if (ui::toggleRow(label, description, &on))
+                flag.store(on ? 1 : 0, std::memory_order_relaxed);
+        }
+    }
+
+    void Panel::Impl::drawDebugTab()
+    {
+        static const bool frameEnv = [] { const char *v = std::getenv("PS2X_FRAME_STATS"); return v && *v == '1'; }();
+        static const bool latencyEnv = [] { const char *v = std::getenv("BOZO_LATENCY"); return v && *v && *v != '0'; }();
+        static const std::string processor = processorName();
+        ui::heading("Measures (in the log, while the game runs)");
+        measureRow("Frame times", "Every 2 s: the frames' times, where they go, the slow ones (PS2X_FRAME_STATS).",
+                   debug::frameStats, frameEnv);
+        measureRow("Sound queue", "Every 2 s: the sound's queue, its latency, its underruns.", debug::audioStats, false);
+        measureRow("Latency", "The pad's read to the frame's end, and a press to its picture on the screen (BOZO_LATENCY).",
+                   debug::latency, latencyEnv);
+        if (const char *watch = std::getenv("BOZO_WATCH"); watch && *watch)
+            ImGui::TextDisabled("Watched (BOZO_WATCH, [watch] lines): %s", watch);
+        ui::heading("Texture pack");
+        {
+            render::TextureReplacements &pack = render::TextureReplacements::instance();
+            bool list = pack.listMissing();
+            static const std::string file = (userDirectory() / "textures_without_hd.txt").string();
+            if (ui::toggleRow("Textures without HD", "The textures drawn with no replacement from the pack, each listed once "
+                                                     "in the user folder's textures_without_hd.txt (also written as PNG files "
+                                                     "when the texture dump is on), for the pack's authors.",
+                              &list))
+                pack.setListMissing(list, file);
+            if (list && pack.active())
+                ImGui::TextDisabled("%llu this session", static_cast<unsigned long long>(pack.missing()));
+            else if (list)
+                ImGui::TextDisabled("No texture pack on.");
+        }
+        ui::heading("Sound");
+        {
+            // The mixer's peaks, held a second (meter.h): 0 while the game runs, a silence.
+            const auto t = std::chrono::steady_clock::now();
+            if (t - meterSince >= std::chrono::seconds(1))
+            {
+                meterOut = audio::meter::take(audio::meter::output);
+                meterIn = audio::meter::take(audio::meter::input);
+                meterSince = t;
+            }
+            const auto dbfs = [](int peak) { return peak > 0 ? 20.0 * std::log10(peak / 32767.0) : -INFINITY; };
+            ImGui::TextDisabled("Mixer's level: all %.1f dBFS, streamed input %.1f dBFS (peaks over a second)",
+                                dbfs(meterOut), dbfs(meterIn));
+        }
+        ui::heading("This computer");
+        ImGui::TextDisabled("Processor: %s", processor.empty() ? "unknown" : processor.c_str());
+        if (const std::function<void()> port = ui::debugOptions())
+            port();
     }
 
     void Panel::Impl::drawControlsTab()

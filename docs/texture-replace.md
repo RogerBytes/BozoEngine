@@ -69,6 +69,7 @@ of a PNG's decode (about 25 ms for Soulcalibur III's 4x pack), and holds a quart
 | environment | `PS2X_TEXTURE_PACK_RELOAD=1` | lists the folder again every 2 s on its own thread; changed files are read and drawn again (development) |
 | environment | `PS2X_TEXTURE_STATS=1` | logs replacements loaded, refused and kept, with texture memory, every 10 s |
 | environment | `PS2X_TEXTURE_DUMP` | `1` or a folder: the texture dump (above) |
+| Settings window (F2), Debug tab | Textures without HD | the textures drawn with no replacement while a pack is on, counted once a run and listed in the user folder's `textures_without_hd.txt` (`<identity> <width>x<height>`), also dumped when the texture dump is on: what a pack still lacks (`TextureReplacements::setListMissing`) |
 
 ## Loading and frame time
 

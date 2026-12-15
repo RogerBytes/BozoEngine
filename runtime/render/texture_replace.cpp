@@ -6,6 +6,7 @@
 
 #include "bozo/hash.h"
 #include "bozo/render/png_read.h"
+#include "bozo/render/texture_dump.h"
 #include "bozo/render/texture_upscale.h"
 #include "bozo/render/worker_priority.h"
 
@@ -17,10 +18,12 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <list>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace bozo::render
 {
@@ -181,6 +184,9 @@ namespace bozo::render
         Stats stats;
         std::shared_ptr<const Derived> derived;
         uint64_t derivedGeneration = 0; // changing the port hook must not cancel pending file loads
+        bool listMissing = false;
+        std::string missingFile;
+        std::unordered_set<uint64_t> missing; // setListMissing's, this run
 
         uint64_t identityOf(const std::shared_ptr<const Texture> &texture)
         {
@@ -420,8 +426,24 @@ namespace bozo::render
         if (file == s.files.end())
         {
             const auto derived = s.derived;
+            const bool list = s.listMissing;
             lock.unlock();
-            return derived ? (*derived)(source, loading) : nullptr;
+            std::shared_ptr<const Texture> made = derived ? (*derived)(source, loading) : nullptr;
+            if (list && !made && !loading)
+            {
+                bool fresh = false;
+                {
+                    std::lock_guard<std::mutex> again(s.mutex);
+                    fresh = s.missing.insert(identity).second;
+                    if (fresh && !s.missingFile.empty())
+                        if (std::ofstream out(s.missingFile, std::ios::app); out)
+                            out << std::hex << std::setw(16) << std::setfill('0') << identity << std::dec << ' ' << source->width << 'x' << source->height
+                                << '\n';
+                }
+                if (fresh && TextureDump::instance().active())
+                    TextureDump::instance().note(*source, "no replacement");
+            }
+            return made;
         }
         const auto found = s.entries.find(identity);
         if (found != s.entries.end())
@@ -450,6 +472,25 @@ namespace bozo::render
         s.wake.notify_one();
         loading = true;
         return nullptr;
+    }
+
+    void TextureReplacements::setListMissing(bool on, const std::string &file)
+    {
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        m_state->listMissing = on;
+        m_state->missingFile = file;
+    }
+
+    bool TextureReplacements::listMissing() const
+    {
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        return m_state->listMissing;
+    }
+
+    uint64_t TextureReplacements::missing() const
+    {
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        return m_state->missing.size();
     }
 
     void TextureReplacements::waitIdle()
