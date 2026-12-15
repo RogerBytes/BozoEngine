@@ -261,6 +261,9 @@ namespace bozo::app
 
     int runWindow(const WindowOptions &options, const Game &game, DevicePad *pad)
     {
+        // PS2X_LOCKSTEP=1 (the bench, 15/12): lockstep without a host asking for it, so each --capture-frames picture is
+        // named by its own frame (unpaced, a frame's picture published before it ended came out under the frame before).
+        const bool lockstep = options.lockstep || [] { const char *v = std::getenv("PS2X_LOCKSTEP"); return v && *v == '1'; }();
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
         {
             std::fprintf(stderr, "[window] SDL_Init: %s\n", SDL_GetError());
@@ -724,7 +727,7 @@ namespace bozo::app
                                  atGame ? "the game's own rate, each frame on its refresh" : "frames between the game's drawn");
                 }
             }
-            const int rate = renderer.interpolating() ? renderer.frameRate() : 0;
+            const int rate = (!lockstep && renderer.interpolating()) ? renderer.frameRate() : 0; // lockstep: the game's own
             if (const bool vsync = vsyncWanted(); rate != swapRate || vsync != swapVsync)
             {
                 swapInterval = rate > 0 ? 0 : rate < 0 ? 1 : (vsync ? 1 : 0);
@@ -739,7 +742,7 @@ namespace bozo::app
             if (rate == 0)
             {
                 isFresh = renderer.waitForFrame(seen, 1.0 / 30.0);
-                if (options.lockstep)
+                if (lockstep)
                 {
                     if (!isFresh)
                         continue; // lockstep: no frame presented twice
@@ -871,7 +874,7 @@ namespace bozo::app
             }
             ++presents;
             ++ratesPresents;
-            if (options.lockstep && options.onPresented) // (interpolating: reported too, so a holding host never stalls)
+            if (lockstep && options.onPresented) // (interpolating: reported too, so a holding host never stalls)
                 options.onPresented(seen);
 
             const uint64_t frames = game.framesEnded();
@@ -1060,7 +1063,7 @@ namespace bozo::app
                 static double periodUs = 0.0;
                 static uint32_t steady = 0;
                 static bool locked = false;
-                if (rate == 0 && swapVsync && !options.lockstep && !options.hidden && !noFinish)
+                if (rate == 0 && swapVsync && !lockstep && !options.hidden && !noFinish)
                 {
                     g.Finish();
                     const Clock::time_point swapped = Clock::now();

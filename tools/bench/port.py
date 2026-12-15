@@ -52,6 +52,7 @@ LUTRIS_DATA = [  # (where Lutris keeps its games, runners and runtime; through F
 # The engine's settings for a bench run (every port); the port's own come from the game's settings ([port.env]).
 SETTINGS = {
     'PS2X_DETERMINISTIC': '1',      # nothing the game sees follows the PC's clock
+    'PS2X_LOCKSTEP': '1',           # each capture named by its picture's own frame (15/12: a frame off now and then)
     'PS2X_NO_DIALOGS': '1',         # no message box waits for a click
     'PS2X_PAUSE_IN_BACKGROUND': '0',
     'PS2X_RENDER_SCALE': '1',
