@@ -18,6 +18,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <list>
 #include <mutex>
 #include <thread>
@@ -436,7 +437,8 @@ namespace bozo::render
                     fresh = s.missing.insert(identity).second;
                     if (fresh && !s.missingFile.empty())
                         if (std::ofstream out(s.missingFile, std::ios::app); out)
-                            out << std::hex << identity << std::dec << ' ' << source->width << 'x' << source->height << '\n';
+                            out << std::hex << std::setw(16) << std::setfill('0') << identity << std::dec << ' ' << source->width << 'x' << source->height
+                                << '\n';
                 }
                 if (fresh && TextureDump::instance().active())
                     TextureDump::instance().note(*source, "no replacement");

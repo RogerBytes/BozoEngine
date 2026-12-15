@@ -267,6 +267,8 @@ namespace bozo::app
         void drawControlsTab();
         void drawControlsFooter();
         void drawDebugTab();
+        int meterOut = 0, meterIn = 0; // the Debug tab's mixer level: the peaks of the last second (audio/meter.h)
+        std::chrono::steady_clock::time_point meterSince{};
         void drawOverlay();
     };
 
@@ -1230,18 +1232,16 @@ namespace bozo::app
         ui::heading("Sound");
         {
             // The mixer's peaks, held a second (meter.h): 0 while the game runs, a silence.
-            static int shownOut = 0, shownIn = 0;
-            static std::chrono::steady_clock::time_point since{};
             const auto t = std::chrono::steady_clock::now();
-            if (t - since >= std::chrono::seconds(1))
+            if (t - meterSince >= std::chrono::seconds(1))
             {
-                shownOut = audio::meter::take(audio::meter::output);
-                shownIn = audio::meter::take(audio::meter::input);
-                since = t;
+                meterOut = audio::meter::take(audio::meter::output);
+                meterIn = audio::meter::take(audio::meter::input);
+                meterSince = t;
             }
             const auto dbfs = [](int peak) { return peak > 0 ? 20.0 * std::log10(peak / 32767.0) : -INFINITY; };
             ImGui::TextDisabled("Mixer's level: all %.1f dBFS, streamed input %.1f dBFS (peaks over a second)",
-                                dbfs(shownOut), dbfs(shownIn));
+                                dbfs(meterOut), dbfs(meterIn));
         }
         ui::heading("This computer");
         ImGui::TextDisabled("Processor: %s", processor.empty() ? "unknown" : processor.c_str());
