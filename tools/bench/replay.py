@@ -998,6 +998,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
 
 
         def apply_directions():
+            # The left stick pushed to its end with the D-pad, as the port's pad script does (libs/pad.cpp's
+            # applyButtons; 15/12, test 520: the game's stick direction 0x04 in the port at RIGHT, not in PCSX2, its
+            # pad words 0x473378 apart and fighter 1's input otherwise at 1425)
             for axis in 'XY':
                 pair = [d for d, a in DIRECTIONS.items() if a == axis]
                 on = [d for d in pair if d in held]
@@ -1005,6 +1008,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     pad.set(on[-1], True)
                 else:
                     pad.set(pair[0], False)
+                end = {'LEFT': -32768, 'RIGHT': 32767, 'UP': -32768, 'DOWN': 32767}
+                pad.stick(vpad.ABS_X if axis == 'X' else vpad.ABS_Y, end[on[-1]] if on else 0)
 
         def shot(port_frame):
             before = set(os.listdir(shots_dir))
