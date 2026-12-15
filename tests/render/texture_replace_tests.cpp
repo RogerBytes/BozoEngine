@@ -255,10 +255,28 @@ int main()
             check(!waitFor(e, loading) && !waitFor(f, loading) && !waitFor(g, loading) && r.stats().refused == refused + 3u,
                   "a DDS without its chain, not BC7, or 3x: refused");
         }
+        // ---- the textures drawn without a replacement, listed (the settings window's Debug tab) ----
+        {
+            const std::filesystem::path list = folder / "missing.txt";
+            const auto m = asset(4, 4, 31);
+            check(!r.find(m, loading) && !loading && r.missing() == 0u, "not listed while off");
+            r.setListMissing(true, list.string());
+            check(r.listMissing() && !r.find(m, loading) && !loading && !r.find(m, loading) && r.missing() == 1u,
+                  "a texture without a file counted once");
+            check(!r.find(notAsset, loading) && r.missing() == 1u, "not an asset: not counted");
+            const auto replaced = waitFor(a, loading);
+            check(replaced && r.missing() == 1u, "a replaced texture is not counted");
+            std::ifstream in(list);
+            std::string line;
+            check(std::getline(in, line) && line == name(textureIdentity(*m)).substr(0, 16) + " 4x4" && !std::getline(in, line),
+                  "its line: identity and size");
+            r.setListMissing(false);
+            check(!r.find(asset(4, 4, 32), loading) && r.missing() == 1u && !r.listMissing(), "off again: not counted");
+        }
         r.setFolder("");
         check(!r.active() && !r.find(a, loading), "off with no folder");
         std::filesystem::remove_all(folder);
-        std::puts("png reader (dynamic/fixed/stored, 5 filters, 5 colour types) and texture replacements (4x levels, same size, refusal, non-assets, rescan, BC7 DDS) passed");
+        std::puts("png reader (dynamic/fixed/stored, 5 filters, 5 colour types) and texture replacements (4x levels, same size, refusal, non-assets, rescan, BC7 DDS, the missing ones listed) passed");
         return 0;
     }
     catch (const std::exception &e)
