@@ -1949,6 +1949,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         fh.write(pine.read_block(0, 32 * 1024 * 1024))
                     lines.append(f'PCSX2\'s memory at the port\'s frame {port_frame} (its {now}): '
                                  f'ram/pcsx2_at_{port_frame}.bin, the port\'s: ram/ram_{port_frame - 1}.bin of run 2')
+                    shot(port_frame)  # its picture too (shots/at_<frame>.png; the port's: shots/frame_<frame - 1>.png)
                 if downs and cursors and port_frame in cursors:
                     if cursors[port_frame]['first']:  # the menu settled before its first direction
                         settled_at = wait_settled(port_frame, cursors[port_frame]['words'])
@@ -2347,7 +2348,8 @@ def main():
     print('the port, run 1 ...', flush=True)
     # The port's pictures at the presses that may wait, and STILL_BEFORE frames before them (a press on a screen standing
     # still, waiting for it, waits in PCSX2 too; one in a moving match keeps its frame).
-    port_frames = sorted(set(shots) | candidates | {f - STILL_BEFORE for f in candidates if f > STILL_BEFORE})
+    port_frames = sorted(set(shots) | candidates | {f - STILL_BEFORE for f in candidates if f > STILL_BEFORE}
+                         | {f - 1 for f in args.dump_frames})  # --dumps: the port's picture there too
     run1, screens1 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-1')
     import shots as pictures
     gates = {}  # press frame -> (the port's picture just before it, its fixed parts)
