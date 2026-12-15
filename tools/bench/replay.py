@@ -1333,12 +1333,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                              f'{shown}{" ..." if len(new) > 12 else ""}')
                 print(lines[-1], flush=True)
 
+        found_all = []  # find_port_frame's matches, all of them (for the report)
+
         def find_port_frame(lo, hi):
             """The first of the port's frames lo..hi whose check blocks PCSX2's are now (the timers taken as the port's,
             the noted words left out), None if none: where PCSX2 is after a press pressed again (14/12, test 428: the
             match's clock, given from the port, jumped back and forth, never the right frame)."""
             mine = {address: pine.read_block(address, size) for address, size in checks[0]}
             timers = checks[2] if len(checks) > 2 else []
+            found_all.clear()
             for g in range(lo, hi + 1):
                 theirs_all = checks[1].get(g)
                 if not theirs_all:
@@ -1359,8 +1362,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         ok = False
                         break
                 if ok:
-                    return g
-            return None
+                    found_all.append(g)
+            return found_all[0] if found_all else None
 
         def pad_as_script(ld):
             """After a press pressed again (--press-until-taken): its buttons put back as the port's script has them now
@@ -1967,7 +1970,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                     ld['done'] = True
                                     pad_as_script(ld)
                                     lines.append(f'press at the port\'s frame {ld["port"]}: taken by PCSX2\'s game after '
-                                                 f'{ld["tries"]} more press(es): its state the port\'s of frame {found}')
+                                                 f'{ld["tries"]} more press(es): its state the port\'s of frame {found} (all frames with that '
+                                                 f'state: {found_all[:20]})')
                                 # the later presses spaced from here (14/12, test 410: they came late, PCSX2 already
                                 # past their frames)
                                 gate_ref = (locate(anchors, base_port + frame_now() - base_pcsx2)[0],
