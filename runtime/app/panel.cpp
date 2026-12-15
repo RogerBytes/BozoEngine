@@ -23,6 +23,7 @@
 #include <SDL3/SDL.h>
 
 #include "imgui.h"
+#include "imgui_internal.h" // the navigation's window and item (Left back to the list)
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl3.h"
 
@@ -248,6 +249,9 @@ namespace bozo::app
         bool controlsKeyboard = false; // Controls shows the keyboard and mouse (else the controller)
         bool controlsPicked = false;   // controlsKeyboard chosen (else: the keyboard when no controller is plugged in)
         bool focusBody = false; // Right on a section: its first setting focused (drawSettings)
+        bool focusSection = false; // Left with nothing more on the left in a section: back to its name in the list
+        ImGuiID leftFrom = 0;      // the setting Left was pressed on, and when (-1: none)
+        int leftAt = -1;
         int bindingAction = -1; // the action an Add waits an input for (-1: none), on controlsKeyboard's device
         double gameFps = 0.0, presentFps = 0.0, frameMs = 0.0;
 
@@ -754,6 +758,12 @@ namespace bozo::app
                 // EnableNav: ImGui leaves an InvisibleButton out of the keyboard's and the gamepad's moves (1.92); without it
                 // a controller moved neither through the sections nor into one (only LB / RB changed it).
                 const bool pressed = ImGui::InvisibleButton(name, box, ImGuiButtonFlags_EnableNav);
+                if (selected && focusSection) // (SetKeyboardFocusHere did not leave the section's settings)
+                {
+                    ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+                    ImGui::SetNavCursorVisibleAfterMove();
+                    focusSection = false;
+                }
                 // Right on a section: into its settings (that section shown, its first setting focused). ImGui's own move
                 // from the list kept to the list in the sections with a long body (Video, Controls, a port's tab).
                 if (ImGui::IsItemFocused() && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) ||
@@ -864,6 +874,22 @@ namespace bozo::app
                     tab.draw();
         ImGui::PopItemWidth();
         ImGui::Dummy(ImVec2(0.0f, 8.0f * u));
+        // Left on a setting with nothing on its left (ImGui's move left it where it was, two frames on): back to the
+        // section's name in the list.
+        {
+            const ImGuiContext &g = *ImGui::GetCurrentContext();
+            const bool here = g.NavWindow == ImGui::GetCurrentWindow();
+            if (here && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)))
+            {
+                leftFrom = g.NavId;
+                leftAt = ImGui::GetFrameCount();
+            }
+            else if (leftAt >= 0 && ImGui::GetFrameCount() >= leftAt + 2)
+            {
+                focusSection = here && g.NavId == leftFrom;
+                leftAt = -1;
+            }
+        }
         ImGui::EndChild();
 
         // ---- The footer: the hints, the section's buttons ----
