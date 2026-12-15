@@ -47,6 +47,8 @@ CHECKPOINTS = True     # C1: PCSX2's state kept at each new screen and every CHE
 CHECKPOINT_EVERY = 300
 DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-per-frame',), ('--no-press-retry',),
                    ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',))
+PRUNE_FREE_GB = 30  # prune_runs: under this much free space
+PRUNE_HOURS = 2
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
 CP_VERSION = 2  # raised by hand: every checkpoint dropped
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
@@ -283,6 +285,30 @@ def load_timers(path):
             if m:
                 out.append((int(m.group(1), 16), int(m.group(2), 16)))
     return out
+
+
+def prune_runs(runs):
+    """The disk kept from filling (15/12): with less than PRUNE_FREE_GB free where the runs are, every run folder and
+    every checkpoint folder untouched for PRUNE_HOURS deleted (a port's pass kept as a cache then made again)."""
+    try:
+        free = shutil.disk_usage(runs).free / 2 ** 30
+    except OSError:
+        return
+    if free >= PRUNE_FREE_GB:
+        return
+    limit = time.time() - PRUNE_HOURS * 3600
+    gone = 0
+    folders = [os.path.join(runs, f) for f in os.listdir(runs) if f != 'checkpoints']
+    cps = os.path.join(runs, 'checkpoints')
+    if os.path.isdir(cps):
+        folders += [os.path.join(cps, r, k) for r in os.listdir(cps) if os.path.isdir(os.path.join(cps, r))
+                    for k in os.listdir(os.path.join(cps, r))]
+    for path in folders:
+        if os.path.isdir(path) and os.path.getmtime(path) < limit:
+            shutil.rmtree(path, ignore_errors=True)
+            gone += 1
+    print(f'disk: {free:.0f} GB free, under {PRUNE_FREE_GB}: {gone} folder(s) older than {PRUNE_HOURS} h deleted '
+          f'({shutil.disk_usage(runs).free / 2 ** 30:.0f} GB free now)', flush=True)
 
 
 def load_phases(path):
@@ -2481,6 +2507,7 @@ def main():
     args.dump_frames = [int(x) for x in args.dumps.split(',')] if args.dumps else []
     args.resync_frames, args.resync_dir = [], ''
     game = bench_game.load(args.game)
+    prune_runs(game['runs'])
     args.resync_ranges = load_resync(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     folder = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.name)
     if not os.path.isdir(folder):
