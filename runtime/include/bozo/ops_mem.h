@@ -88,6 +88,7 @@ namespace bozo
     // with the guest function storing it (ctx->pc, set at function entry) and its caller ($ra): who writes a word.
     extern uint32_t g_writeWatchAt, g_writeWatchBytes;
     void writeWatched(R5900Context *ctx, uint32_t addr, uint32_t size, uint64_t value);
+    void writeWatchedNative(R5900Context *ctx, uint32_t addr, uint32_t size); // a native library's write (memcpy…)
 
     template <typename T>
     BOZO_INLINE void store(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, T v)

@@ -2,6 +2,7 @@
 #include "bozo/libs/libraries.h"
 
 #include "bozo/ee/dispatcher.h"
+#include "bozo/ops_mem.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -65,6 +66,9 @@ namespace bozo::libs
         if (o < 0)
             throw BadAccess{address, bytes};
         uint8_t *p = rt_.memory.flat() + o;
+        if (g_writeWatchBytes && bytes && address + bytes > g_writeWatchAt && address < g_writeWatchAt + g_writeWatchBytes
+            && ctx_)
+            writeWatchedNative(ctx_, address, bytes);
         if (journal_ && bytes)
         {
             journal_->entries.push_back({static_cast<uint32_t>(o), bytes, journal_->old.size()});
