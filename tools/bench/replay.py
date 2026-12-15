@@ -1037,7 +1037,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         def advance():
             pr = getattr(args, '_padread', None)
             if pr and pr[4]['on'] and pad_cur['f'] is not None:
-                data = pr[3].get(pad_cur['f'])
+                data = pr[3].get(pad_cur['f'] + getattr(args, 'padread_shift', 0))
                 if data is not None:
                     for i in range(0, pr[2], 4):
                         pine.write32(pr[1] + i, int.from_bytes(data[i:i + 4], 'little'))
@@ -2660,6 +2660,8 @@ def main():
     bench_game.add_argument(parser)
     parser.add_argument('--pcsx2-shot-later', type=int, default=0, metavar='1',
                         help="PCSX2's screenshot asked once the frame is played (its memory read then), taken a frame later")
+    parser.add_argument('--padread-shift', type=int, default=0, metavar='N',
+                        help="padread: the port's pad bytes of the frame N after the one PCSX2 plays (a test)")
     parser.add_argument('--full', action='store_true',
                         help='--auto-resume: this run from the boot (a whole one), its checkpoints the new ones')
     parser.add_argument('--no-defaults', action='store_true',
