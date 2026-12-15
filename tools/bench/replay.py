@@ -45,6 +45,7 @@ PRESS_RETRY_FRAMES = 4
 UNTIL_TAKEN_TRIES = 60
 CHECKPOINTS = True     # C1: PCSX2's state kept at each new screen and every CHECKPOINT_EVERY frames of a match
 CHECKPOINT_EVERY = 300
+FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
 SKIP_PAST_PRESSES = False  # a press PCSX2 went past after a press pressed again: not made (tests 413-429). Off since
                            # PCSX2's frame is found by its state (430: START at 1313 not made, the port's 1296 event missing)
@@ -1717,7 +1718,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # options; --resume-at F starts from the last one at or before the port's frame F instead of the boot.
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), sorted(
             a for a in sys.argv[2:] if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible')) and not a.replace(',', '').isdigit())
+                                                          '--visible', '--auto-resume')) and not a.replace(',', '').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -1749,6 +1750,23 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             lines.append(f'checkpoint at the port\'s frame {port_frame} (PCSX2 frame {frame_now()}): {cp_dir}')
 
         resume_n, gate_ref = 0, None
+        # C1 bis, --auto-resume: from the last checkpoint before the last run's first divergence (or its last one), a
+        # whole run from the boot once in FULL_EVERY runs (the checkpoints checked against a fresh run).
+        auto_path = os.path.join(cp_dir, 'auto.json')
+        auto = {'diverged': None, 'since_full': FULL_EVERY}
+        if getattr(args, 'auto_resume', False):
+            try:
+                with open(auto_path) as fh:
+                    auto.update(json.load(fh))
+            except (OSError, ValueError):
+                pass
+            if getattr(args, 'resume_at', None) is None and auto['since_full'] < FULL_EVERY - 1:
+                args.resume_at = (auto['diverged'] - 1) if auto['diverged'] else 10 ** 9
+                lines.append(f'--auto-resume: from the last checkpoint before the port\'s frame {args.resume_at + 1} '
+                             f'(run {auto["since_full"] + 2} of {FULL_EVERY} since a whole one)')
+            elif getattr(args, 'resume_at', None) is None:
+                lines.append(f'--auto-resume: a whole run from the boot (one in {FULL_EVERY})')
+        args._auto = (auto_path, auto)
         if getattr(args, 'resume_at', None) is not None:
             found = sorted(int(f[:-7]) for f in (os.listdir(cp_dir) if os.path.isdir(cp_dir) else [])
                            if f.endswith('.pickle') and int(f[:-7]) <= args.resume_at)
@@ -2236,6 +2254,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             lines.append(message)
             print('\n' + message, flush=True)
         print(flush=True)
+        if getattr(args, 'auto_resume', False):  # the outcome kept for the next --auto-resume
+            auto_path, auto = args._auto
+            diverged = getattr(args, '_diverged', None)
+            auto['diverged'] = diverged[1] if diverged else None
+            auto['since_full'] = 0 if resume_n == 0 else auto['since_full'] + 1  # from the boot: a whole run
+            os.makedirs(os.path.dirname(auto_path), exist_ok=True)
+            with open(auto_path, 'w') as fh:
+                json.dump(auto, fh)
         if resynced['moments']:
             lines.append(f'floats resynced from the port at {resynced["moments"]} moments: {resynced["words"]} words '
                          f'({resynced["words"] // resynced["moments"]} a time)')
@@ -2323,6 +2349,9 @@ def main():
                         help="PCSX2 started from the last checkpoint at or before the port's frame F (made by an earlier "
                              "run with the same program and options), not from the boot")
     parser.add_argument('--no-checkpoints', action='store_true', help='no checkpoint written')
+    parser.add_argument('--auto-resume', action='store_true',
+                        help='C1 bis: from the last checkpoint before the last run\'s first divergence; a whole run '
+                             f'from the boot once in {FULL_EVERY}')
     parser.add_argument('--save-elf', action='store_true', help="only write the disc's executable to results/<game>/")
     parser.add_argument('--retime', metavar='NEW',
                         help="only make the record NEW: NAME's presses moved to the port's pace under --port-env / "
