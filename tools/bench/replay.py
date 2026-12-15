@@ -1734,7 +1734,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 lines.append(f'--resume-at {args.resume_at}: no checkpoint of these options at or before it: from the boot')
             else:
                 f, cp = chosen
-                run_to(min(frame_now() + 30, 400))  # PCSX2 up (its first frames) before its state is loaded
+                # PCSX2 well into the game before its state is loaded: the game's serial known, its own settings (the
+                # game database's fixes) and patches on (15/12: loaded at the 30th frame, before the game started, the
+                # resumed runs parted from the full ones and from each other, the memory the same at the load)
+                run_to(min(max(frame_now(), 400), cp['frame'] - 1))
                 pause()
                 shutil.copy2(os.path.join(cp_dir, f'{f}.p2s'), os.path.join(states_dir, cp['slot']))
                 if not load_state(cp['frame']):
