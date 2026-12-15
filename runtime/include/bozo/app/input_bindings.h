@@ -101,6 +101,11 @@ namespace bozo::app::input
     void testRumble(int player);
     uint64_t rumbleTestUntil(int player);
 
+    // How far a stick moves before it counts (0..0.5 of its travel; 0.1 by default): below it the stick reads centred,
+    // which hides a resting stick's drift. Set by the game (a setting of its own), for every player and both sticks.
+    void setStickDeadZone(float fraction);
+    float stickDeadZone();
+
     // The devices as the window's thread sampled them for one evaluation.
     struct Devices
     {
