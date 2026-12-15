@@ -1177,7 +1177,7 @@ namespace bozo::app
                 for (int j = 0; j < 4; ++j)
                     r[j] = static_cast<uint32_t>(got[j]);
 #else
-                __cpuid(0x80000002u + i, r[0], r[1], r[2], r[3]);
+                __get_cpuid(0x80000002u + i, &r[0], &r[1], &r[2], &r[3]); // (MinGW's intrin.h has its own __cpuid)
 #endif
                 std::memcpy(words + 4 * i, r, sizeof(r));
             }
