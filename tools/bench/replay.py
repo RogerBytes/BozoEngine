@@ -66,6 +66,7 @@ STILL_BEFORE = 10   # a screen standing still: its picture this many frames befo
 GATE_MAX = 26       # (its fixed parts this close to the port's, 0-255, and no longer getting closer: the same menu 10-22, another one or a load 34 and up)
 FIXED_DIFF = 6      # a pixel of the port's picture that changes less than this in STILL_BEFORE frames: a fixed part
 FIXED_DARK = 16     # and brighter than this (a black part would also match a black load)
+MENU_SHARE = 0.1    # a press on a menu waits for its picture with this share of fixed parts or more (its frame, its text)
 FIXED_SHARE = 0.35  # a press waits when its picture is at least this share fixed parts (a menu 0.6-0.9; a match 0.1-0.25: never waits;
                     # 15/12: 0.39 for the Solo book still fading in, on 0.5.0 opened faster in the port than in PCSX2)
 RETRY_AFTER = 120   # a screen the port reached by a press, still not there in PCSX2 this many frames after: pressed again
@@ -73,7 +74,6 @@ RETRIES = 5
 GATE_SECONDS = 20   # at most this long waiting for a press's picture
 CURSOR_AFTER = 4    # PCSX2 run this many frames after a direction pressed again, before its cursor is read
 CURSOR_SETTLE = 20  # the port's memory after a screen's last direction, its cursor settled
-LIT_SHARE = 0.85    # before a menu's first direction: PCSX2's picture at least this bright for the port's (a fade-in done)
 SETTLED_FRAMES = 15 # a menu's words standing still this long: set up, its first direction can go
 CLOCK_WORDS = 200   # in-game counters (+1 a frame) read in PCSX2 to put a press on the port's frame exactly
 CLOCK_SPAN = 120    # a counter this far from the port's value or nearer is taken (a whole-run counter is far off)
@@ -1616,28 +1616,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             frames (12/12: the first direction on the character select fell while they were still being set up, the
             cursor one place short). PCSX2's frame then (paused): the presses after it keep their spacing from it."""
             values, since = cursor_values(words), frame_now()
-            # And PCSX2's picture as bright as the port's at the direction (15/12, 0.5.0: the character select still
-            # fading in in PCSX2, its menu words already standing still; the first directions fell in the fade).
-            from PIL import ImageStat
-            port_path = os.path.join(port_shots, f'frame_{press_frame}.png')
-            port_light = (ImageStat.Stat(pictures.frame_picture(port_path)).mean[0]
-                          if os.path.isfile(port_path) else None)
             resume()
             deadline = time.monotonic() + GATE_SECONDS
             waited = False
-            lit = port_light is None
             while time.monotonic() < deadline:
                 now_frame, now_values = frame_now(), cursor_values(words)
                 if now_values != values:
                     values, since, waited = now_values, now_frame, True
                 elif now_frame - since >= SETTLED_FRAMES:
-                    if not lit:
-                        picture = live_picture()
-                        if picture is not None and ImageStat.Stat(picture).mean[0] >= LIT_SHARE * port_light:
-                            lit = True
-                        else:
-                            waited = True
-                            continue
                     break
                 time.sleep(0.005)
             else:
@@ -1704,10 +1690,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # C1: checkpoints. PCSX2's state saved (its savestate and the replay's own state) at each new screen and every
         # CHECKPOINT_EVERY frames in a match, kept in runs/<game>/checkpoints/<record>/ under the port's program and the
         # options; --resume-at F starts from the last one at or before the port's frame F instead of the boot.
-        cp_dir = os.path.join(game['runs'], 'checkpoints', args.name)
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), sorted(
-            a for a in sys.argv[2:] if not a.startswith(('--resume-at', '--dumps')) and not a.replace(',', '').isdigit())
+            a for a in sys.argv[2:] if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
+                                                          '--visible')) and not a.replace(',', '').isdigit())
         ]).encode()).hexdigest()[:12]
+        # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
+        cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
         cp_last = {'k': None, 'frame': -10 ** 9}
 
         def cp_state():
@@ -2346,6 +2334,15 @@ def main():
     firsts = {next(f for f in downs if locate(anchors, f, strict=True)[0] == k) for k in
               {locate(anchors, f, strict=True)[0] for f in downs}}
     candidates |= firsts  # the first press on each screen: tested too (a still screen waits for its picture)
+    # One rule for the menus (15/12, 0.5.0: the Solo book and the character select ready sooner in the port; each of
+    # the three ways of placing a press (picture when still, the game's counters, the cursor's words) let some fall
+    # before PCSX2 showed it): every press on a menu (a screen of few presses, not a match) waits until PCSX2 shows
+    # what the port showed just before it; the counters and the cursor then only put it on its frame.
+    menu_presses = {}
+    for f in downs:
+        menu_presses.setdefault(locate(anchors, f, strict=True)[0], []).append(f)
+    menu_downs = {f for fs in menu_presses.values() if len(fs) <= MATCH_PRESSES for f in fs}
+    candidates |= menu_downs
     out_dir = os.path.join(game['results'], f'replay_{args.name}')
     if os.path.isdir(out_dir):
         shutil.rmtree(out_dir)
@@ -2373,7 +2370,7 @@ def main():
         if os.path.isfile(a) and os.path.isfile(b):
             before = pictures.frame_picture(a)
             mask, share = fixed_parts(before, pictures.frame_picture(b))
-            if share >= FIXED_SHARE:
+            if share >= (MENU_SHARE if f in menu_downs else FIXED_SHARE):
                 gates[f] = (before, mask)
     lines.append(f'presses that wait for PCSX2 to be there: {len(gates)} (' + ', '.join(str(f) for f in sorted(gates)) + ')')
     print(lines[-1], flush=True)
