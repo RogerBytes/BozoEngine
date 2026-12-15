@@ -58,5 +58,6 @@ ssh_host = "winboat"            # the Host of ~/.ssh/config
 msys2 = 'C:\msys64'
 # Run in MSYS2's bash (no double quotes): the fork's branch brought up to date, then its build script.
 command = "cd /c/sc3/recomp-v2 && git fetch origin && git checkout -f rae-support && git reset --hard origin/rae-support && bash scripts/fork_build.sh"
+pr_disc = "/c/Users/harry/Desktop/SoulCalibur III Arcade Edition PS2 PAL v0.3.iso"   # build.py --branch: the disc a PR is built for
 output = 'C:\sc3\build-rae03\SC3'   # the built game folder
 skip = ["disc.iso", "SCES_533.12", "Play SC3.cmd"]   # never copied (the disc and ELF are there already)

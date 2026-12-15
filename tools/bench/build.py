@@ -62,6 +62,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--no-install', action='store_true', help='build only')
     parser.add_argument('--install', action='store_true', help='install the last build only')
+    parser.add_argument('--branch', help="a branch of the fork (a pull request's) built alone in the VM's pr-check "
+                                          "folder, from its own tree, into build-pr-check (no install)")
     parser.add_argument('--check', action='store_true', help='check the VM and MSYS2, build nothing')
     parser.add_argument('--quiet', action='store_true', help='a build line now and then, not all of them')
     parser.add_argument('--get', metavar='PATH', help="a file of the VM (path in MSYS2's form, /c/...) copied to "
@@ -117,6 +119,14 @@ def main():
 
     if not args.install:
         command = build['command']
+        if args.branch:  # a pull request's branch of the fork, built alone from its own tree (no install)
+            import re as _re
+            if not _re.fullmatch(r'[A-Za-z0-9._/-]+', args.branch):
+                raise SystemExit('--branch: letters, digits, . _ / - only')
+            command = (f"cd /c/sc3/pr-check && git fetch https://github.com/RogerBytes/soulcaliburiii_recomp {args.branch} "
+                       f"&& git checkout -f FETCH_HEAD && git clean -fdq && python scripts/sc3_build.py --kit C:/sc3/kit2 "
+                       f"--disc '{build.get('pr_disc', '')}' --out C:/sc3/build-pr-check")
+            args.no_install = True
         if '"' in command:
             raise SystemExit('[build] command: no double quotes (it goes through the VM\'s command prompt)')
         print(f'building in the VM (about 20 minutes for a full build); the log: {log}', flush=True)
