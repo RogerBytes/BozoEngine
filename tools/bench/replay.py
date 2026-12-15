@@ -1740,37 +1740,51 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         menu_stats = {'frames': 0, 'same': 0, 'shifted': {}, 'apart': 0, 'said': 0, 'last_shift': None}
 
         def menu_frame_check(at):
-            """A0 (15/12): PCSX2 having played the port's frame `at` of a menu screen: the menus' counters and cursor
-            words against the port's at that frame; else the port's frame within MENU_SHIFT whose words they all are
-            (PCSX2's logic that many frames off: said when it changes); else apart (said, the run goes on)."""
+            """A0 (15/12): PCSX2 having played the port's frame `at` of a menu screen. The menus' counters
+            (MENU_COUNTERS: counts since the boot, the loads' lengths make them differ) lined up at the screen's first
+            frame compared here (their difference then kept); each frame after, a counter moving by one a frame in the
+            port tells how many frames PCSX2's logic is off since (said when it changes); the cursor words compared
+            with the port's at the frame PCSX2's logic is at (apart: said, the run goes on)."""
             ref = getattr(args, '_menu_frames', {})
             theirs = ref.get(at)
-            if not theirs:
+            if not theirs or not anchor_at:
                 return
-            words = sorted(theirs)
-            mine = {a: pine.read32(a) for a in words}
+            k = max(anchor_at)
+            counters_here = [a for a in MENU_COUNTERS if a in theirs]
+            cursor_words = [a for a in sorted(theirs) if a not in MENU_COUNTERS]
+            mine = {a: pine.read32(a) for a in theirs}
             menu_stats['frames'] += 1
-            if all(mine[a] == theirs[a] for a in words):
-                menu_stats['same'] += 1
+            base = menu_stats.setdefault('base', {})
+            if base.get('screen') != k:
+                base.clear()
+                base.update({'screen': k, 'at': at})
+                base.update({a: (mine[a] - theirs[a]) & 0xFFFFFFFF for a in counters_here})
                 menu_stats['last_shift'] = 0
+            # the frames PCSX2's logic is off: by a counter moving one a frame in the port here
+            d = 0
+            for a in counters_here:
+                before = ref.get(at - 1, {}).get(a)
+                if before is not None and (theirs[a] - before) & 0xFFFFFFFF == 1:
+                    d = ((mine[a] - theirs[a] - base[a] + 2 ** 31) & 0xFFFFFFFF) - 2 ** 31
+                    break
+            if abs(d) > MENU_SHIFT:
+                d = 0
+            if d != menu_stats['last_shift'] and menu_stats['said'] < 40:
+                menu_stats['said'] += 1
+                lines.append(f'A0: at the port\'s frame {at} (screen 0x{anchors[k][1]:x}), PCSX2\'s menu logic {d:+d} '
+                             f'frame(s) from the port\'s since the screen\'s first compared frame ({base["at"]})')
+            menu_stats['last_shift'] = d
+            menu_stats['shifted'][d] = menu_stats['shifted'].get(d, 0) + 1
+            other = ref.get(at + d, theirs)
+            apart = [a for a in cursor_words if a in other and mine[a] != other[a]]
+            if not apart:
+                menu_stats['same'] += 1
                 return
-            for d in sorted(range(-MENU_SHIFT, MENU_SHIFT + 1), key=abs):
-                other = ref.get(at + d)
-                if d and other and all(mine[a] == other.get(a) for a in words):
-                    menu_stats['shifted'][d] = menu_stats['shifted'].get(d, 0) + 1
-                    if menu_stats['last_shift'] != d and menu_stats['said'] < 40:
-                        menu_stats['said'] += 1
-                        lines.append(f'A0: at the port\'s frame {at}, PCSX2\'s menu words those of the port\'s frame '
-                                     f'{at + d} ({d:+d})')
-                    menu_stats['last_shift'] = d
-                    return
             menu_stats['apart'] += 1
-            menu_stats['last_shift'] = None
             if menu_stats['said'] < 40:
                 menu_stats['said'] += 1
-                apart = [a for a in words if mine[a] != theirs[a]]
-                lines.append(f'A0: at the port\'s frame {at}, menu words apart: ' + ', '.join(
-                    f'0x{a:x} PCSX2 {mine[a]} port {theirs[a]}' for a in apart[:6]))
+                lines.append(f'A0: at the port\'s frame {at} (screen 0x{anchors[k][1]:x}, the port\'s {at + d}), cursor '
+                             'words apart: ' + ', '.join(f'0x{a:x} PCSX2 {mine[a]} port {other[a]}' for a in apart[:6]))
 
         def cursor_values(words):
             """A menu's words in PCSX2: at their address, or (pointer, offset): through a pointer of the game's."""
@@ -2472,9 +2486,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         if random_frames:
             lines.append(f'random state followed frame by frame: {followed["frames"]} frames')
         if menu_stats['frames']:
-            lines.append(f'A0, the menus frame by frame: {menu_stats["frames"]} frames compared, {menu_stats["same"]} the '
-                         f'same, ' + ', '.join(f'{n} a frame {d:+d} off' for d, n in sorted(menu_stats['shifted'].items()))
-                         + f', {menu_stats["apart"]} apart')
+            lines.append(f'A0, the menus frame by frame: {menu_stats["frames"]} frames compared, {menu_stats["same"]} with '
+                         f'cursor words the same, {menu_stats["apart"]} apart; PCSX2\'s menu logic off by (frames: count) '
+                         + ', '.join(f'{d:+d}: {n}' for d, n in sorted(menu_stats['shifted'].items())))
         if random_draw:
             lines.append(f'DRAWS: {draw_count["same"]} the same as the port\'s, {draw_count["other"]} different '
                          f'(written over with the port\'s)')
