@@ -66,6 +66,9 @@ def main():
                                           "folder, from its own tree, into build-pr-check (no install)")
     parser.add_argument('--engine-branch', help="with --branch: a branch of the engine's fork (a pull request's) "
                                                  "built with it, in the VM's pr-engine folder (the pinned release otherwise)")
+    parser.add_argument('--try', dest='try_it', action='store_true',
+                        help="with --branch: its build installed into the Lutris game's folder to be played (the files "
+                             "that differ; build.py --install puts the usual build back)")
     parser.add_argument('--check', action='store_true', help='check the VM and MSYS2, build nothing')
     parser.add_argument('--quiet', action='store_true', help='a build line now and then, not all of them')
     parser.add_argument('--get', metavar='PATH', help="a file of the VM (path in MSYS2's form, /c/...) copied to "
@@ -142,7 +145,7 @@ def main():
                        f"&& python scripts/sc3_build.py --kit C:/sc3/kit2 "
                        f"--disc '{build.get('pr_disc', '')}' --out C:/sc3/build-pr-check"
                        + (" --engine C:/sc3/pr-engine" if args.engine_branch else ''))
-            args.no_install = True
+            args.no_install = not args.try_it
         if '"' in command:
             raise SystemExit('[build] command: no double quotes (it goes through the VM\'s command prompt)')
         print(f'building in the VM (about 20 minutes for a full build); the log: {log}', flush=True)
@@ -162,6 +165,8 @@ def main():
     _, _, _, config = port_run.find_game(port.get('lutris_game') or None, port['program'])
     target = os.path.dirname(config.get('game.exe', ''))
     output = build['output'].replace('\\', '/')
+    if args.branch:  # --try: the pull request's build (sc3_build.py --out C:/sc3/build-pr-check)
+        output = 'C:/sc3/build-pr-check/' + output.rstrip('/').rsplit('/', 1)[-1]
     skip = set(build.get('skip', []))
     code, listing = ssh(host, f'"{msys2}\\usr\\bin\\find.exe" "{output}" -type f -printf "%s %T@ %P\\n"', timeout=120)
     if code != 0:
