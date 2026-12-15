@@ -2782,8 +2782,11 @@ def main():
         # divergence, is the bench's (a press placed wrong), not the port's
         diverged = getattr(args, '_diverged', None)
         if diverged and report:
-            before = [r for r in report if (m := re.search(r"the port's frame (\d+)\)|the port [0-9a-f]+ at (\d+)", r))
-                      and (getattr(args, '_lined', None) or 0) <= int(m.group(1) or m.group(2)) <= diverged[1]]
+            lined_at = getattr(args, '_lined', None) or 0
+            # both changes of the gap in the lined-up match (15/12, test 522: the match's first press, its gap from the
+            # last menu press told as the bench's)
+            before = [r for r in report if (m := re.search(r"(\d+) in the port \(the port's frame (\d+)\)", r))
+                      and lined_at <= int(m.group(2)) - int(m.group(1)) and int(m.group(2)) <= diverged[1]]
             # (from the match's lining up only: in the menus a press waits for PCSX2's picture, its spacing another)
             if before:
                 lines.append(f'THE BENCH, likely: a press reached PCSX2\'s game at another spacing than the port\'s '
