@@ -1690,7 +1690,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # options; --resume-at F starts from the last one at or before the port's frame F instead of the boot.
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name)
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), sorted(
-            a for a in sys.argv[2:] if not a.startswith('--resume-at') and not a.isdigit())]).encode()).hexdigest()[:12]
+            a for a in sys.argv[2:] if not a.startswith(('--resume-at', '--dumps')) and not a.replace(',', '').isdigit())
+        ]).encode()).hexdigest()[:12]
         cp_last = {'k': None, 'frame': -10 ** 9}
 
         def cp_state():
@@ -1709,6 +1710,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                          key=lambda f: os.path.getmtime(os.path.join(states_dir, f)))
             os.makedirs(cp_dir, exist_ok=True)
             shutil.copy2(os.path.join(states_dir, newest), os.path.join(cp_dir, f'{port_frame}.p2s'))
+            with open(os.path.join(cp_dir, f'{port_frame}.ram'), 'wb') as fh:  # checked against at a resume
+                fh.write(pine.read_block(0, 32 * 1024 * 1024))
             with open(os.path.join(cp_dir, f'{port_frame}.pickle'), 'wb') as fh:
                 pickle.dump({'key': cp_key, 'n': n, 'frame': frame_now(), 'slot': newest, 'gate_ref': gate_ref,
                              'follow_until': follow_until, 'last_down': last_down, 'skip_checked': skip_checked,
@@ -1747,6 +1750,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     elif isinstance(target_obj, list):
                         target_obj[:] = value
                 state['paused'] = True
+                saved_ram = os.path.join(cp_dir, f'{f}.ram')
+                if os.path.isfile(saved_ram):  # PCSX2 loaded as it was saved: its memory the same, word for word
+                    now_ram = pine.read_block(0, 32 * 1024 * 1024)
+                    with open(saved_ram, 'rb') as fh:
+                        then_ram = fh.read()
+                    import numpy as np
+                    apart = [int(i) * 4 for i in np.flatnonzero(np.frombuffer(now_ram, '<u4') != np.frombuffer(then_ram, '<u4'))]
+                    lines.append(f'resume: PCSX2\'s memory after the load {len(apart)} word(s) apart from the saved one'
+                                 + (': ' + ', '.join(f'0x{i:x} {int.from_bytes(now_ram[i:i + 4], "little"):08x} was '
+                                                      f'{int.from_bytes(then_ram[i:i + 4], "little"):08x}'
+                                                      for i in apart[:24]) if apart else ''))
+                    print(lines[-1], flush=True)
                 resume_n, gate_ref = cp['n'], cp['gate_ref']
                 follow_until, last_down, skip_checked = cp['follow_until'], cp['last_down'], cp['skip_checked']
                 args._lined = cp['lined']
