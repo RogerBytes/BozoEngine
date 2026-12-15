@@ -45,6 +45,8 @@ PRESS_RETRY_FRAMES = 4
 UNTIL_TAKEN_TRIES = 60
 CHECKPOINTS = True     # C1: PCSX2's state kept at each new screen and every CHECKPOINT_EVERY frames of a match
 CHECKPOINT_EVERY = 300
+DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-per-frame',), ('--no-press-retry',),
+                   ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',))
 CP_VERSION = 2  # raised by hand: every checkpoint dropped
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
@@ -2417,6 +2419,15 @@ def main():
                         help="only make the record NEW: NAME's presses moved to the port's pace under --port-env / "
                              "--field-per-frame (retime.py), no comparison")
     bench_game.add_argument(parser)
+    parser.add_argument('--no-defaults', action='store_true',
+                        help='without the usual options (DEFAULT_OPTIONS): only the ones given')
+    # The usual options (15/12): each run with all of them unless --no-defaults, none forgotten on a command line. In
+    # sys.argv as given ones (the checkpoints' key the same as a run that gave them all).
+    if '--no-defaults' not in sys.argv:
+        for option in DEFAULT_OPTIONS:
+            # (a --pcsx2-set by its value: another one given keeps this one; the others by their name)
+            if (option[-1] if option[0] == '--pcsx2-set' else option[0]) not in sys.argv:
+                sys.argv += list(option)
     args = parser.parse_args()
     if args.save_elf:  # the disc's executable written to results/<game>/<its name> (to read the game's code)
         game = bench_game.load(args.game)
