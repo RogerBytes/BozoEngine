@@ -1842,6 +1842,16 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         clocked = True
                         lines.append(f'press at the port\'s frame {port_frame}: PCSX2 frame {target} by the game\'s '
                                      f'counters (screen 0x{anchors[k][1]:x} + {target - anchor_at[k]}, the port: + {delta})')
+                if downs and port_frame in gates and clocked and not lined:
+                    # On a menu, the counters agreeing is not enough: its picture waited for too (15/12, 0.5.0: the
+                    # counters put PCSX2 on the port's frame while it still showed the mode select, the port already
+                    # the Solo book; the direction fell before the book)
+                    ready = wait_ready(port_frame, k)
+                    if ready > target:
+                        lines.append(f'press at the port\'s frame {port_frame}: PCSX2\'s picture came {ready - target} '
+                                     f'frame(s) after the counters\' frame')
+                        target = ready
+                        gate_ref = (k, port_frame, target)
                 if downs and port_frame in gates and not clocked:
                     run_to(target - MARGIN)
                     pause()
