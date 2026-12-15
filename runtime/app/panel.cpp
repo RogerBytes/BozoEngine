@@ -247,6 +247,7 @@ namespace bozo::app
         int controlsPlayer = 0;
         bool controlsKeyboard = false; // Controls shows the keyboard and mouse (else the controller)
         bool controlsPicked = false;   // controlsKeyboard chosen (else: the keyboard when no controller is plugged in)
+        bool focusBody = false; // Right on a section: its first setting focused (drawSettings)
         int bindingAction = -1; // the action an Add waits an input for (-1: none), on controlsKeyboard's device
         double gameFps = 0.0, presentFps = 0.0, frameMs = 0.0;
 
@@ -745,6 +746,7 @@ namespace bozo::app
         ImGui::BeginChild("##sections", ImVec2(navWidth, size.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
         {
             ImDrawList *draw = ImGui::GetWindowDrawList();
+            std::string intoSection;
             const auto item = [&](const char *name, bool selected, uint32_t colour)
             {
                 const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -752,6 +754,11 @@ namespace bozo::app
                 // EnableNav: ImGui leaves an InvisibleButton out of the keyboard's and the gamepad's moves (1.92); without it
                 // a controller moved neither through the sections nor into one (only LB / RB changed it).
                 const bool pressed = ImGui::InvisibleButton(name, box, ImGuiButtonFlags_EnableNav);
+                // Right on a section: into its settings (that section shown, its first setting focused). ImGui's own move
+                // from the list kept to the list in the sections with a long body (Video, Controls, a port's tab).
+                if (ImGui::IsItemFocused() && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) ||
+                                               ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)))
+                    intoSection = name;
                 const bool hovered = ImGui::IsItemHovered();
                 // The selected one: its whole left edge in the accent, following its rounded corners (the accent's item,
                 // then the soft fill over all of it but that edge).
@@ -777,6 +784,11 @@ namespace bozo::app
                 ImGui::SetCursorPosX(10.0f * u);
                 if (item(name.c_str(), name == section, p.dim))
                     select(name);
+            }
+            if (std::find(sections.begin(), sections.end(), intoSection) != sections.end())
+            {
+                select(intoSection);
+                focusBody = true;
             }
             ImGui::SetCursorPos(ImVec2(10.0f * u, size.y - ImGui::GetFrameHeight() - 26.0f * u));
             if (item("Quit game", false, IM_COL32(0xe0, 0x7a, 0x6e, 0xff)))
@@ -837,6 +849,11 @@ namespace bozo::app
         ImGui::SetCursorPos(ImVec2(contentX, bodyTop));
         ImGui::BeginChild("##body", ImVec2(contentWidth, size.y - bodyTop - footerHeight - 4.0f * u), ImGuiChildFlags_NavFlattened);
         ImGui::PushItemWidth(-FLT_MIN);
+        if (focusBody)
+        {
+            ImGui::SetKeyboardFocusHere(); // the section's first setting
+            focusBody = false;
+        }
         if (section == "Video")
             drawVideoTab();
         else if (section == "Controls")
