@@ -1741,7 +1741,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # CP_VERSION in the key: raised by hand to drop them all.
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in sys.argv[2:] if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume')) and not a.replace(',', '').isdigit())
+                                                          '--visible', '--auto-resume', '--full')) and not a.replace(',', '').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -1785,7 +1785,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     auto.update(json.load(fh))
             except (OSError, ValueError):
                 pass
-            if getattr(args, 'resume_at', None) is None and auto['since_full'] < FULL_EVERY - 1:
+            if getattr(args, 'resume_at', None) is None and auto['since_full'] < FULL_EVERY - 1 \
+                    and not getattr(args, 'full', False):
                 args.resume_at = (auto['diverged'] - 1) if auto['diverged'] else 10 ** 9
                 lines.append(f'--auto-resume: from the last checkpoint before the port\'s frame {args.resume_at + 1} '
                              f'(run {auto["since_full"] + 2} of {FULL_EVERY} since a whole one)')
@@ -2419,6 +2420,8 @@ def main():
                         help="only make the record NEW: NAME's presses moved to the port's pace under --port-env / "
                              "--field-per-frame (retime.py), no comparison")
     bench_game.add_argument(parser)
+    parser.add_argument('--full', action='store_true',
+                        help='--auto-resume: this run from the boot (a whole one), its checkpoints the new ones')
     parser.add_argument('--no-defaults', action='store_true',
                         help='without the usual options (DEFAULT_OPTIONS): only the ones given')
     # The usual options (15/12): each run with all of them unless --no-defaults, none forgotten on a command line. In
