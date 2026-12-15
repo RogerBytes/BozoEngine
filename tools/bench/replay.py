@@ -1726,7 +1726,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # C1: checkpoints. PCSX2's state saved (its savestate and the replay's own state) at each new screen and every
         # CHECKPOINT_EVERY frames in a match, kept in runs/<game>/checkpoints/<record>/ under the port's program and the
         # options; --resume-at F starts from the last one at or before the port's frame F instead of the boot.
-        cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), sorted(
+        # the bench's own code and the game's state.txt in the key too (15/12, test 515: checkpoints written by a run
+        # of a change since taken back, its selection gone elsewhere, were resumed from by the next runs)
+        own = [hashlib.sha1(open(p, 'rb').read()).hexdigest() for p in
+               (os.path.abspath(__file__), os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+               if os.path.isfile(p)]
+        cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), own, sorted(
             a for a in sys.argv[2:] if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
                                                           '--visible', '--auto-resume')) and not a.replace(',', '').isdigit())
         ]).encode()).hexdigest()[:12]
