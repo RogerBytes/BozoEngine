@@ -14,12 +14,14 @@
 #include "bozo/app/app.h"
 #include "bozo/app/frame_pacer.h"
 #include "bozo/app/input_bindings.h"
+#include "bozo/audio/meter.h"
 #include "bozo/app/live_debug.h"
 #include "bozo/app/settings_tabs.h"
 #include "bozo/app/video_settings.h"
 #include "bozo/app/window.h"
 #include "bozo/render/gl.h"
 #include "bozo/render/renderer.h"
+#include "bozo/render/texture_replace.h"
 
 #include <SDL3/SDL.h>
 
@@ -1210,6 +1212,37 @@ namespace bozo::app
                    debug::latency, latencyEnv);
         if (const char *watch = std::getenv("BOZO_WATCH"); watch && *watch)
             ImGui::TextDisabled("Watched (BOZO_WATCH, [watch] lines): %s", watch);
+        ui::heading("Texture pack");
+        {
+            render::TextureReplacements &pack = render::TextureReplacements::instance();
+            bool list = pack.listMissing();
+            static const std::string file = (userDirectory() / "textures_without_hd.txt").string();
+            if (ui::toggleRow("Textures without HD", "The textures drawn with no replacement from the pack, each listed once "
+                                                     "in the user folder's textures_without_hd.txt (also written as PNG files "
+                                                     "when the texture dump is on), for the pack's authors.",
+                              &list))
+                pack.setListMissing(list, file);
+            if (list && pack.active())
+                ImGui::TextDisabled("%llu this session", static_cast<unsigned long long>(pack.missing()));
+            else if (list)
+                ImGui::TextDisabled("No texture pack on.");
+        }
+        ui::heading("Sound");
+        {
+            // The mixer's peaks, held a second (meter.h): 0 while the game runs, a silence.
+            static int shownOut = 0, shownIn = 0;
+            static std::chrono::steady_clock::time_point since{};
+            const auto t = std::chrono::steady_clock::now();
+            if (t - since >= std::chrono::seconds(1))
+            {
+                shownOut = audio::meter::take(audio::meter::output);
+                shownIn = audio::meter::take(audio::meter::input);
+                since = t;
+            }
+            const auto dbfs = [](int peak) { return peak > 0 ? 20.0 * std::log10(peak / 32767.0) : -INFINITY; };
+            ImGui::TextDisabled("Mixer's level: all %.1f dBFS, streamed input %.1f dBFS (peaks over a second)",
+                                dbfs(shownOut), dbfs(shownIn));
+        }
         ui::heading("This computer");
         ImGui::TextDisabled("Processor: %s", processor.empty() ? "unknown" : processor.c_str());
         if (const std::function<void()> port = ui::debugOptions())

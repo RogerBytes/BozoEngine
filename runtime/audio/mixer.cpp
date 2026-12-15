@@ -3,6 +3,7 @@
 //
 // The native sound mixer (bozo/audio/mixer.h; behaviour: docs/specs/libraries.md section 15.14).
 #include "bozo/audio/mixer.h"
+#include "bozo/audio/meter.h"
 
 #include "bozo/audio/port_stream.h"
 
@@ -867,6 +868,7 @@ namespace bozo::audio
 
     void Mixer::mix(int16_t *out, size_t frames)
     {
+        int outputPeak = 0, inputPeak = 0; // the sound meter (bozo/audio/meter.h)
         for (size_t frame = 0; frame < frames; ++frame)
         {
             // Group 0's output goes into group 1 (as its external input, through group 1's master volume).
@@ -884,6 +886,7 @@ namespace bozo::audio
                     {
                         const uint8_t *p = in.memory + at + static_cast<uint32_t>(side) * 512u;
                         input[side] = mul15(static_cast<int16_t>(static_cast<uint16_t>(p[0] | (p[1] << 8u))), in.volume[side]);
+                        inputPeak = std::max(inputPeak, std::abs(static_cast<int>(input[side])));
                     }
                     ++in.position;
                     const uint32_t half = in.samples / 2u;
@@ -908,6 +911,7 @@ namespace bozo::audio
                         const uint8_t *p = &m_memory[at + static_cast<uint32_t>(side) * 0x400u];
                         input[side] = mul15(static_cast<int16_t>(static_cast<uint16_t>(p[0] | (p[1] << 8u))),
                                             group.input.volume[side]);
+                        inputPeak = std::max(inputPeak, std::abs(static_cast<int>(input[side])));
                     }
                 }
                 for (int index = 0; index < kVoices; ++index)
@@ -998,8 +1002,11 @@ namespace bozo::audio
             out[frame * 2u] = static_cast<int16_t>(clamp16(mixed[0]));
             out[frame * 2u + 1u] = static_cast<int16_t>(clamp16(mixed[1]));
             m_stats.peak = std::max({m_stats.peak, std::abs(clamp16(mixed[0])), std::abs(clamp16(mixed[1]))});
+            outputPeak = std::max({outputPeak, std::abs(clamp16(mixed[0])), std::abs(clamp16(mixed[1]))});
             reachOutputIrq();
         }
+        meter::raise(meter::output, outputPeak);
+        meter::raise(meter::input, inputPeak);
     }
 
     // The SPU2 writes each output sample back to its memory, at the same position (0-511) of 512-sample rings: the voice
