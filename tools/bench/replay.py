@@ -74,6 +74,7 @@ RETRIES = 5
 GATE_SECONDS = 20   # at most this long waiting for a press's picture
 CURSOR_AFTER = 4    # PCSX2 run this many frames after a direction pressed again, before its cursor is read
 CURSOR_SETTLE = 20  # the port's memory after a screen's last direction, its cursor settled
+LIT_SHARE = 0.85    # a menu press on a picture fading in: PCSX2's at least this bright for the port's (its fade done)
 SETTLED_FRAMES = 15 # a menu's words standing still this long: set up, its first direction can go
 CLOCK_WORDS = 200   # in-game counters (+1 a frame) read in PCSX2 to put a press on the port's frame exactly
 CLOCK_SPAN = 120    # a counter this far from the port's value or nearer is taken (a whole-run counter is far off)
@@ -1545,6 +1546,24 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             the screen on, running until PCSX2's picture is the port's just before it (STILL_BEFORE frames: the press's
             own effect left out), close and no longer getting closer, at most GATE_SECONDS (a picture that never
             matches, a moving background: pressed anyway). Then paused: the frame this press goes on."""
+            if gates[port_frame][0] == 'light':
+                from PIL import ImageStat
+                wanted = LIT_SHARE * gates[port_frame][1]
+                resume()
+                deadline = time.monotonic() + GATE_SECONDS
+                lights = []
+                while time.monotonic() < deadline:
+                    picture = live_picture()
+                    if picture is None:
+                        continue
+                    lights.append(ImageStat.Stat(picture).mean[0])
+                    if lights[-1] >= wanted and len(lights) >= 2 and lights[-1] <= lights[-2] + 1.0:
+                        break
+                else:
+                    lines.append(f'press at the port\'s frame {port_frame}: PCSX2\'s picture never as bright as the '
+                                 f'port\'s ({lights[-1] if lights else "none"} for {wanted:.1f}), pressed anyway')
+                pause()
+                return frame_now()
             reference, mask = gates[port_frame]
             history = []
 
@@ -2369,9 +2388,14 @@ def main():
         a, b = (os.path.join(run1, 'shots', f'frame_{g}.png') for g in (f - STILL_BEFORE, f))
         if os.path.isfile(a) and os.path.isfile(b):
             before = pictures.frame_picture(a)
-            mask, share = fixed_parts(before, pictures.frame_picture(b))
+            at_press = pictures.frame_picture(b)
+            mask, share = fixed_parts(before, at_press)
             if share >= (MENU_SHARE if f in menu_downs else FIXED_SHARE):
                 gates[f] = (before, mask)
+            elif f in menu_downs:  # a menu still fading in in the port too (15/12, the character select's first
+                # direction): PCSX2 waits until its picture is as bright as the port's at the press (its fade done)
+                from PIL import ImageStat
+                gates[f] = ('light', ImageStat.Stat(at_press).mean[0])
     lines.append(f'presses that wait for PCSX2 to be there: {len(gates)} (' + ', '.join(str(f) for f in sorted(gates)) + ')')
     print(lines[-1], flush=True)
     # The game's random state (discover.py): the port's value just before each press on a menu (the first on each
