@@ -6,10 +6,13 @@
 // onAudio, once a game frame); the device plays it a short, steady time later.
 //
 // The EE clock and the PC's clock drift apart (an NTSC field is 1/59.94 s, the frames are held to 60.0 a second; the
-// sound card's crystal is its own), so the stream's frequency ratio follows the queue: a little faster when it fills
-// beyond the target, slower when it drains (at most 1%: no pitch change anyone hears). What arrives while the queue is
-// far beyond the target (the game ran ahead of real time) is dropped; when the queue runs dry the device plays
-// silence and the underrun is counted.
+// sound card's crystal is its own: a few tenths of a percent at most), so the stream's frequency ratio follows the
+// queue's smoothed level: a little faster when it is beyond the target, slower when below, at most 0.3% (5 cents, a
+// pitch change no one hears; 1% let a queue that a few slow frames had drained play a sixth of a semitone flat for a
+// second, music going off-key, issue Steambot #141). What arrives while the queue is far beyond the target (the game
+// ran ahead of real time) is dropped. When the queue runs dry (the game fell behind real time: a slow frame, a load),
+// the device plays silence, the underrun is counted, and the device is paused until the queue is back at its target:
+// one short gap, not silence in each device period until the ratio has filled it again (a crackle, Steambot #137).
 #pragma once
 
 #include <cstddef>
@@ -20,9 +23,12 @@ namespace bozo::app
 {
     struct AudioOptions
     {
-        double latencyMs = 32.0;   // the queue's target (the device's own buffer comes on top)
+        // The queue's target (the device's own buffer comes on top), its level halfway between two pushes: a push comes
+        // once a game frame, so at 30 frames a second the queue saws 33 ms around it. At 32 ms it ran dry at each frame
+        // more than 15 ms late.
+        double latencyMs = 50.0;
         uint32_t deviceFrames = 512; // the device's buffer asked of SDL (frames at 48 kHz: 10.7 ms)
-        double maxQueueMs = 64.0;  // beyond this, what is pushed is dropped until the queue is back at its target
+        double maxQueueMs = 150.0; // beyond this, what is pushed is dropped until the queue is back at its target
         bool stats = false;        // every 2 s on stderr: queue, latency, ratio, underruns, drops
         int rate = 48000;          // what push() is given: frames a second (the device converts)
     };
@@ -50,6 +56,7 @@ namespace bozo::app
             uint64_t pushed = 0, dropped = 0;  // frames
             uint64_t underruns = 0;            // device requests the queue could not fill
             uint64_t missing = 0;              // frames of silence those requests got
+            uint64_t refills = 0;              // times the queue ran dry and the device waited for it to fill again
             double queueMs = 0, minQueueMs = 0, maxQueueMs = 0; // the queue now, and its range since the device started
             double deviceMs = 0;               // the device's buffer
             double ratio = 1;                  // the stream's frequency ratio now

@@ -29,7 +29,8 @@ engine makes: IOP clock, export, arguments, result), `BOZO_SND989_PHASE` / `BOZO
 - **Written fresh (BozoEngine):**
   - `bozo/app/audio_device.h` (`bozo_app`): the SDL3 stream at 48 kHz stereo on the default device, pushed once a frame
     by the game's thread, a 32 ms queue target on a 512-frame device buffer, the frequency ratio following the queue
-    (at most 1%), drops beyond 160 ms, underruns counted from SDL's request callback.
+    (at most 1%), drops beyond 160 ms, underruns counted from SDL's request callback. (Since: a 50 ms target, the
+    ratio within 0.3%, drops beyond 150 ms, and a queue that ran dry refilled to its target before it plays again.)
   - `bozo/audio/wav.h` (`bozo_audio`): the WAV writer (header kept up to date every second).
   - `snd989::Engine`: what 989SND does that only the output hears, read from `989SND.IRX`: StartSoundSystem's libsd
     setup, SetMasterVolume's voices and core 1's master volume, the reverb's attributes, depth and 10-tick enable, the
