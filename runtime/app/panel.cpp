@@ -26,6 +26,7 @@
 #include <SDL3/SDL.h>
 
 #include "imgui.h"
+#include "imgui_internal.h" // the navigation's window and item (Left back to the list)
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl3.h"
 
@@ -258,6 +259,10 @@ namespace bozo::app
         int controlsPlayer = 0;
         bool controlsKeyboard = false; // Controls shows the keyboard and mouse (else the controller)
         bool controlsPicked = false;   // controlsKeyboard chosen (else: the keyboard when no controller is plugged in)
+        bool focusBody = false; // Right on a section: its first setting focused (drawSettings)
+        bool focusSection = false; // Left with nothing more on the left in a section: back to its name in the list
+        ImGuiID leftFrom = 0;      // the setting Left was pressed on, and when (-1: none)
+        int leftAt = -1;
         int bindingAction = -1; // the action an Add waits an input for (-1: none), on controlsKeyboard's device
         double gameFps = 0.0, presentFps = 0.0, frameMs = 0.0;
 
@@ -761,11 +766,25 @@ namespace bozo::app
         ImGui::BeginChild("##sections", ImVec2(navWidth, size.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
         {
             ImDrawList *draw = ImGui::GetWindowDrawList();
+            std::string intoSection;
             const auto item = [&](const char *name, bool selected, uint32_t colour)
             {
                 const ImVec2 at = ImGui::GetCursorScreenPos();
                 const ImVec2 box(navWidth - 20.0f * u, ImGui::GetFrameHeight() + 8.0f * u);
-                const bool pressed = ImGui::InvisibleButton(name, box);
+                // EnableNav: ImGui leaves an InvisibleButton out of the keyboard's and the gamepad's moves (1.92); without it
+                // a controller moved neither through the sections nor into one (only LB / RB changed it).
+                const bool pressed = ImGui::InvisibleButton(name, box, ImGuiButtonFlags_EnableNav);
+                if (selected && focusSection) // (SetKeyboardFocusHere did not leave the section's settings)
+                {
+                    ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+                    ImGui::SetNavCursorVisibleAfterMove();
+                    focusSection = false;
+                }
+                // Right on a section: into its settings (that section shown, its first setting focused). ImGui's own move
+                // from the list kept to the list in the sections with a long body (Video, Controls, a port's tab).
+                if (ImGui::IsItemFocused() && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) ||
+                                               ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)))
+                    intoSection = name;
                 const bool hovered = ImGui::IsItemHovered();
                 // The selected one: its whole left edge in the accent, following its rounded corners (the accent's item,
                 // then the soft fill over all of it but that edge).
@@ -791,6 +810,11 @@ namespace bozo::app
                 ImGui::SetCursorPosX(10.0f * u);
                 if (item(name.c_str(), name == section, p.dim))
                     select(name);
+            }
+            if (std::find(sections.begin(), sections.end(), intoSection) != sections.end())
+            {
+                select(intoSection);
+                focusBody = true;
             }
             ImGui::SetCursorPos(ImVec2(10.0f * u, size.y - ImGui::GetFrameHeight() - 26.0f * u));
             if (item("Quit game", false, IM_COL32(0xe0, 0x7a, 0x6e, 0xff)))
@@ -835,7 +859,7 @@ namespace bozo::app
             const float side = ImGui::GetFrameHeight();
             ImGui::SetCursorPos(ImVec2(size.x - side - 14.0f * u, 14.0f * u));
             const ImVec2 at = ImGui::GetCursorScreenPos();
-            if (ImGui::InvisibleButton("##close", ImVec2(side, side)))
+            if (ImGui::InvisibleButton("##close", ImVec2(side, side), ImGuiButtonFlags_EnableNav))
                 settings = false;
             ImGui::SetItemTooltip("Close (F2)");
             const bool hovered = ImGui::IsItemHovered();
@@ -851,6 +875,11 @@ namespace bozo::app
         ImGui::SetCursorPos(ImVec2(contentX, bodyTop));
         ImGui::BeginChild("##body", ImVec2(contentWidth, size.y - bodyTop - footerHeight - 4.0f * u), ImGuiChildFlags_NavFlattened);
         ImGui::PushItemWidth(-FLT_MIN);
+        if (focusBody)
+        {
+            ImGui::SetKeyboardFocusHere(); // the section's first setting
+            focusBody = false;
+        }
         if (section == "Video")
             drawVideoTab();
         else if (section == "Controls")
@@ -868,6 +897,30 @@ namespace bozo::app
                     tab.draw();
         ImGui::PopItemWidth();
         ImGui::Dummy(ImVec2(0.0f, 8.0f * u));
+        // The right stick scrolls a long section (up / down, faster the further it is pushed).
+        {
+            const float stick = ImGui::GetKeyData(ImGuiKey_GamepadRStickDown)->AnalogValue -
+                                ImGui::GetKeyData(ImGuiKey_GamepadRStickUp)->AnalogValue;
+            if (std::fabs(stick) > 0.15f && ImGui::GetScrollMaxY() > 0.0f)
+                ImGui::SetScrollY(std::clamp(ImGui::GetScrollY() + stick * 900.0f * u * ImGui::GetIO().DeltaTime, 0.0f,
+                                             ImGui::GetScrollMaxY()));
+        }
+        // Left on a setting with nothing on its left (ImGui's move left it where it was, two frames on): back to the
+        // section's name in the list.
+        {
+            const ImGuiContext &g = *ImGui::GetCurrentContext();
+            const bool here = g.NavWindow == ImGui::GetCurrentWindow();
+            if (here && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)))
+            {
+                leftFrom = g.NavId;
+                leftAt = ImGui::GetFrameCount();
+            }
+            else if (leftAt >= 0 && ImGui::GetFrameCount() >= leftAt + 2)
+            {
+                focusSection = here && g.NavId == leftFrom;
+                leftAt = -1;
+            }
+        }
         ImGui::EndChild();
 
         // ---- The footer: the hints, the section's buttons ----
@@ -1295,7 +1348,7 @@ namespace bozo::app
                 const ImVec2 max(at.x + (i + 1) * (width * 0.5f) - (i ? 4.0f * u : 2.0f * u), at.y + height - 4.0f * u);
                 ImGui::SetCursorScreenPos(min);
                 ImGui::PushID(i);
-                if (ImGui::InvisibleButton("##device", ImVec2(max.x - min.x, max.y - min.y)) && controlsKeyboard != (i == 1))
+                if (ImGui::InvisibleButton("##device", ImVec2(max.x - min.x, max.y - min.y), ImGuiButtonFlags_EnableNav) && controlsKeyboard != (i == 1))
                 {
                     controlsKeyboard = i == 1;
                     bindingAction = -1;

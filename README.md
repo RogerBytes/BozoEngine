@@ -28,8 +28,9 @@ without writing them:
   - the frame rate: the game's, the monitor's, a set rate or unlimited (as many as the PC draws, without vsync),
     above the game's with the frames between interpolated.
 - **A settings window made for a controller** (F2, or the gamepad's middle button): the game dimmed behind a panel,
-  its sections on the left (LB / RB step through them), each setting a row saying what it does, switches and side by
-  side choices instead of drop-down lists; `PS2X_UI_FONT` picks its font (the system's interface font by default).
+  its sections on the left (LB / RB step through them; the D-pad moves through the list, Right into a section, Left
+  back from its leftmost setting, the right stick scrolls a long one), each setting a row saying what it does, switches
+  and side by side choices instead of drop-down lists; `PS2X_UI_FONT` picks its font (the system's interface font by default).
   `bozo-panel-preview` (`tests/app/panel_preview.cpp`) draws it without a game, as a PNG.
 - **Play:** controls and gamepads rebound in the Controls tab, the controller's and the keyboard and mouse's apart
   (gamepad buttons named as the controller labels them),
