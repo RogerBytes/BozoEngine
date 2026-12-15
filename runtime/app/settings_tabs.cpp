@@ -41,7 +41,7 @@ namespace bozo::app::ui
 
     namespace
     {
-        std::function<void()> g_videoOptions;
+        std::function<void()> g_videoOptions, g_debugOptions;
         std::atomic<bool> g_upscaleOffWithPack{false};
     }
 
@@ -55,6 +55,18 @@ namespace bozo::app::ui
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         return g_videoOptions;
+    }
+
+    void registerDebugOptions(std::function<void()> draw)
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_debugOptions = std::move(draw);
+    }
+
+    std::function<void()> debugOptions()
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        return g_debugOptions;
     }
 
     void setUpscaleOffWithTexturePack(bool on)

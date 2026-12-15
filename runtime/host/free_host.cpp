@@ -2,6 +2,7 @@
 #include "bozo/host/free_host.h"
 
 #include "bozo/app/determinism.h"
+#include "bozo/app/live_debug.h"
 #include "bozo/app/log_later.h"
 #include "bozo/hash.h"
 #include "bozo/ops_mem.h"
@@ -860,6 +861,9 @@ namespace bozo::host
         soundDue_.store(false, std::memory_order_relaxed);
         ++stats_.frames;
         framesEnded_.store(stats_.frames, std::memory_order_relaxed);
+        // The press to picture latency: the frame that read the press, done.
+        if (app::debug::pressFrame.load(std::memory_order_acquire) == stats_.frames)
+            app::debug::pressDoneNs.store(frameEndNs_.load(std::memory_order_relaxed), std::memory_order_relaxed);
         libs_.framesEnded = static_cast<uint32_t>(stats_.frames);
         det::frameCounter().store(stats_.frames, std::memory_order_relaxed);
         d_->frameCompleted();

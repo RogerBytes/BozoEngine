@@ -31,6 +31,12 @@ namespace bozo::app::ui
     void registerVideoOptions(std::function<void()> draw);
     std::function<void()> videoOptions();
 
+    // Options a port adds to the settings window's Debug tab, drawn after the engine's (its measures, the processor's
+    // name). A second registration replaces the first; none: the engine's alone. A port's own tab named "Debug" is drawn
+    // there too, after them (one Debug tab).
+    void registerDebugOptions(std::function<void()> draw);
+    std::function<void()> debugOptions();
+
     // A port whose texture pack has every texture in HD: the textures' upscaling off and greyed out in the Video tab
     // while a texture pack is on. The saved factor takes effect again when the pack is off. Off by default.
     void setUpscaleOffWithTexturePack(bool on);

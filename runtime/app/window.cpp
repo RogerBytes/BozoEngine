@@ -9,6 +9,8 @@
 #include "bozo/app/device_pad.h"
 #include "bozo/app/frame_pacer.h"
 #include "bozo/app/input_bindings.h"
+#include "bozo/app/live_debug.h"
+#include "bozo/app/log_later.h"
 #include "bozo/app/panel.h"
 #include "dxgi_present.h"
 #include "reshade_bridge.h"
@@ -509,6 +511,14 @@ namespace bozo::app
                     video::handleEvent(event);
                 if (pad)
                     pad->handle(event);
+                // The press to picture latency: a press's own time (the event's, put on the steady clock), unless one is on
+                // its way to the screen already.
+                if ((event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat)) &&
+                    debug::latencyOn() && debug::pressFrame.load(std::memory_order_relaxed) == 0)
+                {
+                    const int64_t late = static_cast<int64_t>(SDL_GetTicksNS()) - static_cast<int64_t>(event.common.timestamp);
+                    debug::pressNs.store(debug::nowNs() - std::max<int64_t>(late, 0), std::memory_order_relaxed);
+                }
                 if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
                     quit = true;
                 else if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat)
@@ -1010,6 +1020,30 @@ namespace bozo::app
                 if (render::presentFlushes())
                     g.Flush();
                 SDL_GL_SwapWindow(window);
+            }
+            // The press to picture latency: the first present of the frame that read the press.
+            if (const uint64_t pressed = debug::pressFrame.load(std::memory_order_acquire); pressed != 0 && framesBefore >= pressed)
+            {
+                const int64_t shown = debug::nowNs(), at = debug::pressNs.load(std::memory_order_relaxed);
+                const int64_t read = debug::pressReadNs.load(std::memory_order_relaxed), done = debug::pressDoneNs.load(std::memory_order_relaxed);
+                static double sum = 0.0, worst = 0.0, toRead = 0.0, toDone = 0.0, toShow = 0.0;
+                static uint32_t counted = 0;
+                const double ms = (shown - at) / 1e6;
+                if (at != 0 && done != 0 && ms >= 0.0 && ms < 1000.0)
+                {
+                    sum += ms, worst = std::max(worst, ms), ++counted;
+                    toRead += (read - at) / 1e6, toDone += (done - read) / 1e6, toShow += (shown - done) / 1e6;
+                }
+                if (counted >= 20u)
+                {
+                    logLater("[latency] press to picture: mean %.1f ms, worst %.1f ms (%u presses): to the game's read %.1f, read to "
+                             "frame done %.1f, frame done to present %.1f\n",
+                             sum / counted, worst, counted, toRead / counted, toDone / counted, toShow / counted);
+                    sum = worst = toRead = toDone = toShow = 0.0;
+                    counted = 0;
+                }
+                debug::pressNs.store(0, std::memory_order_relaxed);
+                debug::pressFrame.store(0, std::memory_order_release);
             }
             // On the monitor's vsync at the game's rate (no frames between, not lockstep, a shown window): the present
             // waited out (glFinish after the swap returns at the refresh it lands on), so the driver queues no frames
