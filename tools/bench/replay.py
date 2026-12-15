@@ -41,6 +41,8 @@ TRANSIENT = 8       # a screen this many frames long or less is passed through, 
 PAD_LATER = False  # tried (14/12): pad changes a frame later in a lined-up match: the press at 1105 then late. Off.
 PRESS_RETRY_FRAMES = 4
 UNTIL_TAKEN_TRIES = 60
+SKIP_PAST_PRESSES = False  # a press PCSX2 went past after a press pressed again: not made (tests 413-429). Off since
+                           # PCSX2's frame is found by its state (430: START at 1313 not made, the port's 1296 event missing)
 UNTIL_TAKEN_SPAN = 150  # the port's frames after the press searched for PCSX2's state, after each press again
 UNTIL_TAKEN_LINE = 1  # after a press pressed again: PCSX2 about to play the port's frame of the same clock + this (14/12,
                       # test 416: + 1, the press at 1313 then reached PCSX2's game a frame before the port's; 417: + 2,
@@ -1749,7 +1751,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     now = advance()
                 if now > target:
                     lines.append(f'PCSX2 went past the frame of a press: {now} for {target} (port frame {port_frame})')
-                    if lined and getattr(args, 'press_until_taken', False) and any(kind == 'down' for kind, _ in todo[port_frame]):
+                    if (SKIP_PAST_PRESSES and lined and getattr(args, 'press_until_taken', False)
+                            and any(kind == 'down' for kind, _ in todo[port_frame])):
                         # PCSX2 lined up past this press (its state already the port's after it, by the match's clock
                         # after a press pressed again): not made late (14/12, test 412: made 16 frames late, the
                         # computer then played otherwise)
