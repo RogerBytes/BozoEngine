@@ -864,6 +864,41 @@ namespace bozo::host
         // The press to picture latency: the frame that read the press, done.
         if (app::debug::pressFrame.load(std::memory_order_acquire) == stats_.frames)
             app::debug::pressDoneNs.store(frameEndNs_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        // BOZO_WATCH=<address>[,...] (hexadecimal): the 32 bytes at each, logged at the end of each frame that changed them
+        // ("[watch] frame N 0xADDRESS: <hex> \"<text>\""): what wrote there, found by the frame, without a debugger.
+        {
+            struct Watch { uint32_t address; uint8_t last[32]; bool seen; };
+            static std::vector<Watch> watches = [] {
+                std::vector<Watch> out;
+                if (const char *e = std::getenv("BOZO_WATCH"))
+                    for (const char *p = e; *p;)
+                    {
+                        char *end = nullptr;
+                        const uint32_t address = static_cast<uint32_t>(std::strtoul(p, &end, 16)) & (kRamSize - 1u) & ~3u;
+                        if (end == p)
+                            break;
+                        out.push_back(Watch{std::min(address, kRamSize - 32u), {}, false});
+                        p = *end == ',' ? end + 1 : end;
+                    }
+                return out;
+            }();
+            const uint8_t *mem = d_->runtime().memory.ram();
+            for (Watch &w : watches)
+            {
+                if (w.seen && std::memcmp(w.last, mem + w.address, sizeof(w.last)) == 0)
+                    continue;
+                std::memcpy(w.last, mem + w.address, sizeof(w.last));
+                w.seen = true;
+                std::string hex, text;
+                for (uint8_t c : w.last)
+                {
+                    hex += std::format("{:02x}", c);
+                    text += c >= 32u && c < 127u ? static_cast<char>(c) : '.';
+                }
+                app::logLater("[watch] frame %llu 0x%08x: %s \"%s\"\n", static_cast<unsigned long long>(stats_.frames), w.address,
+                              hex.c_str(), text.c_str());
+            }
+        }
         libs_.framesEnded = static_cast<uint32_t>(stats_.frames);
         det::frameCounter().store(stats_.frames, std::memory_order_relaxed);
         d_->frameCompleted();

@@ -1208,6 +1208,8 @@ namespace bozo::app
         measureRow("Sound queue", "Every 2 s: the sound's queue, its latency, its underruns.", debug::audioStats, false);
         measureRow("Latency", "The pad's read to the frame's end, and a press to its picture on the screen (BOZO_LATENCY).",
                    debug::latency, latencyEnv);
+        if (const char *watch = std::getenv("BOZO_WATCH"); watch && *watch)
+            ImGui::TextDisabled("Watched (BOZO_WATCH, [watch] lines): %s", watch);
         ui::heading("This computer");
         ImGui::TextDisabled("Processor: %s", processor.empty() ? "unknown" : processor.c_str());
         if (const std::function<void()> port = ui::debugOptions())
