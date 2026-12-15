@@ -1,0 +1,84 @@
+// The netplay loopback test's game (tests/net/loopback_test.py runs two of these): the tiny program of
+// loopback_fixture.py on the free host with online co-op's command line, no window, no sound. It prints one line per
+// run (frames, the program's hash) and can write EE RAM for the comparison.
+#include "bozo/ee/dispatcher.h"
+#include "bozo/host/free_host.h"
+#include "bozo/net/lockstep.h"
+#include "bozo/port.h"
+
+#include "netguest_functions.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+int main(int argc, char **argv)
+{
+    bozo::host::FreeOptions opt;
+    opt.quiet = true;
+    opt.sound = false;
+    opt.gameTag = "NETGUEST";
+    std::string dumpRam, portVersion = "loopback-1";
+    bozo::net::CommandLine net;
+    for (int k = 1; k < argc; ++k)
+    {
+        const std::string a = argv[k];
+        const auto value = [&]() -> std::string { return k + 1 < argc ? std::string(argv[++k]) : std::string(); };
+        if (a == "--elf")
+            opt.elf = value();
+        else if (a == "--frames")
+            opt.frames = static_cast<uint32_t>(std::stoul(value()));
+        else if (a == "--pad-script")
+            opt.padScript = value();
+        else if (a == "--dump-ram")
+            dumpRam = value();
+        else if (a == "--port-version")
+            portVersion = value();
+        else if (net.consume(a, value))
+        {
+        }
+        else
+        {
+            std::fprintf(stderr, "usage: bozo-net-loopback-guest --elf guest.elf [--frames n] [--pad-script file] [--dump-ram file] "
+                                 "[--port-version v] [--net-host port | --net-join addr] [--net-hold] [--net-delay n] "
+                                 "[--net-loss p,r] [--net-corrupt frame]\n");
+            return 2;
+        }
+    }
+    if (opt.elf.empty())
+        return 2;
+    bozo::host::FreeHost host(opt);
+    bozo::ee::Dispatcher d(host);
+    d.setFunctions(netguest_function_table, netguest_function_count, netguest_resume_table, netguest_resume_count);
+    std::string error;
+    if (!host.setUp(d, netguest_external_table, netguest_external_count, nullptr, error))
+    {
+        std::fprintf(stderr, "setUp: %s\n", error.c_str());
+        return 2;
+    }
+    bozo::net::NetplayOptions options;
+    options.gameTag = opt.gameTag;
+    options.portVersion = portVersion;
+    options.hold = net.hold;
+    bozo::net::Lockstep lockstep(host, options);
+    if (!net.start(lockstep, error))
+    {
+        std::fprintf(stderr, "netplay: %s\n", error.c_str());
+        return 2;
+    }
+    const uint64_t frames = host.run();
+    lockstep.finish();
+    uint32_t hash = 0, counter = 0;
+    std::memcpy(&hash, d.runtime().memory.ram() + 0x181000, 4);
+    std::memcpy(&counter, d.runtime().memory.ram() + 0x181004, 4);
+    if (!dumpRam.empty())
+        if (FILE *f = std::fopen(dumpRam.c_str(), "wb"))
+        {
+            std::fwrite(d.runtime().memory.ram(), 1, 0x2000000u, f);
+            std::fclose(f);
+        }
+    std::printf("end: %llu frames, program frame %u, hash %08x, %s\n", static_cast<unsigned long long>(frames), counter, hash,
+                host.endReason().empty() ? "every thread ended" : host.endReason().c_str());
+    return host.endReason().rfind("FAULT", 0) == 0 ? 1 : 0;
+}

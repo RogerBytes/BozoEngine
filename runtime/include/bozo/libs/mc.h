@@ -36,6 +36,11 @@ namespace bozo::libs
         // change), else in memory only.
         void format(const std::string &hostDirectory, const McDate &date);
         const std::string &hostDirectory() const { return host_; }
+        // The card kept in memory from now on: nothing it changes reaches the host folder (a netplay session runs on
+        // a copy of the host's card, docs/netplay.md).
+        void detachHost() { host_.clear(); }
+        // Writes every entry into `folder` (the layout a host folder has); the number of files written.
+        size_t exportTo(const std::string &folder) const;
 
         // Paths are the card's ("BASCUS-97101/icon.sys"), without a leading slash.
         Entry *find(const std::string &path);
@@ -64,6 +69,9 @@ namespace bozo::libs
         uint32_t slotMask = 1; // accepted slot identifiers; the port selects any library-specific aliases
         McDate date; // the date new entries get (the deterministic one; the host's clock in the real runtime)
         std::string hostDirectory; // where cards live: <dir>/mc0, <dir>/mc1 (empty: in memory)
+        // Both cards in memory from now on (formatted first, from their host folders, if the game has not touched them
+        // yet): a netplay session never writes the player's real cards. Cards loaded afterwards (a state) stay in memory.
+        void makeVirtual(const McDate &date);
 
         // A card changed since the last sceMcGetInfo on its port (-1 at the first one after sceMcInit).
         std::array<bool, 2> known{};

@@ -574,7 +574,12 @@ namespace bozo::host
             throw ee::EndRun{};
         }
         if (soundDue_.load(std::memory_order_relaxed))
-            stallSound(ctx);
+        {
+            if (lockstep_.load(std::memory_order_relaxed))
+                soundDue_.store(false, std::memory_order_relaxed); // the sound engine moves on the EE clock only
+            else
+                stallSound(ctx);
+        }
         if (opt_.advanceLibrariesWhileStalled && opt_.sound && libs_.audioProvider)
         {
             const uint64_t at = ctx ? d_->now(ctx) : d_->now(), quarter = d_->kernel().field() / 4;
@@ -848,7 +853,7 @@ namespace bozo::host
         const uint64_t frame = stats_.frames;
         if (ctx && d_->currentDepth() == 0 && opt_.framePeriodCycles && d_->now(ctx)-lastFrameCycle_ < opt_.framePeriodCycles)
             port::accountCycles(&d_->runtime(),ctx,opt_.framePeriodCycles-(d_->now(ctx)-lastFrameCycle_));
-        if (opt_.hostTimeClock && opt_.realTime && ctx && d_->currentDepth() == 0)
+        if (opt_.hostTimeClock && opt_.realTime && !lockstep_.load(std::memory_order_relaxed) && ctx && d_->currentDepth() == 0)
         {
             // The EE clock's lag behind the host's time, over frames: a frame's own share is not charged (a game that
             // draws every other frame takes 24 ms then 1 ms and keeps its pace over the pair; charging the 24 ms broke
@@ -931,6 +936,8 @@ namespace bozo::host
             endReason_ = "stopped";
             throw ee::EndRun{};
         }
+        if (sync)
+            sync->frameEnded(stats_.frames);
     }
 
     // ---- Save states ----
@@ -947,6 +954,8 @@ namespace bozo::host
 
     void FreeHost::requestLoad(const std::string &path)
     {
+        if (sync && !sync->allowLoad(path))
+            return;
         {
             std::lock_guard lock(stateMutex_);
             loadFrom_ = path;
@@ -1001,6 +1010,13 @@ namespace bozo::host
 
     void FreeHost::atSafePoint()
     {
+        atSafePointState();
+        if (sync)
+            sync->safePoint();
+    }
+
+    void FreeHost::atSafePointState()
+    {
         std::string save, load;
         {
             std::lock_guard lock(stateMutex_);
@@ -1029,6 +1045,8 @@ namespace bozo::host
                 touched = true;
                 serializeAll(file);
                 report(true, std::format("loaded {} (frame {})", load, stats_.frames));
+                if (sync)
+                    sync->loaded();
             }
             catch (const std::exception &e)
             {
@@ -1081,6 +1099,97 @@ namespace bozo::host
             }
         }
         measureState();
+    }
+
+    // ---- Lockstep netplay ----
+
+    void FreeHost::setLockstep(bool on)
+    {
+        if (on == lockstep_.load(std::memory_order_relaxed))
+            return;
+        if (on)
+        {
+            savedModes_.determinism = det::enabled();
+            savedModes_.soundClock = libs_.snd.realTimeClock;
+            savedModes_.cdClock = libs_.cd.hostClock;
+            savedModes_.timerClock = libs_.timers.hostClock;
+            det::setEnabled(true);
+            libs_.snd.realTimeClock = false;
+            libs_.cd.hostClock = false;
+            libs_.timers.hostClock = nullptr;
+            libs_.mc.makeVirtual(libs_.mc.date);
+            soundDue_.store(false, std::memory_order_relaxed);
+            lockstep_.store(true, std::memory_order_relaxed);
+        }
+        else
+        {
+            lockstep_.store(false, std::memory_order_relaxed);
+            det::setEnabled(savedModes_.determinism);
+            libs_.snd.realTimeClock = savedModes_.soundClock;
+            libs_.cd.hostClock = savedModes_.cdClock;
+            libs_.timers.hostClock = savedModes_.timerClock;
+            lastHostClockNs_ = 0;
+        }
+    }
+
+    state::Archive FreeHost::captureState()
+    {
+        state::Archive a;
+        serializeAll(a);
+        return a;
+    }
+
+    bool FreeHost::restoreState(state::Archive &archive, std::string &error)
+    {
+        state::Archive backup;
+        bool backedUp = false;
+        try
+        {
+            if (unsaveable().empty())
+            {
+                serializeAll(backup);
+                backedUp = true;
+            }
+            serializeAll(archive);
+            return true;
+        }
+        catch (const std::exception &e)
+        {
+            error = e.what();
+            if (backedUp)
+            {
+                state::Archive restore(backup.data());
+                serializeAll(restore);
+                error += "; the state was put back as it was";
+            }
+            else
+                error += "; the run cannot continue";
+            return false;
+        }
+    }
+
+    uint64_t FreeHost::hashMemory()
+    {
+        // EE RAM (32 MB) then the scratchpad, as the reference's records take them.
+        return hash::xxh64(d_->runtime().memory.flat(), 0x2000000u + 0x4000u, 0);
+    }
+
+    uint64_t FreeHost::hashSections(const std::vector<std::string> &names)
+    {
+        uint64_t h = 0x9e3779b97f4a7c15ull;
+        if (names.empty() || !unsaveable().empty())
+            return h;
+        for (state::Section &s : sections_.all())
+        {
+            if (std::find(names.begin(), names.end(), s.name) == names.end())
+                continue;
+            state::Archive a;
+            a.begin(s.name.c_str());
+            s.serialize(a);
+            a.end();
+            h = hash::xxh64(a.data().data(), a.data().size(), h);
+        }
+        return h;
     }
 
     void FreeHost::measureState()

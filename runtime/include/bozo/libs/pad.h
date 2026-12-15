@@ -123,6 +123,19 @@ namespace bozo::libs
     struct PadState
     {
         PadInput *input = nullptr; // null: the pads in ports 1 and 2 connected and idle, no multitap slot used
+        // A player's controller as the game would read it at `frame` (the Libraries' framesEnded), whether or not the game
+        // ever opened that port: for a port's override that needs a player's input (a second player the port added to a
+        // single-player game, a remote player in a netplay session: bozo::net::remotePlayer()). Disconnected and idle
+        // when there is no input source or the player has no controller.
+        PadInputState peek(int player, uint32_t frame) const
+        {
+            PadInputState st;
+            if (input && player >= 0 && player < 4)
+                input->read(frame, player, st);
+            else
+                st.connected = false;
+            return st;
+        }
         // A measure (BOZO_LATENCY): when the game last read player 1's pad (steady clock, nanoseconds), 0: not yet.
         bool measureLatency = false;
         uint16_t latencyButtons = 0; // player 1's buttons at the last read the latency saw (a new press: one not in them)

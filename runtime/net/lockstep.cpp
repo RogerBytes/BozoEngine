@@ -1,0 +1,588 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Bozos (boubou666 and Arzaroth). MIT licence (see LICENSE at the repository root).
+#include "bozo/net/lockstep.h"
+
+#include "bozo/hash.h"
+#include "bozo/net/rules.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
+#ifndef BOZO_ENGINE_VERSION
+#define BOZO_ENGINE_VERSION "dev"
+#endif
+
+namespace bozo::net
+{
+    std::string platformName()
+    {
+#if defined(_WIN32)
+        const char *os = "windows";
+#elif defined(__APPLE__)
+        const char *os = "macos";
+#else
+        const char *os = "linux";
+#endif
+#if defined(__x86_64__) || defined(_M_X64)
+        const char *arch = "x64";
+#elif defined(__aarch64__) || defined(_M_ARM64)
+        const char *arch = "arm64";
+#else
+        const char *arch = "other";
+#endif
+        return std::string(os) + "-" + arch;
+    }
+
+    uint64_t executableHash()
+    {
+        static const uint64_t value = [] {
+            std::filesystem::path path;
+#if defined(_WIN32)
+            wchar_t buffer[32768];
+            const DWORD n = GetModuleFileNameW(nullptr, buffer, 32768);
+            if (n > 0 && n < 32768)
+                path = std::wstring(buffer, n);
+#else
+            std::error_code ec;
+            path = std::filesystem::read_symlink("/proc/self/exe", ec);
+#endif
+            std::ifstream in(path, std::ios::binary);
+            if (!in)
+                return uint64_t{0};
+            const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            return hash::xxh64(bytes.data(), bytes.size(), 0xb07ull);
+        }();
+        return value;
+    }
+
+    Lockstep::Lockstep(host::FreeHost &host, NetplayOptions options) : host_(host), options_(std::move(options))
+    {
+        autoRepair_ = options_.autoRepair;
+        host_.sync = this;
+    }
+
+    Lockstep::~Lockstep()
+    {
+        finish();
+        if (host_.sync == this)
+            host_.sync = nullptr;
+    }
+
+    std::shared_ptr<Session> Lockstep::session() const
+    {
+        std::lock_guard lock(m_);
+        return session_;
+    }
+
+    void Lockstep::say(const std::string &line)
+    {
+        {
+            std::lock_guard lock(m_);
+            message_ = line;
+        }
+        std::fprintf(stderr, "[netplay] %s\n", line.c_str());
+        if (options_.notify)
+            options_.notify(line);
+    }
+
+    // ---- the player's side ----
+
+    void Lockstep::attach(std::shared_ptr<Session> s)
+    {
+        s->onAttention = [this] { host_.requestSafePoint(); };
+        std::lock_guard lock(m_);
+        session_ = std::move(s);
+        exported_.clear();
+    }
+
+    namespace
+    {
+        BuildId buildOf(const NetplayOptions &o, uint32_t cap)
+        {
+            BuildId b;
+            b.game = o.gameTag;
+            b.engine = BOZO_ENGINE_VERSION;
+            b.port = o.portVersion;
+            b.platform = platformName();
+            b.hash = o.buildHash ? o.buildHash : executableHash();
+            b.cap = cap;
+            return b;
+        }
+    }
+
+    bool Lockstep::startHost(const HostSettings &settings, std::string &error)
+    {
+        if (session())
+        {
+            error = "a session is already open: leave it first";
+            return false;
+        }
+        SessionConfig c;
+        c.host = true;
+        c.port = settings.port;
+        c.delay = settings.delay;
+        c.hostSlot = settings.slot;
+        c.hashInterval = settings.hashInterval;
+        c.build = buildOf(options_, frameRate());
+        c.testLoss = testLoss_, c.testReorder = testReorder_;
+        auto s = std::make_shared<Session>();
+        s->onAttention = [this] { host_.requestSafePoint(); };
+        if (!s->start(c, error))
+            return false;
+        attach(s);
+        say("Hosting on UDP port " + std::to_string(s->status().port) + ": waiting for the other player.");
+        host_.requestSafePoint();
+        return true;
+    }
+
+    bool Lockstep::startJoin(const JoinSettings &settings, std::string &error)
+    {
+        if (session())
+        {
+            error = "a session is already open: leave it first";
+            return false;
+        }
+        SessionConfig c;
+        c.host = false;
+        c.remote = settings.address;
+        c.wantedSlot = settings.slot;
+        c.build = buildOf(options_, frameRate());
+        c.testLoss = testLoss_, c.testReorder = testReorder_;
+        auto s = std::make_shared<Session>();
+        s->onAttention = [this] { host_.requestSafePoint(); };
+        if (!s->start(c, error))
+            return false;
+        attach(s);
+        say("Joining " + settings.address);
+        host_.requestSafePoint();
+        return true;
+    }
+
+    void Lockstep::leave()
+    {
+        if (auto s = session())
+        {
+            s->stop("left");
+            host_.requestSafePoint(); // the game's thread finishes the teardown
+        }
+    }
+
+    void Lockstep::resync()
+    {
+        if (auto s = session(); s && s->config().host)
+            s->requestState("the host asked");
+    }
+
+    LockstepStatus Lockstep::status() const
+    {
+        LockstepStatus st;
+        std::shared_ptr<Session> s;
+        {
+            std::lock_guard lock(m_);
+            s = session_;
+            st.message = message_;
+            st.exportedCards = exported_;
+        }
+        st.hasSession = s != nullptr;
+        if (s)
+            st.session = s->status();
+        st.live = live_.load();
+        st.autoRepair = autoRepair_.load();
+        return st;
+    }
+
+    bool Lockstep::exportCards(std::string &folder)
+    {
+        if (options_.cardFolder.empty())
+            return false;
+        const std::time_t t = std::time(nullptr);
+        char stamp[32];
+        std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", std::localtime(&t));
+        const std::filesystem::path dir = std::filesystem::path(options_.cardFolder) / "netplay" / stamp;
+        size_t files = 0;
+        for (size_t p = 0; p < host_.libraries().mc.cards.size(); ++p)
+            files += host_.libraries().mc.cards[p].exportTo((dir / ("mc" + std::to_string(p))).string());
+        if (!files)
+            return false;
+        folder = dir.string();
+        std::lock_guard lock(m_);
+        exported_ = folder;
+        return true;
+    }
+
+    // ---- the game's thread ----
+
+    void Lockstep::enter(Session &s)
+    {
+        if (entered_)
+            return;
+        isHost_ = s.config().host;
+        host_.setLockstep(true);
+        libs::PadState &pad = host_.libraries().pad;
+        if (!netInput_ || queue_ != &s.inputs())
+        {
+            queue_ = &s.inputs();
+            netInput_ = std::make_unique<NetInput>(*queue_);
+        }
+        previousInput_ = pad.input;
+        netInput_->setLocal(previousInput_, 0);
+        netInput_->setSlots(s.localSlot(), s.remoteSlot());
+        pad.input = netInput_.get();
+        entered_ = true;
+    }
+
+    void Lockstep::teardown(const std::string &why)
+    {
+        std::shared_ptr<Session> s;
+        {
+            std::lock_guard lock(m_);
+            s = std::move(session_);
+        }
+        SessionStatus st;
+        if (s)
+            st = s->status();
+        if (entered_)
+        {
+            host_.libraries().pad.input = previousInput_;
+            host_.setLockstep(false);
+            entered_ = false;
+            std::string folder;
+            if (live_.load() && exportCards(folder))
+                std::fprintf(stderr, "[netplay] the session's memory cards were written to %s\n", folder.c_str());
+        }
+        live_ = false;
+        setLive(false);
+        setGuest(false);
+        setRemotePlayer(-1);
+        hashDue_ = -1;
+        waitingSafe_ = false;
+        if (s)
+            s->stop("closed");
+        if (s && st.sent)
+            std::fprintf(stderr,
+                         "[netplay] session: %llu packets sent, %llu received, %llu bad; rtt %.1f ms; %llu stalled frames (%.0f ms); "
+                         "hashes matched through frame %u; %u desyncs, %u repairs\n",
+                         static_cast<unsigned long long>(st.sent), static_cast<unsigned long long>(st.received),
+                         static_cast<unsigned long long>(st.badPackets), st.rttMs, static_cast<unsigned long long>(st.stalls),
+                         st.stalledMs, st.lastMatchedFrame, st.desyncs, st.repairs);
+        const std::string text = !st.text.empty() && st.ended ? st.text : why;
+        say("Online session over: " + (text.empty() ? why : text));
+    }
+
+    void Lockstep::startEpoch(Session &s, uint32_t frame)
+    {
+        interval_ = s.hashInterval(); // the host's (the guest is told in the Accept)
+        s.beginEpoch(frame);
+        nextLocal_ = frame + s.inputs().delay();
+        hashDue_ = -1;
+        live_ = true;
+        setRemotePlayer(s.remoteSlot());
+        setGuest(!s.config().host);
+        setLive(true);
+        waitingSafe_ = false;
+        say("Online co-op: playing (you are player " + std::to_string(s.localSlot() + 1) + ", delay " +
+            std::to_string(s.inputs().delay()) + " frames).");
+    }
+
+    void Lockstep::hostGiveState(Session &s)
+    {
+        enter(s);
+        if (const std::string why = host_.whyUnsaveable(); !why.empty())
+        {
+            // Try again at the next frame end: a movie or a native call is running.
+            if (!waitingSafe_)
+                say("Waiting for a safe moment to send the state (" + why + ").");
+            waitingSafe_ = true;
+            return;
+        }
+        waitingSafe_ = false;
+        live_ = false;
+        const uint32_t frame = static_cast<uint32_t>(host_.framesEnded());
+        state::Archive a;
+        try
+        {
+            a = host_.captureState();
+        }
+        catch (const std::exception &e)
+        {
+            s.stop("the state could not be saved");
+            teardown(std::string("the state could not be saved: ") + e.what());
+            return;
+        }
+        if (!s.offerState(a.data(), frame))
+        {
+            teardown("the other player is gone");
+            return;
+        }
+        say("Sending the state to the other player.");
+        for (;;)
+        {
+            std::string why;
+            const Session::Delivery d = s.delivery(why, 50);
+            if (d == Session::Delivery::Done)
+                break;
+            if (d == Session::Delivery::Failed)
+            {
+                teardown(why.empty() ? "the other player did not get the state" : why);
+                return;
+            }
+            if (host_.stopping())
+            {
+                teardown("the game stopped");
+                return;
+            }
+        }
+        // Both machines run from this frame, from this very state.
+        startEpoch(s, frame);
+    }
+
+    void Lockstep::guestTakeState(Session &s)
+    {
+        enter(s);
+        if (const std::string why = host_.whyUnsaveable(); !why.empty())
+        {
+            // A movie or a native call is running: the game goes on (not held to the other player) to a safe moment
+            // where it can take the state; its backup of itself needs one too.
+            if (!waitingSafe_)
+                say("Waiting for a safe moment to load the host's state (" + why + ").");
+            waitingSafe_ = true;
+            live_ = false;
+            return;
+        }
+        waitingSafe_ = false;
+        say("Receiving the host's state.");
+        std::vector<uint8_t> raw;
+        uint32_t frame = 0;
+        for (;;)
+        {
+            bool failed = false;
+            if (s.takeState(raw, frame, 50, failed))
+                break;
+            if (failed)
+            {
+                s.stateLoaded(false, "the state is corrupt");
+                teardown("the host's state arrived corrupt");
+                return;
+            }
+            if (s.ended())
+            {
+                teardown("");
+                return;
+            }
+            if (host_.stopping())
+            {
+                teardown("the game stopped");
+                return;
+            }
+        }
+        state::Archive archive(std::move(raw));
+        std::string error;
+        live_ = false;
+        if (!host_.restoreState(archive, error))
+        {
+            s.stateLoaded(false, error);
+            teardown("the host's state did not load: " + error);
+            return;
+        }
+        s.stateLoaded(true, "");
+        if (static_cast<uint32_t>(host_.framesEnded()) != frame)
+            std::fprintf(stderr, "[netplay] warning: the state is for frame %u, the game is at %llu\n", frame,
+                         static_cast<unsigned long long>(host_.framesEnded()));
+        startEpoch(s, static_cast<uint32_t>(host_.framesEnded()));
+    }
+
+    void Lockstep::safePoint()
+    {
+        auto s = session();
+        if (!s)
+            return;
+        // The other player left: the frames whose inputs arrived still play in lockstep, so both machines end on the same bytes.
+        if (s->ended() && !s->inputs().ready(static_cast<uint32_t>(host_.framesEnded())))
+        {
+            teardown("");
+            return;
+        }
+        const SessionState state = s->state();
+        if (state == SessionState::Listening || state == SessionState::Connecting)
+            return;
+        if (s->config().host)
+        {
+            if (s->needsState())
+            {
+                hostGiveState(*s);
+                return;
+            }
+        }
+        else if (s->stateIncoming())
+        {
+            guestTakeState(*s);
+            return;
+        }
+        if (!live_.load())
+            return;
+        Desync d;
+        if (s->takeDesync(d))
+        {
+            char text[200];
+            std::snprintf(text, sizeof text, "Desync at frame %u: %s differ (mine %016llx, theirs %016llx).", d.frame,
+                          d.ram ? (d.sections ? "EE RAM and the port's state" : "EE RAM") : "the port's state",
+                          static_cast<unsigned long long>(d.ram ? d.local.ram : d.local.sections),
+                          static_cast<unsigned long long>(d.ram ? d.remote.ram : d.remote.sections));
+            say(text);
+            if (s->config().host && autoRepair_.load())
+            {
+                s->requestState("desync");
+                hostGiveState(*s);
+                return;
+            }
+        }
+        const uint64_t frames = host_.framesEnded();
+        if (testCorruptAt_ && frames >= testCorruptAt_)
+        {
+            host_.eeRam()[0x00100000u] ^= 0x5Au;
+            testCorruptAt_ = 0;
+            say("Test: a byte of EE RAM was changed on purpose.");
+        }
+        if (hashDue_ >= 0 && static_cast<uint64_t>(hashDue_) == frames)
+        {
+            HashRecord h;
+            h.frame = static_cast<uint32_t>(frames);
+            h.ram = host_.hashMemory();
+            h.sections = host_.hashSections(options_.hashSections);
+            if (std::getenv("BOZO_NET_HASHLOG"))
+                std::fprintf(stderr, "[hash] %u %016llx\n", h.frame, static_cast<unsigned long long>(h.ram));
+            s->submitHash(h);
+        }
+        hashDue_ = -1;
+    }
+
+    void Lockstep::frameEnded(uint64_t frames)
+    {
+        auto s = session();
+        if (!s)
+            return;
+        if (s->ended() && !s->inputs().ready(static_cast<uint32_t>(frames)))
+        {
+            host_.requestSafePoint();
+            return;
+        }
+        if (!live_.load())
+        {
+            if (waitingSafe_)
+                host_.requestSafePoint();
+            if (options_.hold && !entered_)
+            {
+                // Held until the session is on: wait for the state to give or take (or the end), a few ms at a time.
+                while (!host_.stopping() && !s->waitAttention(50))
+                {
+                }
+                host_.requestSafePoint();
+            }
+            return;
+        }
+        const uint32_t delay = s->inputs().delay();
+        while (nextLocal_ <= frames + delay)
+        {
+            s->publishLocal(nextLocal_, netInput_->sampleLocal(nextLocal_));
+            ++nextLocal_;
+        }
+        if (interval_ && frames % interval_ == 0)
+        {
+            hashDue_ = static_cast<int64_t>(frames);
+            host_.requestSafePoint();
+        }
+        const Wait w = s->waitFrame(static_cast<uint32_t>(frames), [this] { return host_.stopping(); });
+        if (w == Wait::Ended || w == Wait::Interrupted)
+            host_.requestSafePoint();
+    }
+
+    bool Lockstep::allowLoad(const std::string &)
+    {
+        auto s = session();
+        if (!s || !(entered_ || live_.load()))
+            return true;
+        if (!s->config().host)
+        {
+            say("Only the host can load a state during an online session.");
+            return false;
+        }
+        return true;
+    }
+
+    void Lockstep::loaded()
+    {
+        auto s = session();
+        if (s && s->config().host && s->state() != SessionState::Listening)
+            s->requestState("the host loaded a state");
+    }
+
+    void Lockstep::finish()
+    {
+        auto s = session();
+        if (!s)
+            return;
+        if (s->running())
+            s->flush(3000);
+        teardown("the game ended");
+    }
+
+    // ---- the command line ----
+
+    bool CommandLine::consume(const std::string &arg, const std::function<std::string()> &value)
+    {
+        if (arg == "--net-host")
+        {
+            mode = Host;
+            const std::string v = value();
+            if (!v.empty())
+                host.port = static_cast<uint16_t>(std::stoul(v));
+        }
+        else if (arg == "--net-join")
+        {
+            mode = Join;
+            address = value();
+        }
+        else if (arg == "--net-delay")
+            host.delay = static_cast<uint8_t>(std::stoul(value()));
+        else if (arg == "--net-slot")
+            host.slot = join.slot = static_cast<uint8_t>(std::stoul(value()));
+        else if (arg == "--net-hash")
+            host.hashInterval = static_cast<uint16_t>(std::stoul(value()));
+        else if (arg == "--net-hold")
+            hold = true;
+        else if (arg == "--net-corrupt")
+            corruptAt = std::stoull(value());
+        else if (arg == "--net-loss")
+        {
+            const std::string v = value();
+            std::sscanf(v.c_str(), "%u,%u", &loss, &reorder);
+        }
+        else
+            return false;
+        return true;
+    }
+
+    bool CommandLine::start(Lockstep &lockstep, std::string &error) const
+    {
+        lockstep.setTestLoss(loss, reorder);
+        lockstep.setTestCorruption(corruptAt);
+        if (mode == Host)
+            return lockstep.startHost(host, error);
+        if (mode == Join)
+        {
+            JoinSettings j = join;
+            j.address = address;
+            return lockstep.startJoin(j, error);
+        }
+        return true;
+    }
+}

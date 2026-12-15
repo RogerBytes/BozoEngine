@@ -8,6 +8,7 @@
 #include "bozo/app/app.h"
 #include "bozo/app/device_pad.h"
 #include "bozo/app/frame_pacer.h"
+#include "bozo/net/rules.h"
 #include "bozo/app/input_bindings.h"
 #include "bozo/app/live_debug.h"
 #include "bozo/app/log_later.h"
@@ -340,12 +341,22 @@ namespace bozo::app
         };
         const auto saveState = [save = game.saveState, letStateThrough](int slot)
         {
+            if (bozo::net::guest())
+            {
+                notify("Online co-op: only the host saves and loads states");
+                return;
+            }
             save(slot);
             g_pictureSlot.store(slot, std::memory_order_relaxed);
             letStateThrough();
         };
         const auto loadState = [load = game.loadState, letStateThrough](int slot)
         {
+            if (bozo::net::guest())
+            {
+                notify("Online co-op: only the host saves and loads states");
+                return;
+            }
             load(slot);
             letStateThrough();
         };
@@ -353,6 +364,11 @@ namespace bozo::app
         // last picture (F12 takes it as it is); F10 then advances one frame.
         const auto togglePause = []
         {
+            if (bozo::net::live())
+            {
+                notify("Online co-op: the game cannot be paused");
+                return;
+            }
             const bool paused = !FramePacer::userPause().load(std::memory_order_acquire);
             FramePacer::pauseSteps().store(0u, std::memory_order_release);
             FramePacer::userPause().store(paused, std::memory_order_release);
@@ -361,7 +377,7 @@ namespace bozo::app
         };
         const auto frameAdvance = []
         {
-            if (FramePacer::userPause().load(std::memory_order_acquire))
+            if (!bozo::net::live() && FramePacer::userPause().load(std::memory_order_acquire))
                 FramePacer::pauseSteps().fetch_add(1u, std::memory_order_acq_rel);
         };
         if (game.saveState && game.loadState)
@@ -660,10 +676,10 @@ namespace bozo::app
                     }
                     return spans;
                 }();
-                bool held = (windowActions & (1u << (input::FastForward - input::kFirstWindowAction))) != 0;
+                bool held = !bozo::net::live() && (windowActions & (1u << (input::FastForward - input::kFirstWindowAction))) != 0;
                 const double at = seconds(start, Clock::now());
                 for (const auto &[from, to] : s_spans)
-                    held = held || (at >= from && at < to);
+                    held = held || (!bozo::net::live() && at >= from && at < to);
                 // Without the player's video settings (a scripted run): PS2X_FAST_FORWARD alone, 3x by default.
                 static const int s_fallback = []
                 {
