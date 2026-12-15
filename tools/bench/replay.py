@@ -323,6 +323,19 @@ def prune_runs(runs):
         print(f'disk: {gone} old folder(s) deleted (older than {PRUNE_HOURS} h), {freed:.1f} GB freed', flush=True)
 
 
+def load_padread(path):
+    """(call, buffer, bytes) of the game's read of the pad (games/<game>/state.txt: "padread <call's address> <buffer>
+    <bytes> [what]"), or None: in PCSX2 once a match is lined up, the call made to return at once (1) and the buffer
+    written by the bench before each frame with the port's bytes of that frame (15/12: PCSX2's pad, a virtual one,
+    read by its game 0 or 1 frame after the bench set it: a one-frame press lost at 1770)."""
+    if os.path.isfile(path):
+        for line in open(path, encoding='utf-8'):
+            m = re.match(r'padread\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s+(\d+)', line)
+            if m:
+                return int(m.group(1), 16), int(m.group(2), 16), int(m.group(3))
+    return None
+
+
 def load_phases(path):
     """[(address, bytes)] of words telling the game's phase (games/<game>/state.txt: "phase <address> <bytes> [what]",
     inside a check block): while one differs, a phase changed on one side first."""
@@ -1019,7 +1032,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     raise SystemExit('PCSX2 did not run again')
                 state['paused'] = False
 
+        pad_cur = {'f': None}  # padread: the port's frame whose pad bytes the next frame PCSX2 plays gets
+
         def advance():
+            pr = getattr(args, '_padread', None)
+            if pr and pr[4]['on'] and pad_cur['f'] is not None:
+                data = pr[3].get(pad_cur['f'])
+                if data is not None:
+                    for i in range(0, pr[2], 4):
+                        pine.write32(pr[1] + i, int.from_bytes(data[i:i + 4], 'little'))
+                    pr[4]['written'] += 1
+                pad_cur['f'] += 1
             before = pine.read32(frame_word)
             control.tap('CIRCLE', 0.05)
             deadline = time.monotonic() + 3
@@ -1586,6 +1609,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         f = port_frame - lag + 1 + i  # the port's frame PCSX2 plays now
                         if random_frames and (f - 1) in random_frames:
                             give_random(random_frames[f - 1], None)
+                        pad_inject(f)
                         advance()
                     lagged['frames'] += lag
                     lagged['times'] += 1
@@ -1736,6 +1760,25 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                              f'{len(history)} pictures), pressed anyway')
             pause()
             return frame_now()
+
+        def pad_inject(port_f):
+            """padread on: the port's frame PCSX2 is about to play (its pad bytes written by advance, the frames after
+            it counted on from there)."""
+            pad_cur['f'] = port_f
+
+        def pad_inject_start():
+            """padread: the call to the pad's read made to return 1 at once (addiu v0, zero, 1), the bench's bytes
+            then the game's."""
+            pr = getattr(args, '_padread', None)
+            if not pr or pr[4]['on']:
+                return
+            pine.write32(pr[0], 0x24020001)
+            if pine.read32(pr[0]) != 0x24020001:
+                lines.append(f'padread: the call at 0x{pr[0]:x} could not be written')
+                return
+            pr[4]['on'] = True
+            lines.append(f'padread: from PCSX2\'s frame {frame_now()}, the pad\'s read at 0x{pr[0]:x} left out, the '
+                         'port\'s pad bytes written before each frame')
 
         menu_stats = {'frames': 0, 'same': 0, 'shifted': {}, 'apart': 0, 'said': 0, 'last_shift': None}
 
@@ -2307,6 +2350,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         at = base_port + frame_now() - base_pcsx2  # the port's frame PCSX2 is about to play
                         if at >= stop:
                             break
+                        if lined_now():
+                            pad_inject_start()
                         loading = logic_pending()
                         if (at - 1) in random_frames and not loading:
                             give_random(random_frames[at - 1], None)
@@ -2314,6 +2359,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             # a frame ahead (14/12: given before the frame itself, PCSX2's game had taken its time step
                             # already at the frame's start, its counters +1 still): counted at the end of the frame before
                             give_fields(at + 1)
+                        pad_inject(at)
                         advance()
                         steps += 1
                         menu_frame_check(at)
@@ -2324,6 +2370,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             # PCSX2 now about to play the port's frame `begun`: the frames counted from here
                             base_pcsx2, base_port = frame_now(), begun
                             gate_ref = (locate(anchors, begun)[0], begun, frame_now())
+                            pad_inject_start()
                             if begun >= stop:
                                 break
                             continue
@@ -2515,6 +2562,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                          f'(PCSX2 behind), {counted["unsure"]} with PCSX2 ahead')
         if random_frames:
             lines.append(f'random state followed frame by frame: {followed["frames"]} frames')
+        if getattr(args, '_padread', None) and args._padread[4]['written']:
+            lines.append(f'padread: the port\'s pad bytes written before {args._padread[4]["written"]} of PCSX2\'s frames')
         if menu_stats['frames']:
             lines.append(f'A0, the menus frame by frame: {menu_stats["frames"]} frames compared, {menu_stats["same"]} with '
                          f'cursor words the same, {menu_stats["apart"]} apart; PCSX2\'s menu logic off by (frames: count) '
@@ -2705,6 +2754,7 @@ def main():
     # screen, those that wait), given to PCSX2 at that press: the same draws (an opponent, a stage).
     random_state = load_state(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     pad_word = load_pad(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    padread = load_padread(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     decided = load_decided(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     if random_state and decided:
         random_state = random_state + [{'pointer': None, 'address': a, 'size': n} for a, n in decided]
@@ -2755,7 +2805,8 @@ def main():
                                             | {f - 1 for f in args.dump_frames}
                                             | {f - 1 for f in args.resync_frames}),
                                  watch=(random_words(random_state) if random_state else []) + (
-                                     [(pad_word, 4)] if pad_word is not None else []),
+                                     [(pad_word, 4)] if pad_word is not None else []) + (
+                                     [(padread[1], padread[2])] if padread else []),
                                  watch_frames=[] if args.follow_all else [(f - 1, f + FOLLOW_AFTER) for f in sync])
     match_words = {}  # moment -> (offsets, {port frame: its values})
     base_ram = ({g for f in sync for g in (f - 3, f - 2, f - 1)} | cursor_frames
@@ -2778,6 +2829,13 @@ def main():
         lines.append(f'memory matched at {len(match_words)} moments: '
                      + ', '.join(f'{m} ({len(match_words[m][0])} words)' for m in sorted(match_words)))
     args.resync_dir = os.path.join(run2, 'ram')
+    args._padread = None
+    if padread:
+        call, buf, size = padread
+        pad_bytes = {f: blocks[buf][:size] for f, blocks in ranges_by_frame(run2).items()
+                     if buf in blocks and len(blocks[buf]) >= size}
+        args._padread = (call, buf, size, pad_bytes, {'on': False, 'written': 0})
+        lines.append(f'padread: the game\'s pad buffer 0x{buf:x} watched in the port at {len(pad_bytes)} frames')
     random_frames = random_by_frame(run2, random_state, None if args.follow_all else follow_wanted) \
         if random_state else {}
     lines.append(f'random state at every frame\'s end in the port\'s run 2: {len(random_frames)} frames')
