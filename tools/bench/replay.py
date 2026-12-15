@@ -1519,7 +1519,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 for address, data in theirs_all.items():
                     if address <= p_address < address + len(data):
                         o = p_address - address
-                        if pine.read_block(p_address, p_size) != data[o:o + p_size]:
+                        # (word by word: a 4-byte read_block hung PINE, test 532)
+                        have = b''.join(pine.read32(p_address + i).to_bytes(4, 'little') for i in range(0, p_size, 4))
+                        if have != data[o:o + p_size]:
                             transition = True
             if transition and lagged['times'] <= 40:
                 lines.append(f'after the port\'s frame {port_frame}: a phase word apart (a phase changed on one side '
