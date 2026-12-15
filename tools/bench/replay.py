@@ -1667,6 +1667,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             if values != start:  # moved, but not as in the port: not pressed again (it could go too far)
                 lines.append(f'direction at the port\'s frame {press_frame}: PCSX2\'s menu words moved otherwise')
                 return None
+            if press_frame in gates:  # it waited for PCSX2's picture: made on time; not pressed again (15/12: the
+                # character select's words never moved as the port's, each RIGHT pressed 8 times more, the cursor ran
+                # to Voldo while the port went to Siegfried)
+                lines.append(f'direction at the port\'s frame {press_frame}: PCSX2\'s menu words not moved as the '
+                             f'port\'s (not pressed again: it waited for its picture)')
+                return None
             for tries in range(1, CURSOR_TRIES + 1):
                 button, hold = check['button'], check['held']
                 held.add(button)
