@@ -773,7 +773,9 @@ def port_build_stamp(game):
         _, _, _, config = port_mod.find_game(game['port'].get('lutris_game') or None, program)
         # the program itself, beside what Lutris starts (15/12: Lutris's game.exe is a launcher, the same file at each
         # build: the passes of an older program were kept)
-        exe = os.path.join(os.path.dirname(config.get('game.exe', '')), program)
+        # (15/12: the bench's own build, [port] folder, not Lutris's: game_folder; the player's program was hashed and
+        # passes of an older bench build were kept)
+        exe = os.path.join(port_mod.game_folder(game['port'], config), program)
         # Its content's hash (14/12: a new build with the same size and an install keeping the time had reused a pass
         # made by the program before it).
         digest = hashlib.sha1()
@@ -2570,7 +2572,9 @@ def main():
     print('the port, run 1 ...', flush=True)
     # The port's pictures at the presses that may wait, and STILL_BEFORE frames before them (a press on a screen standing
     # still, waiting for it, waits in PCSX2 too; one in a moving match keeps its frame).
-    port_frames = sorted(set(shots) | candidates | {f - STILL_BEFORE for f in candidates if f > STILL_BEFORE}
+    # and the frames beside each screenshot's, to tell which of the port's pictures PCSX2's shows (15/12)
+    port_frames = sorted(set(shots) | {f + d for f in shots for d in (-1, 1)} | candidates
+                         | {f - STILL_BEFORE for f in candidates if f > STILL_BEFORE}
                          | {f - 1 for f in args.dump_frames})  # --dumps: the port's picture there too
     run1, screens1 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-1')
     import shots as pictures
@@ -2904,6 +2908,26 @@ def main():
         d = ImageDraw.Draw(sheet)
         with Image.open(taken[f][1]) as im:
             sheet.paste(im.convert('RGB').resize((w, h)), (0, 24))
+        # Which of the port's pictures at f - 1, f, f + 1 PCSX2's is closest to (15/12: the poses a frame apart at 1547
+        # with the port's captures right: PCSX2's screenshot may show another frame than the one its memory is at)
+        closest, best = f, None
+        try:
+            from PIL import ImageChops, ImageStat
+            with Image.open(taken[f][1]) as theirs:
+                theirs = theirs.convert('L').resize((160, 120))
+                for g in (f - 1, f, f + 1):
+                    path_g = os.path.join(reference, 'shots', f'frame_{g}.png')
+                    if not os.path.isfile(path_g):
+                        continue
+                    with Image.open(path_g) as mine:
+                        score = ImageStat.Stat(ImageChops.difference(theirs, mine.convert('L').resize((160, 120)))).mean[0]
+                    if best is None or score < best - 0.5:
+                        closest, best = g, score
+        except (OSError, ValueError):
+            pass
+        if closest != f:
+            lines.append(f'screenshot at the port\'s frame {f}: PCSX2\'s picture closest to the port\'s frame {closest} '
+                         f'(its picture a frame {"before" if closest < f else "after"} its memory\'s)')
         with Image.open(port_path) as im:
             sheet.paste(im.convert('RGB').resize((w, h)), (w, 24))
         # In a match: which of the port's frames PCSX2's game was at when its screenshot was taken (the match's
@@ -2934,7 +2958,9 @@ def main():
                 state = f' - clock {clock}, the port\'s {clock_values[f]}: NOT the same state'
                 lines.append(f'screenshot at the port\'s frame {f}: PCSX2\'s clock {clock}, the port\'s '
                              f'{clock_values[f]}, none of its frames near it: the match went otherwise')
-        d.text((6, 5), f'PCSX2 frame {taken[f][0]}{state}', fill=(255, 255, 0))
+        if closest != f:
+            state += f' - picture closest to the port\'s {closest}'
+        d.text((6, 5), f'PCSX2 frame {taken[f][0]}{state}', fill=(255, 255, 0) if closest == f else (255, 160, 60))
         # The frame the port's picture really shows (port.py's shots/frames.json, lockstep: its own frame): another
         # one than asked said on the plate in red, so a pose a frame off is not taken for the game's (15/12)
         shown_frame = f
