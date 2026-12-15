@@ -52,6 +52,7 @@ DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-
                    ('--pcsx2-shot-later', '1'))
 PRUNE_HOURS = 2
 MENU_SHIFT = 30  # menu_frame_check: the port's frames searched for PCSX2's menu state
+SPACING_RULE = False  # two pad changes kept at least as far apart in PCSX2's frames as in the port's: off (559)
 PHASE_GRACE = 20  # check_state: frames after a phase change where a few words apart are given from the port
 PHASE_GIVE_WORDS = 8
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
@@ -2307,7 +2308,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 # the port's 1609 and a button up at 1610 made in the same frame of PCSX2, after a frame caught up: the
                 # one-frame state lost, fighter 1's input otherwise at 1770)
                 pad_moment = any(kind in ('down', 'up') for kind, _ in todo[port_frame])
-                if pad_moment and lined_now() and spacing['port'] is not None:
+                # (off: SPACING_RULE, test 559: after PCSX2 was found 2 frames ahead and waited for at 1294, the rule ran
+                # it 2 frames on before the intro's START at 1323, the START late, the run apart at 1326)
+                if SPACING_RULE and pad_moment and lined_now() and spacing['port'] is not None:
                     need = spacing['pcsx2'] + (port_frame - spacing['port'])
                     ran = 0
                     while frame_now() < need:
