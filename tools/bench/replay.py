@@ -47,6 +47,7 @@ CHECKPOINTS = True     # C1: PCSX2's state kept at each new screen and every CHE
 CHECKPOINT_EVERY = 300
 DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-per-frame',), ('--no-press-retry',),
                    ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',))
+PHASES = []  # state.txt "phase" lines (load_phases), set in main
 CP_VERSION = 2  # raised by hand: every checkpoint dropped
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
@@ -279,6 +280,18 @@ def load_timers(path):
     if os.path.isfile(path):
         for line in open(path, encoding='utf-8'):
             m = re.match(r'(?:timer|loaded)\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', line)
+            if m:
+                out.append((int(m.group(1), 16), int(m.group(2), 16)))
+    return out
+
+
+def load_phases(path):
+    """[(address, bytes)] of words telling the game's phase (games/<game>/state.txt: "phase <address> <bytes> [what]",
+    inside a check block): while one differs, a phase changed on one side first."""
+    out = []
+    if os.path.isfile(path):
+        for line in open(path, encoding='utf-8'):
+            m = re.match(r'phase\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', line)
             if m:
                 out.append((int(m.group(1), 16), int(m.group(2), 16)))
     return out
@@ -1496,8 +1509,23 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # them, until they meet again.
             # (14/12: the match's intro, PCSX2 10 frames behind the port by its loads)
             caught = False
+            # A phase of the game changed on one side and not yet on the other (15/12, the match's intro: its step
+            # 0x4f2ee8 taken 4 frames earlier in PCSX2, its reads and sounds timed otherwise; the fighters' clocks
+            # started again at another frame, the timers then never the same, no frame of the port found as PCSX2's):
+            # the timers left out of this search while the phase word differs (state.txt "phase").
+            transition = False
+            for p_address, p_size in PHASES:
+                theirs_all = checks[1].get(port_frame, {})
+                for address, data in theirs_all.items():
+                    if address <= p_address < address + len(data):
+                        o = p_address - address
+                        if pine.read_block(p_address, p_size) != data[o:o + p_size]:
+                            transition = True
+            if transition and lagged['times'] <= 40:
+                lines.append(f'after the port\'s frame {port_frame}: a phase word apart (a phase changed on one side '
+                             f'first): timers left out of the search for the same frame')
             for lag in range(1, CHECK_SHIFT + 1):
-                if checks[1].get(port_frame - lag) and not differing(port_frame - lag, False):
+                if checks[1].get(port_frame - lag) and not differing(port_frame - lag, transition):
                     for i in range(lag):
                         f = port_frame - lag + 1 + i  # the port's frame PCSX2 plays now
                         if random_frames and (f - 1) in random_frames:
@@ -1518,7 +1546,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             for ahead in range(1, CHECK_SHIFT + 1):
                 if caught:
                     break
-                if checks[1].get(port_frame + ahead) and not differing(port_frame + ahead, False):
+                if checks[1].get(port_frame + ahead) and not differing(port_frame + ahead, transition):
                     lagged['times'] += 1
                     if lagged['times'] <= 40:
                         lines.append(f'after the port\'s frame {port_frame}: PCSX2\'s memory the port\'s of {ahead} '
@@ -2654,6 +2682,8 @@ def main():
     check_values = {}
     timer_blocks = load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     vblank_words = load_vblank(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    global PHASES
+    PHASES = load_phases(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     # the timers outside the check blocks: watched on their own (8-byte aligned)
     outside_timers = [(t & ~7, ((t & 7) + n + 7) // 8 * 8) for t, n in timer_blocks
                       if not any(b <= t < b + size for b, size in check_blocks)]

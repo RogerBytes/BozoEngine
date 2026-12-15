@@ -79,5 +79,8 @@ vblank 0x473e10 0x473dbc vertical-blanks
 # The match's intro steps (14/12, the analysis at the stop at 1262): 0x4f2ee8 (the step: 7 in the port, 6 in PCSX2),
 # 0x4f2eec (its count: -1 in the port, 720 in PCSX2), 0x4f30b4, 0x50e93c: compared, to see the first frame apart.
 check 0x4f2ee0 0x20 intro-step
+# The intro's step (15/12): taken at another frame on each side (its reads and sounds), the fighters' clocks started
+# again then: while it differs, the timers left out of the search for PCSX2's frame of the port.
+phase 0x4f2ee8 0x4 intro-step
 check 0x4f30b0 0x10 intro-step-2
 check 0x50e938 0x10 intro-step-3
