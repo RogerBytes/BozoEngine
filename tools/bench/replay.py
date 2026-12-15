@@ -40,7 +40,8 @@ from pine import Pine  # noqa: E402
 
 CONTROL_PRODUCT = 0x5344
 TRANSIENT = 8       # a screen this many frames long or less is passed through, not an anchor
-PAD_LATER = False  # tried (14/12): pad changes a frame later in a lined-up match: the press at 1105 then late. Off.
+PAD_LATER = True  # pad changes a frame later in a lined-up match (15/12, test 557: the game's pad copy in PCSX2 a frame
+                  # before the port's at every change; 14/12 tried and left off, the bench then lined up otherwise)
 PRESS_RETRY_FRAMES = 4
 UNTIL_TAKEN_TRIES = 60
 CHECKPOINTS = True     # C1: PCSX2's state kept at each new screen and every CHECKPOINT_EVERY frames of a match
