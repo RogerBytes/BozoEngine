@@ -1058,9 +1058,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
 
         def shot(port_frame):
             before = set(os.listdir(shots_dir))
+            later = getattr(args, 'pcsx2_shot_later', 0)
+            if later:
+                # --pcsx2-shot-later (15/12, the poses at 1547 a frame apart, PCSX2's behind): the frame played and its
+                # memory read first, the screenshot asked after, taken as PCSX2 plays the next one
+                at = advance()
+                state_now = memory_state(port_frame)
             pad.tap('GUIDE', 0.15)
             time.sleep(0.5)
-            at = advance()
+            if later:
+                advance()
+            else:
+                at = advance()
             clock = None  # the match's clock in the frame the screenshot shows (in a match)
             if counters and counters[0]:
                 ca, csize = counters[0]
@@ -1071,7 +1080,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if new and probe.png_whole(os.path.join(shots_dir, new[0])):
                     path = os.path.join(shots_dir, f'at_{port_frame}.png')
                     os.rename(os.path.join(shots_dir, new[0]), path)
-                    taken[port_frame] = (at, path, clock, memory_state(port_frame))
+                    taken[port_frame] = (at, path, clock, state_now if later else memory_state(port_frame))
                     return
                 time.sleep(0.01)
             lines.append(f'PCSX2: the screenshot for the port\'s frame {port_frame} was never written')
@@ -2503,6 +2512,8 @@ def main():
                         help="only make the record NEW: NAME's presses moved to the port's pace under --port-env / "
                              "--field-per-frame (retime.py), no comparison")
     bench_game.add_argument(parser)
+    parser.add_argument('--pcsx2-shot-later', type=int, default=0, metavar='1',
+                        help="PCSX2's screenshot asked once the frame is played (its memory read then), taken a frame later")
     parser.add_argument('--full', action='store_true',
                         help='--auto-resume: this run from the boot (a whole one), its checkpoints the new ones')
     parser.add_argument('--no-defaults', action='store_true',
