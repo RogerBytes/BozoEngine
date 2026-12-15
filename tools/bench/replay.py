@@ -2935,7 +2935,20 @@ def main():
                 lines.append(f'screenshot at the port\'s frame {f}: PCSX2\'s clock {clock}, the port\'s '
                              f'{clock_values[f]}, none of its frames near it: the match went otherwise')
         d.text((6, 5), f'PCSX2 frame {taken[f][0]}{state}', fill=(255, 255, 0))
-        d.text((w + 6, 5), f'port frame {f} (screen 0x{anchors[k][1]:x} + {delta})', fill=(255, 255, 0))
+        # The frame the port's picture really shows (port.py's shots/frames.json, lockstep: its own frame): another
+        # one than asked said on the plate in red, so a pose a frame off is not taken for the game's (15/12)
+        shown_frame = f
+        try:
+            with open(os.path.join(reference, 'shots', 'frames.json'), encoding='utf-8') as fh:
+                shown_frame = json.load(fh).get(f'frame_{f}', f)
+        except (OSError, ValueError):
+            pass
+        if shown_frame != f:
+            d.text((w + 6, 5), f'port frame {shown_frame}, NOT {f} (screen 0x{anchors[k][1]:x} + {delta})',
+                   fill=(255, 80, 80))
+            lines.append(f'screenshot at the port\'s frame {f}: the port\'s picture is its frame {shown_frame}')
+        else:
+            d.text((w + 6, 5), f'port frame {f} (screen 0x{anchors[k][1]:x} + {delta})', fill=(255, 255, 0))
         name = f'{n:02d}_screen{anchors[k][1]:x}_{delta}.png'
         sheet.save(os.path.join(out_dir, name))
         lines.append(f'screenshot {n}: {name}')
