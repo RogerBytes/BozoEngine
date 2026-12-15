@@ -41,6 +41,7 @@ TRANSIENT = 8       # a screen this many frames long or less is passed through, 
 PAD_LATER = False  # tried (14/12): pad changes a frame later in a lined-up match: the press at 1105 then late. Off.
 PRESS_RETRY_FRAMES = 4
 UNTIL_TAKEN_TRIES = 60
+UNTIL_TAKEN_SPAN = 150  # the port's frames after the press searched for PCSX2's state, after each press again
 UNTIL_TAKEN_LINE = 1  # after a press pressed again: PCSX2 about to play the port's frame of the same clock + this (14/12,
                       # test 416: + 1, the press at 1313 then reached PCSX2's game a frame before the port's; 417: + 2,
                       # PCSX2 then a frame past that press; 418: + 0, the state never the port's until 1368. Kept at
@@ -1332,6 +1333,35 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                              f'{shown}{" ..." if len(new) > 12 else ""}')
                 print(lines[-1], flush=True)
 
+        def find_port_frame(lo, hi):
+            """The first of the port's frames lo..hi whose check blocks PCSX2's are now (the timers taken as the port's,
+            the noted words left out), None if none: where PCSX2 is after a press pressed again (14/12, test 428: the
+            match's clock, given from the port, jumped back and forth, never the right frame)."""
+            mine = {address: pine.read_block(address, size) for address, size in checks[0]}
+            timers = checks[2] if len(checks) > 2 else []
+            for g in range(lo, hi + 1):
+                theirs_all = checks[1].get(g)
+                if not theirs_all:
+                    continue
+                ok = True
+                for address, _ in checks[0]:
+                    theirs = theirs_all.get(address)
+                    if theirs is None:
+                        continue
+                    data = mine[address]
+                    for t_address, t_size in timers:
+                        if address <= t_address < address + len(data):
+                            o = t_address - address
+                            data = data[:o] + theirs[o:o + t_size] + data[o + t_size:]
+                    words = [i for i in same_but_float_bits(data, theirs)
+                             if noted.get(address + i) != (data[i:i + 4], theirs[i:i + 4])]
+                    if words:
+                        ok = False
+                        break
+                if ok:
+                    return g
+            return None
+
         def pad_as_script(ld):
             """After a press pressed again (--press-until-taken): its buttons put back as the port's script has them now
             (14/12, test 426: START left down in PCSX2 from 1290 to 1313, its release at 1273 made during the presses
@@ -1930,22 +1960,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                 # of the press): its lag, the port's frame `at` played again (14/12, test 407: +2 only,
                                 # the port's frame moved on each time)
                                 base_pcsx2 += 3
-                                # PCSX2's match clock now: the port's frame with the same clock after the press is the
-                                # one PCSX2 is compared with next (14/12, test 408: the port's frame held, PCSX2 playing on
-                                # 180 frames, never the same state)
-                                if counters and counters[0] and counters[1]:
-                                    (ca, csize) = counters[0]
-                                    have = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & ((1 << (8 * csize)) - 1)
-                                    same = [g for g in range(ld['port'], ld['port'] + 240) if counters[1].get(g) == have]
-                                    if same:
-                                        base_pcsx2, base_port = frame_now(), same[0] + UNTIL_TAKEN_LINE
+                                # where PCSX2 is now, by its whole check blocks against the port's frames after the press
+                                found = find_port_frame(ld['port'] + 1, ld['port'] + UNTIL_TAKEN_SPAN)
+                                if found is not None:
+                                    base_pcsx2, base_port = frame_now(), found + 1
+                                    ld['done'] = True
+                                    pad_as_script(ld)
+                                    lines.append(f'press at the port\'s frame {ld["port"]}: taken by PCSX2\'s game after '
+                                                 f'{ld["tries"]} more press(es): its state the port\'s of frame {found}')
                                 # the later presses spaced from here (14/12, test 410: they came late, PCSX2 already
                                 # past their frames)
                                 gate_ref = (locate(anchors, base_port + frame_now() - base_pcsx2)[0],
                                             base_port + frame_now() - base_pcsx2, frame_now())
-                                lines.append(f'  try {ld["tries"]}: PCSX2 at {frame_now()}, compared next with the port\'s '
-                                             f'{base_port + frame_now() - base_pcsx2} (the loop stops at {stop}); '
-                                             f'pad 0x{pine.read32(0x4733a0):08x} held {sorted(held)} script {sorted(script_held)}')
                                 if ld['tries'] == 1:
                                     lines.append(f'press at the port\'s frame {ld["port"]} ({"+".join(ld["buttons"])}) '
                                                  f'not taken by PCSX2\'s game (it differed after {at}): pressed again '
