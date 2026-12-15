@@ -64,6 +64,8 @@ def main():
     parser.add_argument('--install', action='store_true', help='install the last build only')
     parser.add_argument('--branch', help="a branch of the fork (a pull request's) built alone in the VM's pr-check "
                                           "folder, from its own tree, into build-pr-check (no install)")
+    parser.add_argument('--engine-branch', help="with --branch: a branch of the engine's fork (a pull request's) "
+                                                 "built with it, in the VM's pr-engine folder (the pinned release otherwise)")
     parser.add_argument('--check', action='store_true', help='check the VM and MSYS2, build nothing')
     parser.add_argument('--quiet', action='store_true', help='a build line now and then, not all of them')
     parser.add_argument('--get', metavar='PATH', help="a file of the VM (path in MSYS2's form, /c/...) copied to "
@@ -123,7 +125,14 @@ def main():
             import re as _re
             if not _re.fullmatch(r'[A-Za-z0-9._/-]+', args.branch):
                 raise SystemExit('--branch: letters, digits, . _ / - only')
-            command = (f"cd /c/sc3/pr-check && git fetch https://github.com/RogerBytes/soulcaliburiii_recomp {args.branch} "
+            engine = ''
+            if args.engine_branch:
+                if not _re.fullmatch(r'[A-Za-z0-9._/-]+', args.engine_branch):
+                    raise SystemExit('--engine-branch: letters, digits, . _ / - only')
+                engine = (f"(test -d /c/sc3/pr-engine/.git || git init -q /c/sc3/pr-engine) && cd /c/sc3/pr-engine "
+                          f"&& git fetch -q https://github.com/RogerBytes/BozoEngine {args.engine_branch} "
+                          f"&& git checkout -qf FETCH_HEAD && git clean -fdq && ")
+            command = (f"{engine}cd /c/sc3/pr-check && git fetch https://github.com/RogerBytes/soulcaliburiii_recomp {args.branch} "
                        f"&& git checkout -f FETCH_HEAD && git clean -fdq "
                        # the pinned engine's archive fetched by MSYS2's curl (the kit's CMake has no CA certificates
                        # there: its own download failed, 15/12); CMake then finds it in build/ with its hash
@@ -131,7 +140,8 @@ def main():
                        f"&& curl -sSfL -o build/BozoEngine-$v.tar.gz "
                        f"https://github.com/TheBozos/BozoEngine/releases/download/v$v/BozoEngine-$v.tar.gz "
                        f"&& python scripts/sc3_build.py --kit C:/sc3/kit2 "
-                       f"--disc '{build.get('pr_disc', '')}' --out C:/sc3/build-pr-check")
+                       f"--disc '{build.get('pr_disc', '')}' --out C:/sc3/build-pr-check"
+                       + (" --engine C:/sc3/pr-engine" if args.engine_branch else ''))
             args.no_install = True
         if '"' in command:
             raise SystemExit('[build] command: no double quotes (it goes through the VM\'s command prompt)')
