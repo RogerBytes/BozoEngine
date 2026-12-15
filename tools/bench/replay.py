@@ -40,8 +40,9 @@ from pine import Pine  # noqa: E402
 
 CONTROL_PRODUCT = 0x5344
 TRANSIENT = 8       # a screen this many frames long or less is passed through, not an anchor
-PAD_LATER = True  # pad changes a frame later in a lined-up match (15/12, test 557: the game's pad copy in PCSX2 a frame
-                  # before the port's at every change; 14/12 tried and left off, the bench then lined up otherwise)
+PAD_LATER = False  # pad changes a frame later in a lined-up match: tried 14/12 and 15/12 (test 558: the first press
+                   # of the match then not taken). Off: PCSX2's game copies the pad a frame before the port's (557), and
+                   # takes it in its logic at the same frame as the port's
 PRESS_RETRY_FRAMES = 4
 UNTIL_TAKEN_TRIES = 60
 CHECKPOINTS = True     # C1: PCSX2's state kept at each new screen and every CHECKPOINT_EVERY frames of a match
@@ -944,7 +945,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     for f in shots:  # taken as PCSX2 plays the port's frame f (14/12: at f - 1, the match's clock said a frame early)
         # --pcsx2-shot-later: asked at the moment after (PCSX2 having played f, its picture then f's): no frame added
         # (15/12, tests 552-555: a frame played more at each screenshot put PCSX2 a frame ahead from 1547 on)
-        todo.setdefault(f + 1 if getattr(args, 'pcsx2_shot_later', 0) else f, []).append(('shot', f))
+        todo.setdefault(f, []).append(('shot', f))
     for f in getattr(args, 'dump_frames', []):  # --dumps: PCSX2's whole memory there (the port's at f - 1)
         todo.setdefault(f, []).append(('dump', f))
     for f in getattr(args, 'resync_frames', []):  # --resync: the port's float values given to PCSX2 there
@@ -1094,11 +1095,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
 
         def shot(port_frame, now=False):
             before = set(os.listdir(shots_dir))
-            later = getattr(args, 'pcsx2_shot_later', 0) and not now
+            later = getattr(args, 'pcsx2_shot_later', 0)
             if later:
-                # at the moment after port_frame: PCSX2 has played it (its memory read now), its picture shown is
-                # port_frame's; the screenshot asked, then the next frame played as at any moment
-                at = frame_now()
+                # --pcsx2-shot-later (15/12, the poses at 1547 a frame apart, PCSX2's behind): the frame played and its
+                # memory read first, the screenshot asked after, taken as PCSX2 plays the next one (that frame played
+                # more is followed by the frames counted after it: the runs 547-550 went on to 1770 with it; asked at
+                # the moment after instead, 557 stopped at 1326)
+                at = advance()
                 state_now = memory_state(port_frame)
             pad.tap('GUIDE', 0.15)
             time.sleep(0.5)
@@ -1578,13 +1581,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # the game's pad copy against the port's at this frame (15/12: a press reaching PCSX2's game a frame off
             # was seen only 160 frames later by the fighters): said when it differs, the run goes on
             port_pad = getattr(args, '_port_pad', {})
-            if pad_word is not None and port_frame in port_pad:
+            # (PCSX2's game copies the pad a frame before the port's, 557: PCSX2's at f against the port's at f + 1)
+            if pad_word is not None and port_frame + 1 in port_pad:
                 mine_pad = pine.read32(pad_word)
-                if mine_pad != port_pad[port_frame]:
+                if mine_pad != port_pad[port_frame + 1]:
                     if pad_seen['said'] < 40 and pad_seen.get('last') != port_frame - 1:
                         pad_seen['said'] += 1
                         lines.append(f'after the port\'s frame {port_frame}: the game\'s pad copy apart (PCSX2 '
-                                     f'{mine_pad:08x}, the port {port_pad[port_frame]:08x})')
+                                     f'{mine_pad:08x}, the port\'s of its next frame {port_pad[port_frame + 1]:08x})')
                     pad_seen['last'] = port_frame
             if not differ:
                 give_timers(port_frame)
