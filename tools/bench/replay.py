@@ -1525,7 +1525,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 lines.append(f'after the port\'s frame {port_frame}: a phase word apart (a phase changed on one side '
                              f'first): timers left out of the search for the same frame')
             for lag in range(1, CHECK_SHIFT + 1):
-                if checks[1].get(port_frame - lag) and not differing(port_frame - lag, transition):
+                # (unmasked always: masked during a phase change, the fighters standing still, every earlier frame
+                # looked the same and PCSX2 was run on and on, test 532)
+                if checks[1].get(port_frame - lag) and not differing(port_frame - lag, False):
                     for i in range(lag):
                         f = port_frame - lag + 1 + i  # the port's frame PCSX2 plays now
                         if random_frames and (f - 1) in random_frames:
