@@ -1943,6 +1943,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                 # past their frames)
                                 gate_ref = (locate(anchors, base_port + frame_now() - base_pcsx2)[0],
                                             base_port + frame_now() - base_pcsx2, frame_now())
+                                lines.append(f'  try {ld["tries"]}: PCSX2 at {frame_now()}, compared next with the port\'s '
+                                             f'{base_port + frame_now() - base_pcsx2} (the loop stops at {stop}); '
+                                             f'pad 0x{pine.read32(0x4733a0):08x} held {sorted(held)} script {sorted(script_held)}')
                                 if ld['tries'] == 1:
                                     lines.append(f'press at the port\'s frame {ld["port"]} ({"+".join(ld["buttons"])}) '
                                                  f'not taken by PCSX2\'s game (it differed after {at}): pressed again '
