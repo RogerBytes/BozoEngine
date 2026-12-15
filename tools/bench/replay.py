@@ -45,6 +45,8 @@ PRESS_RETRY_FRAMES = 4
 UNTIL_TAKEN_TRIES = 60
 CHECKPOINTS = True     # C1: PCSX2's state kept at each new screen and every CHECKPOINT_EVERY frames of a match
 CHECKPOINT_EVERY = 300
+CP_VERSION = 2  # raised by hand: every checkpoint dropped
+EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
 SKIP_PAST_PRESSES = False  # a press PCSX2 went past after a press pressed again: not made (tests 413-429). Off since
@@ -1726,18 +1728,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # C1: checkpoints. PCSX2's state saved (its savestate and the replay's own state) at each new screen and every
         # CHECKPOINT_EVERY frames in a match, kept in runs/<game>/checkpoints/<record>/ under the port's program and the
         # options; --resume-at F starts from the last one at or before the port's frame F instead of the boot.
-        # the bench's own code and the game's state.txt in the key too (15/12, test 515: checkpoints written by a run
-        # of a change since taken back, its selection gone elsewhere, were resumed from by the next runs)
-        own = [hashlib.sha1(open(p, 'rb').read()).hexdigest() for p in
-               (os.path.abspath(__file__), os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
-               if os.path.isfile(p)]
-        cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), own, sorted(
+        # Checkpoints kept across the bench's changes (15/12), each run's checked: a run's checkpoints at or after its
+        # divergence dropped (test 515 resumed from one written by a run past its divergence, its selection gone
+        # elsewhere), and a resumed run diverging before the last whole run did makes the next run a whole one.
+        # CP_VERSION in the key: raised by hand to drop them all.
+        cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in sys.argv[2:] if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
                                                           '--visible', '--auto-resume')) and not a.replace(',', '').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
         cp_last = {'k': None, 'frame': -10 ** 9}
+        cp_written = []  # this run's checkpoints (the port's frames)
 
         def cp_state():
             return {'anchor_at': anchor_at, 'draw_ref': draw_ref, 'logic': logic, 'cursor_start': cursor_start,
@@ -1762,6 +1764,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                              'follow_until': follow_until, 'last_down': last_down, 'skip_checked': skip_checked,
                              'lined': getattr(args, '_lined', None), 'vars': cp_state()}, fh)
             cp_last['k'], cp_last['frame'] = k, port_frame
+            cp_written.append(port_frame)
             lines.append(f'checkpoint at the port\'s frame {port_frame} (PCSX2 frame {frame_now()}): {cp_dir}')
 
         resume_n, gate_ref = 0, None
@@ -2260,6 +2263,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             lines.append(message)
             print('\n' + message, flush=True)
             args._diverged = (run, at)
+            dropped = [f for f in cp_written if f >= at]
+            for f in dropped:  # written past the divergence: not a state to resume from
+                for ext in ('p2s', 'ram', 'pickle'):
+                    try:
+                        os.remove(os.path.join(cp_dir, f'{f}.{ext}'))
+                    except OSError:
+                        pass
+            if dropped:
+                lines.append(f'checkpoints at or after the divergence dropped: {", ".join(map(str, dropped))}')
         except Desync as e:
             k, now = e.args
             scene = seen[-1][1] if seen else 0
@@ -2274,6 +2286,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             diverged = getattr(args, '_diverged', None)
             auto['diverged'] = diverged[1] if diverged else None
             auto['since_full'] = 0 if resume_n == 0 else auto['since_full'] + 1  # from the boot: a whole run
+            if resume_n == 0:
+                auto['full_diverged'] = auto['diverged']
+            elif (auto['diverged'] and auto.get('full_diverged')
+                  and auto['diverged'] < auto['full_diverged'] - EARLIER_SLACK):
+                # a resumed run diverging before the whole run did: its checkpoint suspect, a whole run next
+                auto['since_full'] = FULL_EVERY
+                lines.append(f'--auto-resume: diverged at {auto["diverged"]}, before the last whole run '
+                             f'({auto["full_diverged"]}): the next run a whole one')
             os.makedirs(os.path.dirname(auto_path), exist_ok=True)
             with open(auto_path, 'w') as fh:
                 json.dump(auto, fh)

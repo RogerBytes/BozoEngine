@@ -7,7 +7,8 @@ Each request is a file queue/<name>.cmd holding one line: a bench tool and its a
   port.py --pad-script games/sc3_pal/records/partie1/pad_script.txt --frames 1800 --shots 1792 --name test
 Only the bench's tools are run (ALLOWED below), as `python3 <tool> <arguments>` in the bench's folder, never through
 a shell: no other program, no pipes, no redirections. The built-in "kill-port" (nothing else on the line) stops a
-port left running (sc3.exe) before the next run.
+port left running (sc3.exe) before the next run. A file queue/stop (any content) stops the request running; the
+queue then goes on with the next one.
 
 While it runs, the request is renamed <name>.running; its output (standard output and errors) goes to <name>.out as
 it comes; at the end <name>.done holds "exit <code>" and the time it took. Requests run in their names' order.
@@ -68,7 +69,24 @@ def run(name):
             process = subprocess.Popen(argv, cwd=HERE, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                        start_new_session=True)
             try:
-                code = process.wait()
+                # a file queue/stop stops the request running (15/12: a test to stop without Ctrl+C at the terminal)
+                stop_file = os.path.join(QUEUE, 'stop')
+                while True:
+                    try:
+                        code = process.wait(1)
+                        break
+                    except subprocess.TimeoutExpired:
+                        if os.path.exists(stop_file):
+                            os.remove(stop_file)
+                            os.killpg(process.pid, signal.SIGINT)
+                            try:
+                                process.wait(20)
+                            except subprocess.TimeoutExpired:
+                                os.killpg(process.pid, signal.SIGKILL)
+                                process.wait()
+                            code = 'stopped (queue/stop)'
+                            say(f'{name}: stopped by queue/stop')
+                            break
             except KeyboardInterrupt:
                 os.killpg(process.pid, signal.SIGINT)
                 try:
