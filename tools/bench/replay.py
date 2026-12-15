@@ -41,6 +41,7 @@ TRANSIENT = 8       # a screen this many frames long or less is passed through, 
 PAD_LATER = False  # tried (14/12): pad changes a frame later in a lined-up match: the press at 1105 then late. Off.
 PRESS_RETRY_FRAMES = 4
 UNTIL_TAKEN_TRIES = 60
+MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
 SKIP_PAST_PRESSES = False  # a press PCSX2 went past after a press pressed again: not made (tests 413-429). Off since
                            # PCSX2's frame is found by its state (430: START at 1313 not made, the port's 1296 event missing)
 UNTIL_TAKEN_SPAN = 150  # the port's frames after the press searched for PCSX2's state, after each press again
@@ -1320,6 +1321,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 timed = [i for i in new if mine[i:i + 4] != prev[0][i:i + 4] and theirs[i:i + 4] != prev[1][i:i + 4]]
                 new = [i for i in new if i not in set(timed)]
             with open(os.path.join(run, 'menus.txt'), 'a', encoding='utf-8') as fh:  # every word, for the analysis
+                for c in MENU_COUNTERS:  # the candidate logic counters of the menus, both sides at each press
+                    if lo <= c < hi:
+                        o = c - lo
+                        fh.write(f'{port_frame} counter 0x{c:x} pcsx2 {int.from_bytes(mine[o:o + 4], "little")} '
+                                 f'port {int.from_bytes(theirs[o:o + 4], "little")}\n')
                 for i in new:
                     fh.write(f'{port_frame} still 0x{lo + i:x} pcsx2 {mine[i:i + 4].hex()} port {theirs[i:i + 4].hex()}\n')
                 for i in timed:
