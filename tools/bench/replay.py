@@ -1560,7 +1560,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if picture is None:
                         continue
                     lights.append(ImageStat.Stat(picture).mean[0])
-                    if lights[-1] >= wanted and len(lights) >= 2 and lights[-1] <= lights[-2] + 1.0:
+                    if lights[-1] >= wanted:  # bright enough: its fade done (15/12: waiting for it to stand still too,
+                        # the title screen's moving logo kept it waiting until its demo)
                         break
                 else:
                     lines.append(f'press at the port\'s frame {port_frame}: PCSX2\'s picture never as bright as the '
