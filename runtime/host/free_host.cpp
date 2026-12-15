@@ -901,7 +901,6 @@ namespace bozo::host
             diagnostics_->sample((frameEndNs_.load(std::memory_order_relaxed) - read) / 1e6);
         soundDue_.store(false, std::memory_order_relaxed);
         ++stats_.frames;
-        d_->kernel().frameEnded(); // PS2X_FIELD_PER_FRAME's frame thread
         framesEnded_.store(stats_.frames, std::memory_order_relaxed);
         // The press to picture latency: the frame that read the press, done.
         if (app::debug::pressFrame.load(std::memory_order_acquire) == stats_.frames)
@@ -910,6 +909,7 @@ namespace bozo::host
         diagnostics_->watch(d_->runtime().memory.ram(), stats_.frames);
         libs_.framesEnded = static_cast<uint32_t>(stats_.frames);
         det::frameCounter().store(stats_.frames, std::memory_order_relaxed);
+        d_->kernel().frameEnded(); // PS2X_FIELD_PER_FRAME's frame thread
         d_->frameCompleted();
         if (!opt_.saveState.empty() && stats_.frames == opt_.saveStateFrame)
             requestSave(opt_.saveState);
@@ -960,6 +960,200 @@ namespace bozo::host
             }
             std::fprintf(stderr, "[bench] ram frame %llu (asked %llu): %s%s\n", static_cast<unsigned long long>(stats_.frames),
                          static_cast<unsigned long long>(asked), name.c_str(), written ? "" : " NOT WRITTEN");
+        }
+        // PS2X_VBLANK_LOG=1 (the bench, tools/bench): each frame's end with the vblanks the kernel counted by then (the
+        // console's time, what the game's animations follow), read only: the bench lines the port's frames up on
+        // PCSX2's by that time. Off by default.
+        static const bool vblankLog = [] { const char *v = std::getenv("PS2X_VBLANK_LOG"); return v && *v == '1'; }();
+        if (vblankLog)
+            std::fprintf(stderr, "[bench] frame %llu vblanks %llu\n", static_cast<unsigned long long>(stats_.frames),
+                         static_cast<unsigned long long>(d_->kernel().vblankCount()));
+        // PS2X_WATCH=<address>[,<address>...] (hexadecimal; the bench, tools/bench): these 32-bit words of the game's
+        // memory at each frame's end, read only ("[bench] frame N watch 0xADDRESS=0xVALUE ..."): the game's state set
+        // beside PCSX2's (its random state, a menu's cursor). PS2X_POKE=<frame>:<address>=<value>[,...] (frame decimal,
+        // address and value hexadecimal): written into the game's memory at the end of that frame (the bench: a state
+        // given as PCSX2 had it, a play recorded there replayed here). Nothing without them.
+        static const std::vector<uint32_t> watchAt = [] {
+            std::vector<uint32_t> at;
+            if (const char *e = std::getenv("PS2X_WATCH"))
+                for (const char *p = e; *p;)
+                {
+                    char *end = nullptr;
+                    const unsigned long a = std::strtoul(p, &end, 16);
+                    if (end == p)
+                        break;
+                    at.push_back(static_cast<uint32_t>(a) & (kRamSize - 4));
+                    p = *end == ',' ? end + 1 : end;
+                }
+            return at;
+        }();
+        struct Poke { uint64_t frame; uint32_t address, value; };
+        static const std::vector<Poke> pokes = [] {
+            std::vector<Poke> out;
+            if (const char *e = std::getenv("PS2X_POKE"))
+                for (const char *p = e; *p;)
+                {
+                    char *end = nullptr;
+                    Poke k{};
+                    k.frame = std::strtoull(p, &end, 10);
+                    if (end == p || *end != ':')
+                        break;
+                    k.address = static_cast<uint32_t>(std::strtoul(end + 1, &end, 16)) & (kRamSize - 4);
+                    if (*end != '=')
+                        break;
+                    k.value = static_cast<uint32_t>(std::strtoul(end + 1, &end, 16));
+                    out.push_back(k);
+                    p = *end == ',' ? end + 1 : end;
+                }
+            std::sort(out.begin(), out.end(), [](const Poke &a, const Poke &b) { return a.frame < b.frame; });
+            return out;
+        }();
+        static size_t pokeNext = 0;
+        if (!watchAt.empty() || pokeNext < pokes.size())
+        {
+            uint8_t *mem = d_->runtime().memory.ram();
+            while (pokeNext < pokes.size() && stats_.frames >= pokes[pokeNext].frame)
+            {
+                const Poke &k = pokes[pokeNext++];
+                uint32_t before = 0;
+                std::memcpy(&before, mem + k.address, 4);
+                std::memcpy(mem + k.address, &k.value, 4);
+                std::fprintf(stderr, "[bench] frame %llu poke 0x%08x=0x%08x (was 0x%08x)\n",
+                             static_cast<unsigned long long>(stats_.frames), k.address, k.value, before);
+            }
+            // PS2X_WATCH_FRAMES=<first>-<last>[,...] (the bench): the watched words written on these frames only (a
+            // line of hundreds of words at every frame slowed the port down to a few frames a second).
+            static const std::vector<std::pair<uint64_t, uint64_t>> watchFrames = [] {
+                std::vector<std::pair<uint64_t, uint64_t>> out;
+                if (const char *e = std::getenv("PS2X_WATCH_FRAMES"))
+                    for (const char *p = e; *p;)
+                    {
+                        char *end = nullptr;
+                        const uint64_t a = std::strtoull(p, &end, 10);
+                        if (end == p)
+                            break;
+                        uint64_t b = a;
+                        if (*end == '-')
+                            b = std::strtoull(end + 1, &end, 10);
+                        out.emplace_back(a, b);
+                        p = *end == ',' ? end + 1 : end;
+                    }
+                return out;
+            }();
+            const bool watchNow = watchFrames.empty() ||
+                                  std::any_of(watchFrames.begin(), watchFrames.end(), [&](const auto &r) {
+                                      return stats_.frames >= r.first && stats_.frames <= r.second;
+                                  });
+            if (!watchAt.empty() && watchNow)
+            {
+                std::string line = std::format("[bench] frame {} watch", stats_.frames);
+                for (const uint32_t a : watchAt)
+                {
+                    uint32_t v = 0;
+                    std::memcpy(&v, mem + a, 4);
+                    line += std::format(" 0x{:08x}=0x{:08x}", a, v);
+                }
+                std::fprintf(stderr, "%s\n", line.c_str());
+            }
+        }
+        // PS2X_RAND_STATE=1 (the bench, tools/bench): the native rand's state (libs::Rand, the port's answer to the
+        // game's rand: kept here, not in the game's memory, whose copy stays at 1) at each frame's end, read only
+        // ("[bench] frame N rand 0x<state>"): given to PCSX2 in the game's memory as the port has it. Nothing without it.
+        static const bool randStateLog = [] { const char *v = std::getenv("PS2X_RAND_STATE"); return v && *v == '1'; }();
+        if (randStateLog)
+            std::fprintf(stderr, "[bench] frame %llu rand 0x%016llx\n", static_cast<unsigned long long>(stats_.frames),
+                         static_cast<unsigned long long>(libraries().rand.state));
+        // PS2X_RAND_POKE=<frame>:<state>[,...] (frame decimal, state hexadecimal; the bench): the native rand's state
+        // set at the end of that frame (what the game draws from changed on purpose, to find when a draw is made).
+        struct RandPoke { uint64_t frame, state; };
+        static const std::vector<RandPoke> randPokes = [] {
+            std::vector<RandPoke> out;
+            if (const char *e = std::getenv("PS2X_RAND_POKE"))
+                for (const char *p = e; *p;)
+                {
+                    char *end = nullptr;
+                    RandPoke k{};
+                    k.frame = std::strtoull(p, &end, 10);
+                    if (end == p || *end != ':')
+                        break;
+                    k.state = std::strtoull(end + 1, &end, 16);
+                    out.push_back(k);
+                    p = *end == ',' ? end + 1 : end;
+                }
+            std::sort(out.begin(), out.end(), [](const RandPoke &a, const RandPoke &b) { return a.frame < b.frame; });
+            return out;
+        }();
+        static size_t randPokeNext = 0;
+        while (randPokeNext < randPokes.size() && stats_.frames >= randPokes[randPokeNext].frame)
+        {
+            const RandPoke &k = randPokes[randPokeNext++];
+            std::fprintf(stderr, "[bench] frame %llu rand poke 0x%016llx (was 0x%016llx)\n",
+                         static_cast<unsigned long long>(stats_.frames), static_cast<unsigned long long>(k.state),
+                         static_cast<unsigned long long>(libraries().rand.state));
+            libraries().rand.state = k.state;
+        }
+        // PS2X_WATCH_RANGES=<address>:<bytes>[,...] (hexadecimal; the bench): these bytes of the game's memory at each
+        // frame's end, read only, as one hexadecimal run per range ("[bench] frame N range 0xADDRESS <hex>"); with
+        // PS2X_WATCH_FRAMES, on those frames only. Cheaper than PS2X_WATCH for a block (a random state of 2.7 KB).
+        struct WatchRange { uint32_t address, bytes; };
+        static const std::vector<WatchRange> watchRanges = [] {
+            std::vector<WatchRange> out;
+            if (const char *e = std::getenv("PS2X_WATCH_RANGES"))
+                for (const char *p = e; *p;)
+                {
+                    char *end = nullptr;
+                    WatchRange r{};
+                    r.address = static_cast<uint32_t>(std::strtoul(p, &end, 16)) & (kRamSize - 1);
+                    if (end == p || *end != ':')
+                        break;
+                    r.bytes = static_cast<uint32_t>(std::strtoul(end + 1, &end, 16));
+                    if (r.address + r.bytes > kRamSize)
+                        r.bytes = kRamSize - r.address;
+                    out.push_back(r);
+                    p = *end == ',' ? end + 1 : end;
+                }
+            return out;
+        }();
+        if (!watchRanges.empty())
+        {
+            static const std::vector<std::pair<uint64_t, uint64_t>> rangeFrames = [] {
+                std::vector<std::pair<uint64_t, uint64_t>> out;
+                if (const char *e = std::getenv("PS2X_WATCH_FRAMES"))
+                    for (const char *p = e; *p;)
+                    {
+                        char *end = nullptr;
+                        const uint64_t a = std::strtoull(p, &end, 10);
+                        if (end == p)
+                            break;
+                        uint64_t b = a;
+                        if (*end == '-')
+                            b = std::strtoull(end + 1, &end, 10);
+                        out.emplace_back(a, b);
+                        p = *end == ',' ? end + 1 : end;
+                    }
+                return out;
+            }();
+            const bool now = rangeFrames.empty() || std::any_of(rangeFrames.begin(), rangeFrames.end(), [&](const auto &r) {
+                                 return stats_.frames >= r.first && stats_.frames <= r.second;
+                             });
+            if (now)
+            {
+                static const char digits[] = "0123456789abcdef";
+                const uint8_t *mem = d_->runtime().memory.ram();
+                std::string line;
+                for (const WatchRange &r : watchRanges)
+                {
+                    line.assign(std::format("[bench] frame {} range 0x{:08x} ", stats_.frames, r.address));
+                    line.reserve(line.size() + 2 * r.bytes + 1);
+                    for (uint32_t i = 0; i < r.bytes; ++i)
+                    {
+                        line.push_back(digits[mem[r.address + i] >> 4]);
+                        line.push_back(digits[mem[r.address + i] & 15]);
+                    }
+                    line.push_back('\n');
+                    std::fwrite(line.data(), 1, line.size(), stderr);
+                }
+            }
         }
         if (stopRequested_.load(std::memory_order_relaxed))
         {
