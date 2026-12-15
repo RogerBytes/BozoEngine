@@ -73,6 +73,7 @@ RETRIES = 5
 GATE_SECONDS = 20   # at most this long waiting for a press's picture
 CURSOR_AFTER = 4    # PCSX2 run this many frames after a direction pressed again, before its cursor is read
 CURSOR_SETTLE = 20  # the port's memory after a screen's last direction, its cursor settled
+LIT_SHARE = 0.85    # before a menu's first direction: PCSX2's picture at least this bright for the port's (a fade-in done)
 SETTLED_FRAMES = 15 # a menu's words standing still this long: set up, its first direction can go
 CLOCK_WORDS = 200   # in-game counters (+1 a frame) read in PCSX2 to put a press on the port's frame exactly
 CLOCK_SPAN = 120    # a counter this far from the port's value or nearer is taken (a whole-run counter is far off)
@@ -1615,14 +1616,28 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             frames (12/12: the first direction on the character select fell while they were still being set up, the
             cursor one place short). PCSX2's frame then (paused): the presses after it keep their spacing from it."""
             values, since = cursor_values(words), frame_now()
+            # And PCSX2's picture as bright as the port's at the direction (15/12, 0.5.0: the character select still
+            # fading in in PCSX2, its menu words already standing still; the first directions fell in the fade).
+            from PIL import ImageStat
+            port_path = os.path.join(port_shots, f'frame_{press_frame}.png')
+            port_light = (ImageStat.Stat(pictures.frame_picture(port_path)).mean[0]
+                          if os.path.isfile(port_path) else None)
             resume()
             deadline = time.monotonic() + GATE_SECONDS
             waited = False
+            lit = port_light is None
             while time.monotonic() < deadline:
                 now_frame, now_values = frame_now(), cursor_values(words)
                 if now_values != values:
                     values, since, waited = now_values, now_frame, True
                 elif now_frame - since >= SETTLED_FRAMES:
+                    if not lit:
+                        picture = live_picture()
+                        if picture is not None and ImageStat.Stat(picture).mean[0] >= LIT_SHARE * port_light:
+                            lit = True
+                        else:
+                            waited = True
+                            continue
                     break
                 time.sleep(0.005)
             else:
