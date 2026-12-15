@@ -720,7 +720,9 @@ def port_build_stamp(game):
         import port as port_mod
         program = game['port']['program']
         _, _, _, config = port_mod.find_game(game['port'].get('lutris_game') or None, program)
-        exe = config.get('game.exe', '')
+        # the program itself, beside what Lutris starts (15/12: Lutris's game.exe is a launcher, the same file at each
+        # build: the passes of an older program were kept)
+        exe = os.path.join(os.path.dirname(config.get('game.exe', '')), program)
         # Its content's hash (14/12: a new build with the same size and an install keeping the time had reused a pass
         # made by the program before it).
         digest = hashlib.sha1()
