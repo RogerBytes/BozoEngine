@@ -56,6 +56,12 @@ check 0x4d7748 0xfb8 fighter-2-and-its-actions
 # the time a frame took, not by its logic. Given from the port to PCSX2 at each compared frame, not compared.
 timer 0x4ba6d0 0xf8 fighter-1-counters
 timer 0x4d7e50 0xf8 fighter-2-counters
+# 0x4d7828 (15/12, A0): two halfwords, one a player, copied each frame by the code around 0x1de474 from 0x4d7816/18
+# (player 1) and 0x4d782a (player 2), -1 while the player's character loads. The port's load ends at its frame 1019,
+# before the character's confirm press (1041); PCSX2's after it, when the copy has stopped: 0xffff (player 1 -1) kept
+# into the match in PCSX2, 1 in the port (0x10001). The port loads faster than the console, nothing seen on screen
+# apart: given from the port to PCSX2 at each compared frame of the match, not compared.
+loaded 0x4d7828 0x4 character-loaded-flags
 # The game's count of vertical blanks (14/12): 0x473e10 and its copy 0x4763a8, +1 a field; in the port +2 in its frame
 # 1074 (the match's start: the engine's accounting of that frame's cycles), +1 in PCSX2. The game's counts of time
 # (0x473dbc, 0x4f3814, 0x5facc0, the fighters' counters...) then a field apart, the intro's START taken a frame later

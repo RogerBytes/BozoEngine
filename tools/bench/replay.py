@@ -269,11 +269,12 @@ def load_checks(path):
 def load_timers(path):
     """[(address, bytes)] of counters the game moves by the time a frame took, not by its logic (games/<game>/state.txt:
     "timer <address> <bytes> [what]"): inside a check block, given from the port to PCSX2 at each compared frame
-    (as the random state is), so the game reads the same on both sides."""
+    (as the random state is), so the game reads the same on both sides. "loaded <address> <bytes> [what]" lines too:
+    words a load sets, the port's load done before a press and PCSX2's after it (15/12, 0x4d7828), given the same way."""
     out = []
     if os.path.isfile(path):
         for line in open(path, encoding='utf-8'):
-            m = re.match(r'timer\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', line)
+            m = re.match(r'(?:timer|loaded)\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', line)
             if m:
                 out.append((int(m.group(1), 16), int(m.group(2), 16)))
     return out
