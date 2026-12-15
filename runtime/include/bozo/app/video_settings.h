@@ -22,7 +22,9 @@
 
 #include "bozo/render/texture_upscale.h"
 
+#include <cstdlib>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -38,6 +40,21 @@ namespace bozo::app::video
         Borderless, // a window without borders over the whole monitor, at the monitor's own size
     };
 
+    // Off only in a detected Wayland session. X11 may present directly without a compositor. Inline (the environment
+    // only): a port's headless program builds Settings without linking bozo_app.
+    inline bool defaultVsync()
+    {
+#if defined(__linux__) || defined(_WIN32)
+        // The settings load before SDL selects a video driver. Keep sync on for X11 and unknown sessions,
+        // including Wine/Proton when the host session has not been passed through.
+        const char *session = std::getenv("XDG_SESSION_TYPE");
+        const char *display = std::getenv("WAYLAND_DISPLAY");
+        return !(session && std::string_view(session) == "wayland" && display && *display);
+#else
+        return true;
+#endif
+    }
+
     struct Settings
     {
         int width = 0, height = 0; // the window's client area (the full-screen video mode's size)
@@ -45,7 +62,8 @@ namespace bozo::app::video
         float renderScale = 1.0f; // the renderer's 3D against the window's size (live)
         int gsScale = 1;          // the fork's GS renderer's scale: kept for the file, unused
         // The window's frame rate (live): 0 the game's 60 (the default), -1 the monitor's refresh with vsync, n that many
-        // a second without vsync; above the game's, the renderer draws frames between the game's.
+        // a second without vsync, render::Renderer::kFrameRateUnlimited as many as the PC draws (no vsync, no cap);
+        // above the game's, the renderer draws frames between the game's.
         int frameRate = 0;
         render::TextureUpscale textureUpscale; // texture assets drawn from copies 2 or 4 times as large (live); off by default
         // Texture smoothing (Renderer::setTextureSmoothing, live): 0 off (the default: as the console samples), 1 trilinear
@@ -71,6 +89,9 @@ namespace bozo::app::video
         // bozo::app::setPictureAspect while it does). Off by default; offered in the Video tab once the port calls
         // offerWidescreen. A port without it ignores it.
         bool widescreen = false;
+        // At the game's frame rate, wait for the monitor unless --no-vsync was given.
+        // Interpolation uses its own swap interval (monitor always syncs, fixed rates never do).
+        bool vsync = defaultVsync();
     };
 
     // The texture replacements' folder a texture_pack setting names ("" when off or when there is none).
@@ -91,6 +112,18 @@ namespace bozo::app::video
     bool parseFastForward(const std::string &text, int &percent);
     std::string fastForwardName(int percent);
     std::string frameRateName(int rate);
+
+    // Exclusive full screen's video mode for a chosen size, from the monitor's modes: the size itself when the monitor
+    // has it; else the smallest mode holding it that is no larger than the desktop (a size saved from a resized window,
+    // 3840 x 1984 on a 3840 x 2160 monitor, took SDL's closest by shape: 4096 x 2160, wider than the panel); else the
+    // largest no larger than the desktop; else the smallest. At that size, the desktop's refresh when listed, else the
+    // highest. -1 without modes.
+    struct DisplayModeChoice
+    {
+        int width = 0, height = 0;
+        float refresh = 0.0f;
+    };
+    int pickFullscreenMode(const std::vector<DisplayModeChoice> &modes, int width, int height, const DisplayModeChoice &desktop);
 
     // A port that implements Settings::widescreen says so (any thread, before the window opens): the Video tab offers it.
     void offerWidescreen(bool offered);

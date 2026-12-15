@@ -507,11 +507,12 @@ namespace bozo::audio
         core &= 1u;
         const uint32_t mode = r32(attr + 4u);
         if ((mode & 0xFFu) >= 10u)
-            return 0xFFFFFFFFu;
+            return static_cast<uint32_t>(-100);
         auto &effect = m_state.effect[core];
         effect.mode = mode & 0xFFu;
-        effect.delay = r32(attr + 0xCu);
-        effect.feedback = r32(attr + 0x10u);
+        const bool timed = effect.mode == 7u || effect.mode == 8u;
+        effect.delay = timed ? r32(attr + 0xCu) : 0u;
+        effect.feedback = timed ? r32(attr + 0x10u) : 0u;
         if ((mode & 0x100u) != 0u)
             m_mixer.clearEffectArea(static_cast<int>(effect.mode), m_state.effectEnd[core]);
         const int group = static_cast<int>(core);

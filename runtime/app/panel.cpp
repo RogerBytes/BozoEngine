@@ -175,9 +175,9 @@ namespace bozo::app
                 case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
                     return "D-pad right";
                 case SDL_GAMEPAD_BUTTON_BACK:
-                    return style == PadStyle::PlayStation ? "Share" : "View";
+                    return style == PadStyle::PlayStation ? "Share" : style == PadStyle::Switch ? "-" : "View";
                 case SDL_GAMEPAD_BUTTON_START:
-                    return style == PadStyle::PlayStation ? "Options" : "Menu";
+                    return style == PadStyle::PlayStation ? "Options" : style == PadStyle::Switch ? "+" : "Menu";
                 case SDL_GAMEPAD_BUTTON_GUIDE:
                     return "Guide";
                 case SDL_GAMEPAD_BUTTON_TOUCHPAD:
@@ -474,7 +474,8 @@ namespace bozo::app
         const auto written = std::filesystem::last_write_time(path, ec);
         if (ec)
             return "Slot " + std::to_string(slot) + ": empty";
-        const auto system = std::chrono::clock_cast<std::chrono::system_clock>(written);
+        const auto system = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+            std::chrono::file_clock::to_sys(written));
         const std::time_t t = std::chrono::system_clock::to_time_t(system);
         char when[32] = "";
         if (const std::tm *local = std::localtime(&t))
@@ -610,12 +611,22 @@ namespace bozo::app
                                        ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
         if (ImGui::Begin("##fps", nullptr, flags))
         {
-            // The game's frames a second: what the player gets (the presents can only show those).
+            // The pictures a second the player sees: the game's frames, or the presents while frames are drawn between
+            // them (a frame rate above the game's). Its colour is the game's own rate (the game's speed): green at 59 and
+            // over, yellow at 50, red below.
             const ImVec4 colour = gameFps >= 59.0 ? ImVec4(0.55f, 1.0f, 0.55f, 1.0f)
                                   : gameFps >= 50.0 ? ImVec4(1.0f, 0.85f, 0.35f, 1.0f)
                                                     : ImVec4(1.0f, 0.45f, 0.4f, 1.0f);
-            ImGui::TextColored(colour, "%.1f FPS", gameFps);
-            ImGui::TextDisabled("%.1f ms a frame, %.0f presents/s", frameMs, presentFps);
+            if (render::Renderer::instance().interpolating())
+            {
+                ImGui::TextColored(colour, "%.0f FPS", presentFps);
+                ImGui::TextDisabled("game %.1f a second, %.1f ms a frame", gameFps, frameMs);
+            }
+            else
+            {
+                ImGui::TextColored(colour, "%.1f FPS", gameFps);
+                ImGui::TextDisabled("%.1f ms a frame, %.0f pictures shown a second", frameMs, presentFps);
+            }
         }
         ImGui::End();
     }
@@ -990,7 +1001,8 @@ namespace bozo::app
             const int gameRate = measured > 0.0 ? static_cast<int>(std::lround(measured)) : 0;
             std::vector<std::pair<int, std::string>> rates = {
                 {0, gameRate > 0 ? "Game's (" + std::to_string(gameRate) + ")" : std::string("Game's")},
-                {-1, refresh > 0 ? "Monitor's (" + std::to_string(refresh) + ")" : std::string("Monitor's")}};
+                {-1, refresh > 0 ? "Monitor's (" + std::to_string(refresh) + ")" : std::string("Monitor's")},
+                {render::Renderer::kFrameRateUnlimited, "Unlimited"}};
             for (const int set : {current.frameRate, edited.frameRate})
                 if (set > 0 && std::none_of(rates.begin(), rates.end(), [&](const auto &r) { return r.first == set; }))
                     rates.emplace_back(set, std::to_string(set));
@@ -1004,7 +1016,7 @@ namespace bozo::app
             }
             const std::string note = "Above the game's rate, the frames between its own are drawn: smoother on a fast monitor, one "
                                      "frame (" + std::to_string(gameRate > 0 ? static_cast<int>(std::lround(1000.0 / gameRate)) : 17) +
-                                     " ms) more input lag. Experimental.";
+                                     " ms) more input lag. Unlimited draws as many as the PC can, without vsync. Experimental.";
             if (ui::choiceRow("Frame rate", withEnv(note, "PS2X_FRAME_RATE").c_str(), &index, names.data(), static_cast<int>(names.size())))
                 edited.frameRate = rates[static_cast<size_t>(index)].first;
         }
@@ -1043,13 +1055,22 @@ namespace bozo::app
         {
             static const uint8_t kFactors[] = {1, 2, 4};
             static const char *kNames[] = {"Off", "2x", "4x"};
-            int index = std::max(0, indexOf(kFactors, edited.textureUpscale.factor));
-            if (ui::choiceRow("Texture upscaling", withEnv("The game's textures redrawn larger, in the background.", "PS2X_TEXTURE_UPSCALE").c_str(),
+            // The port's texture pack has every texture in HD (ui::setUpscaleOffWithTexturePack): off and greyed out while a
+            // pack is on.
+            const bool locked = ui::upscaleOffWithTexturePack() && !video::texturePackFolder(edited.texturePack).empty();
+            int index = locked ? 0 : std::max(0, indexOf(kFactors, edited.textureUpscale.factor));
+            ImGui::BeginDisabled(locked);
+            if (ui::choiceRow("Texture upscaling",
+                              withEnv(locked ? "Off while the texture pack is on: it has the textures in HD."
+                                             : "The game's textures redrawn larger, in the background.",
+                                      "PS2X_TEXTURE_UPSCALE")
+                                  .c_str(),
                               &index, kNames, IM_ARRAYSIZE(kNames)))
                 edited.textureUpscale.factor = kFactors[index];
+            ImGui::EndDisabled();
             static const char *kFilters[] = {"Sharp edges", "Smooth"};
             int filter = edited.textureUpscale.filter == render::UpscaleFilter::Smooth ? 1 : 0;
-            ImGui::BeginDisabled(!edited.textureUpscale.on());
+            ImGui::BeginDisabled(locked || !edited.textureUpscale.on());
             if (ui::choiceRow("Upscaling filter", withEnv("", "PS2X_TEXTURE_FILTER").c_str(), &filter, kFilters, 2))
                 edited.textureUpscale.filter = filter == 1 ? render::UpscaleFilter::Smooth : render::UpscaleFilter::Edge;
             ImGui::EndDisabled();
@@ -1059,6 +1080,8 @@ namespace bozo::app
         if (video::widescreenOffered())
             ui::toggleRow("Widescreen", withEnv("16:9: more of the scene at the sides where the game can show it.", "PS2X_WIDESCREEN").c_str(),
                           &edited.widescreen);
+        ui::toggleRow("VSync", withEnv("Wait for the monitor at the game's frame rate. Turning this off may reduce latency or cause tearing.", "PS2X_VSYNC").c_str(),
+                      &edited.vsync);
         // The player's texture pack (docs/texture-replace.md), when there is one: on or off (texture_pack = off).
         {
             static std::string s_lastOn; // a set folder (video.ini, PS2X_TEXTURE_PACK) given back when turned on again
@@ -1073,6 +1096,9 @@ namespace bozo::app
                     edited.texturePack = use ? s_lastOn : "off";
             }
         }
+        // The port's own options for the picture (bozo::app::ui::registerVideoOptions), after the texture pack's.
+        if (const std::function<void()> portOptions = ui::videoOptions())
+            portOptions();
 
         ui::heading("Game speed");
         {

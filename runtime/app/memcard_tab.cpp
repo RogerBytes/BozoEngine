@@ -6,6 +6,8 @@
 // (bozo/libs/mc_image.h). The files are picked in the system's own dialogs (SDL's). An import is done once the game has
 // closed: the game holds its card in memory and writes it back as it saves, so a save replaced under it could be
 // written over; the player confirms, the game closes, the saves are copied in, a message says so.
+// A test's stand-ins for what it cannot click: PS2X_MEMCARD_PICK="import 1 <file>" (or "export 2 <file>") is the file a
+// dialog would give for that card, taken once; PS2X_MEMCARD_CONFIRM=1 gives the import's confirmation.
 #include "bozo/app/app.h"
 #include "bozo/app/settings_tabs.h"
 #include "bozo/app/window.h"
@@ -86,9 +88,48 @@ namespace bozo::app
 
         struct CardView
         {
-            std::vector<mci::Entry> saves;
+            std::vector<mci::SaveInfo> saves;
             std::string error;
         };
+
+        void testPick()
+        {
+            static bool taken = false;
+            if (taken)
+                return;
+            taken = true;
+            const char *pick = std::getenv("PS2X_MEMCARD_PICK");
+            const std::string text = pick ? pick : "";
+            const bool exporting = text.rfind("export ", 0) == 0;
+            if ((!exporting && text.rfind("import ", 0) != 0) || text.size() < 10 || (text[7] != '1' && text[7] != '2') || text[8] != ' ')
+                return;
+            std::lock_guard<std::mutex> lock(g_pickedMutex);
+            g_picked = {};
+            g_picked.card = text[7] - '1';
+            g_picked.exporting = exporting;
+            g_picked.path = text.substr(9);
+        }
+
+        bool testConfirm()
+        {
+            const char *confirm = std::getenv("PS2X_MEMCARD_CONFIRM");
+            return confirm && *confirm == '1';
+        }
+
+        // Text at the right of a row, in the dim colour.
+        void rowText(const std::string &text)
+        {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ui::rowWidth() - ImGui::CalcTextSize(text.c_str()).x));
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("%s", text.c_str());
+        }
+
+        // Whether the port's card folder has a save of this name (a name no folder takes: it cannot).
+        bool onCard(const fs::path &folder, const std::string &name)
+        {
+            std::error_code ec;
+            return mci::hostName(name) && fs::exists(folder / name, ec);
+        }
 
         std::string sizeText(uint64_t bytes)
         {
@@ -97,18 +138,28 @@ namespace bozo::app
             return text;
         }
 
-        std::string stampNow()
+        std::string localText(std::time_t moment, const char *format)
         {
-            const std::time_t now = std::time(nullptr);
             std::tm local{};
 #ifdef _WIN32
-            localtime_s(&local, &now);
+            localtime_s(&local, &moment);
 #else
-            localtime_r(&now, &local);
+            localtime_r(&moment, &local);
 #endif
             char text[32];
-            std::strftime(text, sizeof text, "%Y%m%d-%H%M%S", &local);
+            std::strftime(text, sizeof text, format, &local);
             return text;
+        }
+
+        std::string stampNow()
+        {
+            return localText(std::time(nullptr), "%Y%m%d-%H%M%S");
+        }
+
+        // A save's date in the player's own time (a card's dates are Japan time).
+        std::string dateText(const libs::McDate &date)
+        {
+            return localText(mci::hostTime(date), "%Y-%m-%d %H:%M");
         }
 
         // The folder a dialog opens in: the last one a card file was picked in, else PCSX2's cards folder where one
@@ -178,7 +229,8 @@ namespace bozo::app
             const fs::path root(cardDirectory);
             const auto folder = [&](int card) { return root / ("mc" + std::to_string(card)); };
 
-            // The cards' saves, read again every two seconds while the tab is open (the game writes them as it saves).
+            testPick();
+            // The cards' saves, listed again every two seconds while the tab is open (the game writes them as it saves).
             const auto now = std::chrono::steady_clock::now();
             if (now - listed > std::chrono::seconds(2))
             {
@@ -188,7 +240,7 @@ namespace bozo::app
                     cards[c] = {};
                     try
                     {
-                        cards[c].saves = mci::readFolder(folder(c));
+                        cards[c].saves = mci::listFolder(folder(c));
                     }
                     catch (const std::exception &e)
                     {
@@ -249,15 +301,14 @@ namespace bozo::app
                         importCard = picked.card;
                         importPath = picked.path;
                         // Ticked: this game's saves (the code its folders carry: "BESCES-53312SC3") and the ones the port's
-                        // card has already (a save of another version of the game it plays); the others not.
+                        // card has already (a save of another version of the game it plays); the others not, and never
+                        // one whose name no folder takes.
                         const std::string code = mci::productCode(identity().bootElf);
                         ticked.assign(importSaves.size(), 0);
                         for (size_t i = 0; i < importSaves.size(); ++i)
-                        {
-                            std::error_code ec;
-                            ticked[i] = (!code.empty() && importSaves[i].name.find(code) != std::string::npos) ||
-                                        fs::exists(folder(picked.card) / importSaves[i].name, ec);
-                        }
+                            ticked[i] = mci::hostName(importSaves[i].name) &&
+                                        ((!code.empty() && importSaves[i].name.find(code) != std::string::npos) ||
+                                         onCard(folder(picked.card), importSaves[i].name));
                         ImGui::OpenPopup("Import saves");
                         status.clear();
                     }
@@ -271,6 +322,7 @@ namespace bozo::app
 
             ImGui::TextWrapped("Saves moved between this port's memory cards and a PS2 memory card file (.ps2, the cards PCSX2 "
                                "keeps). Importing closes the game first: start it again to play with the imported saves.");
+            const ImGuiStyle &style = ImGui::GetStyle();
             for (int c = 0; c < 2; ++c)
             {
                 ImGui::PushID(c);
@@ -279,11 +331,24 @@ namespace bozo::app
                 if (!cards[c].error.empty())
                     ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", cards[c].error.c_str());
                 else if (cards[c].saves.empty())
-                    ImGui::TextDisabled("No saves");
-                for (const mci::Entry &save : cards[c].saves)
-                    ImGui::Text("%s    %s    %s", save.name.c_str(), sizeText(save.size()).c_str(), mci::dateText(save.modified).c_str());
+                {
+                    ui::beginRow("No saves", nullptr);
+                    ImGui::Dummy(ImVec2(1.0f, ImGui::GetFrameHeight()));
+                    ui::endRow();
+                }
+                for (const mci::SaveInfo &save : cards[c].saves)
+                {
+                    ui::beginRow(save.name.c_str(), nullptr);
+                    rowText(sizeText(save.bytes) + "    " + dateText(save.modified));
+                    ui::endRow();
+                }
+                ui::beginRow("PS2 card file (.ps2)", "Import copies a card file's saves to this card (the game closes first). Export "
+                                                    "writes this card's saves to a card file.");
+                const float buttons = ImGui::CalcTextSize("Import...").x + ImGui::CalcTextSize("Export...").x + style.FramePadding.x * 4.0f +
+                                      style.ItemSpacing.x;
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ui::rowWidth() - buttons));
                 ImGui::BeginDisabled(g_dialogOpen || importClosing);
-                if (ui::button("Import from a card file..."))
+                if (ui::button("Import..."))
                 {
                     g_dialogOpen = true;
                     const std::string start = startFolder();
@@ -292,7 +357,7 @@ namespace bozo::app
                 }
                 ImGui::SameLine();
                 ImGui::BeginDisabled(cards[c].saves.empty());
-                if (ui::button("Export to a card file..."))
+                if (ui::button("Export..."))
                 {
                     g_dialogOpen = true;
                     const std::string start = startFolder();
@@ -301,6 +366,7 @@ namespace bozo::app
                 }
                 ImGui::EndDisabled();
                 ImGui::EndDisabled();
+                ui::endRow();
                 ImGui::PopID();
             }
             if (!status.empty())
@@ -326,12 +392,14 @@ namespace bozo::app
                 {
                     const mci::Entry &save = importSaves[i];
                     bool on = ticked[i] != 0;
-                    std::error_code ec;
-                    const bool exists = fs::exists(folder(importCard) / save.name, ec);
-                    const std::string label = save.name + "    " + sizeText(save.size()) + "    " + mci::dateText(save.modified) +
-                                              (exists ? "    (replaces the port's save)" : "") + "##" + std::to_string(i);
+                    const bool takes = mci::hostName(save.name), exists = onCard(folder(importCard), save.name);
+                    const std::string label = mci::nameText(save.name) + "    " + sizeText(save.size()) + "    " + dateText(save.modified) +
+                                              (!takes ? "    (a name a folder cannot take)" : exists ? "    (replaces the port's save)" : "") +
+                                              "##" + std::to_string(i);
+                    ImGui::BeginDisabled(!takes);
                     if (ui::checkbox(label.c_str(), &on))
                         ticked[i] = on;
+                    ImGui::EndDisabled();
                     replaces |= on && exists;
                     any |= on;
                 }
@@ -340,7 +408,7 @@ namespace bozo::app
                                    replaces ? " A replaced save is kept in a backup folder beside the card's folder." : "");
                 ImGui::Spacing();
                 ImGui::BeginDisabled(!any);
-                if (ui::button("Import and close the game", true))
+                if (ui::button("Import and close the game", true) || (any && testConfirm()))
                 {
                     {
                         std::lock_guard<std::mutex> lock(g_pendingMutex);
@@ -355,6 +423,8 @@ namespace bozo::app
                     }
                     importSaves.clear();
                     importClosing = true;
+                    status = "Closing the game to import the saves...";
+                    statusError = false;
                     std::fprintf(stderr, "[memory cards] closing the game to import saves from %s\n", importPath.c_str());
                     ImGui::CloseCurrentPopup();
                     closeGame();
@@ -385,14 +455,18 @@ namespace bozo::app
         bool failed = false;
         try
         {
-            const std::vector<std::string> lines = mci::importSaves(pending.saves, pending.names, pending.folder, stampNow());
-            for (const std::string &line : lines)
+            const mci::ImportResult done = mci::importSaves(pending.saves, pending.names, pending.folder, stampNow());
+            for (const std::string &line : done.lines)
                 text += line + "\n";
-            text += "\nStart the game again to play with them.";
+            failed = done.failed != 0;
+            if (failed)
+                text += "\nA save not imported left the port's own as it was.";
+            if (done.imported)
+                text += "\nStart the game again to play with the imported save" + std::string(done.imported > 1 ? "s." : ".");
         }
         catch (const std::exception &e)
         {
-            text = std::string("The import from ") + pending.card + " failed: " + e.what() + "\nA save not imported is as it was.";
+            text = std::string("The import from ") + pending.card + " failed: " + e.what() + "\nNo save was changed.";
             failed = true;
         }
         std::fprintf(stderr, "[memory cards] %s\n", text.c_str());

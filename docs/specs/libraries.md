@@ -76,8 +76,11 @@ and three debug `printf`s (`%f` included). `printf` (and the SDK's `scePrintf`, 
 The reference's `malloc` and `free` keep no bookkeeping in guest memory (no record of either writes memory). Its
 policy, settled on every `malloc` of boot (1,936) and match1p (7,924):
 
-- the heap starts at SetupHeap's result (syscall 61: the end of the program aligned to 16, `0x751b20` in TMB) and runs
-  to the end of RAM;
+- the heap starts at SetupHeap's result (syscall 61: the end of the program aligned to 16, `0x751b20` in TMB) and ends
+  where EndOfHeap says (syscall 62): SetupHeap's start + size when it gave a size, else the bottom of the main thread's
+  stack (SetupThread's), as the console's kernel; the end of RAM only before any SetupThread. Up to the end of RAM, the
+  heap ran over the main thread's stack: a game that asks `malloc` for the largest block it can get (Soulcalibur III at
+  boot) was given part of its own stack (issue #260);
 - a request is rounded up to a multiple of 16 bytes (0 to 16); there is no header;
 - the block is the first free block large enough, by address, split at its start;
 - `free` gives the block back and merges it with free neighbours.
@@ -272,6 +275,12 @@ frame-keyed scripts (`harness.md` section 1, `reference/tmb/scripts/*_frames.txt
 held for the reads made at game frames [frame, frame + frames), player 1 unless given; players 2-4 have a controller
 only with a script, as the reference's `PS2X_PAD2_SCRIPT`..`PS2X_PAD4_SCRIPT` in `det4p.env`; the D-pad also pushes the left stick to its end, and the stick-only names `LUP` `LDOWN` `LLEFT` `LRIGHT` / `RUP` `RDOWN` `RLEFT` `RRIGHT` push one stick with no button bit or pressure, winning on their axis). The PC's devices
 (`bozo/app/device_pad.h`, milestone M2) implement it in a window: keyboard, mouse and gamepads through `input.ini`.
+`RecordInput` goes the other way: put in front of the devices' input, it writes player 1's presses as such a script
+(each press from the frame the game first read it down to the frame it read it up), and while it records it gives the
+game exactly what `ScriptInput` will give it from that script (player 1's buttons latched at the frame's first read,
+the sticks centred but for the D-pad's push, full pressure, no other player): the record replays frame for frame. The
+D-pad and the buttons only; a port opens it behind an option of its own (`RecordInput record(&device);
+record.open(path, error); pad.input = &record;`).
 `rumble(player, small, large)` receives the motors the game sets: `scePadSetActDirect`'s six bytes through
 `scePadSetActAlign`'s alignment (byte i drives the small motor, on when non-zero, if its alignment is 0; the large one,
 0-255, if 1; none if 0xff).
@@ -338,15 +347,16 @@ result over.
 ### 7.1 Card images (`bozo/libs/mc_image.h`)
 
 A port's card folder and an 8 MB PS2 memory card image (`.ps2`, the 8,650,752 bytes PCSX2 keeps: 16,384 pages of 512
-bytes, each followed by 16 spare bytes) exchange saves, both ways, written from the card's published layout (no
-emulator's or other tool's code):
+bytes, each followed by 16 spare bytes; or its pages alone, 8,388,608 bytes, as some tools dump a card) exchange saves,
+both ways, written from the card's published layout (no emulator's or other tool's code):
 
 - **The card.** The superblock (page 0: "Sony PS2 Memory Card Format 1.2.0.0", 512-byte pages, 2 a cluster, 16 a block,
   8192 clusters, files from cluster 41 for 8135 clusters, the root at 0, backup blocks 1023 and 1022, the indirect FAT
   cluster 8, card type 2, flags `0x2B`); the indirect FAT cluster lists the FAT clusters (9 to 40); a FAT entry is free
   (`0x7FFFFFFF`), the next cluster (`0x80000000 |`) or the last (`0xFFFFFFFF`). A folder is a chain of 512-byte entries
-  (mode, length, created date, first cluster, `.`'s index in its parent, modified date, attributes, name at `0x40`),
-  `.` and `..` first; dates are the console's clock, Japan time.
+  (mode, length, created date, first cluster, modified date, attributes, name at `0x40`), `.` and `..` first; a
+  folder's `.` holds its parent's first cluster and its own entry's index there, the root's `.` the root's number of
+  entries; dates are the console's clock, Japan time.
 - **The ECC.** 3 bytes per 128 data bytes in the page's spare bytes (then 4 zero): a column parity starting at `0x77`
   (bits 0-2 the parities of the bits masked `0x55`, `0x33`, `0x0F` over the chunk, bits 4-6 of `0xAA`, `0xCC`, `0xF0`)
   and two line parities starting at `0x7F`, xored with the index (inverted for the first) of each byte with an odd
@@ -358,22 +368,42 @@ emulator's or other tool's code):
 - **The folder.** A save is a folder of `mc0`; its files are listed in `McCard`'s order (creation time where the host
   keeps one, else write time, then the name); a file's date is its write time, set from the card's on import.
 - **Import** (`importSaves`): each save written whole to `<card folder>.importing`, then moved in; a save already there
-  is moved to `<card folder>.backup-<date>` first. **Export** (`exportSaves`): a new card, or, when the file is a card
-  already, added to its own saves (a save of the same name replaced) after a copy to `<card>.bak`; a file of another
-  size is not overwritten; written to `<card>.tmp`, then renamed.
+  is moved to `<card folder>.backup-<date>` first, and put back when the new one cannot take its place. Each save is
+  taken on its own: one that fails is reported and leaves the others to come. **Export** (`exportSaves`): a new card,
+  or, when the file is a card already, added to its own saves (a save of the same name replaced; the card keeps its
+  form, with ECC or without) after a copy to `<card>.bak`; the card is built before the file is touched, written to
+  `<card>.tmp`, then renamed. Left as they are: a file of another size (unread), a formatted card that cannot be read
+  whole (building it again would lose its saves), a card the saves do not fit on. An unformatted card of the right
+  size (a new one PCSX2 made) takes the saves.
+- **A card file is not trusted** (a player may have downloaded it anywhere). It is sized before it is read; only the
+  two 8 MB sizes are read. The superblock's bounds, every cluster and FAT index are checked; a cluster belongs to one
+  entry, so a chain that loops, two entries sharing clusters and a folder holding itself or the root stop the read,
+  which bounds the work to the card's clusters once; a folder has 4096 entries at most and folders nest 8 deep at
+  most. Any of these is a `CardError`: the card is refused, nothing is written. Names are read as their bytes and
+  checked when a save is written to the host (`hostName`, every name of the save before any of it is written):
+  printable ASCII, none of `\ / : * ? " < > |`, no space at either end, no dot at the end, not a Windows device's name
+  (`CON`, `NUL`, `COM1` ..., whatever follows their first dot), 31 bytes at most, no two names in a folder differing by
+  case only; so no save reaches outside the card's folder, on any host. A date outside 1980-2099 is written as
+  2000-01-01 on the host. A port's folder holding more than a card does is refused while it is read.
 
 The settings window's **Memory cards** tab (F2, `runtime/app/memcard_tab.cpp`, shown when the port sets
-`Game::memoryCards` to its card folder) lists each card's saves with two buttons, the files picked in the system's own
+`Game::memoryCards` to its card folder) lists each card's saves as the window's rows (names, sizes and dates: the
+saves are not read for it), with a row of two buttons, the files picked in the system's own
 dialogs (SDL's: Windows', and on Linux the desktop portal's or zenity's, X11 or Wayland), opened in the folder last
 used, else PCSX2's cards folder where one is found (`~/.config/PCSX2/memcards`, the Flatpak's, `Documents\PCSX2\memcards`;
-under Wine the Linux home through drive Z:, `WINEHOMEDIR`): a dialog cannot reach a hidden folder itself. *Import from a card file*
+under Wine the Linux home through drive Z:, `WINEHOMEDIR`): a dialog cannot reach a hidden folder itself. *Import*
 lists the file's saves, ticked: this game's (the boot ELF's product code in the save's name: `SCES_533.12` ticks
-`BESCES-53312SC3`) and the ones the port's card has already, says which replace the port's, and on confirmation closes the game and imports once its thread has
-ended (the game holds its card in memory and writes it back as it saves: a save replaced under it could be written
-over), then a message box says what was done. *Export to a card file* writes at once. `tools/memcard/ps2_memcard.py`
+`BESCES-53312SC3`) and the ones the port's card has already, says which replace the port's (a save whose name no folder takes is shown
+and cannot be ticked), and on confirmation closes the game by the window's own way out (the quit event: a paused or
+held game is let go) and imports once its thread has ended (the game holds its card in memory and writes it back as it
+saves: a save replaced under it could be written over), then a message box lists what was imported and what was not.
+*Export* writes at once (a save the game is writing at that moment may be caught half written: export between saves).
+A test stands in for what it cannot click with `PS2X_MEMCARD_PICK="import 1 <file>"` (or `"export 2 <file>"`: the file
+a dialog would give for that card, taken once) and `PS2X_MEMCARD_CONFIRM=1` (the import's confirmation). `tools/memcard/ps2_memcard.py`
 does the same from a terminal (`list`, `check`, `import`, `export`, `selftest`; the test bench's); both build the same
-bytes from the same saves. Tests: `mc_image` (`tests/libs/mc_image_tests.cpp`; a card file as its argument is read,
-checked and built again).
+bytes from the same saves and refuse the same cards and names. Tests: `mc_image` (`tests/libs/mc_image_tests.cpp`:
+built cards, hostile cards and names, exports that must leave the file alone, 300 cards with random layout bytes
+changed; a card file as its argument is read, checked and built again).
 
 What TMB does at boot, on the fresh cards: `GetInfo` on both ports (-1, then 0), `GetDir("*")` on the root (`.` and
 `..`: no `BASCUS-97101` folder yet), `GetDir("BASCUS-97101/globalFile")` on both ports (-4). Boot and match1p: 43

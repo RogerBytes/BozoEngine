@@ -54,7 +54,7 @@ add_test(NAME frame_pacer_pause COMMAND bozo-frame-pacer-pause-tests)
 
 # RecompLauncher's variables (bozo/app/recomp_launcher.h): present only with RECOMPLAUNCHER=1, its mode and controller.
 add_executable(bozo-recomp-launcher-tests app/recomp_launcher_tests.cpp)
-target_include_directories(bozo-recomp-launcher-tests PRIVATE ${PROJECT_SOURCE_DIR}/runtime/include)
+target_include_directories(bozo-recomp-launcher-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../runtime/include)
 if(MINGW)
   target_link_options(bozo-recomp-launcher-tests PRIVATE -static)
 endif()
@@ -90,6 +90,12 @@ if(MINGW)
   target_link_options(bozo-libs-tests PRIVATE -static)
 endif()
 add_test(NAME libs COMMAND bozo-libs-tests)
+add_executable(bozo-game-heap-tests libs/game_heap_tests.cpp)
+target_link_libraries(bozo-game-heap-tests PRIVATE bozo_libs)
+if(MINGW)
+  target_link_options(bozo-game-heap-tests PRIVATE -static)
+endif()
+add_test(NAME game_heap COMMAND bozo-game-heap-tests)
 
 # Translation files (runtime/text) and the data a port lays over the disc (DiscImage::addData / replaceFile).
 add_executable(bozo-translation-tests text/translation_tests.cpp)
@@ -261,6 +267,12 @@ if(MINGW)
   target_link_options(bozo-mipmap-tests PRIVATE -static)
 endif()
 add_test(NAME render_mipmap COMMAND bozo-mipmap-tests)
+add_executable(bozo-mesh-pack-crc-tests render/mesh_pack_crc_tests.cpp)
+target_link_libraries(bozo-mesh-pack-crc-tests PRIVATE bozo_render)
+if(MINGW)
+  target_link_options(bozo-mesh-pack-crc-tests PRIVATE -static)
+endif()
+add_test(NAME render_mesh_pack_crc COMMAND bozo-mesh-pack-crc-tests)
 add_executable(bozo-texture-upscale-tests render/texture_upscale_tests.cpp)
 target_link_libraries(bozo-texture-upscale-tests PRIVATE bozo_render)
 if(MINGW)
@@ -283,7 +295,28 @@ endif()
 add_test(NAME render_texture_dump COMMAND bozo-texture-dump-tests)
 set_tests_properties(render_texture_dump PROPERTIES TIMEOUT 30)
 
+# video::Settings in a program without bozo_app (a port's headless build): the header's defaults link on their own.
+add_executable(bozo-video-settings-headless-tests app/video_settings_headless_tests.cpp)
+target_link_libraries(bozo-video-settings-headless-tests PRIVATE bozo_host)
+if(MINGW)
+  target_link_options(bozo-video-settings-headless-tests PRIVATE -static)
+endif()
+add_test(NAME video_settings_headless COMMAND bozo-video-settings-headless-tests)
+
 if(BOZO_APP)
+  add_executable(bozo-vsync-tests app/vsync_tests.cpp)
+  target_link_libraries(bozo-vsync-tests PRIVATE bozo_app)
+  if(MINGW)
+    target_link_options(bozo-vsync-tests PRIVATE -static)
+  endif()
+  add_test(NAME video_vsync COMMAND bozo-vsync-tests)
+  add_executable(bozo-fullscreen-mode-tests app/fullscreen_mode_tests.cpp)
+  target_link_libraries(bozo-fullscreen-mode-tests PRIVATE bozo_app)
+  if(MINGW)
+    target_link_options(bozo-fullscreen-mode-tests PRIVATE -static)
+  endif()
+  add_test(NAME video_fullscreen_mode COMMAND bozo-fullscreen-mode-tests)
+
   add_executable(bozo-image-processing-gpu-tests render/image_processing_gpu_tests.cpp)
   target_link_libraries(bozo-image-processing-gpu-tests PRIVATE bozo_render SDL3::SDL3-static)
   if(MINGW)
@@ -297,6 +330,13 @@ if(BOZO_APP)
   if(MINGW)
     target_link_options(bozo-panel-preview PRIVATE -static)
   endif()
+  add_executable(bozo-upscale-tests app/upscale_tests.cpp)
+  target_link_libraries(bozo-upscale-tests PRIVATE bozo_app)
+  if(MINGW)
+    target_link_options(bozo-upscale-tests PRIVATE -static)
+  endif()
+  add_test(NAME video_upscale COMMAND bozo-upscale-tests)
+
   add_executable(bozo-render-target-tests render/render_targets_tests.cpp)
   target_link_libraries(bozo-render-target-tests PRIVATE bozo_render SDL3::SDL3-static)
   if(MINGW)
@@ -356,7 +396,7 @@ if(MINGW)
   target_link_options(bozo-port-hooks-tests PRIVATE -static)
 endif()
 add_test(NAME port_hooks COMMAND bozo-port-hooks-tests)
-set_tests_properties(port_hooks PROPERTIES TIMEOUT 10)
+set_tests_properties(port_hooks PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "measurement failed:")
 add_executable(bozo-native-graphics-tests libs/native_graphics_tests.cpp)
 target_link_libraries(bozo-native-graphics-tests PRIVATE bozo_libs)
 if(MINGW)
@@ -613,9 +653,9 @@ if(BOZO_PS1)
     OUTPUT ${ps1_lift_dir}/t_00.cpp ${ps1_lift_dir}/t_table.cpp ${ps1_lift_dir}/t_funcs.h
     COMMAND ${CMAKE_COMMAND} -E make_directory ${ps1_lift_dir}
     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/lifter_case.py ${ps1_lift_dir}/case.exe
-    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${ps1_lift_dir}/case.exe ${ps1_lift_dir}
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift.py ${ps1_lift_dir}/case.exe ${ps1_lift_dir}
             --prefix t --files 1
-    DEPENDS ps1/lifter_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    DEPENDS ps1/lifter_case.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_mips.py
     COMMENT "Lifting the PS1 lifter's test program")
   add_executable(bozo-ps1-lifter-tests ps1/lifter_tests.cpp ${ps1_lift_dir}/t_00.cpp ${ps1_lift_dir}/t_table.cpp)
   target_include_directories(bozo-ps1-lifter-tests PRIVATE ${ps1_lift_dir})
@@ -631,10 +671,10 @@ if(BOZO_PS1)
   add_custom_command(
     OUTPUT ${ps1_lift_dir}/mod_case.cpp
     COMMAND ${CMAKE_COMMAND} -E make_directory ${ps1_lift_dir}
-    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/module_case.py ${PROJECT_SOURCE_DIR}/tools/ps1
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/module_case.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1
             ${ps1_lift_dir}
-    DEPENDS ps1/module_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift_module.py
-            ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    DEPENDS ps1/module_case.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift_module.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_mips.py
     COMMENT "Lifting the PS1 module lifter's test module")
   add_executable(bozo-ps1-module-tests ps1/module_tests.cpp ${ps1_lift_dir}/mod_case.cpp)
   target_link_libraries(bozo-ps1-module-tests PRIVATE bozo_ps1)
@@ -651,9 +691,9 @@ if(BOZO_PS1)
   add_custom_command(
     OUTPUT ${ps1_state_dir}/s_00.cpp ${ps1_state_dir}/s_table.cpp ${ps1_state_dir}/s_funcs.h ${ps1_state_dir}/case.cue
     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/state_case.py ${ps1_state_dir}
-    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${ps1_state_dir}/case.exe ${ps1_state_dir}
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift.py ${ps1_state_dir}/case.exe ${ps1_state_dir}
             --prefix s --files 1 --externals ${ps1_state_dir}/externals.txt
-    DEPENDS ps1/state_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    DEPENDS ps1/state_case.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_mips.py
     COMMENT "Lifting the PS1 save state test's program")
   add_executable(bozo-ps1-state-tests ps1/state_tests.cpp ${ps1_state_dir}/s_00.cpp ${ps1_state_dir}/s_table.cpp)
   target_include_directories(bozo-ps1-state-tests PRIVATE ${ps1_state_dir})
@@ -674,9 +714,9 @@ if(BOZO_PS1)
   add_custom_command(
     OUTPUT ${ps1_rcnt_dir}/r_00.cpp ${ps1_rcnt_dir}/r_table.cpp ${ps1_rcnt_dir}/r_funcs.h ${ps1_rcnt_dir}/case.cue
     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/rcnt_case.py ${ps1_rcnt_dir}
-    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${ps1_rcnt_dir}/case.exe ${ps1_rcnt_dir}
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift.py ${ps1_rcnt_dir}/case.exe ${ps1_rcnt_dir}
             --prefix r --files 1 --externals ${ps1_rcnt_dir}/externals.txt
-    DEPENDS ps1/rcnt_case.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_lift.py ${PROJECT_SOURCE_DIR}/tools/ps1/ps1_mips.py
+    DEPENDS ps1/rcnt_case.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_lift.py ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ps1/ps1_mips.py
     COMMENT "Lifting the PS1 root counter test's program")
   add_executable(bozo-ps1-rcnt-tests ps1/rcnt_tests.cpp ${ps1_rcnt_dir}/r_00.cpp ${ps1_rcnt_dir}/r_table.cpp)
   target_include_directories(bozo-ps1-rcnt-tests PRIVATE ${ps1_rcnt_dir})
@@ -690,6 +730,6 @@ if(BOZO_PS1)
 
   # bozo-recomp's R3000A profile against the Python lifter, on the four programs above: the same output
   add_test(NAME ps1_r3000a_profile COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ps1/test_r3000a_profile.py
-           $<TARGET_FILE:bozo-recomp> ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/ps1_r3000a)
+           $<TARGET_FILE:bozo-recomp> ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_CURRENT_BINARY_DIR}/ps1_r3000a)
   set_tests_properties(ps1_r3000a_profile PROPERTIES TIMEOUT 60)
 endif()

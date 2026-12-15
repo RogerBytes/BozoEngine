@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -67,7 +68,7 @@ namespace bozo::libs::mcimage
             std::array<uint8_t, 256> column{}, odd{};
             EccTables()
             {
-                const auto parity = [](unsigned v) { return uint8_t(__builtin_popcount(v) & 1); };
+                const auto parity = [](unsigned v) { return uint8_t(std::popcount(v) & 1); };
                 for (unsigned c = 0; c < 256; ++c)
                 {
                     column[c] = uint8_t(parity(c & 0x55) | parity(c & 0x33) << 1 | parity(c & 0x0F) << 2 | parity(c & 0xAA) << 4 |
@@ -88,11 +89,11 @@ namespace bozo::libs::mcimage
         std::chrono::sys_seconds toSys(const McDate &d)
         {
             using namespace std::chrono;
-            year_month_day ymd{year{d.year}, month{d.month}, day{d.day}};
-            if (!ymd.ok() || d.hour > 23 || d.minute > 59 || d.second > 59)
-                ymd = year{2000} / January / 1;
-            const sys_seconds local = sys_days(ymd) + hours(ymd.ok() ? d.hour : 0) + minutes(d.minute) + seconds(d.second);
-            return local - kJapan;
+            // A date no host file takes (a card's bytes are anyone's): 2000-01-01.
+            const year_month_day ymd{year{d.year}, month{d.month}, day{d.day}};
+            if (!ymd.ok() || d.year < 1980 || d.year > 2099 || d.hour > 23 || d.minute > 59 || d.second > 59)
+                return sys_days(year{2000} / January / 1) - kJapan;
+            return sys_days(ymd) + hours(d.hour) + minutes(d.minute) + seconds(d.second) - kJapan;
         }
 
         McDate fromSys(std::chrono::sys_seconds t)
@@ -175,23 +176,53 @@ namespace bozo::libs::mcimage
             put16(p + 6, d.year);
         }
 
-        bool safeName(const std::string &name)
+        // A name a card's directory entry holds (32 bytes with its end).
+        bool cardName(const std::string &name)
         {
-            if (name.empty() || name == "." || name == ".." || name.size() > 31)
-                return false;
-            for (const char c : name)
-                if (c == '/' || c == '\\' || c == ':' || c == '\0' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' ||
-                    c == '|' || static_cast<unsigned char>(c) < 0x20)
-                    return false;
-            return true;
+            return !name.empty() && name != "." && name != ".." && name.size() <= 31 && name.find('/') == std::string::npos &&
+                   name.find('\0') == std::string::npos;
         }
 
-        std::vector<uint8_t> readFile(const fs::path &path)
+        std::string lowered(std::string name)
         {
+            for (char &c : name)
+                if (c >= 'A' && c <= 'Z')
+                    c = char(c - 'A' + 'a');
+            return name;
+        }
+
+        // Every name of a save's tree, before any of it is written.
+        void checkHostNames(const Entry &entry, int depth = 0)
+        {
+            if (!hostName(entry.name))
+                throw CardError("a name a host folder cannot take: " + nameText(entry.name));
+            if (depth > 8)
+                throw CardError("folders nested too deep");
+            std::set<std::string> names;
+            for (const Entry &child : entry.children)
+            {
+                checkHostNames(child, depth + 1);
+                if (!names.insert(lowered(child.name)).second)
+                    throw CardError("two entries named " + nameText(child.name) + " in " + nameText(entry.name));
+            }
+        }
+
+        // A file's bytes, `most` at most (checked before it is read: the file may be anything).
+        std::vector<uint8_t> readFile(const fs::path &path, uint64_t most)
+        {
+            std::error_code ec;
+            const uintmax_t size = fs::file_size(path, ec);
+            if (ec)
+                throw CardError(path.string() + ": cannot be read");
+            if (size > most)
+                throw CardError(path.string() + ": " + std::to_string(size) + " bytes, more than a card holds");
             std::ifstream in(path, std::ios::binary);
             if (!in)
                 throw CardError(path.string() + ": cannot be read");
-            return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            std::vector<uint8_t> out(static_cast<size_t>(size));
+            in.read(reinterpret_cast<char *>(out.data()), static_cast<std::streamsize>(out.size()));
+            out.resize(static_cast<size_t>(std::max<std::streamsize>(0, in.gcount())));
+            return out;
         }
 
         void writeFile(const fs::path &path, const std::vector<uint8_t> &bytes)
@@ -202,6 +233,15 @@ namespace bozo::libs::mcimage
             if (!out)
                 throw CardError(path.string() + ": cannot be written");
         }
+    }
+
+    std::string nameText(const std::string &name)
+    {
+        std::string out = name.substr(0, 32);
+        for (char &c : out)
+            if (static_cast<unsigned char>(c) < 0x20 || static_cast<unsigned char>(c) > 0x7E)
+                c = '?';
+        return out;
     }
 
     uint64_t Entry::size() const
@@ -243,13 +283,17 @@ namespace bozo::libs::mcimage
 
     std::vector<Entry> readCard(const std::vector<uint8_t> &raw, std::vector<uint32_t> *badPages)
     {
-        if (raw.size() != kCardBytes)
-            throw CardError(std::to_string(raw.size()) + " bytes: not an 8 MB card with its ECC");
-        const auto page = [&](uint32_t n) { return raw.data() + size_t(n) * kRawPage; };
+        if (raw.size() != kCardBytes && raw.size() != kCardBytesNoEcc)
+            throw CardError(std::to_string(raw.size()) + " bytes: not an 8 MB card (" + std::to_string(kCardBytes) +
+                            " bytes with its ECC, " + std::to_string(kCardBytesNoEcc) + " without)");
+        const bool hasEcc = raw.size() == kCardBytes;
+        const size_t stride = hasEcc ? kRawPage : kPage;
+        const auto page = [&](uint32_t n) { return raw.data() + size_t(n) * stride; };
 
         if (badPages)
-        {
             badPages->clear();
+        if (badPages && hasEcc)
+        {
             uint8_t spare[kSpare];
             static const std::array<uint8_t, kSpare> erased = [] { std::array<uint8_t, kSpare> a; a.fill(0xFF); return a; }();
             for (uint32_t n = 2; n < kClusters * kPagesPerCluster; ++n)
@@ -264,7 +308,7 @@ namespace bozo::libs::mcimage
         }
 
         const uint8_t *super = page(0);
-        if (std::memcmp(super, kMagic, sizeof kMagic - 1) != 0)
+        if (!formatted(raw))
             throw CardError("not a formatted PS2 card (no superblock)");
         if (get16(super + 0x28) != kPage || get16(super + 0x2A) != kPagesPerCluster)
             throw CardError("pages of another size: not supported");
@@ -301,13 +345,18 @@ namespace bozo::libs::mcimage
                 throw CardError("a FAT entry past the FAT");
             return get32(cluster(fatClusters[n / 256]).data() + (n % 256) * 4);
         };
+        // A cluster belongs to one entry: a chain that loops, two entries sharing clusters or a folder holding itself
+        // stop here, which bounds what a card can make this read (its clusters once, 2 entries a cluster).
+        std::vector<bool> claimed(allocEnd, false);
         const auto readBytes = [&](uint32_t first, uint64_t length) {
             std::vector<uint8_t> out;
-            std::set<uint32_t> seen;
             for (uint32_t c = first; out.size() < length;)
             {
-                if (c >= allocEnd || !seen.insert(c).second)
+                if (c >= allocEnd)
                     throw CardError("a broken cluster chain");
+                if (claimed[c])
+                    throw CardError("a cluster used twice");
+                claimed[c] = true;
                 const std::vector<uint8_t> &b = cluster(allocOffset + c);
                 out.insert(out.end(), b.begin(), b.end());
                 const uint32_t next = fat(c);
@@ -357,15 +406,22 @@ namespace bozo::libs::mcimage
             }
             return out;
         };
-        const std::vector<uint8_t> root = readBytes(rootCluster, 512);
-        return walk(rootCluster, get32(root.data() + 4), 0);
+        if (rootCluster >= allocEnd)
+            throw CardError("a superblock out of bounds");
+        const uint32_t rootCount = get32(cluster(allocOffset + rootCluster).data() + 4);
+        return walk(rootCluster, rootCount, 0);
+    }
+
+    bool formatted(const std::vector<uint8_t> &image)
+    {
+        return image.size() >= sizeof kMagic - 1 && std::memcmp(image.data(), kMagic, sizeof kMagic - 1) == 0;
     }
 
     std::vector<Entry> readCardFile(const fs::path &path)
     {
         try
         {
-            return readCard(readFile(path));
+            return readCard(readFile(path, kCardBytes));
         }
         catch (const CardError &e)
         {
@@ -375,7 +431,7 @@ namespace bozo::libs::mcimage
 
     // ---- Writing a card ----
 
-    std::vector<uint8_t> buildCard(const std::vector<Entry> &saves)
+    std::vector<uint8_t> buildCard(const std::vector<Entry> &saves, bool withEcc)
     {
         std::vector<uint8_t> data(size_t(kClusters) * kCluster, 0); // the clusters' bytes, without the spare bytes
         std::vector<uint32_t> fatTable(kFatClusters * 256, kFatLast);
@@ -407,24 +463,25 @@ namespace bozo::libs::mcimage
             std::memcpy(e + 0x40, name.data(), std::min<size_t>(name.size(), 31));
         };
 
-        // A folder's entries (".", "..", then its children) written from cluster `first` (reserved by the caller).
-        std::function<void(const std::vector<Entry> &, const McDate &, const McDate &, uint32_t, uint16_t, uint32_t)> writeDir =
-            [&](const std::vector<Entry> &children, const McDate &created, const McDate &modified, uint32_t ownIndex,
+        // A folder's entries (".", "..", then its children) written from cluster `first` (reserved by the caller). Its
+        // "." names its place: its parent's first cluster and its own entry there.
+        std::function<void(const std::vector<Entry> &, const McDate &, const McDate &, uint32_t, uint32_t, uint16_t, uint32_t)> writeDir =
+            [&](const std::vector<Entry> &children, const McDate &created, const McDate &modified, uint32_t parentFirst, uint32_t ownIndex,
                 uint16_t parentMode, uint32_t first) {
                 std::vector<uint8_t> entries((children.size() + 2) * 512, 0);
-                dirEntry(entries.data(), kDirMode, 0, 0, ownIndex, ".", created, modified, 0);
+                dirEntry(entries.data(), kDirMode, 0, parentFirst, ownIndex, ".", created, modified, 0);
                 dirEntry(entries.data() + 512, parentMode, 0, 0, 0, "..", created, modified, 0);
                 uint32_t index = 2;
                 for (const Entry &child : children)
                 {
                     uint8_t *e = entries.data() + size_t(index) * 512;
-                    if (!safeName(child.name))
-                        throw CardError("a name a card cannot take: " + child.name);
+                    if (!cardName(child.name))
+                        throw CardError("a name a card cannot take: " + nameText(child.name));
                     if (child.directory)
                     {
                         const uint32_t count = uint32_t(child.children.size() + 2);
                         const uint32_t childFirst = allocate(nullptr, size_t(count) * 512);
-                        writeDir(child.children, child.created, child.modified, index, kDirMode, childFirst);
+                        writeDir(child.children, child.created, child.modified, first, index, kDirMode, childFirst);
                         dirEntry(e, child.mode ? child.mode : kDirMode, count, childFirst, 0, child.name, child.created, child.modified,
                                  child.attributes);
                     }
@@ -451,7 +508,7 @@ namespace bozo::libs::mcimage
         }
         const uint32_t rootCount = uint32_t(saves.size() + 2);
         const uint32_t rootFirst = allocate(nullptr, size_t(rootCount) * 512);
-        writeDir(saves, now, now, 0, kRootParentMode, rootFirst);
+        writeDir(saves, now, now, 0, 0, kRootParentMode, rootFirst);
         uint8_t *root = data.data() + size_t(kAllocOffset + rootFirst) * kCluster;
         std::memset(root, 0, 512);
         dirEntry(root, kDirMode, rootCount, 0, 0, ".", now, now, 0);
@@ -481,6 +538,11 @@ namespace bozo::libs::mcimage
             put32(data.data() + size_t(kFirstFat + i / 256) * kCluster + (i % 256) * 4, fatTable[i]);
 
         // The pages with their spare bytes; the second backup block erased.
+        if (!withEcc)
+        {
+            std::memset(data.data() + size_t(kBackupBlock2) * kPagesPerBlock * kPage, 0xFF, size_t(kPagesPerBlock) * kPage);
+            return data;
+        }
         std::vector<uint8_t> out(kCardBytes);
         uint8_t zeroSpare[kSpare];
         {
@@ -508,28 +570,53 @@ namespace bozo::libs::mcimage
 
     // ---- A port's card folder ----
 
-    std::vector<Entry> readFolder(const fs::path &folder)
+    namespace
     {
-        std::function<std::vector<Entry>(const fs::path &, int)> walk = [&](const fs::path &dir, int depth) {
-            if (depth > 8)
-                throw CardError(dir.string() + ": folders nested too deep");
-            struct Found
-            {
-                fs::path path;
-                std::string name;
-                int64_t created;
-                bool directory;
-            };
+        constexpr uint64_t kFolderBytes = uint64_t(kAllocEnd) * kCluster;
+        constexpr size_t kFolderEntries = size_t(kAllocEnd) * 2;
+
+        struct Found
+        {
+            fs::path path;
+            std::string name;
+            int64_t created = 0;
+            bool directory = false;
+        };
+
+        // A folder's files and folders in McCard's order (anything else it holds left out).
+        std::vector<Found> scan(const fs::path &dir)
+        {
             std::vector<Found> found;
             std::error_code ec;
-            for (const fs::directory_entry &e : fs::directory_iterator(dir, ec))
-                found.push_back({e.path(), e.path().filename().string(), creationTime(e.path()), e.is_directory()});
+            for (fs::directory_iterator it(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+            {
+                std::error_code kind;
+                const bool directory = it->is_directory(kind);
+                if (!directory && !it->is_regular_file(kind))
+                    continue;
+                if (found.size() >= kFolderEntries)
+                    throw CardError(dir.string() + ": more entries than a card holds");
+                found.push_back({it->path(), it->path().filename().string(), creationTime(it->path()), directory});
+            }
             std::stable_sort(found.begin(), found.end(), [](const Found &a, const Found &b) {
                 return a.created != b.created ? a.created < b.created : a.name < b.name;
             });
+            return found;
+        }
+    }
+
+    std::vector<Entry> readFolder(const fs::path &folder)
+    {
+        uint64_t bytes = 0;
+        size_t entries = 0;
+        std::function<std::vector<Entry>(const fs::path &, int)> walk = [&](const fs::path &dir, int depth) {
+            if (depth > 8)
+                throw CardError(dir.string() + ": folders nested too deep");
             std::vector<Entry> out;
-            for (const Found &f : found)
+            for (const Found &f : scan(dir))
             {
+                if (++entries > kFolderEntries)
+                    throw CardError(folder.string() + ": more entries than a card holds");
                 Entry e;
                 e.name = f.name;
                 e.directory = f.directory;
@@ -537,7 +624,10 @@ namespace bozo::libs::mcimage
                 if (f.directory)
                     e.children = walk(f.path, depth + 1);
                 else
-                    e.data = readFile(f.path);
+                {
+                    e.data = readFile(f.path, kFolderBytes - bytes);
+                    bytes += e.data.size();
+                }
                 out.push_back(std::move(e));
             }
             return out;
@@ -548,58 +638,150 @@ namespace bozo::libs::mcimage
         return walk(folder, 0);
     }
 
-    void writeSave(const Entry &save, const fs::path &folder)
+    std::vector<SaveInfo> listFolder(const fs::path &folder)
     {
-        if (!safeName(save.name))
-            throw CardError("a save's name a host folder cannot take: " + save.name);
-        const fs::path path = folder / save.name;
+        size_t entries = 0;
+        std::function<uint64_t(const fs::path &, int)> bytesOf = [&](const fs::path &dir, int depth) {
+            uint64_t total = 0;
+            if (depth > 8)
+                return total;
+            for (const Found &f : scan(dir))
+            {
+                if (++entries > kFolderEntries)
+                    throw CardError(folder.string() + ": more entries than a card holds");
+                std::error_code ec;
+                if (f.directory)
+                    total += bytesOf(f.path, depth + 1);
+                else if (const uintmax_t size = fs::file_size(f.path, ec); !ec)
+                    total += size;
+            }
+            return total;
+        };
+        std::vector<SaveInfo> out;
         std::error_code ec;
-        if (save.directory)
+        if (!fs::is_directory(folder, ec))
+            return out;
+        for (const Found &f : scan(folder))
         {
-            fs::create_directories(path, ec);
-            if (ec)
-                throw CardError(path.string() + ": " + ec.message());
-            for (const Entry &child : save.children) // in the card's order (a Windows host keeps it as creation times)
-                writeSave(child, path);
+            ++entries;
+            SaveInfo info;
+            info.name = f.name;
+            info.modified = fileDate(f.path);
+            if (f.directory)
+                info.bytes = bytesOf(f.path, 1);
+            else if (const uintmax_t size = fs::file_size(f.path, ec); !ec)
+                info.bytes = size;
+            out.push_back(std::move(info));
         }
-        else
-            writeFile(path, save.data);
-        setFileDate(path, save.modified);
+        return out;
     }
 
-    std::vector<std::string> importSaves(const std::vector<Entry> &cardSaves, const std::vector<std::string> &names,
-                                         const fs::path &folder, const std::string &stamp)
+    bool hostName(const std::string &name)
     {
-        std::vector<std::string> done;
+        if (!cardName(name) || name.front() == ' ' || name.back() == ' ' || name.back() == '.')
+            return false;
+        for (const char c : name)
+            if (c < 0x20 || c > 0x7E || std::strchr("\\/:*?\"<>|", c))
+                return false;
+        // A Windows device's name, whatever follows its first dot: "NUL", "con.sys", "COM1.dat".
+        const std::string stem = lowered(name.substr(0, name.find('.')));
+        static const char *const devices[] = {"con", "prn", "aux", "nul", "conin$", "conout$", "clock$"};
+        for (const char *device : devices)
+            if (stem == device)
+                return false;
+        return !(stem.size() == 4 && (stem.rfind("com", 0) == 0 || stem.rfind("lpt", 0) == 0) && stem[3] >= '0' && stem[3] <= '9');
+    }
+
+    namespace
+    {
+        void writeTree(const Entry &save, const fs::path &folder)
+        {
+            const fs::path path = folder / save.name;
+            std::error_code ec;
+            if (save.directory)
+            {
+                fs::create_directories(path, ec);
+                if (ec)
+                    throw CardError(path.string() + ": " + ec.message());
+                for (const Entry &child : save.children) // in the card's order (a Windows host keeps it as creation times)
+                    writeTree(child, path);
+            }
+            else
+                writeFile(path, save.data);
+            setFileDate(path, save.modified);
+        }
+    }
+
+    void writeSave(const Entry &save, const fs::path &folder)
+    {
+        checkHostNames(save);
+        writeTree(save, folder);
+    }
+
+    ImportResult importSaves(const std::vector<Entry> &cardSaves, const std::vector<std::string> &names, const fs::path &folder,
+                             const std::string &stamp)
+    {
+        ImportResult result;
         std::error_code ec;
         fs::create_directories(folder, ec);
+        if (!fs::is_directory(folder, ec))
+            throw CardError(folder.string() + ": no such folder, and it cannot be made");
         const fs::path parent = folder.parent_path(), base = folder.filename();
         const fs::path backup = parent / (base.string() + ".backup-" + stamp);
         const fs::path staging = parent / (base.string() + ".importing");
+        std::set<std::string> taken;
         for (const Entry &save : cardSaves)
         {
             if (!names.empty() && std::find(names.begin(), names.end(), save.name) == names.end())
                 continue;
-            // Written whole beside the card's folder first, then moved in: a failure leaves the card as it was.
-            fs::remove_all(staging, ec);
-            fs::create_directories(staging, ec);
-            writeSave(save, staging);
-            const fs::path target = folder / save.name;
-            if (fs::exists(target, ec))
+            const std::string name = nameText(save.name);
+            try
             {
-                fs::create_directories(backup, ec);
-                fs::rename(target, backup / save.name, ec);
+                if (!taken.insert(lowered(save.name)).second)
+                    throw CardError("the card has two saves of this name");
+                // Written whole beside the card's folder first, then moved in: a failure leaves the card as it was.
+                fs::remove_all(staging, ec);
+                fs::create_directories(staging, ec);
                 if (ec)
-                    throw CardError(target.string() + " cannot be moved aside: " + ec.message());
-                done.push_back("The port's " + save.name + " moved to " + backup.string());
+                    throw CardError(staging.string() + ": " + ec.message());
+                writeSave(save, staging);
+                const fs::path target = folder / save.name, kept = backup / save.name;
+                const bool replaces = fs::exists(fs::symlink_status(target, ec));
+                if (replaces)
+                {
+                    fs::create_directories(backup, ec);
+                    if (fs::exists(fs::symlink_status(kept, ec)))
+                        throw CardError(kept.string() + " is there already");
+                    fs::rename(target, kept, ec);
+                    if (ec)
+                        throw CardError("the port's save cannot be moved aside: " + ec.message());
+                }
+                fs::rename(staging / save.name, target, ec);
+                if (ec)
+                {
+                    const std::string why = ec.message();
+                    if (replaces)
+                    {
+                        fs::rename(kept, target, ec);
+                        if (ec)
+                            throw CardError(why + "; the port's save is now in " + backup.string());
+                    }
+                    throw CardError(why);
+                }
+                if (replaces)
+                    result.lines.push_back("The port's " + name + " moved to " + backup.string());
+                result.lines.push_back("Imported " + name);
+                ++result.imported;
             }
-            fs::rename(staging / save.name, target, ec);
-            if (ec)
-                throw CardError(target.string() + ": " + ec.message());
-            done.push_back("Imported " + save.name);
+            catch (const std::exception &e)
+            {
+                result.lines.push_back(name + " not imported: " + e.what());
+                ++result.failed;
+            }
         }
         fs::remove_all(staging, ec);
-        return done;
+        fs::remove(backup, ec); // (made for a save that then stayed: empty)
+        return result;
     }
 
     std::vector<std::string> exportSaves(const fs::path &folder, const fs::path &card)
@@ -611,19 +793,31 @@ namespace bozo::libs::mcimage
         for (const Entry &s : saves)
             written.push_back(s.name);
         std::error_code ec;
-        if (fs::exists(card, ec))
+        bool withEcc = true;
+        const bool existed = fs::exists(card, ec);
+        if (existed)
         {
-            const std::vector<uint8_t> raw = readFile(card);
+            // A card's size, or it is some other file: left as it is, unread.
+            const uintmax_t size = fs::file_size(card, ec);
+            if (ec || (size != kCardBytes && size != kCardBytesNoEcc))
+                throw CardError(card.filename().string() + " is not an 8 MB PS2 memory card: left as it is");
+            const std::vector<uint8_t> raw = readFile(card, kCardBytes);
+            if (raw.size() != size)
+                throw CardError(card.filename().string() + ": cannot be read");
+            withEcc = raw.size() == kCardBytes;
+            // An unformatted card (a new one PCSX2 made) takes the saves; a formatted one keeps its own, and is left
+            // as it is when they cannot all be read (building it again would lose them).
             std::vector<Entry> kept;
-            try
+            if (formatted(raw))
             {
-                kept = readCard(raw);
-            }
-            catch (const CardError &e)
-            {
-                // An unformatted card (a new one PCSX2 made) takes the saves; any other file is not overwritten.
-                if (raw.size() != kCardBytes)
-                    throw CardError(card.filename().string() + " is not a PS2 memory card (" + e.what() + ")");
+                try
+                {
+                    kept = readCard(raw);
+                }
+                catch (const CardError &e)
+                {
+                    throw CardError(card.filename().string() + " is damaged (" + e.what() + "): left as it is");
+                }
             }
             std::vector<Entry> merged;
             for (Entry &k : kept)
@@ -632,18 +826,41 @@ namespace bozo::libs::mcimage
             for (Entry &s : saves)
                 merged.push_back(std::move(s));
             saves = std::move(merged);
-            fs::copy_file(card, fs::path(card.string() + ".bak"), fs::copy_options::overwrite_existing, ec);
-            if (ec)
-                throw CardError(card.string() + ".bak: " + ec.message());
         }
-        const std::vector<uint8_t> image = buildCard(saves);
-        const fs::path tmp = card.string() + ".tmp";
-        writeFile(tmp, image);
-        fs::rename(tmp, card, ec);
-        if (ec)
+        // Built before the file is touched: saves that do not fit leave the card, and an earlier .bak, as they are.
+        const std::vector<uint8_t> image = buildCard(saves, withEcc);
+        fs::path tmp = card, bak = card;
+        tmp += ".tmp";
+        bak += ".bak";
+        if (existed)
+        {
+            fs::copy_file(card, bak, fs::copy_options::overwrite_existing, ec);
+            if (ec || fs::file_size(bak, ec) != fs::file_size(card, ec))
+                throw CardError(bak.string() + " cannot be written: the card is left as it is");
+        }
+        try
+        {
+            writeFile(tmp, image);
+        }
+        catch (const CardError &)
         {
             fs::remove(tmp, ec);
-            throw CardError(card.string() + ": cannot be replaced");
+            throw;
+        }
+        fs::rename(tmp, card, ec);
+        if (ec && existed)
+        {
+            // A host whose rename does not replace a file: the card goes first (its copy is <card>.bak).
+            fs::remove(card, ec);
+            fs::rename(tmp, card, ec);
+            if (ec)
+                throw CardError(card.string() + " cannot be replaced: the card as it was is " + bak.string() + ", the new one " +
+                                tmp.string());
+        }
+        else if (ec)
+        {
+            fs::remove(tmp, ec);
+            throw CardError(card.string() + ": cannot be written");
         }
         return written;
     }
@@ -659,6 +876,11 @@ namespace bozo::libs::mcimage
         std::snprintf(text, sizeof text, "%04u-%02u-%02u %02u:%02u", unsigned(d.year), unsigned(d.month), unsigned(d.day),
                       unsigned(d.hour), unsigned(d.minute));
         return text;
+    }
+
+    std::time_t hostTime(const McDate &d)
+    {
+        return std::time_t(toSys(d).time_since_epoch().count());
     }
 
     std::string productCode(const std::string &bootElf)

@@ -804,6 +804,15 @@ namespace bozo::ee
         host_.fault(*this, ctx, std::format("no code at 0x{:x}", pc));
     }
 
+    // clang on 64-bit Windows comes back from __builtin_longjmp with the wrong frame pointer (the function's frame base
+    // is offset from the address __builtin_setjmp saved, so this and ctx are read from the wrong slots): stops are
+    // thrown there.
+#if defined(__clang__) && defined(_WIN64)
+    constexpr bool kStopsCanJump = false;
+#else
+    constexpr bool kStopsCanJump = true;
+#endif
+
     // Its own function, not inlined: after the jump back nothing of runFrame's locals is relied on (only what was set
     // before the __builtin_setjmp and not changed since: this and ctx).
     __attribute__((noinline)) bool Dispatcher::enterCatchingStops(R5900Context *ctx)
@@ -836,7 +845,7 @@ namespace bozo::ee
         inGuest_ = true;
         lastHandlerEnded_ = false;
         bool ended = false;
-        if (jumpStops)
+        if (jumpStops && kStopsCanJump)
             ended = enterCatchingStops(ctx);
         else
             try
@@ -944,6 +953,15 @@ namespace bozo::ee
     }
 
     // ---- Kernel calls ------------------------------------------------------------------------------------------
+
+    uint32_t Dispatcher::heapEnd() const
+    {
+        if (heapSize_ >= 0)
+            return heapStart_ + static_cast<uint32_t>(heapSize_);
+        const auto &threads = kernel_.threads();
+        const auto main = threads.find(1);
+        return main != threads.end() && main->second && main->second->stack ? main->second->stack : 0x2000000u;
+    }
 
     bool Dispatcher::kernelCall(KernelCall call, R5900Context *ctx)
     {
@@ -1121,15 +1139,7 @@ namespace bozo::ee
             ret(ctx, k.resumeThread(a0, false));
             return k.transfer(false);
         case KernelCall::iResumeThread: ret(ctx, k.resumeThread(a0, true)); return false;
-        case KernelCall::EndOfHeap:
-        {
-            const Thread *main = k.thread(1);
-            if (heapSize_ >= 0)
-                ret(ctx, static_cast<int32_t>(heapStart_ + static_cast<uint32_t>(heapSize_)));
-            else
-                ret(ctx, static_cast<int32_t>(main && main->stack ? main->stack : 0x2000000u));
-            return false;
-        }
+        case KernelCall::EndOfHeap: ret(ctx, static_cast<int32_t>(heapEnd())); return false;
         case KernelCall::GsGetIMR:
         case KernelCall::iGsGetIMR: ret(ctx, static_cast<int32_t>(gsImr_)); return false;
         case KernelCall::GsPutIMR:

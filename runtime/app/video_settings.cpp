@@ -10,6 +10,7 @@
 
 #include "bozo/app/app.h"
 #include "bozo/app/recomp_launcher.h"
+#include "bozo/app/settings_tabs.h"
 #include "bozo/render/renderer.h"
 #include "bozo/render/texture_replace.h"
 
@@ -104,7 +105,9 @@ namespace bozo::app::video
 
         void sanitize(Settings &settings)
         {
-            if (settings.frameRate > 0)
+            if (settings.frameRate >= render::Renderer::kFrameRateUnlimited)
+                settings.frameRate = render::Renderer::kFrameRateUnlimited;
+            else if (settings.frameRate > 0)
                 settings.frameRate = std::clamp(settings.frameRate, 30, 1000);
             else if (settings.frameRate < 0)
                 settings.frameRate = -1;
@@ -168,7 +171,20 @@ namespace bozo::app::video
                     parseSwitch(value, settings.widescreen);
                 else if (name == "fast_forward")
                     parseFastForward(value, settings.fastForward);
+                else if (name == "vsync")
+                    parseSwitch(value, settings.vsync);
             }
+        }
+
+        // Keep the player's factor for when the pack is turned off. A port may register after startup.
+        bool g_disableUpscaleWithPack = false;
+        void applyUpscale(const Settings &settings)
+        {
+            g_disableUpscaleWithPack = ui::upscaleOffWithTexturePack();
+            auto upscale = settings.textureUpscale;
+            if (g_disableUpscaleWithPack && !texturePackFolder(settings.texturePack).empty())
+                upscale.factor = 1;
+            render::Renderer::instance().setTextureUpscale(upscale);
         }
 
         // The replacements' folder from the setting ("" the user folder's texture_pack if it exists, "off" none), and with
@@ -227,13 +243,24 @@ namespace bozo::app::video
             }
             case WindowMode::Fullscreen:
             {
-                // The monitor's mode nearest the chosen size (its refresh as the desktop's when it has one).
-                SDL_DisplayMode mode{};
+                // The monitor's mode for the chosen size (pickFullscreenMode).
                 const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(display());
-                if (SDL_GetClosestFullscreenDisplayMode(display(), to.width, to.height, desktop ? desktop->refresh_rate : 0.0f, true, &mode))
-                    SDL_SetWindowFullscreenMode(g_window, &mode);
+                int count = 0;
+                SDL_DisplayMode **listed = SDL_GetFullscreenDisplayModes(display(), &count);
+                std::vector<DisplayModeChoice> modes;
+                for (int i = 0; listed && i < count; ++i)
+                    modes.push_back({listed[i]->w, listed[i]->h, listed[i]->refresh_rate});
+                const DisplayModeChoice desk = desktop ? DisplayModeChoice{desktop->w, desktop->h, desktop->refresh_rate} : DisplayModeChoice{};
+                const int pick = pickFullscreenMode(modes, to.width, to.height, desk);
+                if (pick >= 0)
+                {
+                    std::fprintf(stderr, "[video] full screen mode %dx%d at %.2f Hz for %dx%d\n", listed[pick]->w, listed[pick]->h,
+                                 static_cast<double>(listed[pick]->refresh_rate), to.width, to.height);
+                    SDL_SetWindowFullscreenMode(g_window, listed[pick]);
+                }
                 else
                     SDL_SetWindowFullscreenMode(g_window, nullptr);
+                SDL_free(listed);
                 SDL_SetWindowFullscreen(g_window, true);
                 break;
             }
@@ -248,6 +275,57 @@ namespace bozo::app::video
         }
     }
 
+    int pickFullscreenMode(const std::vector<DisplayModeChoice> &modes, int width, int height, const DisplayModeChoice &desktop)
+    {
+        if (modes.empty())
+            return -1;
+        const bool knownDesktop = desktop.width > 0 && desktop.height > 0;
+        const auto fitsDesktop = [&](const DisplayModeChoice &m)
+        { return !knownDesktop || (m.width <= desktop.width && m.height <= desktop.height); };
+        const auto area = [](const DisplayModeChoice &m) { return static_cast<long long>(m.width) * m.height; };
+        // The size: the chosen one when listed, else the smallest holding it within the desktop, else the largest within
+        // the desktop, else the smallest of all.
+        int w = 0, h = 0;
+        for (const auto &m : modes)
+            if (m.width == width && m.height == height)
+                w = width, h = height;
+        if (!w)
+        {
+            const DisplayModeChoice *best = nullptr;
+            for (const auto &m : modes)
+                if (fitsDesktop(m) && m.width >= width && m.height >= height && (!best || area(m) < area(*best)))
+                    best = &m;
+            if (!best)
+                for (const auto &m : modes)
+                    if (fitsDesktop(m) && (!best || area(m) > area(*best)))
+                        best = &m;
+            if (!best)
+                for (const auto &m : modes)
+                    if (!best || area(m) < area(*best))
+                        best = &m;
+            w = best->width;
+            h = best->height;
+        }
+        // The refresh at that size: the desktop's when listed, else the highest.
+        int pick = -1;
+        for (size_t i = 0; i < modes.size(); ++i)
+        {
+            const auto &m = modes[i];
+            if (m.width != w || m.height != h)
+                continue;
+            if (pick < 0)
+            {
+                pick = static_cast<int>(i);
+                continue;
+            }
+            const float have = modes[pick].refresh;
+            const bool mDesk = std::fabs(m.refresh - desktop.refresh) < 0.5f, haveDesk = std::fabs(have - desktop.refresh) < 0.5f;
+            if ((mDesk && !haveDesk) || (mDesk == haveDesk && m.refresh > have))
+                pick = static_cast<int>(i);
+        }
+        return pick;
+    }
+
     bool parseFrameRate(const char *text, int &rate)
     {
         const std::string_view value(text);
@@ -255,6 +333,8 @@ namespace bozo::app::video
             rate = 0;
         else if (value == "monitor")
             rate = -1;
+        else if (value == "unlimited" || value == "max")
+            rate = render::Renderer::kFrameRateUnlimited;
         else if (const int n = std::atoi(text); n > 0)
             rate = n;
         else
@@ -262,7 +342,10 @@ namespace bozo::app::video
         return true;
     }
 
-    std::string frameRateName(int rate) { return rate == 0 ? "game" : rate < 0 ? "monitor" : std::to_string(rate); }
+    std::string frameRateName(int rate)
+    {
+        return rate == 0 ? "game" : rate < 0 ? "monitor" : rate >= render::Renderer::kFrameRateUnlimited ? "unlimited" : std::to_string(rate);
+    }
 
     bool parseFastForward(const std::string &text, int &percent)
     {
@@ -381,6 +464,8 @@ namespace bozo::app::video
             parseSwitch(wide, settings.widescreen);
         if (const char *fast = std::getenv("PS2X_FAST_FORWARD"); fast && *fast)
             parseFastForward(fast, settings.fastForward);
+        if (const char *vsync = std::getenv("PS2X_VSYNC"); vsync && *vsync)
+            parseSwitch(vsync, settings.vsync);
         sanitize(settings);
         g_current = settings;
         g_current.mode = WindowMode::Windowed; // the window opens as a window; applyAtStartup goes on from there
@@ -396,7 +481,7 @@ namespace bozo::app::video
             applyWindow(g_current, target);
         render::Renderer::instance().setRenderScale(target.renderScale);
         render::Renderer::instance().setFrameRate(target.frameRate);
-        render::Renderer::instance().setTextureUpscale(target.textureUpscale);
+        applyUpscale(target);
         render::Renderer::instance().setTextureSmoothing(target.textureSmoothing);
         render::Renderer::instance().setAntiAliasing(target.antiAliasing);
         render::Renderer::instance().setSharpPixels(target.sharpPixels);
@@ -492,6 +577,8 @@ namespace bozo::app::video
             g_applyPending = false;
             apply();
         }
+        else if (g_disableUpscaleWithPack != ui::upscaleOffWithTexturePack())
+            applyUpscale(g_current);
         if (posted && posted->second && !save())
             std::fprintf(stderr, "[video] could not write %s\n", configPath().c_str());
     }
@@ -538,7 +625,7 @@ namespace bozo::app::video
             applyWindow(g_current, g_edited);
         render::Renderer::instance().setRenderScale(g_edited.renderScale);
         render::Renderer::instance().setFrameRate(g_edited.frameRate);
-        render::Renderer::instance().setTextureUpscale(g_edited.textureUpscale);
+        applyUpscale(g_edited);
         render::Renderer::instance().setTextureSmoothing(g_edited.textureSmoothing);
         render::Renderer::instance().setAntiAliasing(g_edited.antiAliasing);
         render::Renderer::instance().setSharpPixels(g_edited.sharpPixels);
@@ -570,7 +657,8 @@ namespace bozo::app::video
                 "# that many times the window's size each way (0.25 to 4). gs_scale: the PS2Recomp build's GS renderer scale\n"
                 "# (1 to 4; BozoEngine has no GS and keeps it as it is). frame_rate: game (60, each game frame shown once),\n"
                 "# monitor (the monitor's refresh with vsync, the frames between the game's drawn interpolated, one game frame\n"
-                "# later) or a number (that many a second, interpolated, without vsync). texture_upscale: the game's textures\n"
+                "# later), a number (that many a second, interpolated, without vsync) or unlimited (as many as the PC draws,\n"
+                "# interpolated, without vsync). texture_upscale: the game's textures\n"
                 "# drawn from copies made 2x or 4x as large (off, 2x or 4x; PS2X_TEXTURE_UPSCALE), texture_filter: how they are\n"
                 "# made (edge: sharp edges kept, smooth: bicubic; PS2X_TEXTURE_FILTER). texture_pack: a folder of texture\n"
                 "# replacements, <identity>.png files the player made (off: none; unset: texture_pack in this folder when it\n"
@@ -583,6 +671,8 @@ namespace bozo::app::video
                 "# this one is minimised) or off (it runs on; PS2X_PAUSE_IN_BACKGROUND). fast_forward: the game's speed while\n"
                 "# fast forward is held (input.ini fast_forward; ` by default): 2x .. 10x or unlimited (as fast as the PC goes; PS2X_FAST_FORWARD).\n"
                 "# widescreen: on (a 16:9 picture where the game can show more at the sides; PS2X_WIDESCREEN) or off.\n"
+                "# vsync: on waits for the monitor. Off may reduce latency but can cause tearing (PS2X_VSYNC).\n"
+                "# Defaults to off in a detected Wayland session and on elsewhere. Applies at the game's frame rate.\n"
                 "\n[video]\n"
              << "size = " << s.width << "x" << s.height << "\n"
              << "mode = " << modeName(s.mode) << "\n"
@@ -597,6 +687,8 @@ namespace bozo::app::video
              << "pause_in_background = " << (s.pauseInBackground ? "on" : "off") << "\n"
              << "fast_forward = " << fastForwardName(s.fastForward) << "\n"
              << "widescreen = " << (s.widescreen ? "on" : "off") << "\n";
+        if (s.vsync != defaultVsync()) // written only when it differs from the system's default (unset: that default)
+            file << "vsync = " << (s.vsync ? "on" : "off") << "\n";
         if (!s.texturePack.empty())
             file << "texture_pack = " << s.texturePack << "\n";
         return static_cast<bool>(file);

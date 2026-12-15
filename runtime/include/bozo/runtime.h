@@ -68,6 +68,7 @@ namespace bozo
         {
             table_ = table;
             count_ = count;
+            forgetCalls();
         }
         RecompiledFunction generated(uint32_t address) const; // nullptr if none
         // The resume table (every function's range and the entry running it from ctx->pc).
@@ -79,7 +80,14 @@ namespace bozo
         const BozoResumeEntry *resumeEntry(uint32_t pc) const; // the function holding pc, nullptr if none
         void setOverride(uint32_t address, RecompiledFunction fn);
         RecompiledFunction override(uint32_t address) const; // nullptr if none
-        void clearOverrides() { overrides_.clear(); }
+        // An indirect call's target: its override if it has one (`isOverride`), else its generated function; nullptr if
+        // neither. The same answer as override() then generated(), using the same thread-local cache as generated().
+        RecompiledFunction callTarget(uint32_t address, bool &isOverride) const;
+        void clearOverrides()
+        {
+            overrides_.clear();
+            forgetCalls();
+        }
         size_t overrideCount() const { return overrides_.size(); }
         // Statically compiled images sharing a guest address range. A module is callable only while the
         // resident identity bytes match. The resident storage and generated tables outlive this table. Modules may
@@ -91,10 +99,10 @@ namespace bozo
                        const BozoResumeEntry *resume, size_t resumeCount);
         void clearModules()
         {
+            forgetCalls();
             modules_.clear();
             modulesLow_ = ~0u;
             modulesHigh_ = 0;
-            lastModule_ = nullptr;
         }
 
     private:
@@ -115,11 +123,10 @@ namespace bozo
             size_t resumeCount;
         };
         std::vector<Module> modules_;
-        // Lookups are made on every call: the span all modules cover (outside it, no module is asked) and the module found
-        // last (asked first: a module's code calls into itself far more than elsewhere).
         uint32_t modulesLow_ = ~0u, modulesHigh_ = 0;
-        mutable const Module *lastModule_ = nullptr;
         const Module *moduleAt(uint32_t address, bool &reserved) const;
+        RecompiledFunction lookup(uint32_t address, bool *isOverride) const;
+        static void forgetCalls();
     };
 
     // ---- Services --------------------------------------------------------------------------------------------------
