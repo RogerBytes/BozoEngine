@@ -941,7 +941,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         todo.setdefault(frame, []).append(('down', button))
         todo.setdefault(frame + held, []).append(('up', button))
     for f in shots:  # taken as PCSX2 plays the port's frame f (14/12: at f - 1, the match's clock said a frame early)
-        todo.setdefault(f, []).append(('shot', f))
+        # --pcsx2-shot-later: asked at the moment after (PCSX2 having played f, its picture then f's): no frame added
+        # (15/12, tests 552-555: a frame played more at each screenshot put PCSX2 a frame ahead from 1547 on)
+        todo.setdefault(f + 1 if getattr(args, 'pcsx2_shot_later', 0) else f, []).append(('shot', f))
     for f in getattr(args, 'dump_frames', []):  # --dumps: PCSX2's whole memory there (the port's at f - 1)
         todo.setdefault(f, []).append(('dump', f))
     for f in getattr(args, 'resync_frames', []):  # --resync: the port's float values given to PCSX2 there
@@ -1089,13 +1091,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 end = {'LEFT': -32768, 'RIGHT': 32767, 'UP': -32768, 'DOWN': 32767}
                 pad.stick(vpad.ABS_X if axis == 'X' else vpad.ABS_Y, end[on[-1]] if on else 0)
 
-        def shot(port_frame):
+        def shot(port_frame, now=False):
             before = set(os.listdir(shots_dir))
-            later = getattr(args, 'pcsx2_shot_later', 0)
+            later = getattr(args, 'pcsx2_shot_later', 0) and not now
             if later:
-                # --pcsx2-shot-later (15/12, the poses at 1547 a frame apart, PCSX2's behind): the frame played and its
-                # memory read first, the screenshot asked after, taken as PCSX2 plays the next one
-                at = advance()
+                # at the moment after port_frame: PCSX2 has played it (its memory read now), its picture shown is
+                # port_frame's; the screenshot asked, then the next frame played as at any moment
+                at = frame_now()
                 state_now = memory_state(port_frame)
             pad.tap('GUIDE', 0.15)
             time.sleep(0.5)
@@ -2245,7 +2247,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         fh.write(pine.read_block(0, 32 * 1024 * 1024))
                     lines.append(f'PCSX2\'s memory at the port\'s frame {port_frame} (its {now}): '
                                  f'ram/pcsx2_at_{port_frame}.bin, the port\'s: ram/ram_{port_frame - 1}.bin of run 2')
-                    shot(port_frame)  # its picture too (shots/at_<frame>.png; the port's: shots/frame_<frame - 1>.png)
+                    shot(port_frame, now=True)  # its picture too (shots/at_<frame>.png; the port's: shots/frame_<frame - 1>.png)
                 if downs and cursors and port_frame in cursors:
                     if cursors[port_frame]['first']:  # the menu settled before its first direction
                         settled_at = wait_settled(port_frame, cursors[port_frame]['words'])
