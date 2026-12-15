@@ -874,6 +874,14 @@ namespace bozo::app
                     tab.draw();
         ImGui::PopItemWidth();
         ImGui::Dummy(ImVec2(0.0f, 8.0f * u));
+        // The right stick scrolls a long section (up / down, faster the further it is pushed).
+        {
+            const float stick = ImGui::GetKeyData(ImGuiKey_GamepadRStickDown)->AnalogValue -
+                                ImGui::GetKeyData(ImGuiKey_GamepadRStickUp)->AnalogValue;
+            if (std::fabs(stick) > 0.15f && ImGui::GetScrollMaxY() > 0.0f)
+                ImGui::SetScrollY(std::clamp(ImGui::GetScrollY() + stick * 900.0f * u * ImGui::GetIO().DeltaTime, 0.0f,
+                                             ImGui::GetScrollMaxY()));
+        }
         // Left on a setting with nothing on its left (ImGui's move left it where it was, two frames on): back to the
         // section's name in the list.
         {
