@@ -283,7 +283,7 @@ namespace bozo::app::ui
         const Palette &p = palette();
         const ImVec2 size(40.0f * u, 22.0f * u);
         const ImVec2 at = ImGui::GetCursorScreenPos();
-        const bool pressed = ImGui::InvisibleButton(id, size);
+        const bool pressed = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
         noteFocus();
         if (pressed)
             *value = !*value;
@@ -356,7 +356,7 @@ namespace bozo::app::ui
                 const float w = text.x + kChoicePad * u;
                 const ImVec2 min(x, at.y + 3.0f * u), max(x + w, at.y + height - 3.0f * u);
                 ImGui::SetCursorScreenPos(min);
-                if (ImGui::InvisibleButton("##choice", ImVec2(max.x - min.x, max.y - min.y)) && *index != i)
+                if (ImGui::InvisibleButton("##choice", ImVec2(max.x - min.x, max.y - min.y), ImGuiButtonFlags_EnableNav) && *index != i)
                 {
                     *index = i;
                     changed = true;
@@ -392,7 +392,7 @@ namespace bozo::app::ui
             const auto step = [&](const char *id, float x, int delta, ImGuiDir dir)
             {
                 ImGui::SetCursorScreenPos(ImVec2(x, at.y));
-                if (ImGui::InvisibleButton(id, ImVec2(arrow, height)) && count > 0)
+                if (ImGui::InvisibleButton(id, ImVec2(arrow, height), ImGuiButtonFlags_EnableNav) && count > 0)
                 {
                     *index = ((*index + delta) % count + count) % count;
                     changed = true;
@@ -443,7 +443,7 @@ namespace bozo::app::ui
         const ImVec2 size = ImGui::CalcTextSize(text);
         const ImVec2 box(std::max(size.x + 16.0f * u, 26.0f * u), ImGui::GetFrameHeight() - 2.0f * u);
         const ImVec2 at = ImGui::GetCursorScreenPos();
-        const bool pressed = ImGui::InvisibleButton(text, box);
+        const bool pressed = ImGui::InvisibleButton(text, box, ImGuiButtonFlags_EnableNav);
         noteFocus();
         const bool hovered = ImGui::IsItemHovered();
         ImDrawList *draw = ImGui::GetWindowDrawList();
