@@ -1959,7 +1959,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         late_moment = port_frame
                         lines.append(f'press at the port\'s frame {port_frame}: PCSX2 already past it, its state the '
                                      'port\'s: not made')
-                if (counters and counters[0] and k in counters[2] and not lined
+                # Also once lined up (15/12, test 518: lined up by memory only, the presses kept PCSX2's spacing
+                # where its logic skipped frames: START at 1323 made 3 frames early, pressed again; RIGHT at 1416 a
+                # frame late, fighter 1 apart at 1425). Two references of time, both agreeing before a press.
+                if (counters and counters[0] and k in counters[2]
                         and all(g in counters[1] for g in (port_frame - 3, port_frame - 2, port_frame - 1))):
                     # A press of a match made when PCSX2's clock of the match is the port's at the frame before it
                     # (14/12: the fighters' frame count, PCSX2 2 frames behind the port at the round's start while the
@@ -2759,6 +2762,16 @@ def main():
                     if gap_p != gap_q:
                         report.append(f'pad change {n} ({pv:08x}): {gap_p} frames after the one before in PCSX2, '
                                       f'{gap_q} in the port (the port\'s frame {qf})')
+        # The divergence told apart (15/12): a press the game saw at another spacing than the port's game, before the
+        # divergence, is the bench's (a press placed wrong), not the port's
+        diverged = getattr(args, '_diverged', None)
+        if diverged and report:
+            before = [r for r in report if (m := re.search(r"the port's frame (\d+)\)|the port [0-9a-f]+ at (\d+)", r))
+                      and (getattr(args, '_lined', None) or 0) <= int(m.group(1) or m.group(2)) <= diverged[1]]
+            # (from the match's lining up only: in the menus a press waits for PCSX2's picture, its spacing another)
+            if before:
+                lines.append(f'THE BENCH, likely: a press reached PCSX2\'s game at another spacing than the port\'s '
+                             f'before the divergence at {diverged[1]} ({before[-1]})')
         lines.append(f'pad seen by the game from PCSX2\'s frame {first}: {len(pcsx2_changes)} changes; '
                      + (f'{len(report)} gap(s) not the same (pad.txt)' if report else 'the same gaps as the port\'s'))
         lines += report[:40]
