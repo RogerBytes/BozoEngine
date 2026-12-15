@@ -49,6 +49,8 @@ DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-
                    ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',))
 PRUNE_FREE_GB = 30  # prune_runs: under this much free space
 PRUNE_HOURS = 2
+PHASE_GRACE = 20  # check_state: frames after a phase change where a few words apart are given from the port
+PHASE_GIVE_WORDS = 8
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
 CP_VERSION = 2  # raised by hand: every checkpoint dropped
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
@@ -1549,6 +1551,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         have = b''.join(pine.read32(p_address + i).to_bytes(4, 'little') for i in range(0, p_size, 4))
                         if have != data[o:o + p_size]:
                             transition = True
+            if transition:
+                phase_seen['at'] = port_frame
             if transition and lagged['times'] <= 40:
                 lines.append(f'after the port\'s frame {port_frame}: a phase word apart (a phase changed on one side '
                              f'first): timers left out of the search for the same frame')
@@ -1586,6 +1590,21 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # (14/12: fighter 2's 0x4d7828 -1 in PCSX2, 1 in the port, from the match's start, nothing else apart).
             # A new difference stops the run, the noted words listed with it.
             total = sum(len(w) for _, w in differ)
+            # Just after a phase change taken at another frame on each side (15/12, the intro's step 6: 4 frames
+            # earlier in PCSX2, its reads and sounds timed otherwise; then fighter 1's 6 intro flags set in the port,
+            # not in PCSX2): a few words apart given from the port, once, said in the report (an aid, like 'loaded')
+            if (phase_seen['at'] is not None and port_frame - phase_seen['at'] <= PHASE_GRACE
+                    and total <= PHASE_GIVE_WORDS and phase_seen.get('given') != phase_seen['at']):
+                theirs_all = checks[1][port_frame]
+                for address, words in differ:
+                    for i in words:
+                        pine.write32(address + i, int.from_bytes(theirs_all[address][i:i + 4], 'little'))
+                phase_seen['given'] = phase_seen['at']  # once a phase change
+                lines.append(f'after the port\'s frame {port_frame}, {port_frame - phase_seen["at"]} frame(s) after a '
+                             f'phase change: {total} word(s) given from the port (' + ' '.join(
+                                 f'0x{address + i:x}' for address, words in differ for i in words) + ')')
+                give_timers(port_frame)
+                return 0
             if total <= NOTE_WORDS and len(noted) + total <= 2 * NOTE_WORDS:
                 for address, words in differ:
                     for i in words:
@@ -1780,6 +1799,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         lagged = {'frames': 0, 'times': 0}
         menu_seen = {'ground': None, 'listed': set()}
         noted = {}  # word address -> (PCSX2's, the port's) when noted
+        phase_seen = {'at': None}  # the port's frame a phase word was last seen apart
         fields_given = {'times': 0}
         press_state = None
         pad_late = {'on': False}
