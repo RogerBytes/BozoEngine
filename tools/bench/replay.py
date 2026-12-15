@@ -1778,13 +1778,22 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             other = ref.get(at + d, theirs)
             apart = [a for a in cursor_words if a in other and mine[a] != other[a]]
             if not apart:
+                if menu_stats.get('last_apart'):
+                    lines.append(f'A0: from the port\'s frame {at} (screen 0x{anchors[k][1]:x}), cursor words the same again')
+                menu_stats['last_apart'] = None
                 menu_stats['same'] += 1
                 return
             menu_stats['apart'] += 1
-            if menu_stats['said'] < 40:
+            per = menu_stats.setdefault('per_screen', {})
+            per[k] = per.get(k, 0) + 1
+            # said when what is apart changes (a run of frames with the same difference: one line, its length at the end)
+            what = tuple((a, mine[a], other[a]) for a in apart)
+            if what != menu_stats.get('last_apart') and menu_stats['said'] < 60:
                 menu_stats['said'] += 1
-                lines.append(f'A0: at the port\'s frame {at} (screen 0x{anchors[k][1]:x}, the port\'s {at + d}), cursor '
+                lines.append(f'A0: from the port\'s frame {at} (screen 0x{anchors[k][1]:x}, the port\'s {at + d}), cursor '
                              'words apart: ' + ', '.join(f'0x{a:x} PCSX2 {mine[a]} port {other[a]}' for a in apart[:6]))
+            menu_stats['last_apart'] = what
+            return
 
         def cursor_values(words):
             """A menu's words in PCSX2: at their address, or (pointer, offset): through a pointer of the game's."""
@@ -2489,6 +2498,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             lines.append(f'A0, the menus frame by frame: {menu_stats["frames"]} frames compared, {menu_stats["same"]} with '
                          f'cursor words the same, {menu_stats["apart"]} apart; PCSX2\'s menu logic off by (frames: count) '
                          + ', '.join(f'{d:+d}: {n}' for d, n in sorted(menu_stats['shifted'].items())))
+            if menu_stats.get('per_screen'):
+                lines.append('A0, frames with cursor words apart by screen: ' + ', '.join(
+                    f'0x{anchors[k][1]:x}: {n}' for k, n in sorted(menu_stats['per_screen'].items())))
         if random_draw:
             lines.append(f'DRAWS: {draw_count["same"]} the same as the port\'s, {draw_count["other"]} different '
                          f'(written over with the port\'s)')
