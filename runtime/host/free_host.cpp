@@ -825,7 +825,7 @@ namespace bozo::host
         watcherStop_.store(false);
         frameEndNs_.store(steadyNs());
         watcher_ = std::thread([this] {
-            constexpr int64_t kStallNs = 25'000'000; // 1.5 frames: the output queue (32 ms) still holds most of its lead
+            constexpr int64_t kStallNs = 25'000'000; // 1.5 frames: the output queue (AudioOptions::latencyMs, 50 ms) still holds most of its lead
             while (!watcherStop_.load(std::memory_order_relaxed))
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(4));
