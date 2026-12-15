@@ -66,7 +66,8 @@ STILL_BEFORE = 10   # a screen standing still: its picture this many frames befo
 GATE_MAX = 26       # (its fixed parts this close to the port's, 0-255, and no longer getting closer: the same menu 10-22, another one or a load 34 and up)
 FIXED_DIFF = 6      # a pixel of the port's picture that changes less than this in STILL_BEFORE frames: a fixed part
 FIXED_DARK = 16     # and brighter than this (a black part would also match a black load)
-FIXED_SHARE = 0.5   # a press waits when its picture is at least this share fixed parts (a menu 0.6-0.9; a match 0.1-0.25: never waits)
+FIXED_SHARE = 0.35  # a press waits when its picture is at least this share fixed parts (a menu 0.6-0.9; a match 0.1-0.25: never waits;
+                    # 15/12: 0.39 for the Solo book still fading in, on 0.5.0 opened faster in the port than in PCSX2)
 RETRY_AFTER = 120   # a screen the port reached by a press, still not there in PCSX2 this many frames after: pressed again
 RETRIES = 5
 GATE_SECONDS = 20   # at most this long waiting for a press's picture
