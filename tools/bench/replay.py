@@ -1848,7 +1848,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             with open(os.path.join(cp_dir, f'{port_frame}.pickle'), 'wb') as fh:
                 pickle.dump({'key': cp_key, 'n': n, 'frame': frame_now(), 'slot': newest, 'gate_ref': gate_ref,
                              'follow_until': follow_until, 'last_down': last_down, 'skip_checked': skip_checked,
-                             'lined': getattr(args, '_lined', None), 'vars': cp_state()}, fh)
+                             'lined': getattr(args, '_lined', None),
+                             'lined_pcsx2': getattr(args, '_lined_pcsx2', None), 'vars': cp_state()}, fh)
             cp_last['k'], cp_last['frame'] = k, port_frame
             cp_written.append(port_frame)
             lines.append(f'checkpoint at the port\'s frame {port_frame} (PCSX2 frame {frame_now()}): {cp_dir}')
@@ -1920,6 +1921,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 resume_n, gate_ref = cp['n'], cp['gate_ref']
                 follow_until, last_down, skip_checked = cp['follow_until'], cp['last_down'], cp['skip_checked']
                 args._lined = cp['lined']
+                args._lined_pcsx2 = cp.get('lined_pcsx2')
                 for b in held:
                     if b not in DIRECTIONS:
                         pad.set(b, True)
