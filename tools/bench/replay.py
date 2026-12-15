@@ -72,6 +72,7 @@ FIXED_SHARE = 0.35  # a press waits when its picture is at least this share fixe
                     # 15/12: 0.39 for the Solo book still fading in, on 0.5.0 opened faster in the port than in PCSX2)
 RETRY_AFTER = 120   # a screen the port reached by a press, still not there in PCSX2 this many frames after: pressed again
 RETRIES = 5
+GATE_FRAMES = 300   # nor more than this many of PCSX2's frames (a screen's own timer: the title's demo)
 GATE_SECONDS = 20   # at most this long waiting for a press's picture
 CURSOR_AFTER = 4    # PCSX2 run this many frames after a direction pressed again, before its cursor is read
 CURSOR_SETTLE = 20  # the port's memory after a screen's last direction, its cursor settled
@@ -1553,7 +1554,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 resume()
                 deadline = time.monotonic() + GATE_SECONDS
                 lights = []
-                while time.monotonic() < deadline:
+                first_frame = frame_now()
+                while time.monotonic() < deadline and frame_now() - first_frame <= GATE_FRAMES:
                     picture = live_picture()
                     if picture is None:
                         continue
@@ -1598,7 +1600,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     time.sleep(0.01)
             resume()
             deadline = time.monotonic() + GATE_SECONDS
+            first_frame = frame_now()
             while time.monotonic() < deadline:
+                if frame_now() - first_frame > GATE_FRAMES:  # (15/12: the title screen waited 648 frames, its demo
+                    # started; a screen whose picture never matches must not wait that long)
+                    lines.append(f'press at the port\'s frame {port_frame}: PCSX2\'s picture not the port\'s after '
+                                 f'{GATE_FRAMES} frames, pressed anyway (closest {min(history) if history else "none"})')
+                    break
                 picture = live_picture()
                 note_scene()
                 if seen and seen[-1][1] != anchors[k][1]:  # the screen went on: waiting longer would miss it
