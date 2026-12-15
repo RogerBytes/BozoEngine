@@ -1330,6 +1330,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 with open(os.path.join(run, 'ram', f'pcsx2_lined_{started}.bin'), 'wb') as fh:
                     fh.write(pine.read_block(0, 32 * 1024 * 1024))
                 args._lined = started
+                args._lined_pcsx2 = frame_now()
             lines.append(f'screen 0x{anchors[k][1]:x}: its logic under way at PCSX2\'s frame {frame_now()} (the '
                          f'match\'s clock {have}), the port\'s frame {started - 1}: lined up there (PCSX2\'s screen '
                          f'came at its frame {anchor_at[k]}, the port\'s at {anchors[k][0]})')
@@ -2849,6 +2850,13 @@ def main():
             fh.write('PCSX2 (its frame, pad):\n' + '\n'.join(f'{f} {v:08x}' for f, v in pcsx2_changes)
                      + '\nport (its frame, pad):\n' + '\n'.join(f'{f} {v:08x}' for f, v in port_changes) + '\n')
         # paired by value in order, from the port's change that has PCSX2's first value
+        # From the match's lining up when there is one (15/12, test 536: paired from the menus, the first pair
+        # already other buttons, the match's gaps never compared): each side's changes from there
+        lined_port = getattr(args, '_lined', None)
+        lined_pcsx2 = getattr(args, '_lined_pcsx2', None)
+        if lined_port and lined_pcsx2:
+            pcsx2_changes = [c for c in pcsx2_changes if c[0] >= lined_pcsx2] or pcsx2_changes
+            port_changes = [c for c in port_changes if c[0] >= lined_port] or port_changes
         start = next((i for i, (_, v) in enumerate(port_changes) if v == pcsx2_changes[0][1]), None)
         report = []
         if start is not None:
