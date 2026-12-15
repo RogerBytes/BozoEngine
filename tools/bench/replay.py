@@ -47,7 +47,6 @@ CHECKPOINTS = True     # C1: PCSX2's state kept at each new screen and every CHE
 CHECKPOINT_EVERY = 300
 DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-per-frame',), ('--no-press-retry',),
                    ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',))
-PRUNE_FREE_GB = 30  # prune_runs: under this much free space
 PRUNE_HOURS = 2
 PHASE_GRACE = 20  # check_state: frames after a phase change where a few words apart are given from the port
 PHASE_GIVE_WORDS = 8
@@ -290,15 +289,17 @@ def load_timers(path):
 
 
 def prune_runs(runs):
-    """The disk kept from filling (15/12): with less than PRUNE_FREE_GB free where the runs are, every run folder and
-    every checkpoint folder untouched for PRUNE_HOURS deleted (a port's pass kept as a cache then made again)."""
-    try:
-        free = shutil.disk_usage(runs).free / 2 ** 30
-    except OSError:
-        return
-    if free >= PRUNE_FREE_GB:
-        return
+    """The runs' folder kept small (15/12: 180 GB of old runs): before each run, every run folder and checkpoint folder
+    untouched for PRUNE_HOURS deleted, but the port's passes the cache still uses (port_cache.json, entries whose
+    folder is gone dropped from it); the cache's passes of another program than the installed one go with their age."""
     limit = time.time() - PRUNE_HOURS * 3600
+    cache_path = os.path.join(runs, 'port_cache.json')
+    try:
+        cache = json.load(open(cache_path, encoding='utf-8'))
+    except (OSError, ValueError):
+        cache = {}
+    kept = {os.path.normpath(v.get('run', '')) for v in cache.values()}
+    before = shutil.disk_usage(runs).free
     gone = 0
     folders = [os.path.join(runs, f) for f in os.listdir(runs) if f != 'checkpoints']
     cps = os.path.join(runs, 'checkpoints')
@@ -306,11 +307,18 @@ def prune_runs(runs):
         folders += [os.path.join(cps, r, k) for r in os.listdir(cps) if os.path.isdir(os.path.join(cps, r))
                     for k in os.listdir(os.path.join(cps, r))]
     for path in folders:
-        if os.path.isdir(path) and os.path.getmtime(path) < limit:
-            shutil.rmtree(path, ignore_errors=True)
-            gone += 1
-    print(f'disk: {free:.0f} GB free, under {PRUNE_FREE_GB}: {gone} folder(s) older than {PRUNE_HOURS} h deleted '
-          f'({shutil.disk_usage(runs).free / 2 ** 30:.0f} GB free now)', flush=True)
+        if not os.path.isdir(path) or os.path.normpath(path) in kept or os.path.getmtime(path) >= limit:
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+        gone += 1
+    # the cache's entries whose pass is gone
+    alive = {k: v for k, v in cache.items() if os.path.isdir(v.get('run', ''))}
+    if len(alive) != len(cache):
+        with open(cache_path, 'w', encoding='utf-8') as fh:
+            json.dump(alive, fh)
+    if gone:
+        freed = (shutil.disk_usage(runs).free - before) / 2 ** 30
+        print(f'disk: {gone} old folder(s) deleted (older than {PRUNE_HOURS} h), {freed:.1f} GB freed', flush=True)
 
 
 def load_phases(path):
