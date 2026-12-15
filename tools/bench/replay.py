@@ -52,6 +52,7 @@ DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-
                    ('--pcsx2-shot-later', '1'))
 PRUNE_HOURS = 2
 MENU_SHIFT = 30  # menu_frame_check: the port's frames searched for PCSX2's menu state
+PADREAD_FORCE = [False]  # replay.py --padread: a '# padread' line of state.txt used too
 SPACING_RULE = False  # two pad changes kept at least as far apart in PCSX2's frames as in the port's: off (559)
 PHASE_GRACE = 20  # check_state: frames after a phase change where a few words apart are given from the port
 PHASE_GIVE_WORDS = 8
@@ -333,7 +334,9 @@ def load_padread(path):
     read by its game 0 or 1 frame after the bench set it: a one-frame press lost at 1770)."""
     if os.path.isfile(path):
         for line in open(path, encoding='utf-8'):
-            m = re.match(r'padread\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s+(\d+)', line)
+            m = re.match(r'#?\s*padread\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s+(\d+)', line)
+            if m and line.lstrip().startswith('#') and not PADREAD_FORCE[0]:
+                continue
             if m:
                 return int(m.group(1), 16), int(m.group(2), 16), int(m.group(3))
     return None
@@ -1963,7 +1966,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # CP_VERSION in the key: raised by hand to drop them all.
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in sys.argv[2:] if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -2682,6 +2685,7 @@ def main():
     bench_game.add_argument(parser)
     parser.add_argument('--pcsx2-shot-later', type=int, default=0, metavar='1',
                         help="PCSX2's screenshot asked once the frame is played (its memory read then), taken a frame later")
+    parser.add_argument('--padread', action='store_true', help="state.txt's padread line used even commented out")
     parser.add_argument('--padread-shift', type=int, default=0, metavar='N',
                         help="padread: the port's pad bytes of the frame N after the one PCSX2 plays (a test)")
     parser.add_argument('--full', action='store_true',
@@ -2696,6 +2700,7 @@ def main():
             if (option[-1] if option[0] == '--pcsx2-set' else option[0]) not in sys.argv:
                 sys.argv += list(option)
     args = parser.parse_args()
+    PADREAD_FORCE[0] = bool(getattr(args, 'padread', False))
     if args.save_elf:  # the disc's executable written to results/<game>/<its name> (to read the game's code)
         game = bench_game.load(args.game)
         name, elf = ps2_disc.boot_elf(os.path.expanduser(game.get('pcsx2', {}).get('iso', '')))
