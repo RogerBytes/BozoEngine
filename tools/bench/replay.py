@@ -21,6 +21,8 @@ picture beside the port's.
 """
 import datetime
 import hashlib
+import json
+import pickle
 import os
 import re
 import shutil
@@ -41,6 +43,8 @@ TRANSIENT = 8       # a screen this many frames long or less is passed through, 
 PAD_LATER = False  # tried (14/12): pad changes a frame later in a lined-up match: the press at 1105 then late. Off.
 PRESS_RETRY_FRAMES = 4
 UNTIL_TAKEN_TRIES = 60
+CHECKPOINTS = True     # C1: PCSX2's state kept at each new screen and every CHECKPOINT_EVERY frames of a match
+CHECKPOINT_EVERY = 300
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
 SKIP_PAST_PRESSES = False  # a press PCSX2 went past after a press pressed again: not made (tests 413-429). Off since
                            # PCSX2's frame is found by its state (430: START at 1313 not made, the port's 1296 event missing)
@@ -1679,11 +1683,89 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         timers_given = {'frames': 0}
         follow_until = -1
         followed = {'frames': 0}
+        # C1: checkpoints. PCSX2's state saved (its savestate and the replay's own state) at each new screen and every
+        # CHECKPOINT_EVERY frames in a match, kept in runs/<game>/checkpoints/<record>/ under the port's program and the
+        # options; --resume-at F starts from the last one at or before the port's frame F instead of the boot.
+        cp_dir = os.path.join(game['runs'], 'checkpoints', args.name)
+        cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), sorted(
+            a for a in sys.argv[2:] if not a.startswith('--resume-at') and not a.isdigit())]).encode()).hexdigest()[:12]
+        cp_last = {'k': None, 'frame': -10 ** 9}
+
+        def cp_state():
+            return {'anchor_at': anchor_at, 'draw_ref': draw_ref, 'logic': logic, 'cursor_start': cursor_start,
+                    'pressed_at': pressed_at, 'held': held, 'script_held': script_held, 'noted': noted,
+                    'lagged': lagged, 'counted': counted, 'menu_seen': menu_seen, 'pad_late': pad_late,
+                    'followed': followed, 'timers_given': timers_given, 'fields_given': fields_given, 'seen': seen,
+                    'state': state}
+
+        def checkpoint(n, port_frame, k, gate_ref, follow_until, last_down, skip_checked):
+            pause()
+            if not save_state():
+                lines.append(f'checkpoint at the port\'s frame {port_frame}: PCSX2\'s state not saved')
+                return
+            newest = max((f for f in os.listdir(states_dir) if f.endswith('.p2s')),
+                         key=lambda f: os.path.getmtime(os.path.join(states_dir, f)))
+            os.makedirs(cp_dir, exist_ok=True)
+            shutil.copy2(os.path.join(states_dir, newest), os.path.join(cp_dir, f'{port_frame}.p2s'))
+            with open(os.path.join(cp_dir, f'{port_frame}.pickle'), 'wb') as fh:
+                pickle.dump({'key': cp_key, 'n': n, 'frame': frame_now(), 'slot': newest, 'gate_ref': gate_ref,
+                             'follow_until': follow_until, 'last_down': last_down, 'skip_checked': skip_checked,
+                             'lined': getattr(args, '_lined', None), 'vars': cp_state()}, fh)
+            cp_last['k'], cp_last['frame'] = k, port_frame
+            lines.append(f'checkpoint at the port\'s frame {port_frame} (PCSX2 frame {frame_now()}): {cp_dir}')
+
+        resume_n, gate_ref = 0, None
+        if getattr(args, 'resume_at', None) is not None:
+            found = sorted(int(f[:-7]) for f in (os.listdir(cp_dir) if os.path.isdir(cp_dir) else [])
+                           if f.endswith('.pickle') and int(f[:-7]) <= args.resume_at)
+            chosen = None
+            for f in reversed(found):
+                with open(os.path.join(cp_dir, f'{f}.pickle'), 'rb') as fh:
+                    cp = pickle.load(fh)
+                if cp['key'] == cp_key:
+                    chosen = (f, cp)
+                    break
+            if chosen is None:
+                lines.append(f'--resume-at {args.resume_at}: no checkpoint of these options at or before it: from the boot')
+            else:
+                f, cp = chosen
+                run_to(min(frame_now() + 30, 400))  # PCSX2 up (its first frames) before its state is loaded
+                pause()
+                shutil.copy2(os.path.join(cp_dir, f'{f}.p2s'), os.path.join(states_dir, cp['slot']))
+                if not load_state(cp['frame']):
+                    raise SystemExit(f'--resume-at: PCSX2\'s state of the port\'s frame {f} not loaded')
+                for name, value in cp['vars'].items():
+                    target_obj = cp_state()[name]
+                    if isinstance(target_obj, dict):
+                        target_obj.clear()
+                        target_obj.update(value)
+                    elif isinstance(target_obj, set):
+                        target_obj.clear()
+                        target_obj |= value
+                    elif isinstance(target_obj, list):
+                        target_obj[:] = value
+                state['paused'] = True
+                resume_n, gate_ref = cp['n'], cp['gate_ref']
+                follow_until, last_down, skip_checked = cp['follow_until'], cp['last_down'], cp['skip_checked']
+                args._lined = cp['lined']
+                for b in held:
+                    if b not in DIRECTIONS:
+                        pad.set(b, True)
+                apply_directions()
+                cp_last['k'], cp_last['frame'] = locate(anchors, f)[0], f
+                lines.append(f'resumed from the checkpoint at the port\'s frame {f} (PCSX2 frame {cp["frame"]})')
+                print(lines[-1], flush=True)
         try:
-            gate_ref = None  # (screen index, port frame, PCSX2 frame) of the last press that waited for its picture
             shown = len(lines)
             for n, port_frame in enumerate(order):
+                if n < resume_n:
+                    continue
                 moment_n = n
+                if CHECKPOINTS and n > resume_n and not getattr(args, 'no_checkpoints', False):
+                    k_now = locate(anchors, port_frame)[0]
+                    if k_now != cp_last['k'] or (port_frame - cp_last['frame'] >= CHECKPOINT_EVERY
+                                                and k_now in logic['done']):
+                        checkpoint(n, port_frame, k_now, gate_ref, follow_until, last_down, skip_checked)
                 downs = any(kind == 'down' for kind, _ in todo[port_frame])
                 k, delta = locate(anchors, port_frame, strict=downs)
                 reach(k)
@@ -2177,6 +2259,10 @@ def main():
     parser.add_argument('--press-until-taken', action='store_true',
                         help="a press of the match PCSX2's game did not take (still reading the disc) pressed again "
                              "until it does, its lag caught up (an aid to PCSX2, said in the report)")
+    parser.add_argument('--resume-at', type=int, metavar='F',
+                        help="PCSX2 started from the last checkpoint at or before the port's frame F (made by an earlier "
+                             "run with the same program and options), not from the boot")
+    parser.add_argument('--no-checkpoints', action='store_true', help='no checkpoint written')
     parser.add_argument('--save-elf', action='store_true', help="only write the disc's executable to results/<game>/")
     parser.add_argument('--retime', metavar='NEW',
                         help="only make the record NEW: NAME's presses moved to the port's pace under --port-env / "
