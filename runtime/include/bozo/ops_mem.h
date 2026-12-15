@@ -92,7 +92,7 @@ namespace bozo
     template <typename T>
     BOZO_INLINE void store(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, T v)
     {
-        if (BOZO_UNLIKELY(addr - g_writeWatchAt < g_writeWatchBytes))
+        if (BOZO_UNLIKELY(g_writeWatchBytes && addr + sizeof(T) > g_writeWatchAt && addr < g_writeWatchAt + g_writeWatchBytes))
         {
             uint64_t bits = 0;
             std::memcpy(&bits, &v, sizeof(T));
