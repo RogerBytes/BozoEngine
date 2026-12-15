@@ -107,6 +107,14 @@ def find_game(slug, program):
                      ' (give it with --lutris-game <slug>)')
 
 
+def game_folder(port, config):
+    """The port's folder: [port] folder when set (a build of its own beside the player's, in the same prefix), else the
+    Lutris game's."""
+    if port.get('folder'):
+        return os.path.expanduser(port['folder'])
+    return os.path.dirname(config.get('game.exe', ''))
+
+
 def windows_path(path, prefix):
     """A Linux path as the port sees it under Wine: C: inside the prefix, Z: for the rest."""
     path = os.path.abspath(path)
@@ -591,7 +599,7 @@ def main():
 
     data, flatpak, config_path, config = find_game(args.lutris_game or port.get('lutris_game') or None, program)
     exe = config.get('game.exe', '')
-    game_dir = os.path.dirname(exe)
+    game_dir = game_folder(port, config)
     prefix = config.get('game.prefix', '')
     runner_version = config.get('wine.version') or read_yaml(os.path.join(data, 'runners', 'wine.yml')).get('wine.version', '')
     runner = os.path.join(data, 'runners', 'wine', runner_version)
