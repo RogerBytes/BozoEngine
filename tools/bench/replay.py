@@ -1879,7 +1879,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         lagged = {'frames': 0, 'times': 0}
         menu_seen = {'ground': None, 'listed': set()}
         noted = {}  # word address -> (PCSX2's, the port's) when noted
-        phase_seen = {'at': None}  # the port's frame a phase word was last seen apart
+        phase_seen = {'at': None}
+        spacing = {'port': None, 'pcsx2': 0, 'held': 0, 'said': 0}  # the last pad change's frames, both sides  # the port's frame a phase word was last seen apart
         fields_given = {'times': 0}
         press_state = None
         pad_late = {'on': False}
@@ -2240,6 +2241,26 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     target += check_state(port_frame)  # a frame caught up there: the frames counted from it
                 if pad_late.get('next'):
                     pad_late['on'], pad_late['next'] = True, False
+                # Two changes of the pad never in fewer of PCSX2's frames than the port's (15/12, test 549: RIGHT down at
+                # the port's 1609 and a button up at 1610 made in the same frame of PCSX2, after a frame caught up: the
+                # one-frame state lost, fighter 1's input otherwise at 1770)
+                pad_moment = any(kind in ('down', 'up') for kind, _ in todo[port_frame])
+                if pad_moment and lined_now() and spacing['port'] is not None:
+                    need = spacing['pcsx2'] + (port_frame - spacing['port'])
+                    ran = 0
+                    while frame_now() < need:
+                        f_play = port_frame - (need - frame_now())
+                        if random_frames and (f_play - 1) in random_frames:
+                            give_random(random_frames[f_play - 1], None)
+                        advance()
+                        ran += 1
+                        spacing['held'] += 1
+                    if ran and spacing['said'] < 20:
+                        spacing['said'] += 1
+                        lines.append(f'moment at the port\'s frame {port_frame}: PCSX2 run on to keep the pad\'s spacing '
+                                     f'({ran} frame(s); {spacing["held"]} in all)')
+                if pad_moment:
+                    spacing['port'], spacing['pcsx2'] = port_frame, frame_now()
                 for kind, what in todo[port_frame]:
                     if kind in ('shot', 'cursor', 'dump', 'resync'):
                         continue
