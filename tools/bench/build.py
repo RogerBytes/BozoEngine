@@ -124,7 +124,13 @@ def main():
             if not _re.fullmatch(r'[A-Za-z0-9._/-]+', args.branch):
                 raise SystemExit('--branch: letters, digits, . _ / - only')
             command = (f"cd /c/sc3/pr-check && git fetch https://github.com/RogerBytes/soulcaliburiii_recomp {args.branch} "
-                       f"&& git checkout -f FETCH_HEAD && git clean -fdq && python scripts/sc3_build.py --kit C:/sc3/kit2 "
+                       f"&& git checkout -f FETCH_HEAD && git clean -fdq "
+                       # the pinned engine's archive fetched by MSYS2's curl (the kit's CMake has no CA certificates
+                       # there: its own download failed, 15/12); CMake then finds it in build/ with its hash
+                       f"&& v=$(grep -o '[0-9][0-9]*[.][0-9][0-9]*[.][0-9][0-9]*' cmake/bozo_engine.json | head -1) && mkdir -p build "
+                       f"&& curl -sSfL -o build/BozoEngine-$v.tar.gz "
+                       f"https://github.com/TheBozos/BozoEngine/releases/download/v$v/BozoEngine-$v.tar.gz "
+                       f"&& python scripts/sc3_build.py --kit C:/sc3/kit2 "
                        f"--disc '{build.get('pr_disc', '')}' --out C:/sc3/build-pr-check")
             args.no_install = True
         if '"' in command:
