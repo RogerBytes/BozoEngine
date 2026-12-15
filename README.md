@@ -41,7 +41,10 @@ without writing them:
 - **Memory cards:** saves imported from or exported to a PS2 memory card file (`.ps2`, PCSX2's), in F2's Memory
   cards tab (`Game::memoryCards`; [libraries.md section 7.1](docs/specs/libraries.md)).
 - **Tools:** a frame rate counter (F3); a sampling profiler (F2, Profiler tab); ReShade's effects under the HUD
-  (Windows).
+  (Windows); a Debug tab (F2) switching the measures while the game runs (frame times, the sound queue, the latency
+  from a press to its picture), listing the textures a pack lacks, showing the mixer's level and the processor's name;
+  `BOZO_WATCH=<address>[,...]` logs the bytes at an address at each frame that changes them. A port adds its rows to
+  that tab with `ui::registerDebugOptions`.
 - **Its own tabs** beside Controls and Video (`bozo/app/settings_tabs.h`): cheats, a port's own options, drawn with
   the window's rows (`ui::toggleRow`, `ui::choiceRow`, `ui::sliderRow`, `ui::beginRow` / `ui::endRow`) to look like it.
 - **Its saves, settings and logs** in a user folder (`%APPDATA%\<port>`, `~/.local/share/<port>`), with a crash

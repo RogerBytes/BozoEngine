@@ -59,6 +59,13 @@ namespace bozo::render
         using Derived = std::function<std::shared_ptr<const Texture>(const std::shared_ptr<const Texture> &source, bool &loading)>;
         void setDerived(Derived derived);
 
+        // The textures drawn with no replacement while a pack is on (no file, nothing derived), for a pack's authors: each
+        // counted once a run while on, its line ("<identity> <width>x<height>") added to `file` (none: counted only), and
+        // written to the texture dump (texture_dump.h) when that is on. Off by default (the settings window's Debug tab).
+        void setListMissing(bool on, const std::string &file = {});
+        bool listMissing() const;
+        uint64_t missing() const;
+
         // Tests and checks: returns once the queue is empty and no worker is busy.
         void waitIdle();
         void setBudget(size_t bytes); // loaded copies kept on the CPU, least recently used dropped first (512 MB)

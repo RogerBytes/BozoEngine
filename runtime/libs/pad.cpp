@@ -3,6 +3,7 @@
 // devices in a window).
 #include <tuple>
 #include "bozo/libs/libraries.h"
+#include "bozo/app/live_debug.h"
 
 #include <algorithm>
 #include <chrono>
@@ -464,8 +465,20 @@ namespace bozo::libs
             }
             ++l.pad.reads;
             ++l.pad.socketReads[g.arg(0)][g.arg(1)];
-            if (l.pad.measureLatency && g.arg(0) == 0u && g.arg(1) == 0u)
-                l.pad.lastReadNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (g.arg(0) == 0u && g.arg(1) == 0u && app::debug::on(app::debug::latency, l.pad.measureLatency))
+            {
+                l.pad.lastReadNs = app::debug::nowNs();
+                // The press to picture latency: the first read that sees a new button down takes the press waiting (the
+                // frame being built: the one after the last ended).
+                if ((st.buttons & ~l.pad.latencyButtons) != 0 && app::debug::pressNs.load(std::memory_order_relaxed) != 0 &&
+                    app::debug::pressFrame.load(std::memory_order_relaxed) == 0)
+                {
+                    app::debug::pressReadNs.store(l.pad.lastReadNs, std::memory_order_relaxed);
+                    app::debug::pressDoneNs.store(0, std::memory_order_relaxed);
+                    app::debug::pressFrame.store(static_cast<uint64_t>(l.framesEnded) + 1u, std::memory_order_release);
+                }
+                l.pad.latencyButtons = static_cast<uint16_t>(st.buttons);
+            }
             uint8_t d[20] = {};
             const uint16_t released = static_cast<uint16_t>(~st.buttons);
             d[0] = 0;
