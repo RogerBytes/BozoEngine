@@ -72,7 +72,6 @@ FIXED_SHARE = 0.35  # a press waits when its picture is at least this share fixe
                     # 15/12: 0.39 for the Solo book still fading in, on 0.5.0 opened faster in the port than in PCSX2)
 RETRY_AFTER = 120   # a screen the port reached by a press, still not there in PCSX2 this many frames after: pressed again
 RETRIES = 5
-CONVERGE_SETTLE = 20  # a menu press: PCSX2's data words apart from the port's no fewer for this many frames: its loads done
 GATE_FRAMES = 300   # nor more than this many of PCSX2's frames (a screen's own timer: the title's demo)
 GATE_SECONDS = 20   # at most this long waiting for a press's picture
 CURSOR_AFTER = 4    # PCSX2 run this many frames after a direction pressed again, before its cursor is read
@@ -1353,40 +1352,6 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                              f'{shown}{" ..." if len(new) > 12 else ""}')
                 print(lines[-1], flush=True)
 
-        def wait_converged(port_frame):
-            """A menu press: PCSX2 stepped on until the game's small data words apart from the port's (before the press,
-            the first press's ground left out) no longer get fewer for CONVERGE_SETTLE frames, at most GATE_FRAMES:
-            its loads done as the port's were (15/12, A0: the character select's model loaded later in PCSX2, the
-            confirm press fell before; a word the game copies while loading (0x4d7828) then kept -1 on PCSX2's side).
-            PCSX2's frame then."""
-            refs, (lo, hi) = menu_refs
-            theirs = refs[port_frame]
-            ground = menu_seen['ground'] or set()
-
-            def small(b, i):
-                v = int.from_bytes(b[i:i + 4], 'little')
-                return v < 100000 or v > 0xFFFF0000
-
-            def apart():
-                mine = pine.read_block(lo, hi - lo)
-                return len({i for i in apart_words(mine, theirs) if small(mine, i) and small(theirs, i)} - ground)
-
-            pause()
-            start = frame_now()
-            best, since = apart(), start
-            first = best
-            while frame_now() - start < GATE_FRAMES:
-                advance()
-                n = apart()
-                if n < best:
-                    best, since = n, frame_now()
-                elif frame_now() - since >= CONVERGE_SETTLE:
-                    break
-            if best < first:
-                lines.append(f'press at the port\'s frame {port_frame}: PCSX2 stepped {frame_now() - start} frame(s) on, '
-                             f'its data words apart from the port\'s {first} -> {best}')
-            return frame_now()
-
         found_all = []  # find_port_frame's matches, all of them (for the report)
 
         def find_port_frame(lo, hi):
@@ -1951,9 +1916,6 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     gate_ref = (k, port_frame, target)
                     lines.append(f'press at the port\'s frame {port_frame}: PCSX2 frame {target} (screen 0x'
                                  f'{anchors[k][1]:x} + {target - anchor_at[k]}, the port: + {delta})')
-                if downs and menu_refs and port_frame in menu_refs[0] and port_frame in gates and frame_now() >= target - 1:
-                    target = max(target, wait_converged(port_frame))
-                    gate_ref = (k, port_frame, target)
                 now = frame_now()
                 if now < target - MARGIN and not (state['paused'] and target - now <= CLOSE):
                     run_to(target - MARGIN)
