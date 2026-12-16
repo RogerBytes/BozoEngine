@@ -14,6 +14,7 @@
 #pragma once
 
 #include "bozo/host/free_host.h"
+#include "bozo/net/invite.h"
 #include "bozo/net/netinput.h"
 #include "bozo/net/rules.h"
 #include "bozo/net/session.h"
@@ -22,6 +23,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 // Ports test for this to set NetplayOptions::waiting (engines from 0.7.73).
@@ -60,11 +62,14 @@ namespace bozo::net
         uint8_t delay = 3;         // frames of input delay (1-15)
         uint8_t slot = 0;          // the host's pad slot
         uint16_t hashInterval = 60;
+        // An invite code (bozo/net/invite.h) instead of a forwarded port: the session listens on a free loopback port
+        // the code's bridge feeds (`port` unused). False: the others join the address and `port`.
+        bool invite = false;
         std::string name;          // the player's name, shown to the others (playerName)
     };
     struct JoinSettings
     {
-        std::string address;       // "1.2.3.4:7777"
+        std::string address;       // "1.2.3.4:7777", or the host's invite code ("4817263-word-word")
         uint8_t slot = 1;          // the pad slot the guest asks for
         std::string name;          // the player's name, shown to the others (playerName)
     };
@@ -77,6 +82,12 @@ namespace bozo::net
         std::string message;       // the last thing worth telling the player (also after the session ended)
         bool autoRepair = true;
         std::string exportedCards; // where the session's memory cards were written, when they were
+        // Invite codes: whether this side uses one (host or guest), the host's code to give, a guest still waiting for its
+        // link (no session yet), and the bridge's state.
+        bool hasInvite = false;
+        std::string inviteCode;
+        bool inviting = false;
+        InviteStatus invite;
     };
 
     class Lockstep final : public host::SyncHooks
@@ -129,11 +140,16 @@ namespace bozo::net
         void startEpoch(Session &s, uint32_t frame);
         void say(const std::string &line);
         uint32_t frameRate() const { return options_.frameRate ? options_.frameRate() : 60u; }
+        bool joinAddress(const JoinSettings &settings, std::string &error);
+        void stopJoiner();
 
         host::FreeHost &host_;
         NetplayOptions options_;
         mutable std::mutex m_;
         std::shared_ptr<Session> session_;
+        std::shared_ptr<Invite> invite_; // under m_
+        std::thread joiner_;             // a guest's wait for its invite's link (the player's thread starts and ends it)
+        std::atomic<bool> joinCancel_{false}, joining_{false};
         std::string message_, exported_;
         std::atomic<bool> autoRepair_{true}, live_{false};
         mutable std::mutex nameM_;
@@ -153,7 +169,9 @@ namespace bozo::net
 
     // The command line's part (--net-host, --net-join ...): a port's argument loop hands each argument to consume().
     //   --net-host [port]   host a session on that UDP port (7777)
-    //   --net-join addr     join the host at addr (1.2.3.4:7777)
+    //   --net-join addr     join the host at addr (1.2.3.4:7777), or with its invite code (4817263-word-word)
+    //   --net-invite [file] host with an invite code instead of a forwarded port; the code is written to `file` (or
+    //                       printed)
     //   --net-delay n       input delay in frames (3)       --net-slot n   the pad slot to play (host 0, guest 1)
     //   --net-hash n        frames between state hashes (60)
     //   --net-hold          hold the game at its first frame until the session is on (headless runs, tests)
@@ -164,6 +182,7 @@ namespace bozo::net
     {
         enum Mode { None, Host, Join } mode = None;
         std::string address;
+        std::string inviteFile;
         HostSettings host;
         JoinSettings join;
         bool hold = false;

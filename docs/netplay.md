@@ -10,8 +10,8 @@ generic split controller.
   F2, or the `--net-host` / `--net-join` options of a headless run).
 - A host and one to three guests (`NetplayOptions::maxPlayers`, 2 by default: a port says 4 when its game takes four), IPv4,
   the same platform and the same build. A star: every guest talks to the host only, and the host relays every player's
-  inputs to the others. No NAT punching and no join codes: the host forwards a UDP port and tells the guests
-  `address:port`.
+  inputs to the others. The guests join with the host's **invite code** (nothing to set up on a router: see "Invite
+  codes"), or with `address:port` when the host forwarded a UDP port.
 - No rollback. The games wait for each other, so a bad connection stalls the game (it never drifts).
 
 Code: `runtime/net/` (`bozo_net`: the transport and session, no game, no host) and `net/lockstep.cpp`
@@ -250,18 +250,41 @@ the slots in order (a guest leaving from the middle shifts the later ones down).
   on a clean link, with 20% loss and reordering, with a long delay, with a deliberate desync (found and repaired), the
   guest starting first, and a guest of another build is refused.
 
+## Invite codes
+
+The host's tab shows a code like `4817263-guitarist-revenge`; the others type it in Join. No address, no forwarded
+port. `bozo::net::Invite` (`runtime/net/invite.cpp`) drives wyrmyon's UDP bridge (MarcDownHQ/wyrmyon, `crates/link-udp`,
+MIT), a shared library beside the program (`wyrmyon_link_udp.dll`, `libwyrmyon_link_udp.so`) loaded the first time a
+code is asked for:
+
+- The two sides meet on the public magic-wormhole mailbox (`relay.magic-wormhole.io`, appid
+  `github.com/TheBozos/BozoEngine/netplay`, offer `bozo-netplay-v1:<gameTag>`, so a code of another game is refused) and
+  agree on a key with SPAKE2: only who has the code gets in. The host retires its code after three wrong guesses.
+- They then connect over iroh (QUIC): directly through both routers (hole punching) when they let it, through one of
+  n0's public relays when not, and iroh keeps trying to go direct. Encrypted and authenticated either way.
+- The Session does not change: the host's listens on a free loopback port the bridge feeds (`HostSettings::invite`),
+  each guest's talks to a loopback port its bridge opens (`JoinSettings::address` holds the code; the join starts once
+  the bridge is linked). Datagrams cross unchanged, as iroh datagrams (unreliable, never held behind a lost one), or as
+  a reliable message when bigger than the path takes.
+- Ports ship the library with `bozo_add_invites(<target>)` (`runtime/CMakeLists.txt`): CMake fetches the prebuilt bridge
+  pinned by URL and SHA-256 (a `wyrmyon-<commit>` pre-release of this repository, built by
+  `.github/workflows/wyrmyon.yml`) and copies it beside the target. `BOZO_INVITES=OFF` leaves it out; without it, the tab
+  says invite codes are unavailable and address play still works.
+- `--net-invite [file]` hosts with a code (written to `file`, else printed); `--net-join <code>` joins with one.
+
 ## Limits of version 1
 
 - **Join only people you trust.** The host's state is loaded into the guest's game, and the host decides the delay and
   the hash interval. The state is data (the guest's code is its own recompiled game, nothing of the host's is run),
-  bounds are checked everywhere it is read, and the memory cards are written only below the session's folder, but the
-  session is not authenticated or encrypted: anyone who can reach the port can try to join the host.
+  bounds are checked everywhere it is read, and the memory cards are written only below the session's folder. With an
+  invite code the session is encrypted and only who has the code joins; with an address it is not authenticated or
+  encrypted, and anyone who can reach the port can try to join the host.
 
 - Four machines at most, in a star around the host: a guest's inputs reach the other guests through the host (one more
   hop of latency for them), and the host's upload carries every player's inputs to every guest.
 - A join or a guest leaving resends the whole state to every guest (a few MB each) and every game waits for it.
 - Same platform, same build, same executable.
-- IPv4 only; no NAT traversal.
+- IPv4 only by address; NAT traversal only with an invite code (it depends on the public mailbox and relays being up).
 - A connection that stalls stops both games; there is no rollback.
 - A game that has already decided "one player" before the session starts stays one player.
 - A game that never returns to the dispatcher's loop (no blocking call, no event) never reaches the safe point where the

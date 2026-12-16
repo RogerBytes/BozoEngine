@@ -100,8 +100,9 @@ add_library(bozo_net STATIC
   net/input_queue.cpp
   net/transfer.cpp
   net/session.cpp
-  net/netinput.cpp)
-target_link_libraries(bozo_net PUBLIC bozo_libs bozo_runtime_core Threads::Threads)
+  net/netinput.cpp
+  net/invite.cpp)
+target_link_libraries(bozo_net PUBLIC bozo_libs bozo_runtime_core Threads::Threads ${CMAKE_DL_LIBS})
 if(WIN32)
   target_link_libraries(bozo_net PUBLIC ws2_32)
 endif()
@@ -110,6 +111,47 @@ add_library(bozo_netplay STATIC net/lockstep.cpp)
 target_link_libraries(bozo_netplay PUBLIC bozo_net bozo_host)
 target_compile_definitions(bozo_netplay PRIVATE BOZO_ENGINE_VERSION="${PROJECT_VERSION}")
 target_compile_options(bozo_netplay PRIVATE -Wall -Wextra)
+
+# Invite codes (bozo/net/invite.h, docs/netplay.md): wyrmyon's UDP bridge (MarcDownHQ/wyrmyon, crates/link-udp, MIT),
+# prebuilt by .github/workflows/wyrmyon.yml and pinned here by URL and SHA-256, fetched at configure (or from
+# FETCHCONTENT_SOURCE_DIR_WYRMYON). A port calls bozo_add_invites(<target>) to put it beside a program that links
+# bozo_netplay. BOZO_INVITES=OFF, or a platform it is not built for: no invite codes, address play only.
+option(BOZO_INVITES "Ship wyrmyon's UDP bridge beside netplay programs (invite codes)" ON)
+set(bozo_wyrmyon_platform "")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64|amd64)$")
+  if(WIN32)
+    set(bozo_wyrmyon_platform windows-x64)
+    set(bozo_wyrmyon_lib wyrmyon_link_udp.dll)
+    set(bozo_wyrmyon_url https://github.com/TheBozos/BozoEngine/releases/download/wyrmyon-v0.11.0/wyrmyon-link-udp-v0.11.0-windows-x64.tar.gz)
+    set(bozo_wyrmyon_sha256 b31bd1edfd463653ca9095e97c205960f5c042b82db6b0c9f245a64afaeff942)
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(bozo_wyrmyon_platform linux-x64)
+    set(bozo_wyrmyon_lib libwyrmyon_link_udp.so)
+    set(bozo_wyrmyon_url https://github.com/TheBozos/BozoEngine/releases/download/wyrmyon-v0.11.0/wyrmyon-link-udp-v0.11.0-linux-x64.tar.gz)
+    set(bozo_wyrmyon_sha256 d188cd5557b07d673e4c6bf799fc12f203be9313192665b757ab82b64a8db933)
+  endif()
+endif()
+set(BOZO_WYRMYON_LIB "" CACHE INTERNAL "")
+if(BOZO_INVITES AND bozo_wyrmyon_platform)
+  include(FetchContent)
+  FetchContent_Declare(wyrmyon
+    URL ${bozo_wyrmyon_url}
+    URL_HASH SHA256=${bozo_wyrmyon_sha256}
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(wyrmyon)
+  if(EXISTS "${wyrmyon_SOURCE_DIR}/${bozo_wyrmyon_lib}")
+    set(BOZO_WYRMYON_LIB "${wyrmyon_SOURCE_DIR}/${bozo_wyrmyon_lib}" CACHE INTERNAL "")
+  else()
+    message(WARNING "BozoEngine: no ${bozo_wyrmyon_lib} in ${wyrmyon_SOURCE_DIR}: no invite codes")
+  endif()
+endif()
+function(bozo_add_invites target)
+  if(BOZO_WYRMYON_LIB)
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${BOZO_WYRMYON_LIB}" "$<TARGET_FILE_DIR:${target}>"
+      COMMENT "wyrmyon's UDP bridge beside ${target} (invite codes)")
+  endif()
+endfunction()
 
 # The sampling profiler (bozo/app/profiler.h): no SDL3, so a headless program and the tests link it too.
 add_library(bozo_profiler STATIC app/profiler.cpp)
