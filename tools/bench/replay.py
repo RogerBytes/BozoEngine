@@ -392,7 +392,7 @@ def padtable_tick_stub(tick, table):
 
 
 def padtable_hold_stub(clock, tick, table):
-    """padhold's stub: the entry (clock * 8 + d) & 0xFFF, d the frames (the frame counter at <tick>) since the clock last
+    """padhold's stub: the entry (clock * 8 + d) & 0xFFF, d the pad reads (counted by the stub) since the clock last
     changed, 7 at most: the clock's entries as before, and a held clock (16/12, test 580: 0 from 1509 to 1514) one
     entry a frame. The clock and the counter at its change kept in the two words 32 and 28 bytes before the table."""
     def hi_lo(a):
@@ -411,7 +411,10 @@ def padtable_hold_stub(clock, tick, table):
     w = [lui(t0, ch), i_type(0x25, t0, t1, cl),                  # lhu t1, clock
          lui(t2, th), i_type(0x09, t2, t2, tl),                  # t2 = table
          i_type(0x23, t2, t3, -32),                              # lw t3, -32(t2): the clock kept
-         lui(t5, kh), i_type(0x23, t5, t4, kl),                  # lw t4, tick
+         # (16/12, test 585: the frame counter counts vertical blanks, 2 in a frame PCSX2's logic was late, a press
+         # then read a frame early: the stub's own calls counted instead, one per pad read, the TAS way)
+         i_type(0x23, t2, t4, -16), i_type(0x09, t4, t4, 1),     # lw t4, -16(t2); addiu t4, t4, 1
+         i_type(0x2B, t2, t4, -16),                              # sw t4, -16(t2): the pad reads counted
          i_type(0x04, t1, t3, 3), 0,                             # beq t1, t3, +3; nop
          i_type(0x2B, t2, t1, -32), i_type(0x2B, t2, t4, -28),   # sw t1, -32(t2); sw t4, -28(t2)
          i_type(0x23, t2, t6, -28), r_type(t4, t6, t6, 0, 0x23), # lw t6, -28(t2); subu t6, t4, t6
@@ -2094,9 +2097,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     pine.write32(base_addr + 4, int.from_bytes(data[4:8], 'little'))
                     written[index] = data
                     changed += 1
-            if tick is not None and at % 25 == 0 and padtab.get('polls_said', 0) < 60:
+            counter = tick if tick is not None else hold
+            if counter is not None and at % 25 == 0 and padtab.get('polls_said', 0) < 80:
+                # the TAS question (16/12): does the game read the pad on every frame, while it loads too?
                 padtab['polls_said'] = padtab.get('polls_said', 0) + 1
-                lines.append(f'padtable: at the port\'s frame {at}, PCSX2\'s frame counter {pine.read32(tick)}, its pad '
+                lines.append(f'padtable: at the port\'s frame {at}, PCSX2\'s frame counter {pine.read32(counter)}, its pad '
                              f'reads {pine.read32(table - 16)}')
             jump = at in values and at - 1 in values and (values[at] - values[at - 1]) & 0xFFFF != 1
             if jump and padtab['tables'] < 20:
