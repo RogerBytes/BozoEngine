@@ -987,11 +987,7 @@ namespace bozo::host
         state::fields(a, stats_.frames, lastFrameCycle_);
         a.end();
         for (state::Section &s : sections_.all())
-        {
-            a.begin(s.name.c_str());
-            s.serialize(a);
-            a.end();
-        }
+            state::serializeSection(a, s);
         if (!a.atEnd() && a.loading())
             throw state::Error("save state: the file has sections this runtime does not know");
         if (a.loading())
