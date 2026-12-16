@@ -159,7 +159,7 @@ void main()
         // only, before blending). The render target holds premultiplied colour and coverage (opaque draws cover
         // fully), so present() composites it over the window. uTarget: the texture is the target's copy, its alpha
         // taken as the GS's 0x80 (1.0).
-        const char *kFragmentShader = R"(#version 330
+        const char *kFragmentShader = R"(
 centroid in vec3 vUvQ;
 vec2 vUv; // the texture coordinates at this pixel (main: vUvQ divided by its Q)
 noperspective in vec4 vCol;
@@ -169,52 +169,58 @@ noperspective in float vFogScreen;
 noperspective in float vQ;
 uniform int uUseQ;
 uniform sampler2D uTex;
+#ifdef SIMPLE_DRAW
+const int uImageRadius = 0, uImageDepth = 0, uImageAlpha = 0, uImagePalette = 0, uImageChain = 0;
+const int uSharpPixels = 0, uAlphaWeighted = 0, uBoundsFootprint = 0, uShaderBlend = 0, uDate = 0;
+const int uGsArithmetic = 0, uTruncatedAlpha = 0, uTruncatedAdd = 0, uLevels = 0, uAlphaTest = 0;
+#else
+uniform int uLevels;
+uniform int uAlphaTest;
+uniform int uGsArithmetic;
+uniform int uTruncatedAlpha; // Renderer::setGsAlphaArithmetic: an alpha blend's source term, premultiplied, biased down
+uniform int uTruncatedAdd;  // Renderer::setGsAdditiveArithmetic: an Additive draw's Cs x As / 128, truncated
+uniform int uBoundsFootprint;
+uniform int uImageRadius;
+uniform int uImageDepth;
+uniform int uImageAlpha;
+uniform int uImagePalette;
+uniform int uImageChain;
+uniform int uShaderBlend;
+uniform int uAlphaWeighted; // Material::alphaWeightedFilter: bilinear on colour x alpha (uLodMode 0)
+uniform int uSharpPixels;   // Renderer::setSharpPixels: 1 a point-sampled draw magnified evenly, 2 the same by alpha
+uniform int uDate;            // Material::destinationAlpha: 0 off, 1 pass where the target's alpha is below 0x80, 2 where set
+#endif
 uniform int uLodMode;
 uniform float uLodScale;
 uniform float uLodBias;
 uniform int uTextured;
 uniform int uDirectColour;
 uniform vec4 uUvBounds;
-uniform int uBoundsFootprint;
 uniform int uTarget;
-uniform int uAlphaTest;
 uniform int uAlphaFunc;
 uniform float uAlphaRef;
 uniform int uOpaque;
 uniform int uFog;
 uniform vec3 uFogColour;
-uniform int uLevels;
 uniform vec3 uLevelGain;
 uniform vec3 uLevelHigh;
 uniform vec3 uLevelLow;
 uniform int uTextureFunction;
 uniform int uTextureAlpha;
-uniform int uImageRadius;
 uniform vec4 uImageStep;
 uniform vec4 uImageKernel[5];
-uniform int uImageDepth;
 uniform int uImageDepthColours;
 uniform sampler2D uImageDepthTex;
 uniform vec4 uImageWeights[64];
 uniform vec4 uImageSize;
-uniform int uImageAlpha;
 uniform sampler2D uImageAlphaTex;
-uniform int uImagePalette;
 uniform sampler2D uImagePaletteTex;
 uniform vec3 uImagePaletteWeights;
-uniform int uImageChain;
 uniform vec4 uImageChainTaps[16]; // (offset, alpha) pairs
 uniform float uImageChainColour;
-uniform int uGsArithmetic;
-uniform int uShaderBlend;
-uniform int uAlphaWeighted; // Material::alphaWeightedFilter: bilinear on colour x alpha (uLodMode 0)
-uniform int uSharpPixels;   // Renderer::setSharpPixels: 1 a point-sampled draw magnified evenly, 2 the same by alpha
-uniform int uTruncatedAlpha; // Renderer::setGsAlphaArithmetic: an alpha blend's source term, premultiplied, biased down
-uniform int uTruncatedAdd;  // Renderer::setGsAdditiveArithmetic: an Additive draw's Cs x As / 128, truncated
 uniform vec4 uBlendForm; // A, B, C, D
 uniform float uBlendFix;
 uniform sampler2D uBlendDestination;
-uniform int uDate;            // Material::destinationAlpha: 0 off, 1 pass where the target's alpha is below 0x80, 2 where set
 uniform sampler2D uDateTex;   // the target so far
 out vec4 fragColor;
 // A value the GS holds as a byte, from its normalized float: the small bias keeps exact bytes that interpolation or
@@ -616,16 +622,71 @@ void main()
 
     struct Renderer::Gpu
     {
-        gl::GLuint shader = 0;
-        gl::GLint locM = -1, locScreen = -1, locDepthMax = -1, locUvMap = -1, locUvBounds = -1, locBoundsFootprint = -1, locDirectColour = -1, locTex = -1, locTextured = -1, locTarget = -1,
-                  locAlphaTest = -1, locAlphaFunc = -1, locUseQ = -1, locAlphaRef = -1, locOpaque = -1, locFog = -1, locTextureFunction = -1, locTextureAlpha = -1, locFogColour = -1,
-                  locLevels = -1, locLevelGain = -1, locLevelHigh = -1, locLevelLow = -1,
-                  locImageRadius=-1,locImageStep=-1,locImageKernel=-1,locImageDepth=-1,locImageDepthColours=-1,locImageDepthTex=-1,
-                  locImageWeights=-1,locImageSize=-1,locImageAlpha=-1,locImageAlphaTex=-1,
-                  locImagePalette=-1,locImagePaletteTex=-1,locImagePaletteWeights=-1,
-                  locImageChain=-1,locImageChainTaps=-1,locImageChainColour=-1,locGsArithmetic=-1,
-                  locShaderBlend=-1,locAlphaWeighted=-1,locSharpPixels=-1,locTruncatedAdd=-1,locTruncatedAlpha=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,locDate=-1,locDateTex=-1,
-                  locLodMode = -1, locLodScale = -1, locLodBias = -1;
+        struct DrawProgram
+        {
+            gl::GLuint shader = 0;
+            gl::GLint locM = -1, locScreen = -1, locDepthMax = -1, locUvMap = -1, locUvBounds = -1, locBoundsFootprint = -1, locDirectColour = -1, locTex = -1, locTextured = -1, locTarget = -1,
+                      locAlphaTest = -1, locAlphaFunc = -1, locUseQ = -1, locAlphaRef = -1, locOpaque = -1, locFog = -1, locTextureFunction = -1, locTextureAlpha = -1, locFogColour = -1,
+                      locLevels = -1, locLevelGain = -1, locLevelHigh = -1, locLevelLow = -1,
+                      locImageRadius=-1,locImageStep=-1,locImageKernel=-1,locImageDepth=-1,locImageDepthColours=-1,locImageDepthTex=-1,
+                      locImageWeights=-1,locImageSize=-1,locImageAlpha=-1,locImageAlphaTex=-1,
+                      locImagePalette=-1,locImagePaletteTex=-1,locImagePaletteWeights=-1,
+                      locImageChain=-1,locImageChainTaps=-1,locImageChainColour=-1,locGsArithmetic=-1,
+                      locShaderBlend=-1,locAlphaWeighted=-1,locSharpPixels=-1,locTruncatedAdd=-1,locTruncatedAlpha=-1,locBlendForm=-1,locBlendFix=-1,locBlendDestination=-1,locDate=-1,locDateTex=-1,
+                      locLodMode = -1, locLodScale = -1, locLodBias = -1;
+
+            void loadUniforms()
+            {
+                const gl::Api &g = gl::api();
+                locM = g.GetUniformLocation(shader, "uM");
+                locScreen = g.GetUniformLocation(shader, "uScreen");
+                locDepthMax = g.GetUniformLocation(shader, "uDepthMax");
+                locUvMap = g.GetUniformLocation(shader, "uUvMap");
+                locUvBounds = g.GetUniformLocation(shader, "uUvBounds");
+                locBoundsFootprint = g.GetUniformLocation(shader, "uBoundsFootprint");
+                locTex = g.GetUniformLocation(shader, "uTex");
+                locTextured = g.GetUniformLocation(shader, "uTextured");
+                locDirectColour = g.GetUniformLocation(shader, "uDirectColour");
+                locTarget = g.GetUniformLocation(shader, "uTarget");
+                locAlphaTest = g.GetUniformLocation(shader, "uAlphaTest");
+                locAlphaRef = g.GetUniformLocation(shader, "uAlphaRef");
+                locAlphaFunc = g.GetUniformLocation(shader, "uAlphaFunc");
+                locUseQ = g.GetUniformLocation(shader, "uUseQ");
+                locOpaque = g.GetUniformLocation(shader, "uOpaque");
+                locFog = g.GetUniformLocation(shader, "uFog");
+                locFogColour = g.GetUniformLocation(shader, "uFogColour");
+                locLevels = g.GetUniformLocation(shader, "uLevels");
+                locLevelGain = g.GetUniformLocation(shader, "uLevelGain");
+                locLevelHigh = g.GetUniformLocation(shader, "uLevelHigh");
+                locLevelLow = g.GetUniformLocation(shader, "uLevelLow");
+                locImageRadius=g.GetUniformLocation(shader,"uImageRadius");
+                locImageStep=g.GetUniformLocation(shader,"uImageStep");
+                locImageKernel=g.GetUniformLocation(shader,"uImageKernel[0]");
+                locImageDepth=g.GetUniformLocation(shader,"uImageDepth");
+                locImageDepthColours=g.GetUniformLocation(shader,"uImageDepthColours");
+                locImageDepthTex=g.GetUniformLocation(shader,"uImageDepthTex");
+                locImageWeights=g.GetUniformLocation(shader,"uImageWeights[0]");
+                locImageSize=g.GetUniformLocation(shader,"uImageSize");
+                locImageAlpha=g.GetUniformLocation(shader,"uImageAlpha");
+                locImageAlphaTex=g.GetUniformLocation(shader,"uImageAlphaTex");
+                locImagePalette=g.GetUniformLocation(shader,"uImagePalette");
+                locImagePaletteTex=g.GetUniformLocation(shader,"uImagePaletteTex");
+                locImagePaletteWeights=g.GetUniformLocation(shader,"uImagePaletteWeights");
+                locDate=g.GetUniformLocation(shader,"uDate");
+                locDateTex=g.GetUniformLocation(shader,"uDateTex");
+                locImageChain=g.GetUniformLocation(shader,"uImageChain");
+                locImageChainTaps=g.GetUniformLocation(shader,"uImageChainTaps[0]");
+                locImageChainColour=g.GetUniformLocation(shader,"uImageChainColour");
+                locGsArithmetic=g.GetUniformLocation(shader,"uGsArithmetic");
+                locShaderBlend=g.GetUniformLocation(shader,"uShaderBlend");locAlphaWeighted=g.GetUniformLocation(shader,"uAlphaWeighted");locSharpPixels=g.GetUniformLocation(shader,"uSharpPixels");locTruncatedAdd=g.GetUniformLocation(shader,"uTruncatedAdd");locTruncatedAlpha=g.GetUniformLocation(shader,"uTruncatedAlpha");locBlendForm=g.GetUniformLocation(shader,"uBlendForm");
+                locBlendFix=g.GetUniformLocation(shader,"uBlendFix");locBlendDestination=g.GetUniformLocation(shader,"uBlendDestination");
+                locTextureFunction = g.GetUniformLocation(shader, "uTextureFunction");
+                locTextureAlpha = g.GetUniformLocation(shader, "uTextureAlpha");
+                locLodMode = g.GetUniformLocation(shader, "uLodMode");
+                locLodScale = g.GetUniformLocation(shader, "uLodScale");
+                locLodBias = g.GetUniformLocation(shader, "uLodBias");
+            }
+        } draw, simple;
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
         gl::GLuint flatShader = 0;
@@ -1354,7 +1415,7 @@ void main()
             slot.anisotropy = anisotropy;
         }
 
-        void sampleLevels(uint64_t key, const Material &m)
+        void sampleLevels(uint64_t key, const Material &m, const DrawProgram &program)
         {
             const gl::Api &g = gl::api();
             const Material::Mipmap &mip = m.mipmap;
@@ -1369,7 +1430,7 @@ void main()
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMaxLevel, slot.levels);
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, gl::kLinearMipmapLinear);
                 g.TexParameterf(gl::kTexture2D, gl::kTextureLodBias, 0.0f);
-                g.Uniform1i(locLodMode, 0);
+                g.Uniform1i(program.locLodMode, 0);
                 setAnisotropy(slot, smoothing);
                 return;
             }
@@ -1383,13 +1444,13 @@ void main()
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMaxLevel, slot.shift);
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, m.nearest ? gl::kNearestMipmapNearest : gl::kLinearMipmapLinear);
                 g.TexParameterf(gl::kTexture2D, gl::kTextureLodBias, 0.0f);
-                g.Uniform1i(locLodMode, 0);
+                g.Uniform1i(program.locLodMode, 0);
                 return;
             }
             if (mip.levels == 0u)
             {
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, m.nearest ? gl::kNearest : gl::kLinear);
-                g.Uniform1i(locLodMode, 0);
+                g.Uniform1i(program.locLodMode, 0);
                 return;
             }
             generateLevels(slot);
@@ -1398,70 +1459,30 @@ void main()
                                                          {gl::kLinearMipmapNearest, gl::kLinearMipmapLinear}};
             g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, kFilters[mip.linearTexel][mip.linearLevels]);
             g.TexParameterf(gl::kTexture2D, gl::kTextureLodBias, mip.lod == Material::Mipmap::Lod::Screen ? mip.bias : 0.0f);
-            g.Uniform1i(locLodMode, static_cast<int>(mip.lod));
-            g.Uniform1f(locLodScale, static_cast<float>(1u << mip.shift));
-            g.Uniform1f(locLodBias, mip.bias + static_cast<float>(slot.shift));
+            g.Uniform1i(program.locLodMode, static_cast<int>(mip.lod));
+            g.Uniform1f(program.locLodScale, static_cast<float>(1u << mip.shift));
+            g.Uniform1f(program.locLodBias, mip.bias + static_cast<float>(slot.shift));
         }
 
         bool init()
         {
             const gl::Api &g = gl::api();
-            shader = linkProgram(kVertexShader, kFragmentShader);
+            const std::string version = "#version 330\n";
+            draw.shader = linkProgram(kVertexShader, (version + kFragmentShader).c_str());
+            simple.shader = linkProgram(kVertexShader, (version + "#define SIMPLE_DRAW\n" + kFragmentShader).c_str());
             flatShader = linkProgram(kFlatVertexShader, kFlatFragmentShader);
             depthImageShader = linkProgram(kVertexShader, kDepthImageFragmentShader);
-            if (shader == 0 || flatShader == 0 || depthImageShader == 0)
+            if (draw.shader == 0 || flatShader == 0 || depthImageShader == 0)
                 return false;
+            draw.loadUniforms();
+            if (simple.shader)
+                simple.loadUniforms();
             depthImage.m = g.GetUniformLocation(depthImageShader, "uM");
             depthImage.screen = g.GetUniformLocation(depthImageShader, "uScreen");
             depthImage.depthMax = g.GetUniformLocation(depthImageShader, "uDepthMax");
             depthImage.uvMap = g.GetUniformLocation(depthImageShader, "uUvMap");
             depthImage.useQ = g.GetUniformLocation(depthImageShader, "uUseQ");
             depthImage.tex = g.GetUniformLocation(depthImageShader, "uTex");
-            locM = g.GetUniformLocation(shader, "uM");
-            locScreen = g.GetUniformLocation(shader, "uScreen");
-            locDepthMax = g.GetUniformLocation(shader, "uDepthMax");
-            locUvMap = g.GetUniformLocation(shader, "uUvMap");
-            locUvBounds = g.GetUniformLocation(shader, "uUvBounds");
-            locBoundsFootprint = g.GetUniformLocation(shader, "uBoundsFootprint");
-            locTex = g.GetUniformLocation(shader, "uTex");
-            locTextured = g.GetUniformLocation(shader, "uTextured");
-            locDirectColour = g.GetUniformLocation(shader, "uDirectColour");
-            locTarget = g.GetUniformLocation(shader, "uTarget");
-            locAlphaTest = g.GetUniformLocation(shader, "uAlphaTest");
-            locAlphaRef = g.GetUniformLocation(shader, "uAlphaRef");
-            locAlphaFunc = g.GetUniformLocation(shader, "uAlphaFunc");
-            locUseQ = g.GetUniformLocation(shader, "uUseQ");
-            locOpaque = g.GetUniformLocation(shader, "uOpaque");
-            locFog = g.GetUniformLocation(shader, "uFog");
-            locFogColour = g.GetUniformLocation(shader, "uFogColour");
-            locLevels = g.GetUniformLocation(shader, "uLevels");
-            locLevelGain = g.GetUniformLocation(shader, "uLevelGain");
-            locLevelHigh = g.GetUniformLocation(shader, "uLevelHigh");
-            locLevelLow = g.GetUniformLocation(shader, "uLevelLow");
-            locImageRadius=g.GetUniformLocation(shader,"uImageRadius");
-            locImageStep=g.GetUniformLocation(shader,"uImageStep");
-            locImageKernel=g.GetUniformLocation(shader,"uImageKernel[0]");
-            locImageDepth=g.GetUniformLocation(shader,"uImageDepth");
-            locImageDepthColours=g.GetUniformLocation(shader,"uImageDepthColours");
-            locImageDepthTex=g.GetUniformLocation(shader,"uImageDepthTex");
-            locImageWeights=g.GetUniformLocation(shader,"uImageWeights[0]");
-            locImageSize=g.GetUniformLocation(shader,"uImageSize");
-            locImageAlpha=g.GetUniformLocation(shader,"uImageAlpha");
-            locImageAlphaTex=g.GetUniformLocation(shader,"uImageAlphaTex");
-            locImagePalette=g.GetUniformLocation(shader,"uImagePalette");
-            locImagePaletteTex=g.GetUniformLocation(shader,"uImagePaletteTex");
-            locImagePaletteWeights=g.GetUniformLocation(shader,"uImagePaletteWeights");
-            locDate=g.GetUniformLocation(shader,"uDate");
-            locDateTex=g.GetUniformLocation(shader,"uDateTex");
-            locImageChain=g.GetUniformLocation(shader,"uImageChain");
-            locImageChainTaps=g.GetUniformLocation(shader,"uImageChainTaps[0]");
-            locImageChainColour=g.GetUniformLocation(shader,"uImageChainColour");
-            locGsArithmetic=g.GetUniformLocation(shader,"uGsArithmetic");
-            locShaderBlend=g.GetUniformLocation(shader,"uShaderBlend");locAlphaWeighted=g.GetUniformLocation(shader,"uAlphaWeighted");locSharpPixels=g.GetUniformLocation(shader,"uSharpPixels");locTruncatedAdd=g.GetUniformLocation(shader,"uTruncatedAdd");locTruncatedAlpha=g.GetUniformLocation(shader,"uTruncatedAlpha");locBlendForm=g.GetUniformLocation(shader,"uBlendForm");
-            locBlendFix=g.GetUniformLocation(shader,"uBlendFix");locBlendDestination=g.GetUniformLocation(shader,"uBlendDestination");
-            locTextureFunction = g.GetUniformLocation(shader, "uTextureFunction");
-            locTextureAlpha = g.GetUniformLocation(shader, "uTextureAlpha");
-            locLodMode = g.GetUniformLocation(shader, "uLodMode");
             {
                 // The GPU's anisotropic filtering limit (1: none; a driver without the extension sets an error, cleared).
                 gl::GLint most = 1;
@@ -1475,8 +1496,6 @@ void main()
                     samples = 1;
                 maxSamples = std::max(1, static_cast<int>(samples));
             }
-            locLodScale = g.GetUniformLocation(shader, "uLodScale");
-            locLodBias = g.GetUniformLocation(shader, "uLodBias");
             locViewport = g.GetUniformLocation(flatShader, "uViewport");
             locFlatTex = g.GetUniformLocation(flatShader, "uTex");
             locFlatTexAlpha = g.GetUniformLocation(flatShader, "uTexAlpha");
@@ -1580,8 +1599,10 @@ void main()
             for (gl::GLuint *a : {&vao, &flatVao})
                 if (*a != 0)
                     g.DeleteVertexArrays(1, a);
-            if (shader != 0)
-                g.DeleteProgram(shader);
+            if (simple.shader != 0)
+                g.DeleteProgram(simple.shader);
+            if (draw.shader != 0)
+                g.DeleteProgram(draw.shader);
             if (flatShader != 0)
                 g.DeleteProgram(flatShader);
         }
@@ -2521,9 +2542,15 @@ void main()
             gpu.previousColour=gpu.makeTexture(black.data(),w,h,gl::kClampToEdge);
             gpu.previousWidth=w; gpu.previousHeight=h; gpu.previousSerial=frame->serial;
         } else if (gpu.previousSerial != frame->serial) {
-            g.BindFramebuffer(gl::kFramebuffer,gpu.fbo);
-            g.BindTexture(gl::kTexture2D,gpu.previousColour);
-            g.CopyTexSubImage2D(gl::kTexture2D,0,0,0,0,0,w,h);
+            const bool needsHistory = std::any_of(frame->batches.begin(), frame->batches.end(), [](const Batch &batch) {
+                return batch.material.fromFrame && batch.material.source == Material::kPreviousFrame;
+            });
+            if (needsHistory)
+            {
+                g.BindFramebuffer(gl::kFramebuffer, gpu.fbo);
+                g.BindTexture(gl::kTexture2D, gpu.previousColour);
+                g.CopyTexSubImage2D(gl::kTexture2D, 0, 0, 0, 0, 0, w, h);
+            }
             gpu.previousSerial=frame->serial;
         }
         const size_t bytes = frame->vertices.size() * sizeof(Vertex);
@@ -2679,10 +2706,7 @@ void main()
         const float screenRect[4] = {screen.originX, screen.originY, screen.width, screen.height};
         g.Disable(gl::kCullFace);
         g.DepthFunc(gl::kLequal);
-        g.UseProgram(gpu.shader);
-        g.Uniform4fv(gpu.locScreen, 1, screenRect);
-        g.Uniform1f(gpu.locDepthMax, screen.depthMax);
-        g.Uniform1i(gpu.locTex, 0);
+        gl::GLuint activeShader = 0;
         g.ActiveTexture(gl::kTexture0);
         const float uvAsGiven[4] = {1.0f, 0.0f, 1.0f, 0.0f};
         // Each batch's clip (the port's setClip) in the target's pixels, bottom-up; x1 <= x0: none.
@@ -2916,8 +2940,9 @@ void main()
             // A palette pass (ImageProcessing::paletteSource) is one of a game's GS image passes: its blend in bytes too.
             const bool palettePass = m.imageProcessing && m.imageProcessing->paletteSource;
             // A GS blend by the source alpha whose As can pass 0x80 (GS arithmetic): the GPU's blender would hold it to 1.0.
+            const bool gsArithmetic = Renderer::instance().gsArithmetic();
             bool alphaOverOne = false;
-            if (m.gsBlend && m.blendC == 0u && Renderer::instance().gsArithmetic())
+            if (m.gsBlend && m.blendC == 0u && gsArithmetic)
             {
                 uint32_t vertexAlpha = 0;
                 for (uint32_t v = batch.first; v < batch.first + batch.count && v < frame->vertices.size(); ++v)
@@ -2939,25 +2964,41 @@ void main()
             const bool overOneTerm = alphaOverOne && m.blendC == 0u && m.blendD == 1u && !(m.fromFrame && m.source) && !palettePass;
             const bool additiveOverOne = overOneTerm && m.blendA == 0u && m.blendB == 2u;
             const bool subtractiveOverOne = overOneTerm && m.blendA == 2u && m.blendB == 0u;
-            const bool shaderBlend = m.gsBlend && ((m.fromFrame && m.source && Renderer::instance().gsArithmetic()) || timesOnePlus ||
+            const bool shaderBlend = m.gsBlend && ((m.fromFrame && m.source && gsArithmetic) || timesOnePlus ||
                                                    palettePass || (alphaOverOne && !additiveOverOne && !subtractiveOverOne));
             // Material::alphaWeightedFilter: a texture blended by its own alpha times its colour.
             const bool blendsByAlpha = m.gsBlend ? m.blendC == 0u && (m.blendA == 0u || m.blendB == 0u)
                                                  : m.blend == Material::Blend::Alpha || m.blend == Material::Blend::Additive;
-            g.Uniform1i(gpu.locAlphaWeighted, m.alphaWeightedFilter && m.textured && batch.texture &&
-                                                  m.textureAlpha && !m.nearest && blendsByAlpha && !m.imageProcessing ? 1 : 0);
-            // Renderer::setSharpPixels: set below, for a texture drawn as it is (not a frame, a level, a larger copy).
-            g.Uniform1i(gpu.locSharpPixels, 0);
-            g.Uniform1i(gpu.locShaderBlend, shaderBlend ? 1 : 0);
+            const bool bounded = m.smoothFar && m.uvBounds[2] > m.uvBounds[0] && m.uvBounds[3] > m.uvBounds[1] &&
+                                 Renderer::instance().textureSmoothing() > 0;
+            const bool weighted = m.alphaWeightedFilter && m.textured && batch.texture &&
+                                  m.textureAlpha && !m.nearest && blendsByAlpha && !m.imageProcessing;
+            const bool sharp = m.nearest && !m.fromFrame && m.textured && batch.texture && Renderer::instance().sharpPixels();
             // Renderer::setGsAdditiveArithmetic: the additive term truncated in the shader, added as it is (ONE, ONE).
             const bool truncatedAdd = additiveOverOne || (Renderer::instance().gsAdditiveArithmetic() && !shaderBlend && !m.gsBlend &&
                                                           m.blend == Material::Blend::Additive);
-            g.Uniform1i(gpu.locTruncatedAdd, subtractiveOverOne ? 2 : truncatedAdd ? 1 : 0);
             // Renderer::setGsAlphaArithmetic: (Cs - Cd) x As + Cd, from Blend::Alpha or a GS blend of that form (ALPHA 0x44).
             const bool gsAlphaForm = m.gsBlend && m.blendA == 0u && m.blendB == 1u && m.blendC == 0u && m.blendD == 1u;
             const bool truncatedAlpha = Renderer::instance().gsAlphaArithmetic() && !shaderBlend &&
                                         (gsAlphaForm || (!m.gsBlend && m.blend == Material::Blend::Alpha));
-            g.Uniform1i(gpu.locTruncatedAlpha, truncatedAlpha ? 1 : 0);
+            const bool simple = gpu.simple.shader && !m.alphaTest && !m.imageProcessing && !shaderBlend && !bounded && !weighted && !sharp &&
+                                !gsArithmetic && !truncatedAdd && !truncatedAlpha && !subtractiveOverOne && !m.levels.enabled &&
+                                m.destinationAlpha == Material::DestinationAlpha::Off;
+            const auto &program = simple ? gpu.simple : gpu.draw;
+            if (activeShader != program.shader)
+            {
+                activeShader = program.shader;
+                g.UseProgram(activeShader);
+                g.Uniform4fv(program.locScreen, 1, screenRect);
+                g.Uniform1f(program.locDepthMax, screen.depthMax);
+                g.Uniform1i(program.locTex, 0);
+            }
+            g.Uniform1i(program.locAlphaWeighted, weighted ? 1 : 0);
+            // Renderer::setSharpPixels: set below, for a texture drawn as it is (not a frame, a level, a larger copy).
+            g.Uniform1i(program.locSharpPixels, 0);
+            g.Uniform1i(program.locShaderBlend, shaderBlend ? 1 : 0);
+            g.Uniform1i(program.locTruncatedAdd, subtractiveOverOne ? 2 : truncatedAdd ? 1 : 0);
+            g.Uniform1i(program.locTruncatedAlpha, truncatedAlpha ? 1 : 0);
             if (shaderBlend)
             {
                 g.Disable(gl::kBlend);
@@ -2986,11 +3027,11 @@ void main()
                     g.CopyTexSubImage2D(gl::kTexture2D, 0, 0, 0, 0, 0, drawWidth, drawHeight);
                     g.BindFramebuffer(gl::kFramebuffer, drawingTarget ? gpu.auxiliary[drawingTarget].fbo : gpu.drawFbo());
                 }
-                g.Uniform1i(gpu.locBlendDestination, 3);
+                g.Uniform1i(program.locBlendDestination, 3);
                 g.ActiveTexture(gl::kTexture0);
                 const float form[4] = {float(m.blendA), float(m.blendB), float(m.blendC), float(m.blendD)};
-                g.Uniform4fv(gpu.locBlendForm, 1, form);
-                g.Uniform1f(gpu.locBlendFix, float(m.blendFix));
+                g.Uniform4fv(program.locBlendForm, 1, form);
+                g.Uniform1f(program.locBlendFix, float(m.blendFix));
             }
             else if (additiveOverOne)
             {
@@ -3081,50 +3122,48 @@ void main()
             }
             else
                 g.Disable(gl::kStencilTest);
-            g.Uniform4fv(gpu.locM, 4, matrix);
-            g.Uniform1i(gpu.locUseQ, m.useQ ? 1 : 0);
-            g.Uniform1i(gpu.locAlphaFunc, static_cast<int>(m.alphaFunc));
+            g.Uniform4fv(program.locM, 4, matrix);
+            g.Uniform1i(program.locUseQ, m.useQ ? 1 : 0);
+            g.Uniform1i(program.locAlphaFunc, static_cast<int>(m.alphaFunc));
             const std::shared_ptr<const Texture> &texture = batch.texture;
             const int textured = m.textured && texture ? 1 : 0, alphaTest = m.alphaTest ? 1 : 0;
             const int opaque = !m.gsBlend && m.blend == Material::Blend::Opaque && !m.frameAlpha ? 1 : 0, fog = m.fog ? 1 : 0;
             const float fogColour[3] = {static_cast<float>(m.fogColour & 0xffu) / 255.0f, static_cast<float>((m.fogColour >> 8) & 0xffu) / 255.0f,
                                         static_cast<float>((m.fogColour >> 16) & 0xffu) / 255.0f};
-            g.Uniform1i(gpu.locOpaque, opaque);
-            g.Uniform1i(gpu.locDirectColour, m.directColour ? 1 : 0);
-            g.Uniform1i(gpu.locFog, fog);
-            g.Uniform4fv(gpu.locUvBounds, 1, m.uvBounds);
-            const bool bounded = m.smoothFar && m.uvBounds[2] > m.uvBounds[0] && m.uvBounds[3] > m.uvBounds[1] &&
-                                 Renderer::instance().textureSmoothing() > 0;
-            g.Uniform1i(gpu.locBoundsFootprint, bounded ? 1 : 0);
-            g.Uniform1i(gpu.locTextureFunction, static_cast<int>(m.textureFunction));
-            g.Uniform1i(gpu.locTextureAlpha, m.textureAlpha ? 1 : 0);
-            g.Uniform1i(gpu.locLodMode, 0);
-            g.Uniform3fv(gpu.locFogColour, 1, fogColour);
-            g.Uniform1i(gpu.locGsArithmetic, Renderer::instance().gsArithmetic() ? 1 : 0);
-            g.Uniform1i(gpu.locLevels, m.levels.enabled);
-            g.Uniform3fv(gpu.locLevelGain, 1, m.levels.gain);
-            g.Uniform3fv(gpu.locLevelHigh, 1, m.levels.high);
-            g.Uniform3fv(gpu.locLevelLow, 1, m.levels.low);
-            g.Uniform1i(gpu.locAlphaTest, alphaTest);
-            g.Uniform1f(gpu.locAlphaRef, m.alphaRef / 128.0f);
+            g.Uniform1i(program.locOpaque, opaque);
+            g.Uniform1i(program.locDirectColour, m.directColour ? 1 : 0);
+            g.Uniform1i(program.locFog, fog);
+            g.Uniform4fv(program.locUvBounds, 1, m.uvBounds);
+            g.Uniform1i(program.locBoundsFootprint, bounded ? 1 : 0);
+            g.Uniform1i(program.locTextureFunction, static_cast<int>(m.textureFunction));
+            g.Uniform1i(program.locTextureAlpha, m.textureAlpha ? 1 : 0);
+            g.Uniform1i(program.locLodMode, 0);
+            g.Uniform3fv(program.locFogColour, 1, fogColour);
+            g.Uniform1i(program.locGsArithmetic, gsArithmetic ? 1 : 0);
+            g.Uniform1i(program.locLevels, m.levels.enabled);
+            g.Uniform3fv(program.locLevelGain, 1, m.levels.gain);
+            g.Uniform3fv(program.locLevelHigh, 1, m.levels.high);
+            g.Uniform3fv(program.locLevelLow, 1, m.levels.low);
+            g.Uniform1i(program.locAlphaTest, alphaTest);
+            g.Uniform1f(program.locAlphaRef, m.alphaRef / 128.0f);
             const auto *processing=m.imageProcessing.get();
-            g.Uniform1i(gpu.locImageRadius,processing?processing->radius:0);
-            g.Uniform1i(gpu.locImageDepth,processing && processing->depthLookup);
-            g.Uniform1i(gpu.locImageDepthColours,processing && processing->depthLookup && processing->depthColours);
-            g.Uniform1i(gpu.locImageAlpha,processing && processing->alphaSource);
-            g.Uniform1i(gpu.locImagePalette,processing && processing->paletteSource);
-            g.Uniform1i(gpu.locImageChain,processing?processing->chainTaps:0);
+            g.Uniform1i(program.locImageRadius,processing?processing->radius:0);
+            g.Uniform1i(program.locImageDepth,processing && processing->depthLookup);
+            g.Uniform1i(program.locImageDepthColours,processing && processing->depthLookup && processing->depthColours);
+            g.Uniform1i(program.locImageAlpha,processing && processing->alphaSource);
+            g.Uniform1i(program.locImagePalette,processing && processing->paletteSource);
+            g.Uniform1i(program.locImageChain,processing?processing->chainTaps:0);
             if(processing && processing->chainTaps){
                 float taps[64]={};
                 for(unsigned i=0;i<processing->chainTaps;++i){taps[2*i]=processing->chainOffset[i];taps[2*i+1]=processing->chainAlpha[i];}
-                g.Uniform4fv(gpu.locImageChainTaps,16,taps);g.Uniform1f(gpu.locImageChainColour,processing->chainColour);
+                g.Uniform4fv(program.locImageChainTaps,16,taps);g.Uniform1f(program.locImageChainColour,processing->chainColour);
             }
             if(processing){
                 float kernel[20]={};std::copy(processing->weights.begin(),processing->weights.end(),kernel);
                 const float step[4]={processing->step[0],processing->step[1],0,0};
                 const float dimensions[4]={float(drawWidth),float(drawHeight),processing->depthScale,processing->alphaScale};
-                g.Uniform4fv(gpu.locImageKernel,5,kernel);g.Uniform4fv(gpu.locImageStep,1,step);
-                g.Uniform4fv(gpu.locImageSize,1,dimensions);
+                g.Uniform4fv(program.locImageKernel,5,kernel);g.Uniform4fv(program.locImageStep,1,step);
+                g.Uniform4fv(program.locImageSize,1,dimensions);
                 if(processing->depthLookup){
                     g.ActiveTexture(gl::kTexture0+1);
                     if(!gpu.imageDepth)g.GenTextures(1,&gpu.imageDepth);
@@ -3146,8 +3185,8 @@ void main()
                         g.BindFramebuffer(gl::kFramebuffer,drawingTarget?gpu.auxiliary[drawingTarget].fbo:gpu.drawFbo());
                         depthImageCurrent=true;
                     }
-                    g.Uniform1i(gpu.locImageDepthTex,1);
-                    g.Uniform4fv(gpu.locImageWeights,64,processing->depthWeights.data());
+                    g.Uniform1i(program.locImageDepthTex,1);
+                    g.Uniform4fv(program.locImageWeights,64,processing->depthWeights.data());
                 }
                 if(processing->alphaSource){
                     const auto &alpha=gpu.auxiliary[processing->alphaSource];
@@ -3155,7 +3194,7 @@ void main()
                     g.ActiveTexture(gl::kTexture0+2);g.BindTexture(gl::kTexture2D,alpha.colour);
                     g.TexParameteri(gl::kTexture2D,gl::kTextureMinFilter,gl::kLinear);
                     g.TexParameteri(gl::kTexture2D,gl::kTextureMagFilter,gl::kLinear);
-                    g.Uniform1i(gpu.locImageAlphaTex,2);
+                    g.Uniform1i(program.locImageAlphaTex,2);
                 }
                 if(processing->paletteSource){
                     // The luminance source on unit 5 (3 is the shader blend's destination, 4 TEST.DATE's), read per pixel.
@@ -3164,13 +3203,13 @@ void main()
                     g.ActiveTexture(gl::kTexture0+5);g.BindTexture(gl::kTexture2D,source.colour);
                     g.TexParameteri(gl::kTexture2D,gl::kTextureMinFilter,gl::kNearest);
                     g.TexParameteri(gl::kTexture2D,gl::kTextureMagFilter,gl::kNearest);
-                    g.Uniform1i(gpu.locImagePaletteTex,5);
-                    g.Uniform3fv(gpu.locImagePaletteWeights,1,processing->paletteWeights.data());
+                    g.Uniform1i(program.locImagePaletteTex,5);
+                    g.Uniform3fv(program.locImagePaletteWeights,1,processing->paletteWeights.data());
                 }
                 g.ActiveTexture(gl::kTexture0);
             }
             // TEST.DATE: the target so far on unit 4 (3 is the shader blend's destination), its alpha tested per fragment.
-            g.Uniform1i(gpu.locDate, static_cast<int>(m.destinationAlpha));
+            g.Uniform1i(program.locDate, static_cast<int>(m.destinationAlpha));
             if (m.destinationAlpha != Material::DestinationAlpha::Off)
             {
                 const int sw = drawingTarget ? drawWidth : w, sh = drawingTarget ? drawHeight : h;
@@ -3199,7 +3238,7 @@ void main()
                 gpu.times.stamp(Gpu::GpuTimes::Draw);
                 if (!drawingTarget && gpu.msSamples)
                     g.BindFramebuffer(gl::kFramebuffer, gpu.msFbo);
-                g.Uniform1i(gpu.locDateTex, 4);
+                g.Uniform1i(program.locDateTex, 4);
                 g.ActiveTexture(gl::kTexture0);
             }
             if (m.fromFrame) {
@@ -3258,9 +3297,9 @@ void main()
                     g.TexParameterf(gl::kTexture2D,gl::kTextureLodBias,m.frameAverage ? 0.0f : float(m.fromFrame));
                 } else g.TexParameterf(gl::kTexture2D,gl::kTextureLodBias,0);
                 const float uv[4]={1,0,-1,1};
-                g.Uniform4fv(gpu.locUvMap,1,uv);
-                g.Uniform1i(gpu.locTextured,1);
-                g.Uniform1i(gpu.locTarget,m.source && m.source!=Material::kPreviousFrame ? 2 : 1);
+                g.Uniform4fv(program.locUvMap,1,uv);
+                g.Uniform1i(program.locTextured,1);
+                g.Uniform1i(program.locTarget,m.source && m.source!=Material::kPreviousFrame ? 2 : 1);
             }
             else if (m.sampleTarget && sampleTargetEnabled())
             {
@@ -3289,15 +3328,15 @@ void main()
                 if (!drawingTarget && gpu.msSamples)
                     g.BindFramebuffer(gl::kFramebuffer, gpu.msFbo);
                 const float toTarget[4] = {1.0f / screen.width, 0.0f, -1.0f / screen.height, 1.0f};
-                g.Uniform4fv(gpu.locUvMap, 1, toTarget);
-                g.Uniform1i(gpu.locTextured, 1);
-                g.Uniform1i(gpu.locTarget, 1);
+                g.Uniform4fv(program.locUvMap, 1, toTarget);
+                g.Uniform1i(program.locTextured, 1);
+                g.Uniform1i(program.locTarget, 1);
             }
             else
             {
-                g.Uniform4fv(gpu.locUvMap, 1, uvAsGiven);
-                g.Uniform1i(gpu.locTextured, textured);
-                g.Uniform1i(gpu.locTarget, 0);
+                g.Uniform4fv(program.locUvMap, 1, uvAsGiven);
+                g.Uniform1i(program.locTextured, textured);
+                g.Uniform1i(program.locTarget, 0);
                 if (textured)
                 {
                     const TextureUpscale upscale = texture->asset ? textureUpscale() : TextureUpscale{};
@@ -3306,15 +3345,15 @@ void main()
                         key ^= (m.clampU ? 0u : 0x5bd1e995ull << 32) ^ (m.clampV ? 0u : 0x27d4eb2full << 32);
                     const gl::GLuint id = gpu.texture(key, texture, upscale, !m.clampU, !m.clampV);
                     g.BindTexture(gl::kTexture2D, id);
-                    gpu.sampleLevels(key, m);
+                    gpu.sampleLevels(key, m, program);
                     g.TexParameteri(gl::kTexture2D,gl::kTextureMagFilter,m.nearest ? gl::kNearest : gl::kLinear);
                     // Sharp pixels: a point-sampled texture without levels or a larger copy (those sample levels), its
                     // texels read at their centres by the shader; weighted by alpha where the draw blends by it (a
                     // transparent texel's colour, often black, would darken the edges it blends into).
-                    if (Renderer::instance().sharpPixels() && m.nearest && m.mipmap.levels == 0u && !m.imageProcessing &&
+                    if (sharp && m.mipmap.levels == 0u && !m.imageProcessing &&
                         !m.depthFromTexture && gpu.textures[key].shift == 0 &&
                         !(m.smoothFar && Renderer::instance().textureSmoothing() > 0))
-                        g.Uniform1i(gpu.locSharpPixels, m.textureAlpha && blendsByAlpha ? 2 : 1);
+                        g.Uniform1i(program.locSharpPixels, m.textureAlpha && blendsByAlpha ? 2 : 1);
                     g.TexParameteri(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(m.clampU ? gl::kClampToEdge : gl::kRepeat));
                     g.TexParameteri(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(m.clampV ? gl::kClampToEdge : gl::kRepeat));
                 }
@@ -3343,7 +3382,7 @@ void main()
                 g.Uniform1i(gpu.depthImage.useQ, 0);
                 g.Uniform1i(gpu.depthImage.tex, 0);
                 g.DrawArrays(gl::kTriangles, static_cast<gl::GLint>(batch.first), static_cast<gl::GLsizei>(batch.count));
-                g.UseProgram(gpu.shader);
+                g.UseProgram(program.shader);
                 continue;
             }
             if (shaderBlend && !m.lines && batch.count > 3u)
