@@ -51,6 +51,7 @@ DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-
                    ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',),
                    ('--pcsx2-shot-later', '1'))
 PRUNE_HOURS = 2
+PADTABLE_WINDOW = 30  # padtable: the frames each way whose entries are kept written
 PADTABLE_SHIFT = 1  # padtable: the clock's entry the port's bytes of the next frame (16/12, tests 563-565)
 MENU_SHIFT = 30  # menu_frame_check: the port's frames searched for PCSX2's menu state
 PADREAD_FORCE = [False]  # replay.py --padread: a '# padread' line of state.txt used too
@@ -1836,7 +1837,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         padtab = {'on': False, 'segment': None, 'tables': 0}
 
         def padtable_update(at):
-            """padtable: once lined up, the stub and the call written (once), and the table rewritten when the port's
+            """padtable: once lined up, the stub and the call written (once), and the table kept written around the port's
             frame `at` is in another phase of the match's clock (a run of frames where it counts up by one)."""
             pt = getattr(args, '_padtable', None)
             values = counters[1] if counters else None
@@ -1851,26 +1852,32 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 padtab['on'] = True
                 lines.append(f'padtable: from PCSX2\'s frame {frame_now()}, the pad\'s read at 0x{call:x} goes to the '
                              f'stub at 0x{stub:x}: the port\'s pad bytes by the match\'s clock (table at 0x{table:x})')
-            # the phase of `at`: back and on while the clock counts by one
-            first = at
-            while first - 1 in values and (values[first] - values[first - 1]) & 0xFFFF == 1:
-                first -= 1
-            if padtab['segment'] == first:
-                return
-            padtab['segment'] = first
-            g = first
-            while g in values and (g == first or (values[g] - values[g - 1]) & 0xFFFF == 1):
-                # the entry of the clock at frame g: the port's bytes of frame g + shift (16/12, tests 563-565: shift 1,
-                # the press of 1168 taken; in the stub, the last frame of a phase read the next phase's entry, 1325)
-                data = pr_bytes.get(g + getattr(args, 'padtable_shift', PADTABLE_SHIFT))
+            # The frames around `at` (16/12, test 572: a table rewritten phase by phase was late at the clock's jump of
+            # 1325, PCSX2 two frames ahead since 1292 read the next phase's entries before they were there): each
+            # entry the port's bytes of the nearest frame with that clock value, PADTABLE_WINDOW frames each way,
+            # written when it changes.
+            shift = getattr(args, 'padtable_shift', PADTABLE_SHIFT)
+            written = padtab.setdefault('entries', {})
+            near = sorted((g for g in range(at - PADTABLE_WINDOW, at + PADTABLE_WINDOW + 1) if g in values),
+                          key=lambda g: (-abs(g - at), g > at))  # a tie: the later frame's (PCSX2 ahead)
+            wanted = {}
+            for g in near:  # the farthest first: the nearest frame's bytes last, kept
+                data = pr_bytes.get(g + shift)
                 if data is not None and values[g] < 4096:
-                    base_addr = table + (values[g] & 0xFFFF) * 8
+                    wanted[values[g] & 0xFFFF] = data
+            changed = 0
+            for index, data in wanted.items():
+                if written.get(index) != data:
+                    base_addr = table + index * 8
                     pine.write32(base_addr, int.from_bytes(data[0:4], 'little'))
                     pine.write32(base_addr + 4, int.from_bytes(data[4:8], 'little'))
-                g += 1
-            padtab['tables'] += 1
-            if padtab['tables'] <= 20:
-                lines.append(f'padtable: the table written for the phase from the port\'s frame {first} to {g - 1}')
+                    written[index] = data
+                    changed += 1
+            jump = at in values and at - 1 in values and (values[at] - values[at - 1]) & 0xFFFF != 1
+            if jump and padtab['tables'] < 20:
+                padtab['tables'] += 1
+                lines.append(f'padtable: the match\'s clock jumps at the port\'s frame {at} ({values[at - 1]} to '
+                             f'{values[at]}): the entries around it written ahead ({changed} this frame)')
 
         def pad_inject_start():
             """padread: the call to the pad's read made to return 1 at once (addiu v0, zero, 1), the bench's bytes
