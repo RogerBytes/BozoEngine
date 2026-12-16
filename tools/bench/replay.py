@@ -342,6 +342,37 @@ def load_padread(path):
     return None
 
 
+def load_padtable(path):
+    """games/<game>/state.txt "padtable <call> <buffer> <bytes> <clock> <table> <stub> [what]": the game's read of the
+    pad (call) made to go to a stub the bench writes at <stub>, which copies the table's entry for the match's clock
+    (its halfword at <clock>) into the buffer. The table, at <table>, holds the port's pad bytes by the clock's value
+    for the phase PCSX2 is in (rewritten at each phase). The pad then by the game's own clock, wherever PCSX2 was
+    paused (15/12-16/12: the virtual pad 0 or 1 frame off; padread, written by the bench between frames, too)."""
+    if os.path.isfile(path):
+        for line in open(path, encoding='utf-8'):
+            m = re.match(r'padtable' + r'\s+0x([0-9a-fA-F]+)' * 2 + r'\s+(\d+)' + r'\s+0x([0-9a-fA-F]+)' * 3, line)
+            if m:
+                return tuple(int(m.group(i), 16) if i != 3 else int(m.group(i)) for i in range(1, 7))
+    return None
+
+
+def padtable_stub(clock, table):
+    """The stub's words: t1 = clock halfword; t2 = table + t1 * 8; the buffer (a2) gets its 8 bytes; v0 = 1."""
+    def hi_lo(a):
+        return ((a + 0x8000) >> 16) & 0xFFFF, a & 0xFFFF
+    ch, cl = hi_lo(clock)
+    th, tl = hi_lo(table)
+    return [0x3C080000 | ch,                    # lui t0, hi(clock)
+            0x95090000 | cl,                    # lhu t1, lo(clock)(t0)
+            0x000948C0,                         # sll t1, t1, 3
+            0x3C0A0000 | th,                    # lui t2, hi(table)
+            0x254A0000 | tl,                    # addiu t2, t2, lo(table)
+            0x01495021,                         # addu t2, t2, t1
+            0x8D4B0000, 0x8D4C0004,             # lw t3, 0(t2); lw t4, 4(t2)
+            0xACCB0000, 0xACCC0004,             # sw t3, 0(a2); sw t4, 4(a2)
+            0x03E00008, 0x24020001]             # jr ra; addiu v0, zero, 1
+
+
 def load_phases(path):
     """[(address, bytes)] of words telling the game's phase (games/<game>/state.txt: "phase <address> <bytes> [what]",
     inside a check block): while one differs, a phase changed on one side first."""
@@ -1788,6 +1819,43 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             it counted on from there)."""
             pad_cur['f'] = port_f
 
+        padtab = {'on': False, 'segment': None, 'tables': 0}
+
+        def padtable_update(at):
+            """padtable: once lined up, the stub and the call written (once), and the table rewritten when the port's
+            frame `at` is in another phase of the match's clock (a run of frames where it counts up by one)."""
+            pt = getattr(args, '_padtable', None)
+            values = counters[1] if counters else None
+            pr_bytes = getattr(args, '_padtable_bytes', None)
+            if not pt or not values or not pr_bytes or at not in values:
+                return
+            call, buf, size, clock, table, stub = pt
+            if not padtab['on']:
+                for i, w in enumerate(padtable_stub(clock, table)):
+                    pine.write32(stub + 4 * i, w)
+                pine.write32(call, 0x0C000000 | ((stub >> 2) & 0x3FFFFFF))
+                padtab['on'] = True
+                lines.append(f'padtable: from PCSX2\'s frame {frame_now()}, the pad\'s read at 0x{call:x} goes to the '
+                             f'stub at 0x{stub:x}: the port\'s pad bytes by the match\'s clock (table at 0x{table:x})')
+            # the phase of `at`: back and on while the clock counts by one
+            first = at
+            while first - 1 in values and (values[first] - values[first - 1]) & 0xFFFF == 1:
+                first -= 1
+            if padtab['segment'] == first:
+                return
+            padtab['segment'] = first
+            g = first
+            while g in values and (g == first or (values[g] - values[g - 1]) & 0xFFFF == 1):
+                data = pr_bytes.get(g)
+                if data is not None and values[g] < 4096:
+                    base_addr = table + (values[g] & 0xFFFF) * 8
+                    pine.write32(base_addr, int.from_bytes(data[0:4], 'little'))
+                    pine.write32(base_addr + 4, int.from_bytes(data[4:8], 'little'))
+                g += 1
+            padtab['tables'] += 1
+            if padtab['tables'] <= 20:
+                lines.append(f'padtable: the table written for the phase from the port\'s frame {first} to {g - 1}')
+
         def pad_inject_start():
             """padread: the call to the pad's read made to return 1 at once (addiu v0, zero, 1), the bench's bytes
             then the game's."""
@@ -2377,6 +2445,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             break
                         if lined_now():
                             pad_inject_start()
+                            padtable_update(at)
                         loading = logic_pending()
                         if (at - 1) in random_frames and not loading:
                             give_random(random_frames[at - 1], None)
@@ -2784,6 +2853,9 @@ def main():
     random_state = load_state(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     pad_word = load_pad(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     padread = load_padread(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    padtable = load_padtable(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    if padtable and not padread:
+        padread = padtable[:3]  # the buffer watched in the port the same way
     decided = load_decided(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     if random_state and decided:
         random_state = random_state + [{'pointer': None, 'address': a, 'size': n} for a, n in decided]
@@ -2866,6 +2938,10 @@ def main():
         pad_bytes = {f: blocks[buf][:size] for f, blocks in ranges_by_frame(run2).items()
                      if buf in blocks and len(blocks[buf]) >= size}
         args._padread = (call, buf, size, pad_bytes, {'on': False, 'written': 0})
+        args._padtable = padtable
+        args._padtable_bytes = pad_bytes
+        if padtable:
+            args._padread = None  # the table instead of the bench's writes between frames
         lines.append(f'padread: the game\'s pad buffer 0x{buf:x} watched in the port at {len(pad_bytes)} frames')
     random_frames = random_by_frame(run2, random_state, None if args.follow_all else follow_wanted) \
         if random_state else {}
