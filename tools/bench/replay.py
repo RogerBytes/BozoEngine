@@ -2142,6 +2142,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             call, buf, size, clock, table, stub = pt
             tick = getattr(args, '_padtick', None)
             hold = getattr(args, '_padhold', None)
+            if not padtab['on'] and pine.read32(call) == 0x0C000000 | ((stub >> 2) & 0x3FFFFFF):
+                # resumed from a checkpoint taken with the stub in place (16/12, test 597: written again there, its
+                # kept clock and read count reset in a held clock at 1514, the pads a frame off from 1516 on): kept
+                padtab['on'] = True
+                lines.append(f'padtable: the stub already in place (a checkpoint\'s), kept as it is')
             if not padtab['on']:
                 by_read = getattr(args, 'pad_key', 'clock') == 'read'
                 stub_words = (padtable_read_stub(table) if by_read else
