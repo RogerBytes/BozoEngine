@@ -205,6 +205,8 @@ namespace bozo::app::video
             }
             else if (g_autoBudget != 0)
                 replacements.setBudget(g_autoBudget);
+            std::fprintf(stderr, "[video] texture pack memory %zu MB (%s)\n", replacements.budget() >> 20,
+                         megabytes > 0 ? "set" : "auto");
         }
 
         // The replacements' folder from the setting ("" the user folder's texture_pack if it exists, "off" none), and with
