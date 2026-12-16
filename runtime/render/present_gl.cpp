@@ -2542,9 +2542,15 @@ void main()
             gpu.previousColour=gpu.makeTexture(black.data(),w,h,gl::kClampToEdge);
             gpu.previousWidth=w; gpu.previousHeight=h; gpu.previousSerial=frame->serial;
         } else if (gpu.previousSerial != frame->serial) {
-            g.BindFramebuffer(gl::kFramebuffer,gpu.fbo);
-            g.BindTexture(gl::kTexture2D,gpu.previousColour);
-            g.CopyTexSubImage2D(gl::kTexture2D,0,0,0,0,0,w,h);
+            const bool needsHistory = std::any_of(frame->batches.begin(), frame->batches.end(), [](const Batch &batch) {
+                return batch.material.fromFrame && batch.material.source == Material::kPreviousFrame;
+            });
+            if (needsHistory)
+            {
+                g.BindFramebuffer(gl::kFramebuffer, gpu.fbo);
+                g.BindTexture(gl::kTexture2D, gpu.previousColour);
+                g.CopyTexSubImage2D(gl::kTexture2D, 0, 0, 0, 0, 0, w, h);
+            }
             gpu.previousSerial=frame->serial;
         }
         const size_t bytes = frame->vertices.size() * sizeof(Vertex);
