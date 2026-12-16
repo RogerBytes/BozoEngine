@@ -1436,12 +1436,20 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 # the moment after instead, 557 stopped at 1326)
                 at = advance()
                 state_now = memory_state(port_frame)
-            pad.tap('GUIDE', 0.15)
-            time.sleep(0.5)
-            if later:
-                advance()
-            else:
+            if getattr(args, 'shot_paused', False) and not later:
+                # --shot-paused (16/12, test 645: PCSX2's picture a frame before its memory's at 3647, after at 2447,
+                # the screenshot taken while the frame was played): the frame played first, the screenshot asked with
+                # PCSX2 paused, its picture standing still: always the same frame for the same memory
                 at = advance()
+                pad.tap('GUIDE', 0.15)
+                time.sleep(0.5)
+            else:
+                pad.tap('GUIDE', 0.15)
+                time.sleep(0.5)
+                if later:
+                    advance()
+                else:
+                    at = advance()
             clock = None  # the match's clock in the frame the screenshot shows (in a match)
             if counters and counters[0]:
                 ca, csize = counters[0]
@@ -2633,7 +2641,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             _argv = _kept
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--shot-paused', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3402,6 +3410,8 @@ def main():
                         help="at a stop, the port's last writes to this word (hex) instead of the first stopping one's")
     parser.add_argument('--cp-any-port-env', action='store_true',
                         help="checkpoints shared whatever --port-env (runs that only change the port, from one savestate)")
+    parser.add_argument('--shot-paused', action='store_true',
+                        help="PCSX2's screenshots asked once the frame is played, PCSX2 paused (its picture standing still)")
     parser.add_argument('--trace', metavar='ADDR@FRAME',
                         help="the trace of a difference: who wrote ADDR (hex) in the port's frame FRAME, what it read "
                              "then, which of those words were already apart (needs --dumps FRAME)")
