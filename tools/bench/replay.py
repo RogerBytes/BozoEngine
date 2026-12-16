@@ -2559,9 +2559,26 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # divergence dropped (test 515 resumed from one written by a run past its divergence, its selection gone
         # elsewhere), and a resumed run diverging before the last whole run did makes the next run a whole one.
         # CP_VERSION in the key: raised by hand to drop them all.
+        # --cp-any-port-env (16/12): the port's settings (--port-env) out of the key, PCSX2's checkpoints shared by
+        # runs that only change the port (an option of the port's set beside another, from the same savestate)
+        _argv = list(sys.argv[2:])
+        if '--cp-any-port-env' in _argv:
+            _kept = []
+            _skip = False
+            for _a in _argv:
+                if _skip:
+                    _skip = False
+                    continue
+                if _a == '--port-env':
+                    _skip = True
+                    continue
+                if _a.startswith('--port-env='):
+                    continue
+                _kept.append(_a)
+            _argv = _kept
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
-            a for a in sys.argv[2:] if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--give-floats', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+            a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3328,6 +3345,8 @@ def main():
                         help="padtable: the clock's entry holds the port's pad bytes of the frame N later")
     parser.add_argument('--why-word', metavar='ADDR[:SIZE]',
                         help="at a stop, the port's last writes to this word (hex) instead of the first stopping one's")
+    parser.add_argument('--cp-any-port-env', action='store_true',
+                        help="checkpoints shared whatever --port-env (runs that only change the port, from one savestate)")
     parser.add_argument('--give-floats', action='store_true',
                         help="a test: the floats a few last bits apart in the checked blocks written from the port's at "
                              "each frame (an aid, counted in the report)")
