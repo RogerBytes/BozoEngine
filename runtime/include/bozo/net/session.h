@@ -151,7 +151,8 @@ namespace bozo::net
         // ended: for a game that is held until the session is on.
         bool waitAttention(int timeoutMs);
         // Waits (up to timeoutMs) until the peer has acknowledged every frame published, so a Bye cannot overtake the last
-        // inputs the other side still needs (the end of a run).
+        // inputs the other side still needs (the end of a run); the host also until each guest holds the other guests'
+        // inputs it relays (a guest short of them played its last frames alone).
         bool flush(int timeoutMs);
 
         // ---- the host ----
