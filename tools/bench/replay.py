@@ -391,6 +391,62 @@ def padtable_tick_stub(tick, table):
             0x03E00008, 0x24020001]             # jr ra; addiu v0, zero, 1
 
 
+def padtable_hold_stub(clock, tick, table):
+    """padhold's stub: the entry (clock * 8 + d) & 0xFFF, d the frames (the frame counter at <tick>) since the clock last
+    changed, 7 at most: the clock's entries as before, and a held clock (16/12, test 580: 0 from 1509 to 1514) one
+    entry a frame. The clock and the counter at its change kept in the two words 32 and 28 bytes before the table."""
+    def hi_lo(a):
+        return ((a + 0x8000) >> 16) & 0xFFFF, a & 0xFFFF
+    ch, cl = hi_lo(clock)
+    kh, kl = hi_lo(tick)
+    th, tl = hi_lo(table)
+    t0, t1, t2, t3, t4, t5, t6, t7 = 8, 9, 10, 11, 12, 13, 14, 15
+
+    def i_type(op, rs, rt, imm):
+        return (op << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
+
+    def r_type(rs, rt, rd, shamt, funct):
+        return (rs << 21) | (rt << 16) | (rd << 11) | (shamt << 6) | funct
+    lui = lambda rt, imm: i_type(0x0F, 0, rt, imm)
+    w = [lui(t0, ch), i_type(0x25, t0, t1, cl),                  # lhu t1, clock
+         lui(t2, th), i_type(0x09, t2, t2, tl),                  # t2 = table
+         i_type(0x23, t2, t3, -32),                              # lw t3, -32(t2): the clock kept
+         lui(t5, kh), i_type(0x23, t5, t4, kl),                  # lw t4, tick
+         i_type(0x04, t1, t3, 3), 0,                             # beq t1, t3, +3; nop
+         i_type(0x2B, t2, t1, -32), i_type(0x2B, t2, t4, -28),   # sw t1, -32(t2); sw t4, -28(t2)
+         i_type(0x23, t2, t6, -28), r_type(t4, t6, t6, 0, 0x23), # lw t6, -28(t2); subu t6, t4, t6
+         i_type(0x0B, t6, t7, 8),                                # sltiu t7, t6, 8
+         i_type(0x05, t7, 0, 2), 0,                              # bne t7, zero, +2; nop
+         i_type(0x09, 0, t6, 7),                                 # addiu t6, zero, 7
+         r_type(0, t1, t1, 3, 0x00), r_type(t1, t6, t1, 0, 0x21),  # sll t1, t1, 3; addu t1, t1, t6
+         i_type(0x0C, t1, t1, 0xFFF), r_type(0, t1, t1, 3, 0x00),  # andi t1, t1, 0xfff; sll t1, t1, 3
+         r_type(t2, t1, t1, 0, 0x21),                            # addu t1, t2, t1
+         i_type(0x23, t1, t3, 0), i_type(0x23, t1, t4, 4),       # lw t3, 0(t1); lw t4, 4(t1)
+         i_type(0x2B, 6, t3, 0), i_type(0x2B, 6, t4, 4),         # sw t3, 0(a2); sw t4, 4(a2)
+         0x03E00008, 0x24020001]                                 # jr ra; addiu v0, zero, 1
+    return w
+
+
+def padhold_index(values, g):
+    """The padhold entry of the port's frame g: (clock * 8 + frames since it changed, 7 at most) & 0xFFF."""
+    c = values[g]
+    d = 0
+    while d < 7 and g - d - 1 in values and values[g - d - 1] == c:
+        d += 1
+    return (c * 8 + d) & 0xFFF
+
+
+def load_padhold(path):
+    """games/<game>/state.txt "padhold <frame counter> [what]": the padtable by the match's clock, a held clock told apart
+    by the frame counter (padtable_hold_stub)."""
+    if os.path.isfile(path):
+        for line in open(path, encoding='utf-8'):
+            m = re.match(r'padhold\s+0x([0-9a-fA-F]+)', line)
+            if m:
+                return int(m.group(1), 16)
+    return None
+
+
 def load_padtick(path):
     """games/<game>/state.txt "padtick <address> [what]": the padtable keyed by the game's frame counter there (a word
     counting every frame) instead of the match's clock (16/12, test 580: the clock held at 0 for 6 frames at 1509, one
@@ -1975,8 +2031,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 return
             call, buf, size, clock, table, stub = pt
             tick = getattr(args, '_padtick', None)
+            hold = getattr(args, '_padhold', None)
             if not padtab['on']:
-                for i, w in enumerate(padtable_tick_stub(tick, table) if tick is not None else padtable_stub(clock, table)):
+                stub_words = (padtable_hold_stub(clock, hold, table) if hold is not None else
+                              padtable_tick_stub(tick, table) if tick is not None else padtable_stub(clock, table))
+                pine.write32(table - 32, 0xFFFF)  # no clock kept yet
+                for i, w in enumerate(stub_words):
                     pine.write32(stub + 4 * i, w)
                 pine.write32(call, 0x0C000000 | ((stub >> 2) & 0x3FFFFFF))
                 padtab['on'] = True
@@ -2001,7 +2061,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                           key=lambda g: (-abs(g - at), g > at)) if tick is None else []  # a tie: the later frame's
             for g in near:  # the farthest first: the nearest frame's bytes last, kept
                 data = pr_bytes.get(g + shift)
-                if data is not None and values[g] < 4096:
+                if data is None:
+                    continue
+                if hold is not None:
+                    wanted[padhold_index(values, g)] = data
+                elif values[g] < 4096:
                     wanted[values[g] & 0xFFFF] = data
             changed = 0
             for index, data in wanted.items():
@@ -3025,6 +3089,7 @@ def main():
     padread = load_padread(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     padtable = load_padtable(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     args._padtick = load_padtick(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    args._padhold = load_padhold(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     if padtable and not padread:
         padread = padtable[:3]  # the buffer watched in the port the same way
     decided = load_decided(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
