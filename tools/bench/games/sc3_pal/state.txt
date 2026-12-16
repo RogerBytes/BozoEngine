@@ -42,6 +42,10 @@ pad 0x4733a0 player-1-buttons
 # now in the dead body of 0x153ef0, made to return at once by the skip line above: stub 0x153ef8, table 0x153fe0, its
 # counters the 32 bytes before it, 64 entries)
 padtable 0x130934 0x4733a0 8 0x4ba6d0 0x153fe0 0x153ef8 pad-by-clock
+# Keyed by PCSX2's pad reads (16/12, test 609): the clock key gave the game its pads a frame early or late now and then
+# (608: gaps 5/6, 20/21, 52/53, then a three-button press missed at 3505, the first difference at 3563); by read, 385
+# differences instead of 666 and the fighters the same to 3647. --pad-key clock for the other.
+padkey read
 # The fighters' own frame count (14/12): a halfword at 0x4ba6d0 in fighter 1 (ShadowFighter1 0x4ba07c + 0x654, the
 # same at 0x4d7e50 in fighter 2), +1 at each frame of the match's logic, back to 0 at a new phase (the round's start).
 # PCSX2 was 10 frames behind the port by it in the intro and 2 at the round's start, while the presses kept the

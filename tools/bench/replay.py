@@ -70,7 +70,7 @@ PHASE_WAIT_MAX = 900  # frames PCSX2 is played on alone at most to reach the por
 # before the next fight's intro at 4096 longer than 30 frames in PCSX2, the rest of the recording a few frames apart)
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 8  # raised by hand: every checkpoint dropped (16/12, 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
+CP_VERSION = 9  # raised by hand: every checkpoint dropped (16/12, 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -2500,7 +2500,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 pickle.dump({'key': cp_key, 'n': n, 'frame': frame_now(), 'slot': newest, 'gate_ref': gate_ref,
                              'follow_until': follow_until, 'last_down': last_down, 'skip_checked': skip_checked,
                              'lined': getattr(args, '_lined', None),
-                             'lined_pcsx2': getattr(args, '_lined_pcsx2', None), 'vars': cp_state()}, fh)
+                             'lined_pcsx2': getattr(args, '_lined_pcsx2', None), 'vars': cp_state(),
+                             'pad_anchor': padtab.get('anchor')}, fh)
             cp_last['k'], cp_last['frame'] = k, port_frame
             cp_written.append(port_frame)
             lines.append(f'checkpoint at the port\'s frame {port_frame} (PCSX2 frame {frame_now()}): {cp_dir}')
@@ -2573,6 +2574,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 follow_until, last_down, skip_checked = cp['follow_until'], cp['last_down'], cp['skip_checked']
                 args._lined = cp['lined']
                 args._lined_pcsx2 = cp.get('lined_pcsx2')
+                # the read key's anchor kept (16/12, test 610: anchored again at the resume, PCSX2's pads 3 frames
+                # early, a stop at 3352): the stub's read count is in the checkpoint's memory, the anchor with it
+                if cp.get('pad_anchor'):
+                    padtab['anchor'] = tuple(cp['pad_anchor'])
+                    padtab['anchor_wait'] = phase_seen.get('waited_at')
                 args._resumed_at = f
                 for b in held:
                     if b not in DIRECTIONS:
