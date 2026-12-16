@@ -39,6 +39,10 @@ namespace bozo::net
         // The port's state sections whose bytes are compared between the machines as well as EE RAM (host-only state, like
         // a texture cache, is never named).
         std::vector<std::string> hashSections;
+        // A number the port computes from the state its game depends on that lives outside EE RAM and outside a named
+        // section (a native generator's draws, a host-side stream): compared with the sections at every hash, from the
+        // game's thread at the same frame on every machine. Same on two machines that hold the same game state.
+        std::function<uint64_t()> portDigest;
         std::function<uint32_t()> frameRate; // frames a second the game is held to (60 when unset)
         std::string cardFolder;    // where the session's memory cards are exported (empty: nowhere)
         std::function<void(const std::string &)> notify; // a line for the player (app::notify)

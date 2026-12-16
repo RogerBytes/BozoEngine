@@ -119,6 +119,11 @@ its hashes with every guest's, a guest with the host's. A difference is reported
 guest), a guest sends `Resync` (the host answers at most every 2 s). *Repair automatically* can be turned off in the tab, the *Resync*
 button repairs by hand.
 
+State a port keeps outside EE RAM and outside a section (a native generator's position, a host-side random stream) goes in
+`NetplayOptions::portDigest`: a number the port computes from it, mixed into the sections' hash at every hash, so a
+difference there is reported at once instead of when it first reaches EE RAM (VP2S's load-placement seed reached it
+about 60 frames later).
+
 Only name a section whose serialized bytes are **canonical**: the same on two machines that hold the same game state
 (no padding bytes of a struct written raw, no `unordered_map` walked in its bucket order, no pointers or host
 timestamps). A section that is not canonical reports desyncs that are not (the repair then repeats). EE RAM alone is
