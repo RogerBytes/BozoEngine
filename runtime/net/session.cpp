@@ -880,8 +880,19 @@ namespace bozo::net
                                 if (state_ != SessionState::Running || !localAny_)
                                     return true;
                                 for (const auto &p : peers_)
-                                    if (p->inEpoch && p->ack[localSlot_] <= localNewest_)
+                                {
+                                    if (!p->inEpoch)
+                                        continue;
+                                    if (p->ack[localSlot_] <= localNewest_)
                                         return false;
+                                    // The host also relays the other guests' inputs: a guest that has not got them
+                                    // all would play its last frames alone, off the others' bytes.
+                                    if (config_.host)
+                                        for (int s = 0; s < 4; ++s)
+                                            if ((players_ & (1u << s)) && s != p->slot && s != localSlot_ &&
+                                                p->ack[static_cast<size_t>(s)] < heldThrough(s))
+                                                return false;
+                                }
                                 return true;
                             });
     }
