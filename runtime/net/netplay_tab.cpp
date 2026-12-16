@@ -56,6 +56,13 @@ namespace bozo::net
             if (f.reach < 0)
                 f.reach = invites ? 0 : 1;
 
+            // Online play is new: said first, in the invite code's gold, before anyone starts a session.
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1.0f),
+                               "Experimental: online play is new and has had little testing between homes. A session may "
+                               "stall, drop a player or fall out of sync.");
+            ImGui::PopTextWrapPos();
+            ImGui::Spacing();
             ImGui::TextWrapped("Each player on their own PC, with the same build of the game. Only the controllers cross the "
                                "network: every game runs the same frames. Online is off until you start a session below.");
             ImGui::TextDisabled("Start it before the game's player selection: the other players' pads are opened by the session.");

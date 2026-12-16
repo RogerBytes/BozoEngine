@@ -1,5 +1,7 @@
 # Online co-op (netplay)
 
+**Experimental.** The settings window's Online co-op tab says so first, in gold.
+
 Two to four players, each on their own machine running the same game, play together over the internet. It is
 **delay-based lockstep**: the only thing on the wire is the controllers. Every game runs the same frames, in the same
 order, from the same saved state, so all stay identical for as long as they are fed the same inputs. It is for games that already have local
