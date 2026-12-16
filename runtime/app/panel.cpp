@@ -1196,7 +1196,22 @@ namespace bozo::app
         }
         ui::toggleRow("Sharp pixels", withEnv("The HUD's and menus' pixels all one size, their edges sharp.", "PS2X_SHARP_PIXELS").c_str(),
                       &edited.sharpPixels);
-        if (video::widescreenOffered())
+        if (video::widescreenOffered() && video::widescreen16x10Offered())
+        {
+            static const char *kShapes[] = {"Off", "16:9", "16:10"};
+            int shape = !edited.widescreen ? 0 : edited.widescreen16x10 ? 2 : 1;
+            if (ui::choiceRow("Widescreen",
+                              withEnv("More of the scene at the sides where the game can show it, in your screen's shape.",
+                                      "PS2X_WIDESCREEN")
+                                  .c_str(),
+                              &shape, kShapes, IM_ARRAYSIZE(kShapes)))
+            {
+                edited.widescreen = shape != 0;
+                if (shape != 0)
+                    edited.widescreen16x10 = shape == 2;
+            }
+        }
+        else if (video::widescreenOffered())
             ui::toggleRow("Widescreen", withEnv("16:9: more of the scene at the sides where the game can show it.", "PS2X_WIDESCREEN").c_str(),
                           &edited.widescreen);
         ui::toggleRow("VSync", withEnv("Wait for the monitor at the game's frame rate. Turning this off may reduce latency or cause tearing.", "PS2X_VSYNC").c_str(),
