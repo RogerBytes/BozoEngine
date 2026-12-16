@@ -324,8 +324,26 @@ namespace bozo::host
             // stub nothing native answers) stays the game's own code there.
             if (const libs::Function *f = libs_.find(name))
             {
+                // PS2X_NO_NATIVE=<libraries> (the bench, "libm,libc"...; off without it): those libraries' functions
+                // left to the game's own code (16/12: libm answers the sine and cosine kernels with another C runtime's
+                // bits than the game's own fdlibm, which PCSX2 runs)
+                static const uint32_t skip = [] {
+                    uint32_t mask = 0;
+                    if (const char *e = std::getenv("PS2X_NO_NATIVE"))
+                        if (!libs::parseLibraries(e, mask))
+                            mask = 0;
+                    return mask;
+                }();
+                if (skip & static_cast<uint32_t>(f->library))
+                {
+                    std::fprintf(stderr, "[bench] %s left to the game's own code (PS2X_NO_NATIVE)\n", name.c_str());
+                    continue;
+                }
                 d.bindLibrary(a);
                 nativeAt_[a] = f;
+                if (std::getenv("PS2X_NO_NATIVE"))
+                    std::fprintf(stderr, "[bench] %s answered natively (library %s)\n", name.c_str(),
+                                 libs::libraryName(f->library));
             }
         }
         uint32_t entry = 0;

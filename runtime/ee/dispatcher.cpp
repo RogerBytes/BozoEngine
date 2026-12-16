@@ -1250,7 +1250,12 @@ namespace bozo
             if (const char *e = std::getenv("PS2X_READ_WATCH_FN"))
             {
                 char *end = nullptr;
-                const unsigned long fn = std::strtoul(e, &end, 16);
+                unsigned long fn = std::strtoul(e, &end, 16);
+                if (std::strncmp(e, "all:", 4) == 0)
+                {
+                    fn = 0xFFFFFFFFul;
+                    end = const_cast<char *>(e) + 3;
+                }
                 if (end != e && *end == ':')
                 {
                     g_readWatchFnSet = static_cast<uint32_t>(fn);
