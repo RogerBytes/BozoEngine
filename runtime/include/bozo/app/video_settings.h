@@ -79,6 +79,10 @@ namespace bozo::app::video
         // Texture replacements (bozo/render/texture_replace.h): a folder of <identity>.png files; "" the user folder's
         // texture_pack when it exists, "off" none.
         std::string texturePack;
+        // The texture pack's memory (TextureReplacements::setBudget, live): the replacements kept decoded, in MB, the least
+        // recently drawn dropped first and read again from the disk when needed; 0 (auto, the default) leaves the
+        // engine's 512 MB or what the port set.
+        int textureMemory = 0;
         // The game held while the window is in the background (another window has the focus, or it is minimised):
         // FramePacer::backgroundHold, set by the window's loop. Off by default (the game runs on, as before).
         bool pauseInBackground = false;
@@ -104,6 +108,11 @@ namespace bozo::app::video
     // anti_aliasing / PS2X_ANTI_ALIASING: "off", "2x", "4x" or "8x" (false for anything else).
     bool parseAntiAliasing(const std::string &text, int &samples);
     std::string antiAliasingName(int samples);
+
+    // texture_memory / PS2X_TEXTURE_MEMORY: "auto" (0) or a size in MB, 256 to 65536 ("512", "2048"...; false for anything
+    // else: the setting kept).
+    bool parseTextureMemory(const std::string &text, int &megabytes);
+    std::string textureMemoryName(int megabytes);
 
     // frame_rate / PS2X_FRAME_RATE: "game", "monitor" or a number (false for anything else).
     bool parseFrameRate(const char *text, int &rate);
