@@ -24,6 +24,9 @@
 #include <string>
 #include <vector>
 
+// Ports test for this to set NetplayOptions::waiting (engines from 0.7.73).
+#define BOZO_NET_WAITING 1
+
 namespace bozo::net
 {
     struct NetplayOptions
@@ -37,6 +40,9 @@ namespace bozo::net
         std::function<uint32_t()> frameRate; // frames a second the game is held to (60 when unset)
         std::string cardFolder;    // where the session's memory cards are exported (empty: nowhere)
         std::function<void(const std::string &)> notify; // a line for the player (app::notify)
+        // While the game is held for the session (the state on its way, another player's inputs late): a line for the
+        // player (app::showWaiting; a literal), nullptr when it goes on. Called from the game's thread, twice a frame.
+        std::function<void(const char *)> waiting;
         bool autoRepair = true;    // the host resends its state at a desync
         bool hold = false;         // the game waits at its first frame end until the session is on (tests)
         uint8_t holdPlayers = 0;   // with hold, the host: until this many players are in (0: the first guest is enough)

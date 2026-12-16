@@ -302,6 +302,17 @@ namespace bozo::net
             (count > 2 ? " of " + std::to_string(count) : std::string()) + ", delay " + std::to_string(s.inputs().delay()) + " frames).");
     }
 
+    namespace
+    {
+        // The player's waiting line for as long as a scope holds the game.
+        struct Held
+        {
+            const std::function<void(const char *)> &waiting;
+            Held(const std::function<void(const char *)> &w, const char *text) : waiting(w) { if (waiting) waiting(text); }
+            ~Held() { if (waiting) waiting(nullptr); }
+        };
+    }
+
     void Lockstep::hostGiveState(Session &s)
     {
         enter(s);
@@ -327,6 +338,7 @@ namespace bozo::net
             teardown(std::string("the state could not be saved: ") + e.what());
             return;
         }
+        const Held held(options_.waiting, "Syncing with the other players");
         for (bool offered = false;;)
         {
             if (!offered)
@@ -380,6 +392,7 @@ namespace bozo::net
         }
         waitingSafe_ = false;
         say("Receiving the host's state.");
+        const Held held(options_.waiting, "Syncing with the host");
         std::vector<uint8_t> raw;
         uint32_t frame = 0;
         for (;;)
@@ -530,7 +543,11 @@ namespace bozo::net
             hashDue_ = static_cast<int64_t>(frames);
             host_.requestSafePoint();
         }
-        const Wait w = s->waitFrame(static_cast<uint32_t>(frames), [this] { return host_.stopping(); });
+        Wait w = Wait::Ready;
+        {
+            const Held held(options_.waiting, "Waiting for the other players");
+            w = s->waitFrame(static_cast<uint32_t>(frames), [this] { return host_.stopping(); });
+        }
         if (w == Wait::Ended || w == Wait::Interrupted)
             host_.requestSafePoint();
     }

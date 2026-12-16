@@ -82,6 +82,41 @@ namespace bozo::app
             ImGui::End();
         }
 
+        // While the game is held (showWaiting): the picture dimmed, the line at its centre with moving dots.
+        std::atomic<const char *> s_waiting{nullptr};
+        std::atomic<int64_t> s_waitingSince{0};
+        int64_t nowNs()
+        {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+        void drawWaiting()
+        {
+            const char *text = s_waiting.load(std::memory_order_acquire);
+            if (!text)
+                return;
+            const double seconds = static_cast<double>(nowNs() - s_waitingSince.load(std::memory_order_relaxed)) * 1e-9;
+            if (seconds < 0.2)
+                return;
+            // Faded in over a quarter of a second.
+            const float in = static_cast<float>(std::min(1.0, (seconds - 0.2) / 0.25));
+            const ImGuiViewport *viewport = ImGui::GetMainViewport();
+            ImDrawList *draw = ImGui::GetBackgroundDrawList(const_cast<ImGuiViewport *>(viewport));
+            const ImVec2 lo = viewport->Pos, hi(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y);
+            draw->AddRectFilled(lo, hi, IM_COL32(0, 0, 0, static_cast<int>(150 * in)));
+            char line[160];
+            const int dots = static_cast<int>(seconds * 2.5) % 4;
+            std::snprintf(line, sizeof line, "%s%.*s%*s", text, dots, "...", 3 - dots, "");
+            const float scale = 1.6f;
+            ImFont *font = ImGui::GetFont();
+            const float size = ImGui::GetFontSize() * scale;
+            const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, line);
+            const ImVec2 at((lo.x + hi.x - extent.x) * 0.5f, (lo.y + hi.y - extent.y) * 0.5f);
+            const float pad = size * 0.8f;
+            draw->AddRectFilled(ImVec2(at.x - pad, at.y - pad * 0.6f), ImVec2(at.x + extent.x + pad, at.y + extent.y + pad * 0.6f),
+                                IM_COL32(0, 0, 0, static_cast<int>(170 * in)), size * 0.4f);
+            draw->AddText(font, size, at, IM_COL32(255, 255, 255, static_cast<int>(255 * in)), line);
+        }
+
         // While the game is fast-forwarded (FramePacer::speedPercent, set by the window): its speed at the top left.
         void drawFastForward()
         {
@@ -418,6 +453,7 @@ namespace bozo::app
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
+        drawWaiting();
         if (m.settings)
             m.drawSettings();
         if (m.overlay)
@@ -464,6 +500,13 @@ namespace bozo::app
     {
         s_burstPictures.store(pictures, std::memory_order_relaxed);
         s_burst.store(on, std::memory_order_relaxed);
+    }
+
+    void showWaiting(const char *text)
+    {
+        if (text && !s_waiting.load(std::memory_order_relaxed))
+            s_waitingSince.store(nowNs(), std::memory_order_relaxed);
+        s_waiting.store(text, std::memory_order_release);
     }
 
     void notify(const std::string &text)
