@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Bozos (boubou666 and Arzaroth). MIT licence (see LICENSE at the repository root).
+//
+// What the rest of the engine (and a port) needs to know about online co-op, with nothing to link: whether a netplay
+// session is live (docs/netplay.md, "Rules while a session is live"). Header only.
+#pragma once
+
+#include <atomic>
+
+namespace bozo::net
+{
+    namespace detail
+    {
+        inline std::atomic<bool> &liveFlag() noexcept
+        {
+            static std::atomic<bool> live{false};
+            return live;
+        }
+    }
+
+    namespace detail
+    {
+        inline std::atomic<int> &remoteSlotValue() noexcept
+        {
+            static std::atomic<int> slot{-1};
+            return slot;
+        }
+    }
+
+    // Any thread: a lockstep session is running (both players' games are being held to the same frames). While it is:
+    // no fast forward, no pause, no frame cap change, no cheats, no state load but the host's (a synchronised one).
+    // A port's own code that changes what the game computes (cheats, debug keys, a speed option) checks this.
+    inline bool live() noexcept { return detail::liveFlag().load(std::memory_order_acquire); }
+    inline void setLive(bool on) noexcept { detail::liveFlag().store(on, std::memory_order_release); }
+
+    // The pad player (0-3: port 1 slot 0 is 0, port 2's pad 1, a multitap's slots 0-3) the other player of the session
+    // controls, -1 outside a session. A port's override that wants that player's input reads
+    // libraries().pad.peek(remotePlayer(), libraries().framesEnded): the same on both machines at every frame.
+    // Any thread: this machine is the guest of a live session (its F5 and F7 do nothing: the host's states are the
+    // session's, bozo/net/lockstep.h).
+    namespace detail
+    {
+        inline std::atomic<bool> &guestFlag() noexcept
+        {
+            static std::atomic<bool> guest{false};
+            return guest;
+        }
+    }
+    inline bool guest() noexcept { return live() && detail::guestFlag().load(std::memory_order_acquire); }
+    inline void setGuest(bool on) noexcept { detail::guestFlag().store(on, std::memory_order_release); }
+
+    inline int remotePlayer() noexcept { return detail::remoteSlotValue().load(std::memory_order_acquire); }
+    inline void setRemotePlayer(int player) noexcept { detail::remoteSlotValue().store(player, std::memory_order_release); }
+}

@@ -745,3 +745,33 @@ if(BOZO_PS1)
            $<TARGET_FILE:bozo-recomp> ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_CURRENT_BINARY_DIR}/ps1_r3000a)
   set_tests_properties(ps1_r3000a_profile PROPERTIES TIMEOUT 60)
 endif()
+
+# Online co-op (bozo/net/, docs/netplay.md): the wire format, the state compressor, the input buffer and its stall rule,
+# the state transfer, and the session between two peers over loopback sockets (loss and reordering simulated).
+add_executable(bozo-net-tests net/net_tests.cpp)
+target_link_libraries(bozo-net-tests PRIVATE bozo_net)
+if(MINGW)
+  target_link_options(bozo-net-tests PRIVATE -static)
+endif()
+add_test(NAME net COMMAND bozo-net-tests)
+set_tests_properties(net PROPERTIES TIMEOUT 120)
+
+# Online co-op end to end: two headless instances of a tiny test program (net/loopback_fixture.py, recompiled here) on the
+# free host, one hosting and one joining over UDP on 127.0.0.1, each fed its own scripted pad, must end on identical EE RAM;
+# also over a lossy link, with a deliberate desync (found and repaired) and a guest of another build (refused).
+set(net_gen "${CMAKE_CURRENT_BINARY_DIR}/net_gen")
+add_custom_command(
+  OUTPUT "${net_gen}/netguest_000.cpp" "${net_gen}/netguest_table.cpp" "${net_gen}/netguest_functions.h" "${net_gen}/guest.elf"
+  COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/net/loopback_fixture.py" "${net_gen}"
+  COMMAND $<TARGET_FILE:bozo-recomp> "${net_gen}/guest.elf" "${net_gen}" --prefix netguest --files 1
+    --externals "${net_gen}/externals.txt" --no-comments
+  DEPENDS bozo-recomp "${CMAKE_CURRENT_SOURCE_DIR}/net/loopback_fixture.py")
+add_executable(bozo-net-loopback-guest net/loopback_main.cpp "${net_gen}/netguest_000.cpp" "${net_gen}/netguest_table.cpp")
+target_include_directories(bozo-net-loopback-guest PRIVATE "${net_gen}")
+target_link_libraries(bozo-net-loopback-guest PRIVATE bozo_netplay)
+if(MINGW)
+  target_link_options(bozo-net-loopback-guest PRIVATE -static)
+endif()
+add_test(NAME net_loopback COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/net/loopback_test.py
+  $<TARGET_FILE:bozo-net-loopback-guest> "${net_gen}/guest.elf")
+set_tests_properties(net_loopback PROPERTIES TIMEOUT 300)

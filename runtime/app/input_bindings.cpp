@@ -152,6 +152,7 @@ namespace bozo::app::input
         bool isTrigger(int axis) { return axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER; }
 
         std::mutex g_mutex;
+        std::atomic<float> g_stickDeadZone{0.1f};
         Config g_config;
         bool g_loaded = false;
 
@@ -347,7 +348,7 @@ namespace bozo::app::input
                     return 0.0f;
                 float value = axisValue(gamepad, binding.code);
                 // A resting stick's drift stays centred (raylib's own dead zone did this before).
-                if (!isTrigger(binding.code) && std::fabs(value) < 0.1f)
+                if (!isTrigger(binding.code) && std::fabs(value) < g_stickDeadZone.load(std::memory_order_relaxed))
                     value = 0.0f;
                 return std::clamp(value * static_cast<float>(binding.direction), 0.0f, 1.0f);
             }
@@ -366,6 +367,9 @@ namespace bozo::app::input
     }
 
     std::mutex &configMutex() { return g_mutex; }
+
+    void setStickDeadZone(float fraction) { g_stickDeadZone.store(std::clamp(fraction, 0.0f, 0.5f), std::memory_order_relaxed); }
+    float stickDeadZone() { return g_stickDeadZone.load(std::memory_order_relaxed); }
 
     namespace
     {

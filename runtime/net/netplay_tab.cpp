@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The Bozos (boubou666 and Arzaroth). MIT licence (see LICENSE at the repository root).
+//
+// The settings window's "Online co-op" tab (bozo/net/netplay_tab.h).
+#include "bozo/net/netplay_tab.h"
+
+#include "bozo/app/settings_tabs.h"
+
+#include "imgui.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+namespace bozo::net
+{
+    namespace
+    {
+        struct Form
+        {
+            char address[128] = "";
+            int port = 7777;
+            int delay = 3;
+            int slot = 0;
+            int joinSlot = 1;
+            int mode = 0; // 0 host, 1 join
+            std::string error;
+        };
+
+        const char *stateName(SessionState s)
+        {
+            switch (s)
+            {
+            case SessionState::Idle: return "Not connected";
+            case SessionState::Listening: return "Waiting for the other player";
+            case SessionState::Connecting: return "Connecting";
+            case SessionState::Accepted: return "Connected";
+            case SessionState::Transferring: return "Sending the game state";
+            case SessionState::Running: return "Playing online";
+            case SessionState::Ended: return "Session over";
+            }
+            return "";
+        }
+
+        void draw(Lockstep &net, Form &f)
+        {
+            namespace ui = bozo::app::ui;
+            const LockstepStatus st = net.status();
+            const bool active = st.hasSession && !st.session.ended;
+
+            ImGui::TextWrapped("Two players, one game each, the same build. Only the controllers cross the network: "
+                               "both games run the same frames. Online is off until you start a session below.");
+            ImGui::TextDisabled("Start it before the game's player selection: the second player's pad is opened by the session.");
+            ImGui::Spacing();
+
+            if (!active)
+            {
+                ui::heading("Start a session");
+                const char *modes[] = {"Host", "Join"};
+                ui::choiceRow("Mode", "Host waits for the other player; Join connects to a host.", &f.mode, modes, 2);
+                if (f.mode == 0)
+                {
+                    ui::sliderRow("UDP port", "The port the other player connects to (forward it on your router).", &f.port, 1024, 65535, "%d");
+                    const char *slots[] = {"Player 1", "Player 2", "Player 3", "Player 4"};
+                    ui::choiceRow("Your player", "The controller slot you play; the other player gets the next one.", &f.slot, slots, 4);
+                    ui::sliderRow("Input delay", "Frames the controllers are held back so the network can keep up (3 is 50 ms).", &f.delay, 1, 15, "%d frames");
+                }
+                else
+                {
+                    ui::beginRow("Host address", "The host's address and port, like 203.0.113.5:7777.");
+                    ImGui::SetNextItemWidth(ui::rowWidth());
+                    ImGui::InputText("##address", f.address, sizeof f.address);
+                    ui::endRow(ImGui::IsItemFocused());
+                    const char *slots[] = {"Player 1", "Player 2", "Player 3", "Player 4"};
+                    ui::choiceRow("Your player", "The controller slot you ask for.", &f.joinSlot, slots, 4);
+                }
+                if (ImGui::Button(f.mode == 0 ? "Host a session" : "Join the session"))
+                {
+                    f.error.clear();
+                    if (f.mode == 0)
+                    {
+                        HostSettings h;
+                        h.port = static_cast<uint16_t>(f.port);
+                        h.delay = static_cast<uint8_t>(f.delay);
+                        h.slot = static_cast<uint8_t>(f.slot);
+                        net.startHost(h, f.error);
+                    }
+                    else
+                    {
+                        JoinSettings j;
+                        j.address = f.address;
+                        j.slot = static_cast<uint8_t>(f.joinSlot);
+                        net.startJoin(j, f.error);
+                    }
+                }
+                if (!f.error.empty())
+                    ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", f.error.c_str());
+            }
+            else
+            {
+                ui::heading("Session");
+                const SessionStatus &s = st.session;
+                ImGui::Text("%s", stateName(s.state));
+                if (!s.text.empty())
+                    ImGui::TextDisabled("%s", s.text.c_str());
+                if (s.state == SessionState::Transferring)
+                    ImGui::ProgressBar(s.transfer, ImVec2(-1.0f, 0.0f));
+                if (s.host)
+                    ImGui::Text("Hosting on UDP port %u", static_cast<unsigned>(s.port));
+                else
+                    ImGui::Text("Joined %s", s.peer.text().c_str());
+                if (st.live)
+                {
+                    ImGui::Text("You are player %d, the other player is player %d", s.localSlot + 1, s.remoteSlot + 1);
+                    ImGui::Text("Ping %.0f ms, input delay %d frames", s.rttMs, static_cast<int>(s.delay));
+                    ImGui::Text("Waited for the other player on %llu frames (%.0f ms)",
+                                static_cast<unsigned long long>(s.stalls), s.stalledMs);
+                    ImGui::Text("Packets: %llu sent, %llu received",
+                                static_cast<unsigned long long>(s.sent), static_cast<unsigned long long>(s.received));
+                    if (s.desynced)
+                        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "Out of sync at frame %u: %s",
+                                           s.lastDesync.frame, s.host ? "sending the game state again" : "waiting for the host's state");
+                    else
+                        ImGui::TextColored(ImVec4(0.45f, 0.9f, 0.5f, 1.0f), "In sync (checked up to frame %u)", s.lastMatchedFrame);
+                    if (s.desyncs)
+                        ImGui::TextDisabled("%u out of sync, %u repaired", s.desyncs, s.repairs);
+                    ImGui::TextDisabled("Pause, fast forward, cheats and loading states are off while you play online.");
+                }
+                bool repair = st.autoRepair;
+                if (s.host && ui::toggleRow("Repair automatically", "Resend the game state when the two games drift apart.", &repair))
+                    net.setAutoRepair(repair);
+                if (s.host && st.live && ImGui::Button("Resync now"))
+                    net.resync();
+                if (s.host && st.live)
+                    ImGui::SameLine();
+                if (ImGui::Button("Leave the session"))
+                    net.leave();
+            }
+            if (!st.message.empty() && !active)
+                ImGui::TextWrapped("%s", st.message.c_str());
+            if (!st.exportedCards.empty())
+                ImGui::TextWrapped("Last session's memory cards: %s", st.exportedCards.c_str());
+            if (st.hasSession && st.live)
+            {
+                ImGui::Spacing();
+                ImGui::TextDisabled("The game plays on a copy of the host's memory cards; your own cards are not touched. "
+                                    "The copy is written to a folder when the session ends.");
+            }
+        }
+    }
+
+    void registerNetplayTab(Lockstep &lockstep)
+    {
+        auto form = std::make_shared<Form>();
+        bozo::app::ui::registerTab("Online co-op", [&lockstep, form] { draw(lockstep, *form); });
+    }
+}

@@ -38,6 +38,7 @@ without writing them:
 - **[RecompLauncher](https://recomplauncher.com):** started from its Big Picture mode, a game set to windowed opens
   borderless full screen; the controller it reports names the buttons; the log says it started the game
   (`bozo/app/recomp_launcher.h`, which a port's own launcher can read to start the game at once and skip its updates).
+- **[Online co-op](docs/netplay.md):** two players, one game each, over UDP; lockstep, off until a player starts a session.
 - **[Save states](docs/save-states.md):** F5 saves, F7 loads, F6 picks a slot; a state loads in a new process too.
 - **Memory cards:** saves imported from or exported to a PS2 memory card file (`.ps2`, PCSX2's), in F2's Memory
   cards tab (`Game::memoryCards`; [libraries.md section 7.1](docs/specs/libraries.md)).
@@ -105,6 +106,7 @@ checkers (`bozo-run`, `bozo-replay`) need zlib; `-DBOZO_BUILD_TOOLS=OFF` leaves 
 | [docs/explicit-entries.md](docs/explicit-entries.md) | `bozo-recomp --entries`: entry points from an offline analysis |
 | [docs/native-image-processing.md](docs/native-image-processing.md) | Image operations a port gives the renderer (`Material::ImageProcessing`) |
 | [docs/save-states.md](docs/save-states.md) | Save states: what is saved, the file, a port's own sections |
+| [docs/netplay.md](docs/netplay.md) | Online co-op: lockstep over UDP, the wire, desync repair, the rules, how a port hooks in |
 | [docs/texture-upscale.md](docs/texture-upscale.md) | Texture upscaling, and which textures a port marks as its art (`Texture::asset`) |
 | [docs/texture-replace.md](docs/texture-replace.md) | Texture packs: the files' names (`textureIdentity`), sizes, DDS, settings, loading |
 | [docs/perf-notes.md](docs/perf-notes.md), `docs/phase4-*` | Working notes: frame time, the phase 4 milestones |
@@ -117,7 +119,7 @@ A port builds on a released version, not on a commit. Each release `vX.Y.Z` on
 
 ```cmake
 FetchContent_Declare(BozoEngine
-  URL https://github.com/TheBozos/BozoEngine/releases/download/v0.7.64/BozoEngine-0.7.64.tar.gz
+  URL https://github.com/TheBozos/BozoEngine/releases/download/v0.7.65/BozoEngine-0.7.65.tar.gz
   URL_HASH SHA256=<the release's .sha256>)
 ```
 

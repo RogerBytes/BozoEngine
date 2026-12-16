@@ -83,6 +83,23 @@ namespace bozo::host
         std::map<std::pair<uint32_t, uint32_t>, std::array<uint64_t, 2>> ioSites;
     };
 
+    // What a lockstep netplay session (bozo/net/lockstep.h) hooks into the host. All on the game's thread, except
+    // allowLoad (any thread: a hotkey).
+    class SyncHooks
+    {
+    public:
+        virtual ~SyncHooks() = default;
+        // A game frame ended: `frames` frames are done, the next to run is frame `frames`. May block (the stall: the other
+        // player's input for that frame is not here yet), never longer than the session's timeout.
+        virtual void frameEnded(uint64_t frames) = 0;
+        // The dispatcher's safe point, after any save or load requested has been done.
+        virtual void safePoint() = 0;
+        // A state load was asked for (F7, the Save states tab, a port's menu): false drops it.
+        virtual bool allowLoad(const std::string &path) = 0;
+        // A state was loaded at this safe point (the host's own: the guest must be given it too).
+        virtual void loaded() = 0;
+    };
+
     class FreeHost final : public ee::Host, public ee::KernelObserver, public port::Host
     {
     public:
@@ -116,6 +133,31 @@ namespace bozo::host
         uint64_t framesEnded() const { return framesEnded_.load(std::memory_order_relaxed); }
         libs::Libraries &libraries() override { return libs_; }
 
+        // ---- Lockstep netplay (bozo/net/lockstep.h; docs/netplay.md) ----
+        // Not null: the session's hooks (set before run(), or at any time from the game's thread).
+        SyncHooks *sync = nullptr;
+        // Any thread: the dispatcher's next safe point runs the hooks (the netplay session wants one).
+        void requestSafePoint() { if (d_) d_->safePointDue.store(true, std::memory_order_relaxed); }
+        // The game's thread: everything that makes the run depend on the host's clock or devices is switched off, while a
+        // session is live: the host-clock timers, the sound engine's real-time clock, the EE clock's catch-up to the host's
+        // time, the stall sound, the deterministic mode of the frame steps (determinism.h), the memory cards kept in
+        // memory only. Off again at the session's end (the cards stay in memory).
+        void setLockstep(bool on);
+        bool lockstep() const { return lockstep_.load(std::memory_order_relaxed); }
+        // At the safe point only: the whole state as a save would write it (throws state::Error), the game frames ended,
+        // and why it cannot be saved now (empty: it can).
+        state::Archive captureState();
+        std::string whyUnsaveable() { return unsaveable(); }
+        // At the safe point only: loads a state (a failed load puts the state back as it was and says why).
+        bool restoreState(state::Archive &archive, std::string &error);
+        // Hashes of what must be the same on both machines at the same frame: EE RAM and the scratchpad; the named
+        // sections of the port (their serialized bytes; a section that cannot be saved now is left out). Safe point only.
+        uint64_t hashMemory();
+        uint64_t hashSections(const std::vector<std::string> &names);
+        bool stopping() const { return stopRequested_.load(std::memory_order_relaxed); }
+        // EE RAM (the tests make a machine diverge on purpose).
+        uint8_t *eeRam() { return d_->runtime().memory.ram(); }
+
         // ---- Save states (bozo/state.h) ----
         // Asked from any thread (a hotkey); done at the dispatcher's next safe point. A save waits there until the
         // state can be saved (a movie, IOP code running); a load that fails puts the state back as it was, and a file that
@@ -147,7 +189,7 @@ namespace bozo::host
         // port::Host
         void frameEnd(Runtime *rt, R5900Context *ctx) override;
         bool callLibrary(Runtime *rt, R5900Context *ctx, uint32_t address) override;
-        bool deterministic() const override { return !opt_.realTime; }
+        bool deterministic() const override { return !opt_.realTime || lockstep_.load(std::memory_order_relaxed); }
         bool realTime() const override { return opt_.realTime; }
         bool nativeGraphics() const override { return instructionHandler_ != nullptr; }
         bool nativeInstruction(uint8_t *ram, R5900Context *ctx, Runtime *rt, uint32_t pc) override
@@ -220,6 +262,13 @@ namespace bozo::host
         std::string saveTo_, loadFrom_;
         std::string saveWaiting_; // why the pending save waits (reported once)
         void atSafePoint();
+        void atSafePointState();
+        std::atomic<bool> lockstep_{false};
+        struct SavedModes
+        {
+            bool determinism = false, soundClock = false, cdClock = false;
+            std::function<int64_t()> timerClock;
+        } savedModes_;
         std::string unsaveable();
         void serializeAll(state::Archive &a);
         std::atomic<bool> stopRequested_{false};

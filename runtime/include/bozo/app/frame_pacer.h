@@ -31,6 +31,7 @@ extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread
 #include "bozo/app/live_debug.h"
 #include "bozo/app/log_later.h"
 #include "bozo/app/precise_sleep.h"
+#include "bozo/net/rules.h"
 
 // Native frame pacing: a game that opts in runs its own loop on real time instead of on the PS2's vblanks. Its frame
 // end calls frameEnd(), which holds the frame to the cap (frames per second, 0 = unlimited: only the host's speed
@@ -142,12 +143,15 @@ public:
     double frameEnd()
     {
         using Clock = std::chrono::steady_clock;
-        const uint32_t baseCap = m_cap.load(std::memory_order_relaxed);
-        const uint32_t speed = m_paced.load(std::memory_order_relaxed) ? speedPercent().load(std::memory_order_relaxed) : 100u;
+        // A netplay session (docs/netplay.md) holds both games to the same frames: no fast forward, no pause or background
+        // hold, no unlimited frame rate (a game with no cap is held to 60).
+        const bool online = bozo::net::live();
+        const uint32_t baseCap = online && m_cap.load(std::memory_order_relaxed) == 0u ? 60u : m_cap.load(std::memory_order_relaxed);
+        const uint32_t speed = m_paced.load(std::memory_order_relaxed) && !online ? speedPercent().load(std::memory_order_relaxed) : 100u;
         const bool fast = speed != 100u && baseCap != 0u;
         const uint32_t cap = !fast ? baseCap : speed == 0u ? 0u : std::max<uint32_t>(1u, baseCap * speed / 100u);
         pacedRate().store(m_paced.load(std::memory_order_relaxed) && !fast ? baseCap : 0u, std::memory_order_relaxed);
-        if (m_paced.load(std::memory_order_relaxed) && takeHold())
+        if (m_paced.load(std::memory_order_relaxed) && !online && takeHold())
         {
             while (takeHold())
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
