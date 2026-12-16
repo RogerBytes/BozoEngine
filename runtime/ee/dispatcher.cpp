@@ -1,6 +1,7 @@
 // BozoEngine's dispatcher. See bozo/ee/dispatcher.h and docs/specs/kernel.md.
 #include "bozo/ee/dispatcher.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -1206,9 +1207,41 @@ namespace bozo::ee
     {
         if (const std::string why = unsaveable(); !why.empty())
             throw state::Error("save state: " + why);
+        // The console's flat space as it always was (32 MB of RAM, the scratchpad, VU0's data memory): a state from a
+        // port with no more RAM loads as it is. RAM past 32 MB (BOZO_EE_RAM_MB) follows in a section of its own: a bit
+        // a 4 KB page (set: not all zero), then those pages; a state without it (an older one) leaves it zero.
+        uint8_t *const flat = rt_.memory.flat();
         a.begin("memory");
-        a.raw(rt_.memory.flat(), kFlatBytes);
+        a.raw(flat, kConsoleRamSize);
+        a.raw(flat + kFlatScratchpadOffset, kFlatBytes - kFlatScratchpadOffset);
         a.end();
+        if constexpr (kRamSize > kConsoleRamSize)
+        {
+            constexpr uint32_t kPage = 0x1000u, kPages = (kRamSize - kConsoleRamSize) / kPage;
+            uint8_t *const extended = flat + kConsoleRamSize;
+            if (!a.loading() || a.nextIs("memory-extended"))
+            {
+                a.begin("memory-extended");
+                uint32_t pages = kPages;
+                state::io(a, pages);
+                if (pages > kPages)
+                    throw state::Error("save state: more RAM than this build has");
+                std::vector<uint8_t> used((pages + 7u) / 8u);
+                if (!a.loading())
+                    for (uint32_t p = 0; p < pages; ++p)
+                        if (!std::all_of(extended + p * kPage, extended + (p + 1u) * kPage, [](uint8_t b) { return b == 0u; }))
+                            used[p / 8u] |= static_cast<uint8_t>(1u << (p % 8u));
+                a.raw(used.data(), used.size());
+                if (a.loading())
+                    std::memset(extended, 0, kRamSize - kConsoleRamSize);
+                for (uint32_t p = 0; p < pages; ++p)
+                    if (used[p / 8u] >> (p % 8u) & 1u)
+                        a.raw(extended + p * kPage, kPage);
+                a.end();
+            }
+            else
+                std::memset(extended, 0, kRamSize - kConsoleRamSize);
+        }
         a.begin("dispatcher");
         state::fields(a, rt_.cop0Status, osdConfig, osdConfig2, cycle_, pccr_, pcr_, perfSince_, epc_, errorEpc_,
                       heapStart_, heapSize_, gsImr_, vsyncFlag_, vsyncCsr_, syncVCallback_, syncVGp_, syncVAtVblank_,

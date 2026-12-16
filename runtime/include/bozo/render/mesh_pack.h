@@ -185,7 +185,7 @@ namespace bozo::render::packs
             uint32_t crc = 0;                // the loaded image's (0 when the size differs)
         };
 
-        // An image of `size` bytes at `base` (rdram: EE memory, base masked to 32 MB), named as the pack names files.
+        // An image of `size` bytes at `base` (rdram: EE memory, base masked to its size), named as the pack names files.
         // replace: the game's list of loaded files starts again with this one.
         Bound bind(const MeshPack &pack, const uint8_t *rdram, const std::string &name, uint32_t base, uint32_t size, bool replace);
         void clear();

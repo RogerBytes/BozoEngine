@@ -5,6 +5,7 @@
 // The mesh pack's loader and object store (runtime/native/native_mesh_pack.h, docs/native_packs.md).
 
 #include "bozo/render/mesh_pack.h"
+#include "bozo/ram_size.h"
 
 #include <algorithm>
 #include <fstream>
@@ -221,7 +222,7 @@ namespace bozo::render::packs
         if (const MeshFile *file = pack.file(name, &index))
         {
             bound.named = file;
-            bound.crc = size == file->size && (base & 0x1ffffffu) + size <= 0x2000000u ? crc32(rdram + (base & 0x1ffffffu), size) : 0u;
+            bound.crc = size == file->size && uint64_t(base & kRamMask) + size <= kRamSize ? crc32(rdram + (base & kRamMask), size) : 0u;
             if (size == file->size && bound.crc == file->crc)
             {
                 bound.image.file = file;

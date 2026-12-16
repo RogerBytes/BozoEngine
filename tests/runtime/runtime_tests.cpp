@@ -59,10 +59,10 @@ int main()
     eq("uncached", GuestMemory::flatOffset(0x20123450u, 4), 0x123450);
     eq("uncached accelerated", GuestMemory::flatOffset(0x30123450u, 4), 0x123450);
     eq("RAM end", GuestMemory::flatOffset(0x01FFFFFCu, 4), 0x1FFFFFC);
-    eq("past RAM", GuestMemory::flatOffset(0x02000000u, 4), -1);
-    eq("scratchpad", GuestMemory::flatOffset(0x70000010u, 16), 0x2000010);
+    eq("past RAM", GuestMemory::flatOffset(bozo::kRamSize, 4), -1);
+    eq("scratchpad", GuestMemory::flatOffset(0x70000010u, 16), int64_t(bozo::kFlatScratchpadOffset) + 0x10);
     eq("scratchpad end", GuestMemory::flatOffset(0x70003FFCu, 8), -1);
-    eq("VU0 data", GuestMemory::flatOffset(0x11004FF0u, 16), 0x2004FF0);
+    eq("VU0 data", GuestMemory::flatOffset(0x11004FF0u, 16), int64_t(bozo::kFlatVu0Offset) + 0xFF0);
     eq("VU1 data (I/O)", GuestMemory::flatOffset(0x1100C000u, 4), -1);
     eq("a hardware register", GuestMemory::flatOffset(0x10009000u, 4), -1);
     eq("the BIOS", GuestMemory::flatOffset(0xBFC00000u, 4), -1);

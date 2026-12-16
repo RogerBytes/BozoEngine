@@ -7,6 +7,7 @@
 // the kernel and native libraries behind the same interface.
 #pragma once
 
+#include "bozo/ram_size.h"
 #include "bozo/runtime_api.h"
 
 #include <cstddef>
@@ -22,13 +23,13 @@ namespace bozo::port
 namespace bozo
 {
     // ---- Guest memory --------------------------------------------------------------------------------------------
-    // One host block holding main RAM (32 MB), the scratchpad (16 KB) and VU0's data memory (4 KB), in that order: the
-    // "flat space" of docs/specs/capture.md section 3. Every other guest address has no memory behind it (it goes to
+    // One host block holding main RAM (kRamSize: 32 MB, or the port's), the scratchpad (16 KB) and VU0's data memory
+    // (4 KB), in that order: the "flat space" of docs/specs/capture.md section 3. Every other guest address has no memory behind it (it goes to
     // the services as I/O).
     constexpr uint32_t kFlatRamOffset = 0x0000000u;
-    constexpr uint32_t kFlatScratchpadOffset = 0x2000000u;
-    constexpr uint32_t kFlatVu0Offset = 0x2004000u;
-    constexpr uint32_t kFlatBytes = 0x2005000u;
+    constexpr uint32_t kFlatScratchpadOffset = kRamSize;
+    constexpr uint32_t kFlatVu0Offset = kRamSize + 0x4000u;
+    constexpr uint32_t kFlatBytes = kRamSize + 0x5000u;
     constexpr uint32_t kScratchpadBase = 0x70000000u;
     constexpr uint32_t kScratchpadBytes = 0x4000u;
     constexpr uint32_t kVu0DataBase = 0x11004000u; // VU0 data memory as the EE sees it

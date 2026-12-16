@@ -1,6 +1,7 @@
 // Guest memory accesses for recompiled code (r5900.md "Loads and stores"). Little-endian, like the R5900.
 //
-// Fast path: an address below 32 MB is main RAM, read or written in place. Everything else (the KSEG0/KSEG1 and
+// Fast path: an address below kRamSize (32 MB, or what the port gives its game: BOZO_EE_RAM_MB) is main RAM, read or
+// written in place. Everything else (the KSEG0/KSEG1 and
 // uncached mirrors of RAM, the scratchpad at 0x70000000, I/O) goes through the runtime's bozo_memory_slow, and if no
 // memory is behind the address, to bozo_io_read/write.
 //
@@ -9,6 +10,7 @@
 // address, as the hardware does.
 #pragma once
 
+#include "bozo/ram_size.h"
 #include "bozo/runtime_api.h"
 
 #include <cstring>
@@ -27,7 +29,6 @@
 
 namespace bozo
 {
-    constexpr uint32_t kRamSize = 32u * 1024u * 1024u;
 
     // The physical address behind a guest virtual address, for the runtime's slow path: KSEG0 (0x80000000) and KSEG1
     // (0xA0000000) map onto the low 512 MB; on the EE, 0x20000000 and 0x30000000 are uncached and uncached-accelerated
@@ -71,9 +72,9 @@ namespace bozo
     }
 
     // The scratchpad (16 KB at 0x70000000) lies right after RAM in the runtime's flat block (GuestMemory, runtime.h:
-    // kFlatScratchpadOffset 0x2000000), and rdram is that block's start: reached in place as RAM is, instead of two
+    // kFlatScratchpadOffset, kRamSize), and rdram is that block's start: reached in place as RAM is, instead of two
     // calls an access (bozo_memory_slow, GuestMemory::flatOffset). The same bytes either way.
-    constexpr uint32_t kScratchpadAt = 0x70000000u, kScratchpadSize = 0x4000u, kScratchpadInFlat = 0x2000000u;
+    constexpr uint32_t kScratchpadAt = 0x70000000u, kScratchpadSize = 0x4000u, kScratchpadInFlat = kRamSize;
 
     template <typename T>
     BOZO_INLINE T load(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr)
