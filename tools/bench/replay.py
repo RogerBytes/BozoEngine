@@ -1699,6 +1699,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             transition = True
             if transition:
                 phase_seen['at'] = port_frame
+            # The match's clock started again (16/12, test 579: 53 to 1 at 1378, both sides' phase word the same, the
+            # six intro flags of 1295 and 1327 apart 3 frames later): a phase change too, for the words given after it
+            clock_values = counters[1] if counters else {}
+            for g in range(port_frame, port_frame - PHASE_GRACE - 1, -1):
+                if g in clock_values and g - 1 in clock_values and clock_values[g] < clock_values[g - 1]:
+                    if phase_seen['at'] is None or g > phase_seen['at']:
+                        phase_seen['at'] = g
+                    break
             if transition and lagged['times'] <= 40:
                 lines.append(f'after the port\'s frame {port_frame}: a phase word apart (a phase changed on one side '
                              f'first): timers left out of the search for the same frame')
