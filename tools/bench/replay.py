@@ -296,7 +296,7 @@ def load_timers(path):
 
 def prune_runs(runs):
     """The runs' folder kept small (15/12: 180 GB of old runs): before each run, every run folder and checkpoint folder
-    untouched for PRUNE_HOURS deleted, but the port's passes the cache still uses (port_cache.json, entries whose
+    untouched for PRUNE_HOURS deleted (but each record's newest checkpoint folder), but the port's passes the cache still uses (port_cache.json, entries whose
     folder is gone dropped from it); the cache's passes of another program than the installed one go with their age."""
     limit = time.time() - PRUNE_HOURS * 3600
     cache_path = os.path.join(runs, 'port_cache.json')
@@ -310,8 +310,14 @@ def prune_runs(runs):
     folders = [os.path.join(runs, f) for f in os.listdir(runs) if f != 'checkpoints']
     cps = os.path.join(runs, 'checkpoints')
     if os.path.isdir(cps):
-        folders += [os.path.join(cps, r, k) for r in os.listdir(cps) if os.path.isdir(os.path.join(cps, r))
-                    for k in os.listdir(os.path.join(cps, r))]
+        # each record's newest checkpoint folder always kept (16/12: test 563 started from the boot, the night's
+        # pause past PRUNE_HOURS had deleted the checkpoints it was to resume from)
+        for r in os.listdir(cps):
+            if not os.path.isdir(os.path.join(cps, r)):
+                continue
+            keys = sorted((os.path.join(cps, r, k) for k in os.listdir(os.path.join(cps, r))), key=os.path.getmtime)
+            kept.update(os.path.normpath(k) for k in keys[-1:])
+            folders += keys
     for path in folders:
         if not os.path.isdir(path) or os.path.normpath(path) in kept or os.path.getmtime(path) >= limit:
             continue
