@@ -1272,9 +1272,23 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             while after == before and time.monotonic() < deadline:
                 time.sleep(0.01)
                 after = pine.read32(frame_word)
-            stall['n'] = stall['n'] + 1 if after == before else 0
-            if stall['n'] >= STUCK_ADVANCES:
-                raise Stuck(f'PCSX2\'s frame counter stood still over {stall["n"]} frame advances (at {after})')
+            if after == before:
+                # The game's counter still after a frame advance (16/12, tests 591, 594, 596: after the port's frame
+                # 1668, the memory card written then, the game waiting on it without counting frames): PCSX2 let run
+                # on its own until the counter moves, then paused again (its game's frames not run meanwhile)
+                start = time.monotonic()
+                resume()
+                while after == before and time.monotonic() - start < STUCK_SECONDS:
+                    time.sleep(0.001)
+                    after = pine.read32(frame_word)
+                pause()
+                waited_s = time.monotonic() - start
+                stall['times'] = stall.get('times', 0) + 1
+                if stall['times'] <= 20:
+                    lines.append(f'PCSX2 let run {waited_s:.1f} s on its own, its game\'s frame counter still after a '
+                                 f'frame advance (at {before}; then {after}): waiting on its memory card or a load')
+                if after == before:
+                    raise Stuck(f'PCSX2\'s frame counter stood still {STUCK_SECONDS} s running (at {after})')
             time.sleep(0.05)
             note_scene()
             now_frame = pine.read32(frame_word)
