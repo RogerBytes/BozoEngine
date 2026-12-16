@@ -51,7 +51,11 @@ DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-
                    ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',),
                    ('--pcsx2-shot-later', '1'))
 PRUNE_HOURS = 2
-PADTABLE_WINDOW = 30  # padtable: the frames each way whose entries are kept written
+PADTABLE_WINDOW = 3  # padtable: the frames each way whose entries are kept written
+# The table's size (16/12, test 601: the stub and table at 0x1d7fe00, thought free, overwritten by the game at the
+# fight's first hit, its call then into garbage: PCSX2 hung; now in the dead body of the skipped 0x153ef0, 784 bytes:
+# 64 entries, the frames around the one played rewritten each frame)
+PADTABLE_MASK = 0x3F
 PADTABLE_SHIFT = 1  # padtable: the clock's entry the port's bytes of the next frame (16/12, tests 563-565)
 MENU_SHIFT = 30  # menu_frame_check: the port's frames searched for PCSX2's menu state
 PADREAD_FORCE = [False]  # replay.py --padread: a '# padread' line of state.txt used too
@@ -64,7 +68,7 @@ KEEP_GOING_MAX = 200  # differences given from the port before the run is stoppe
 PHASE_WAIT = 30  # check_state: frames PCSX2 is played on alone to reach the port's phase
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 6  # raised by hand: every checkpoint dropped (16/12, 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
+CP_VERSION = 7  # raised by hand: every checkpoint dropped (16/12, 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -383,7 +387,7 @@ def padtable_tick_stub(tick, table):
     th, tl = hi_lo(table)
     return [0x3C080000 | kh,                    # lui t0, hi(tick)
             0x8D090000 | kl,                    # lw t1, lo(tick)(t0)
-            0x31290FFF,                         # andi t1, t1, 0xfff
+            0x31290000 | PADTABLE_MASK,         # andi t1, t1, mask
             0x000948C0,                         # sll t1, t1, 3
             0x3C0A0000 | th,                    # lui t2, hi(table)
             0x254A0000 | tl,                    # addiu t2, t2, lo(table)
@@ -406,7 +410,7 @@ def padtable_read_stub(table):
     th, tl = ((table + 0x8000) >> 16) & 0xFFFF, table & 0xFFFF
     return [0x3C0A0000 | th, 0x254A0000 | tl,          # lui t2, hi(table); addiu t2, t2, lo(table)
             0x8D4CFFF0, 0x258C0001, 0xAD4CFFF0,        # lw t4, -16(t2); addiu t4, t4, 1; sw t4, -16(t2)
-            0x31890FFF, 0x000948C0, 0x01494821,        # andi t1, t4, 0xfff; sll t1, t1, 3; addu t1, t2, t1
+            0x31890000 | PADTABLE_MASK, 0x000948C0, 0x01494821,  # andi t1, t4, mask; sll t1, t1, 3; addu t1, t2, t1
             0x8D2B0000, 0x8D2C0004,                    # lw t3, 0(t1); lw t4, 4(t1)
             0xACCB0000, 0xACCC0004,                    # sw t3, 0(a2); sw t4, 4(a2)
             0x03E00008, 0x24020001]                    # jr ra; addiu v0, zero, 1
@@ -443,7 +447,7 @@ def padtable_hold_stub(clock, tick, table):
          i_type(0x05, t7, 0, 2), 0,                              # bne t7, zero, +2; nop
          i_type(0x09, 0, t6, 7),                                 # addiu t6, zero, 7
          r_type(0, t1, t1, 3, 0x00), r_type(t1, t6, t1, 0, 0x21),  # sll t1, t1, 3; addu t1, t1, t6
-         i_type(0x0C, t1, t1, 0xFFF), r_type(0, t1, t1, 3, 0x00),  # andi t1, t1, 0xfff; sll t1, t1, 3
+         i_type(0x0C, t1, t1, PADTABLE_MASK), r_type(0, t1, t1, 3, 0x00),  # andi t1, t1, mask; sll t1, t1, 3
          r_type(t2, t1, t1, 0, 0x21),                            # addu t1, t2, t1
          i_type(0x23, t1, t3, 0), i_type(0x23, t1, t4, 4),       # lw t3, 0(t1); lw t4, 4(t1)
          i_type(0x2B, 6, t3, 0), i_type(0x2B, 6, t4, 4),         # sw t3, 0(a2); sw t4, 4(a2)
@@ -457,7 +461,7 @@ def padhold_index(values, g):
     d = 0
     while d < 7 and g - d - 1 in values and values[g - d - 1] == c:
         d += 1
-    return (c * 8 + d) & 0xFFF
+    return (c * 8 + d) & PADTABLE_MASK
 
 
 def load_padhold(path):
@@ -2222,7 +2226,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 for g in range(at - PADTABLE_WINDOW, at + PADTABLE_WINDOW + 1):
                     data = pr_bytes.get(g + shift)
                     if data is not None:
-                        wanted[(r0 + 1 + g - g0) & 0xFFF] = data
+                        wanted[(r0 + 1 + g - g0) & PADTABLE_MASK] = data
             elif tick is not None:
                 # padtick: the entry of PCSX2's frame counter when it plays the port's frame g, its counter now taken
                 # for `at` (PCSX2 ahead or behind: the entries moved with it at the next call)
@@ -2230,7 +2234,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 for g in range(at - PADTABLE_WINDOW, at + PADTABLE_WINDOW + 1):
                     data = pr_bytes.get(g + shift)
                     if data is not None:
-                        wanted[(now + g - at) & 0xFFF] = data
+                        wanted[(now + g - at) & PADTABLE_MASK] = data
             by_read = getattr(args, 'pad_key', 'clock') == 'read'
             near = sorted((g for g in range(at - PADTABLE_WINDOW, at + PADTABLE_WINDOW + 1) if g in values),
                           key=lambda g: (-abs(g - at), g > at)) if tick is None and not by_read else []
@@ -2252,7 +2256,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         e += 1
                     far = 0 if r <= at <= e else min(abs(r - at), abs(e - at))
                     for d in range(d0, 8):
-                        index = (values[g] * 8 + d) & 0xFFF
+                        index = (values[g] * 8 + d) & PADTABLE_MASK
                         old = best.get(index)
                         if old is None or far < old[0] or (far == old[0] and g > old[1]):
                             best[index] = (far, g, data)

@@ -38,7 +38,10 @@ pad 0x4733a0 player-1-buttons
 # The pad by the game's own clock (16/12): the call at 0x130934 goes to a stub at 0x1d7fe00 that copies the table's
 # entry for the fighters' clock (0x4ba6d0, given from the port at each compared frame) into 0x4733a0; the table at
 # 0x1d80000 (zero in both at 1550, a free area) holds the port's pad bytes by clock value for the phase PCSX2 is in.
-padtable 0x130934 0x4733a0 8 0x4ba6d0 0x1d80000 0x1d7fe00 pad-by-clock
+# (16/12, test 601: 0x1d7fe00 and 0x1d80000, free at 1550, written by the game at the fight's first hit: PCSX2 hung;
+# now in the dead body of 0x153ef0, made to return at once by the skip line above: stub 0x153ef8, table 0x153fe0, its
+# counters the 32 bytes before it, 64 entries)
+padtable 0x130934 0x4733a0 8 0x4ba6d0 0x153fe0 0x153ef8 pad-by-clock
 # The fighters' own frame count (14/12): a halfword at 0x4ba6d0 in fighter 1 (ShadowFighter1 0x4ba07c + 0x654, the
 # same at 0x4d7e50 in fighter 2), +1 at each frame of the match's logic, back to 0 at a new phase (the round's start).
 # PCSX2 was 10 frames behind the port by it in the intro and 2 at the round's start, while the presses kept the
