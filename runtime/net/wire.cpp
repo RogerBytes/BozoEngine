@@ -213,20 +213,38 @@ namespace bozo::net
     {
         Writer w = start(h);
         w.u32(b.link.sentMs), w.u32(b.link.echoMs), w.u16(b.link.echoAgeMs);
-        w.u32(b.ack), w.u32(b.hashAck), w.u32(b.first);
-        // Frames as many as fit (the receiver acks what it got and the next packet goes on from there), the hashes after.
+        w.u32(b.hashAck);
+        w.u8(b.ackMask & 0x0F);
+        for (int p = 0; p < 4; ++p)
+            if (b.ackMask & (1u << p))
+                w.u32(b.ack[static_cast<size_t>(p)]);
+        // Each player's frames, as many as fit in its share of the datagram (the receiver acks what it got and the next
+        // packet goes on from there), the hashes after.
         const size_t hashBytes = 1 + std::min<size_t>(b.hashes.size(), 4) * 20;
-        const size_t count = std::min<size_t>(b.frames.size(), kMaxInputFrames);
+        const size_t blocks = std::min<size_t>(b.blocks.size(), 4);
         const size_t countAt = w.buf.size();
         w.u8(0);
         size_t written = 0;
-        for (; written < count; ++written)
+        for (size_t i = 0; i < blocks; ++i)
         {
-            Writer one;
-            put(one, b.frames[written]);
-            if (w.buf.size() + one.buf.size() + hashBytes > kMaxDatagram)
+            const InputBlock &blk = b.blocks[i];
+            if (w.buf.size() + 6 + hashBytes > kMaxDatagram)
                 break;
-            w.bytes(one.buf.data(), one.buf.size());
+            const size_t limit = w.buf.size() + (kMaxDatagram - hashBytes - w.buf.size()) / (blocks - i);
+            w.u8(blk.player & 3), w.u32(blk.first);
+            const size_t frameCountAt = w.buf.size();
+            w.u8(0);
+            size_t frames = 0;
+            for (; frames < std::min<size_t>(blk.frames.size(), kMaxInputFrames); ++frames)
+            {
+                Writer one;
+                put(one, blk.frames[frames]);
+                if (w.buf.size() + one.buf.size() > limit)
+                    break;
+                w.bytes(one.buf.data(), one.buf.size());
+            }
+            w.buf[frameCountAt] = static_cast<uint8_t>(frames);
+            ++written;
         }
         w.buf[countAt] = static_cast<uint8_t>(written);
         const size_t hashes = std::min<size_t>(b.hashes.size(), 4);
@@ -238,17 +256,34 @@ namespace bozo::net
     bool decode(Reader &r, InputBody &b)
     {
         b.link.sentMs = r.u32(), b.link.echoMs = r.u32(), b.link.echoAgeMs = r.u16();
-        b.ack = r.u32(), b.hashAck = r.u32(), b.first = r.u32();
-        const size_t count = r.u8();
-        if (count > kMaxInputFrames)
+        b.hashAck = r.u32();
+        b.ackMask = r.u8();
+        if (b.ackMask > 0x0F)
             return false;
-        b.frames.clear();
-        for (size_t i = 0; i < count; ++i)
+        b.ack = {};
+        for (int p = 0; p < 4; ++p)
+            if (b.ackMask & (1u << p))
+                b.ack[static_cast<size_t>(p)] = r.u32();
+        const size_t blocks = r.u8();
+        if (blocks > 4)
+            return false;
+        b.blocks.clear();
+        for (size_t i = 0; i < blocks; ++i)
         {
-            PadWire p;
-            if (!get(r, p))
+            InputBlock blk;
+            blk.player = r.u8();
+            blk.first = r.u32();
+            const size_t count = r.u8();
+            if (blk.player > 3 || count > kMaxInputFrames)
                 return false;
-            b.frames.push_back(p);
+            for (size_t f = 0; f < count; ++f)
+            {
+                PadWire p;
+                if (!get(r, p))
+                    return false;
+                blk.frames.push_back(p);
+            }
+            b.blocks.push_back(std::move(blk));
         }
         const size_t hashes = r.u8();
         if (hashes > 4)
@@ -267,13 +302,15 @@ namespace bozo::net
     {
         Writer w = start(h);
         w.u64(b.rawBytes), w.u32(b.packedBytes), w.u32(b.chunks), w.u32(b.chunkBytes), w.u64(b.checksum), w.u32(b.frame);
+        w.u8(b.players);
         return std::move(w.buf);
     }
     bool decode(Reader &r, OfferBody &b)
     {
         b.rawBytes = r.u64(), b.packedBytes = r.u32(), b.chunks = r.u32(), b.chunkBytes = r.u32(), b.checksum = r.u64(),
         b.frame = r.u32();
-        return r.ok();
+        b.players = r.u8();
+        return r.ok() && b.players <= 0x0F;
     }
 
     std::vector<uint8_t> encodeChunk(const Header &h, uint32_t index, const uint8_t *data, size_t size)

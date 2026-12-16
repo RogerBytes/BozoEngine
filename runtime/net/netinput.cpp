@@ -16,7 +16,7 @@ namespace bozo::net
     void NetInput::read(uint32_t frame, int player, libs::PadInputState &out)
     {
         out = libs::PadInputState{};
-        if (player != localSlot_ && player != remoteSlot_)
+        if (!queue_.active(player))
             return; // no controller: a player the session does not have
         out = fromWire(queue_.get(player, frame));
         out.connected = true; // a session's player always has a controller (the multitap's slots included)
