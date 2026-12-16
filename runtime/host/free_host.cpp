@@ -881,8 +881,8 @@ namespace bozo::host
             reference::FrameRecord fr;
             fr.frame = static_cast<uint32_t>(frame);
             fr.thread = d_->kernel().running();
-            fr.ram = hash::xxh64(flat, 0x2000000, 0);
-            fr.scratchpad = hash::xxh64(flat + 0x2000000, 0x4000, 0);
+            fr.ram = hash::xxh64(flat, kConsoleRamSize, 0); // the console's RAM, as the reference's records take it
+            fr.scratchpad = hash::xxh64(flat + kFlatScratchpadOffset, 0x4000, 0);
             std::vector<int32_t> order;
             d_->kernel().runOrder(order);
             fr.threads = reference::threadsHash(order);
@@ -1170,8 +1170,9 @@ namespace bozo::host
 
     uint64_t FreeHost::hashMemory()
     {
-        // EE RAM (32 MB) then the scratchpad, as the reference's records take them.
-        return hash::xxh64(d_->runtime().memory.flat(), 0x2000000u + 0x4000u, 0);
+        // EE RAM (32 MB, or the port's: kRamSize) then the scratchpad, one run in the flat space.
+        static_assert(kFlatScratchpadOffset == kRamSize);
+        return hash::xxh64(d_->runtime().memory.flat(), kRamSize + 0x4000u, 0);
     }
 
     uint64_t FreeHost::hashSections(const std::vector<std::string> &names)

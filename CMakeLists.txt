@@ -13,6 +13,16 @@ endif()
 add_library(bozo_runtime_headers INTERFACE)
 target_include_directories(bozo_runtime_headers INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/runtime/include)
 
+# The EE's main RAM in MB (bozo/ram_size.h): 32, the console's; a port may give its game 64 or 128 (a development kit's)
+# for what it adds beside the game, whose own addresses stay below 32 MB. The runtime and the port's generated code
+# must agree, so it is the headers' definition: everything built against them sees the same size.
+set(BOZO_EE_RAM_MB 32 CACHE STRING "The EE's main RAM in MB: 32 (the console's), 64 or 128")
+set_property(CACHE BOZO_EE_RAM_MB PROPERTY STRINGS 32 64 128)
+if(NOT BOZO_EE_RAM_MB MATCHES "^(32|64|128)$")
+  message(FATAL_ERROR "BOZO_EE_RAM_MB must be 32, 64 or 128 (it is ${BOZO_EE_RAM_MB})")
+endif()
+target_compile_definitions(bozo_runtime_headers INTERFACE BOZO_EE_RAM_MB=${BOZO_EE_RAM_MB})
+
 # The checkers and log readers (tools/replay, tools/run) need zlib; a port building BozoEngine as part of its own tree
 # without zlib (the build kit) turns them off. The recompiler and the runtime have no dependency.
 option(BOZO_BUILD_TOOLS "Build the call-log and capture tools (bozo-run, bozo-replay; need zlib)" ON)

@@ -71,7 +71,7 @@ int main() {
     check(call("sceCdInit",{0})==1 && call("sceCdStatus",{})==0x0a);
     check(call("sceCdInitEeCB",{128,0x220000,0x1000})==-1 && !host.l.cd.callbackConfigured);
     check(call("sceCdInitEeCB",{32,0xfffffff0,0x1000})==-1 && !host.l.cd.callbackConfigured);
-    check(call("sceCdInitEeCB",{32,0x1fffff0,0x1000})==-1 && !host.l.cd.callbackConfigured);
+    check(call("sceCdInitEeCB",{32,bozo::kRamSize-0x10u,0x1000})==-1 && !host.l.cd.callbackConfigured);
     check(call("sceCdInitEeCB",{32,0x220000,0x1000})==1);
     check(call("sceCdInitEeCB",{32,0x230000,0x1000})==0 && host.l.cd.callbackStack==0x221000);
     check(call("sceCdCallback",{0x155000})==0);
