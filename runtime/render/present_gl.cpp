@@ -159,7 +159,7 @@ void main()
         // only, before blending). The render target holds premultiplied colour and coverage (opaque draws cover
         // fully), so present() composites it over the window. uTarget: the texture is the target's copy, its alpha
         // taken as the GS's 0x80 (1.0).
-        const char *kFragmentShader = R"(#version 330
+        const char *kFragmentShader = R"(
 centroid in vec3 vUvQ;
 vec2 vUv; // the texture coordinates at this pixel (main: vUvQ divided by its Q)
 noperspective in vec4 vCol;
@@ -169,52 +169,58 @@ noperspective in float vFogScreen;
 noperspective in float vQ;
 uniform int uUseQ;
 uniform sampler2D uTex;
+#ifdef SIMPLE_DRAW
+const int uImageRadius = 0, uImageDepth = 0, uImageAlpha = 0, uImagePalette = 0, uImageChain = 0;
+const int uSharpPixels = 0, uAlphaWeighted = 0, uBoundsFootprint = 0, uShaderBlend = 0, uDate = 0;
+const int uGsArithmetic = 0, uTruncatedAlpha = 0, uTruncatedAdd = 0, uLevels = 0, uAlphaTest = 0;
+#else
+uniform int uLevels;
+uniform int uAlphaTest;
+uniform int uGsArithmetic;
+uniform int uTruncatedAlpha; // Renderer::setGsAlphaArithmetic: an alpha blend's source term, premultiplied, biased down
+uniform int uTruncatedAdd;  // Renderer::setGsAdditiveArithmetic: an Additive draw's Cs x As / 128, truncated
+uniform int uBoundsFootprint;
+uniform int uImageRadius;
+uniform int uImageDepth;
+uniform int uImageAlpha;
+uniform int uImagePalette;
+uniform int uImageChain;
+uniform int uShaderBlend;
+uniform int uAlphaWeighted; // Material::alphaWeightedFilter: bilinear on colour x alpha (uLodMode 0)
+uniform int uSharpPixels;   // Renderer::setSharpPixels: 1 a point-sampled draw magnified evenly, 2 the same by alpha
+uniform int uDate;            // Material::destinationAlpha: 0 off, 1 pass where the target's alpha is below 0x80, 2 where set
+#endif
 uniform int uLodMode;
 uniform float uLodScale;
 uniform float uLodBias;
 uniform int uTextured;
 uniform int uDirectColour;
 uniform vec4 uUvBounds;
-uniform int uBoundsFootprint;
 uniform int uTarget;
-uniform int uAlphaTest;
 uniform int uAlphaFunc;
 uniform float uAlphaRef;
 uniform int uOpaque;
 uniform int uFog;
 uniform vec3 uFogColour;
-uniform int uLevels;
 uniform vec3 uLevelGain;
 uniform vec3 uLevelHigh;
 uniform vec3 uLevelLow;
 uniform int uTextureFunction;
 uniform int uTextureAlpha;
-uniform int uImageRadius;
 uniform vec4 uImageStep;
 uniform vec4 uImageKernel[5];
-uniform int uImageDepth;
 uniform int uImageDepthColours;
 uniform sampler2D uImageDepthTex;
 uniform vec4 uImageWeights[64];
 uniform vec4 uImageSize;
-uniform int uImageAlpha;
 uniform sampler2D uImageAlphaTex;
-uniform int uImagePalette;
 uniform sampler2D uImagePaletteTex;
 uniform vec3 uImagePaletteWeights;
-uniform int uImageChain;
 uniform vec4 uImageChainTaps[16]; // (offset, alpha) pairs
 uniform float uImageChainColour;
-uniform int uGsArithmetic;
-uniform int uShaderBlend;
-uniform int uAlphaWeighted; // Material::alphaWeightedFilter: bilinear on colour x alpha (uLodMode 0)
-uniform int uSharpPixels;   // Renderer::setSharpPixels: 1 a point-sampled draw magnified evenly, 2 the same by alpha
-uniform int uTruncatedAlpha; // Renderer::setGsAlphaArithmetic: an alpha blend's source term, premultiplied, biased down
-uniform int uTruncatedAdd;  // Renderer::setGsAdditiveArithmetic: an Additive draw's Cs x As / 128, truncated
 uniform vec4 uBlendForm; // A, B, C, D
 uniform float uBlendFix;
 uniform sampler2D uBlendDestination;
-uniform int uDate;            // Material::destinationAlpha: 0 off, 1 pass where the target's alpha is below 0x80, 2 where set
 uniform sampler2D uDateTex;   // the target so far
 out vec4 fragColor;
 // A value the GS holds as a byte, from its normalized float: the small bias keeps exact bytes that interpolation or
@@ -680,7 +686,7 @@ void main()
                 locLodScale = g.GetUniformLocation(shader, "uLodScale");
                 locLodBias = g.GetUniformLocation(shader, "uLodBias");
             }
-        } draw;
+        } draw, simple;
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
         gl::GLuint flatShader = 0;
@@ -1461,12 +1467,16 @@ void main()
         bool init()
         {
             const gl::Api &g = gl::api();
-            draw.shader = linkProgram(kVertexShader, kFragmentShader);
+            const std::string version = "#version 330\n";
+            draw.shader = linkProgram(kVertexShader, (version + kFragmentShader).c_str());
+            simple.shader = linkProgram(kVertexShader, (version + "#define SIMPLE_DRAW\n" + kFragmentShader).c_str());
             flatShader = linkProgram(kFlatVertexShader, kFlatFragmentShader);
             depthImageShader = linkProgram(kVertexShader, kDepthImageFragmentShader);
             if (draw.shader == 0 || flatShader == 0 || depthImageShader == 0)
                 return false;
             draw.loadUniforms();
+            if (simple.shader)
+                simple.loadUniforms();
             depthImage.m = g.GetUniformLocation(depthImageShader, "uM");
             depthImage.screen = g.GetUniformLocation(depthImageShader, "uScreen");
             depthImage.depthMax = g.GetUniformLocation(depthImageShader, "uDepthMax");
@@ -1589,6 +1599,8 @@ void main()
             for (gl::GLuint *a : {&vao, &flatVao})
                 if (*a != 0)
                     g.DeleteVertexArrays(1, a);
+            if (simple.shader != 0)
+                g.DeleteProgram(simple.shader);
             if (draw.shader != 0)
                 g.DeleteProgram(draw.shader);
             if (flatShader != 0)
@@ -2688,10 +2700,7 @@ void main()
         const float screenRect[4] = {screen.originX, screen.originY, screen.width, screen.height};
         g.Disable(gl::kCullFace);
         g.DepthFunc(gl::kLequal);
-        g.UseProgram(gpu.draw.shader);
-        g.Uniform4fv(gpu.draw.locScreen, 1, screenRect);
-        g.Uniform1f(gpu.draw.locDepthMax, screen.depthMax);
-        g.Uniform1i(gpu.draw.locTex, 0);
+        gl::GLuint activeShader = 0;
         g.ActiveTexture(gl::kTexture0);
         const float uvAsGiven[4] = {1.0f, 0.0f, 1.0f, 0.0f};
         // Each batch's clip (the port's setClip) in the target's pixels, bottom-up; x1 <= x0: none.
@@ -2953,20 +2962,36 @@ void main()
             // Material::alphaWeightedFilter: a texture blended by its own alpha times its colour.
             const bool blendsByAlpha = m.gsBlend ? m.blendC == 0u && (m.blendA == 0u || m.blendB == 0u)
                                                  : m.blend == Material::Blend::Alpha || m.blend == Material::Blend::Additive;
-            const auto &program = gpu.draw;
-            g.Uniform1i(program.locAlphaWeighted, m.alphaWeightedFilter && m.textured && batch.texture &&
-                                                  m.textureAlpha && !m.nearest && blendsByAlpha && !m.imageProcessing ? 1 : 0);
-            // Renderer::setSharpPixels: set below, for a texture drawn as it is (not a frame, a level, a larger copy).
-            g.Uniform1i(program.locSharpPixels, 0);
-            g.Uniform1i(program.locShaderBlend, shaderBlend ? 1 : 0);
+            const bool bounded = m.smoothFar && m.uvBounds[2] > m.uvBounds[0] && m.uvBounds[3] > m.uvBounds[1] &&
+                                 Renderer::instance().textureSmoothing() > 0;
+            const bool weighted = m.alphaWeightedFilter && m.textured && batch.texture &&
+                                  m.textureAlpha && !m.nearest && blendsByAlpha && !m.imageProcessing;
+            const bool sharp = m.nearest && !m.fromFrame && m.textured && batch.texture && Renderer::instance().sharpPixels();
             // Renderer::setGsAdditiveArithmetic: the additive term truncated in the shader, added as it is (ONE, ONE).
             const bool truncatedAdd = additiveOverOne || (Renderer::instance().gsAdditiveArithmetic() && !shaderBlend && !m.gsBlend &&
                                                           m.blend == Material::Blend::Additive);
-            g.Uniform1i(program.locTruncatedAdd, subtractiveOverOne ? 2 : truncatedAdd ? 1 : 0);
             // Renderer::setGsAlphaArithmetic: (Cs - Cd) x As + Cd, from Blend::Alpha or a GS blend of that form (ALPHA 0x44).
             const bool gsAlphaForm = m.gsBlend && m.blendA == 0u && m.blendB == 1u && m.blendC == 0u && m.blendD == 1u;
             const bool truncatedAlpha = Renderer::instance().gsAlphaArithmetic() && !shaderBlend &&
                                         (gsAlphaForm || (!m.gsBlend && m.blend == Material::Blend::Alpha));
+            const bool gsArithmetic = Renderer::instance().gsArithmetic();
+            const bool simple = gpu.simple.shader && !m.alphaTest && !m.imageProcessing && !shaderBlend && !bounded && !weighted && !sharp &&
+                                !gsArithmetic && !truncatedAdd && !truncatedAlpha && !subtractiveOverOne && !m.levels.enabled &&
+                                m.destinationAlpha == Material::DestinationAlpha::Off;
+            const auto &program = simple ? gpu.simple : gpu.draw;
+            if (activeShader != program.shader)
+            {
+                activeShader = program.shader;
+                g.UseProgram(activeShader);
+                g.Uniform4fv(program.locScreen, 1, screenRect);
+                g.Uniform1f(program.locDepthMax, screen.depthMax);
+                g.Uniform1i(program.locTex, 0);
+            }
+            g.Uniform1i(program.locAlphaWeighted, weighted ? 1 : 0);
+            // Renderer::setSharpPixels: set below, for a texture drawn as it is (not a frame, a level, a larger copy).
+            g.Uniform1i(program.locSharpPixels, 0);
+            g.Uniform1i(program.locShaderBlend, shaderBlend ? 1 : 0);
+            g.Uniform1i(program.locTruncatedAdd, subtractiveOverOne ? 2 : truncatedAdd ? 1 : 0);
             g.Uniform1i(program.locTruncatedAlpha, truncatedAlpha ? 1 : 0);
             if (shaderBlend)
             {
@@ -3103,14 +3128,12 @@ void main()
             g.Uniform1i(program.locDirectColour, m.directColour ? 1 : 0);
             g.Uniform1i(program.locFog, fog);
             g.Uniform4fv(program.locUvBounds, 1, m.uvBounds);
-            const bool bounded = m.smoothFar && m.uvBounds[2] > m.uvBounds[0] && m.uvBounds[3] > m.uvBounds[1] &&
-                                 Renderer::instance().textureSmoothing() > 0;
             g.Uniform1i(program.locBoundsFootprint, bounded ? 1 : 0);
             g.Uniform1i(program.locTextureFunction, static_cast<int>(m.textureFunction));
             g.Uniform1i(program.locTextureAlpha, m.textureAlpha ? 1 : 0);
             g.Uniform1i(program.locLodMode, 0);
             g.Uniform3fv(program.locFogColour, 1, fogColour);
-            g.Uniform1i(program.locGsArithmetic, Renderer::instance().gsArithmetic() ? 1 : 0);
+            g.Uniform1i(program.locGsArithmetic, gsArithmetic ? 1 : 0);
             g.Uniform1i(program.locLevels, m.levels.enabled);
             g.Uniform3fv(program.locLevelGain, 1, m.levels.gain);
             g.Uniform3fv(program.locLevelHigh, 1, m.levels.high);
