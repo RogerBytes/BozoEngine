@@ -540,6 +540,30 @@ def analyse_stop(args, game, script_path, lines, timers):
     except OSError as e:
         lines.append(f'analysis of the stop: a memory missing ({e})')
         return
+    # The words that stopped the run, both sides' values (16/12: read by hand from the memories until then)
+    words = getattr(args, '_diverged_words', [])
+    if words:
+        lines.append('the words that stopped the run (PCSX2 / the port, at the stop; both at the lining up):')
+        for a in words:
+            v = lambda m: int.from_bytes(m[a:a + 4], 'little')
+            lines.append(f'  0x{a:x}: {v(x1):08x} / {v(p1):08x}   (lined up: {v(x0):08x} / {v(p0):08x})')
+        # Who wrote them in the port (the record-and-replay debuggers' question, 16/12): a pass of the port up to the
+        # stop with a write watch on the first of them, its last writes (the function and its caller)
+        if not getattr(args, 'no_why', False):
+            a = words[0]
+            saved = list(getattr(args, 'port_env', None) or [])
+            args.port_env = saved + [f'PS2X_WRITE_WATCH={a:x}:4']
+            try:
+                why_run, _ = port_replay_run(args, game, script_path, at, [], f'replay-{args.name}-why')
+                log = open(os.path.join(why_run, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
+                writes = [l for l in log if l.startswith('[bench] write') or l.startswith('[bench] native write')]
+                lines.append(f'the port\'s last writes to 0x{a:x} before its frame {at} ({len(writes)} in all):')
+                for l in writes[-4:]:
+                    lines.append('  ' + l)
+            except (SystemExit, OSError) as e:
+                lines.append(f'the port\'s writes to 0x{a:x}: not found ({str(e)[:120]})')
+            finally:
+                args.port_env = saved
     lo, hi = ANALYSIS_REGION
     then = set(apart_words(x0[lo:hi], p0[lo:hi]))
     now = apart_words(x1[lo:hi], p1[lo:hi])
@@ -2287,7 +2311,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # CP_VERSION in the key: raised by hand to drop them all.
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in sys.argv[2:] if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -2870,6 +2894,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             lines.append(message)
             print('\n' + message, flush=True)
             args._diverged = (run, at)
+            args._diverged_words = [int(x, 16) for x in re.findall(r'0x([0-9a-f]+)', d.split(':', 1)[1] if ':' in d else d)
+                                    if int(x, 16) >= 0x100000][1:13]  # the block's address first, then its words
             dropped = [f for f in cp_written if f >= at]
             for f in dropped:  # written past the divergence: not a state to resume from
                 for ext in ('p2s', 'ram', 'pickle'):
@@ -3015,6 +3041,8 @@ def main():
                         help="padread: the port's pad bytes of the frame N after the one PCSX2 plays (a test)")
     parser.add_argument('--padtable-shift', type=int, default=PADTABLE_SHIFT, metavar='N',
                         help="padtable: the clock's entry holds the port's pad bytes of the frame N later")
+    parser.add_argument('--no-sync-test', action='store_true', help="without the port's second pass of the match (sync test)")
+    parser.add_argument('--no-why', action='store_true', help="at a stop, without the port's pass finding who wrote the word")
     parser.add_argument('--full', action='store_true',
                         help='--auto-resume: this run from the boot (a whole one), its checkpoints the new ones')
     parser.add_argument('--no-defaults', action='store_true',
@@ -3299,6 +3327,22 @@ def main():
                 clock_values[f] = int.from_bytes(data[a & 3:(a & 3) + size], 'little')
         lines.append('match screens ' + ', '.join(f'0x{anchors[k][1]:x}' for k in sorted(match_screens))
                      + f': the clock 0x{a:x} watched at {len(clock_values)} frames')
+        # Sync test (GGPO's, 16/12): the port's match twice, the same blocks frame by frame, before PCSX2 is blamed
+        if not getattr(args, 'no_sync_test', False) and check_blocks:
+            print('the port, run 3 again (sync test) ...', flush=True)
+            run3b, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3b',
+                                   watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words] + outside_timers,
+                                   watch_frames=[(first - 4, end)])
+            again = ranges_by_frame(run3b)
+            first_apart = None
+            for f in sorted(check_values):
+                found = again.get(f, {})
+                if any(found.get(b) is not None and found.get(b) != data for b, data in check_values[f].items()):
+                    first_apart = f
+                    break
+            lines.append('sync test: the port\'s two passes of the match '
+                         + (f'apart from its frame {first_apart}: the port itself not deterministic there'
+                            if first_apart is not None else f'the same at all {len(check_values)} frames'))
         # The port's whole memory at each frame a phase word changes in the match (state.txt "phasestate"): what
         # PCSX2 is given when it reaches that phase later (check_state)
         args._phase_state = load_phase_state(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
