@@ -64,7 +64,7 @@ KEEP_GOING_MAX = 200  # differences given from the port before the run is stoppe
 PHASE_WAIT = 30  # check_state: frames PCSX2 is played on alone to reach the port's phase
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 5  # raised by hand: every checkpoint dropped (16/12, 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
+CP_VERSION = 6  # raised by hand: every checkpoint dropped (16/12, 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -2172,7 +2172,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 # first hit of the fight, the pad's own read of player 1 left out since the table came on: its
                 # library's state not moved on, the hit's vibration waited on): the stub's body without its return
                 assert stub_words[-2:] == [0x03E00008, 0x24020001]
-                body = stub_words[:-2]
+                body = []
+                for w in stub_words[:-2]:
+                    # the buttons and sticks only: the read's own status and mode bytes kept (16/12, test 602: no hang
+                    # without the stub; with it, the port's mode byte 0x73 forced at every read, the game waiting at the
+                    # first hit for its pad to answer in another mode)
+                    body += [0x000B5C02, 0xA4CB0002] if w == 0xACCB0000 else [w]  # srl t3, t3, 16; sh t3, 2(a2)
                 stub_words = ([0x3C080000 | bh,                      # lui t0, hi(buf)
                                0x25080000 | bl,                      # addiu t0, t0, lo(buf)
                                0x10C80003,                           # beq a2, t0, +3 (player 1's)
