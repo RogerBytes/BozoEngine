@@ -3064,6 +3064,10 @@ def main():
     if '--no-defaults' not in sys.argv:
         for option in DEFAULT_OPTIONS:
             # (a --pcsx2-set by its value: another one given keeps this one; the others by their name)
+            # (16/12: a --pcsx2-set of the same setting with another value given: that one, not the default's)
+            given_sets = [a.split('=', 1)[0] for a in sys.argv if '=' in a and '/' in a]
+            if option[0] == '--pcsx2-set' and option[-1].split('=', 1)[0] in given_sets:
+                continue
             if (option[-1] if option[0] == '--pcsx2-set' else option[0]) not in sys.argv:
                 sys.argv += list(option)
     args = parser.parse_args()
