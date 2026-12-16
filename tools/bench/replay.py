@@ -3945,7 +3945,11 @@ def main():
         if closest != f:
             lines.append(f'screenshot at the port\'s frame {f}: PCSX2\'s picture closest to the port\'s frame {closest} '
                          f'(its picture a frame {"before" if closest < f else "after"} its memory\'s)')
-        with Image.open(port_path) as im:
+        # (16/12, test 645 at 3647: the water and the camera a frame apart on the sheet) the port's picture set beside
+        # PCSX2's is the one PCSX2's shows (its screenshot is taken while a frame is played: the picture of the frame
+        # before or after its memory's); the memory is still compared at f, the sheet's title says both
+        shown_path = os.path.join(reference, 'shots', f'frame_{closest}.png') if closest != f else port_path
+        with Image.open(shown_path if os.path.isfile(shown_path) else port_path) as im:
             sheet.paste(im.convert('RGB').resize((w, h)), (w, 24))
         # In a match: which of the port's frames PCSX2's game was at when its screenshot was taken (the match's
         # clock, read then), beside the port's own frame: the same state, or so many frames apart (14/12: a pose
@@ -3990,6 +3994,9 @@ def main():
             d.text((w + 6, 5), f'port frame {shown_frame}, NOT {f} (screen 0x{anchors[k][1]:x} + {delta})',
                    fill=(255, 80, 80))
             lines.append(f'screenshot at the port\'s frame {f}: the port\'s picture is its frame {shown_frame}')
+        elif closest != f:
+            d.text((w + 6, 5), f'port frame {closest}: the picture PCSX2\'s shows (memories compared at {f})',
+                   fill=(255, 160, 60))
         else:
             d.text((w + 6, 5), f'port frame {f} (screen 0x{anchors[k][1]:x} + {delta})', fill=(255, 255, 0))
         name = f'{n:02d}_screen{anchors[k][1]:x}_{delta}.png'
