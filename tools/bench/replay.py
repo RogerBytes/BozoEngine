@@ -2063,6 +2063,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 stub_words = (padtable_hold_stub(clock, hold, table) if hold is not None else
                               padtable_tick_stub(tick, table) if tick is not None else padtable_stub(clock, table))
                 pine.write32(table - 32, 0xFFFF)  # no clock kept yet
+                # Only player 1's read (16/12, test 586: the game reads 8 pads a frame through this call, 200 reads
+                # in 25 frames; the stub answered all of them with player 1's bytes and success, 7 more pads seen
+                # connected in PCSX2, 0x473524...): another buffer goes on to the game's own scePadRead
+                original = pine.read32(call)
+                target = (original & 0x3FFFFFF) << 2 if original >> 26 == 3 else 0x427700
+                bh, bl = ((buf + 0x8000) >> 16) & 0xFFFF, buf & 0xFFFF
+                stub_words = [0x3C080000 | bh,                       # lui t0, hi(buf)
+                              0x25080000 | bl,                       # addiu t0, t0, lo(buf)
+                              0x10C80003,                            # beq a2, t0, +3 (player 1's)
+                              0x00000000,                            # nop
+                              0x08000000 | ((target >> 2) & 0x3FFFFFF),  # j scePadRead (ra: the game's)
+                              0x00000000] + stub_words               # nop
                 for i, w in enumerate(stub_words):
                     pine.write32(stub + 4 * i, w)
                 pine.write32(call, 0x0C000000 | ((stub >> 2) & 0x3FFFFFF))
