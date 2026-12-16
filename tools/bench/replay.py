@@ -2455,7 +2455,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # CP_VERSION in the key: raised by hand to drop them all.
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in sys.argv[2:] if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--pad-key', '--no-keep-going', '--no-phasestate')) and a not in ('read', 'clock') and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--pad-key', '--no-keep-going', '--no-phasestate', '--no-padtable')) and a not in ('read', 'clock') and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3211,6 +3211,7 @@ def main():
                         help="padtable's key: clock (the match's clock, a held clock told apart: SC3's) or read (one pad "
                              "per read of the game, in order: games that skip reads while loading); state.txt "
                              "\"padkey read\" sets a game's default")
+    parser.add_argument('--no-padtable', action='store_true', help="state.txt's padtable not used: the virtual pad (a test)")
     parser.add_argument('--no-phasestate', action='store_true', help="state.txt's phasestate not given (a test)")
     parser.add_argument('--no-keep-going', dest='keep_going', action='store_false',
                         help='stop at the first difference (by default: noted, the port\'s values given, the run goes on)')
@@ -3411,10 +3412,10 @@ def main():
         pad_bytes = {f: blocks[buf][:size] for f, blocks in ranges_by_frame(run2).items()
                      if buf in blocks and len(blocks[buf]) >= size}
         args._padread = (call, buf, size, pad_bytes, {'on': False, 'written': 0})
-        args._padtable = padtable
+        args._padtable = None if getattr(args, 'no_padtable', False) else padtable
         args._padtable_bytes = pad_bytes
-        if padtable:
-            args._padread = None  # the table instead of the bench's writes between frames
+        if args._padtable or getattr(args, 'no_padtable', False):
+            args._padread = None  # the table instead of the bench's writes between frames (or the virtual pad alone)
         lines.append(f'padread: the game\'s pad buffer 0x{buf:x} watched in the port at {len(pad_bytes)} frames')
     random_frames = random_by_frame(run2, random_state, None if args.follow_all else follow_wanted) \
         if random_state else {}
