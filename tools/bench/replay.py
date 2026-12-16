@@ -1997,6 +1997,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         advance()
                     lagged['frames'] += lag
                     lagged['times'] += 1
+                    # the read key anchored again (16/12, test 628: after the catch-up at 2275 the fighter's pads a frame
+                    # off from 2282, its game having read the pad in the frame its logic did not run)
+                    padtab['anchor'] = None
                     if lagged['times'] <= 40:
                         lines.append(f'after the port\'s frame {port_frame}: PCSX2\'s memory the port\'s of {lag} '
                                      f'frame(s) before (a frame its logic did not run): caught up')
