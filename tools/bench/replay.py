@@ -711,6 +711,7 @@ def same_but_float_bits(a, b, tally=None, base=0, frame=None):
 
 
 FLOATS_GIVEN = {'words': 0}
+NOTED_WORDS = []  # (the port's frame, address, PCSX2's value, the port's): single words apart, noted
 
 
 def float_bits_apart(a, b):
@@ -2053,8 +2054,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     for i in words:
                         a = address + i
                         noted[a] = (mine[address][i:i + 4], checks[1][port_frame][address][i:i + 4])
+                        # (16/12, test 632, the control test: a word written into the port at 1400 found there, but
+                        # only as a note, not in the summary) every noted word counted for the report too
+                        NOTED_WORDS.append((port_frame, a, noted[a][0][::-1].hex(), noted[a][1][::-1].hex()))
                         lines.append(f'after the port\'s frame {port_frame}: 0x{a:x} apart (PCSX2 '
-                                     f'{noted[a][0].hex()}, the port {noted[a][1].hex()}), everything else the same: '
+                                     f'{noted[a][0][::-1].hex()}, the port {noted[a][1][::-1].hex()}), everything else the same: '
                                      f'noted, the run goes on')
                 give_timers(port_frame)
                 return 0
@@ -3185,6 +3189,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 lines.append(f'left out of the comparison, {kind}: {t["words"]} word(s) at {len(t["frames"])} frame(s); '
                              'first: ' + ', '.join(f'0x{a:x} at {f} (PCSX2 {u:08x}, the port {v:08x})'
                                                    for f, a, u, v in t['examples'][:4]))
+            if NOTED_WORDS:
+                lines.append(f'NOTED (a word apart, all else the same, the run going on): {len(NOTED_WORDS)}, first: '
+                             + ', '.join(f'0x{a:x} at {f} (PCSX2 {u}, the port {v})' for f, a, u, v in NOTED_WORDS[:6]))
             if FLOATS_GIVEN['words']:
                 lines.append(f'AID (--give-floats): {FLOATS_GIVEN["words"]} float word(s) a few last bits apart written '
                              'from the port\'s')
