@@ -652,6 +652,61 @@ def analyse_stop(args, game, script_path, lines, timers):
     print('\n'.join(lines[-min(len(blocks), 12) - 1:]), flush=True)
 
 
+def trace_difference(args, game, script_path, lines, pcsx2_run, port_run):
+    """--trace ADDR@FRAME (16/12, the trace of a difference): the port's function that wrote ADDR during its frame FRAME
+    (a pass with PS2X_WRITE_WATCH), then the words that function read during that frame (a pass with
+    PS2X_READ_WATCH_FN), each set beside PCSX2's memory and the port's at the end of the frame before (--dumps FRAME):
+    the inputs already apart before the frame are where the difference came from. A word read after the function
+    called another one is not seen (the function is told by its entry, ctx->pc)."""
+    a_s, _, f_s = args.trace.partition('@')
+    addr, frame = int(a_s, 16), int(f_s)
+    try:
+        pcsx2_mem = open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{frame}.bin'), 'rb').read()
+        port_mem = open(os.path.join(port_run, 'ram', f'ram_{frame - 1}.bin'), 'rb').read()
+    except OSError as e:
+        lines.append(f'TRACE: a memory missing ({e}); run with --dumps {frame}')
+        return
+    word = lambda m, a: int.from_bytes(m[a:a + 4], 'little')
+    saved = list(getattr(args, 'port_env', None) or [])
+    try:
+        args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4']
+        run_w, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-trace-w')
+        log = open(os.path.join(run_w, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
+        writes = [m for m in (re.search(r'write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function 0x([0-9a-f]+) '
+                                        r'from 0x([0-9a-f]+) frame (\d+)', l) for l in log) if m and int(m.group(6)) == frame]
+        if not writes:
+            lines.append(f'TRACE: no write to 0x{addr:x} during the port\'s frame {frame} (written before: the difference '
+                         f'came in earlier; trace it at the frame it first differs)')
+            return
+        fn = int(writes[-1].group(4), 16)
+        lines.append(f'TRACE: 0x{addr:x} written during the port\'s frame {frame} by function 0x{fn:x} (called from '
+                     f'0x{writes[-1].group(5)}), {len(writes)} write(s) that frame, the last 0x{writes[-1].group(3)}; '
+                     f'before the frame: PCSX2 {word(pcsx2_mem, addr):08x}, the port {word(port_mem, addr):08x}')
+        args.port_env = saved + [f'PS2X_READ_WATCH_FN={fn:x}:{frame}-{frame}']
+        run_r, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-trace-r')
+        log = open(os.path.join(run_r, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
+        reads = {}
+        for l in log:
+            m = re.search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) frame', l)
+            if m:
+                a0, size = int(m.group(1), 16), int(m.group(2))
+                for k in range(0, max(size, 4), 4):
+                    reads.setdefault(a0 + k, int(m.group(3 + k // 4), 16) if k < 16 else 0)
+        apart = [(a, word(pcsx2_mem, a), word(port_mem, a), v) for a, v in sorted(reads.items())
+                 if a + 4 <= len(pcsx2_mem) and word(pcsx2_mem, a) != word(port_mem, a)]
+        lines.append(f'TRACE: function 0x{fn:x} read {len(reads)} word(s) during that frame; {len(apart)} of them already '
+                     f'apart before the frame (PCSX2 / the port at the end of the frame before / the port\'s value read):')
+        for a, x, y, v in apart[:30]:
+            lines.append(f'  0x{a:x}: {x:08x} / {y:08x} / {v:08x}')
+        if not apart:
+            lines.append('  none: the difference was made during the frame (a word written earlier in it, or read by a '
+                         'function this one called)')
+    except (SystemExit, OSError) as e:
+        lines.append(f'TRACE: stopped ({str(e)[:160]})')
+    finally:
+        args.port_env = saved
+
+
 def apart_words(a, b):
     """same_but_float_bits for megabytes (numpy): the offsets of the words apart, a float's last bits, zeros and pointers
     on both sides left out."""
@@ -2578,7 +2633,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             _argv = _kept
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3347,6 +3402,9 @@ def main():
                         help="at a stop, the port's last writes to this word (hex) instead of the first stopping one's")
     parser.add_argument('--cp-any-port-env', action='store_true',
                         help="checkpoints shared whatever --port-env (runs that only change the port, from one savestate)")
+    parser.add_argument('--trace', metavar='ADDR@FRAME',
+                        help="the trace of a difference: who wrote ADDR (hex) in the port's frame FRAME, what it read "
+                             "then, which of those words were already apart (needs --dumps FRAME)")
     parser.add_argument('--give-floats', action='store_true',
                         help="a test: the floats a few last bits apart in the checked blocks written from the port's at "
                              "each frame (an aid, counted in the report)")
@@ -3796,6 +3854,8 @@ def main():
                                       (menu_refs, (d_lo, d_hi)) if menu_refs else None)
     if getattr(args, '_diverged', None) and getattr(args, '_lined', None):
         analyse_stop(args, game, script_path, lines, timer_blocks)
+    if getattr(args, 'trace', None):
+        trace_difference(args, game, script_path, lines, run_p, run2)
     if pad_word is not None and pad_trace:
         # The pad as the game saw it, both sides: its changes in order, and the frames between them (the same gaps:
         # each press reached the game at the same spacing; another gap: where the presses' timing went apart).
