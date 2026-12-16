@@ -106,9 +106,23 @@ def run(name):
 
 def main():
     os.makedirs(QUEUE, exist_ok=True)
-    for f in os.listdir(QUEUE):  # a request left running by a stop: told as interrupted
+    # One queue at a time (16/12: started at the session's opening as well as by its icon): a second one leaves at once
+    import fcntl
+    lock = open(os.path.join(QUEUE, '.lock'), 'w')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        say('another bench queue is already running: this one stops')
+        return
+    for f in os.listdir(QUEUE):  # a request left running (a stop, the computer down): run again once, then told as interrupted
         if f.endswith('.running'):
             name = f[:-len('.running')]
+            again = os.path.join(QUEUE, name + '.again')
+            if not os.path.exists(again):
+                open(again, 'w').close()
+                os.replace(os.path.join(QUEUE, f), os.path.join(QUEUE, name + '.cmd'))
+                say(f'{name}: left running (the queue or the computer stopped), run again')
+                continue
             with open(os.path.join(QUEUE, name + '.done'), 'w', encoding='utf-8') as done:
                 done.write('exit interrupted (the queue stopped)\n')
             os.remove(os.path.join(QUEUE, f))
