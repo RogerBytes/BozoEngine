@@ -620,7 +620,10 @@ def apart_words(a, b):
     return [int(i) * 4 for i in np.nonzero(d & ~zero & ~near & ~ptr)[0]]
 
 
-def same_but_float_bits(a, b):
+TOLERATED = {}  # kind -> {'words': n, 'frames': set(), 'examples': [...]}: what the comparison left out, in the report
+
+
+def same_but_float_bits(a, b, tally=None, base=0, frame=None):
     """The word addresses (offsets) where two blocks differ, a float's last bits left out: the same sign and exponent,
     the mantissas at most RESYNC_ULPS apart, or both a zero (14/12: PCSX2's float arithmetic is not the console's to
     the bit; such words were all that differed up to the round 2's first real difference)."""
@@ -632,18 +635,30 @@ def same_but_float_bits(a, b):
         if x == y:
             continue
         u, v = int.from_bytes(x, 'little'), int.from_bytes(y, 'little')
+        def left_out(kind):
+            # (16/12, decided: nothing left out unseen) counted for the report when asked (the frame's own check)
+            if tally is not None:
+                t = tally.setdefault(kind, {'words': 0, 'frames': set(), 'examples': []})
+                t['words'] += 1
+                t['frames'].add(frame)
+                if len(t['examples']) < 8:
+                    t['examples'].append((frame, base + i, u, v))
         if (u | v) & 0x7FFFFFFF == 0:  # +0 and -0
+            left_out('+0 and -0')
             continue
         # Both an address in the game's memory: a block allocated elsewhere (14/12: PCSX2's heap not laid out as the
         # port's, the same pointers a few KB apart at every frame of the match's start, nothing else different)
         if 0x100000 <= u < 0x2000000 and 0x100000 <= v < 0x2000000 and not (u | v) & 3:
+            left_out('pointers elsewhere (heaps laid out otherwise)')
             continue
         # A pointer on one side, still none on the other (14/12: 0x4ba418 set to 0x1293000 at the match's start in the
         # port, PCSX2's loads later): a load's timing, not the game's logic
         if (u == 0 and 0x100000 <= v < 0x2000000 and not v & 3) or (v == 0 and 0x100000 <= u < 0x2000000 and not u & 3):
+            left_out('a pointer on one side only (a load later)')
             continue
         eu = (u >> 23) & 0xFF
         if (u >> 23) == (v >> 23) and 0 < eu < 255 and abs((u & 0x7FFFFF) - (v & 0x7FFFFF)) <= RESYNC_ULPS:
+            left_out(f'floats a few last bits apart (at most {RESYNC_ULPS})')
             continue
         out.append(i)
     return out
@@ -1773,7 +1788,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 for address, _ in checks[0]:
                     if address in theirs:
                         data = masked(address, mine[address], f) if mask else mine[address]
-                        words = same_but_float_bits(data, theirs[address])
+                        own = f == port_frame and mask
+                        words = same_but_float_bits(data, theirs[address], TOLERATED if own else None, address, f)
                         # a word noted (below), each side still at its value then: not a new difference
                         words = [i for i in words if noted.get(address + i) !=
                                  (data[i:i + 4], theirs[address][i:i + 4])]
@@ -2973,6 +2989,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                          f'(PCSX2 behind), {counted["unsure"]} with PCSX2 ahead')
         if random_frames:
             lines.append(f'random state followed frame by frame: {followed["frames"]} frames')
+            for kind, t in sorted(TOLERATED.items()):
+                lines.append(f'left out of the comparison, {kind}: {t["words"]} word(s) at {len(t["frames"])} frame(s); '
+                             'first: ' + ', '.join(f'0x{a:x} at {f} (PCSX2 {u:08x}, the port {v:08x})'
+                                                   for f, a, u, v in t['examples'][:4]))
             if kept['count']:
                 lines.append(f'DIFFERENCES: {kept["count"]} (the run went on with the port\'s values each time), at the '
                              f'port\'s frames ' + ', '.join(str(f) for f in kept['frames'][:60])
