@@ -2291,6 +2291,30 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         padtab['anchors_said'] = padtab.get('anchors_said', 0) + 1
                         lines.append(f'padtable: by read, the port\'s frame {at} on PCSX2\'s read {padtab["anchor"][0] + 1} '
                                      f'(the count {r_last}, frames since its last read {d}, usually {c})')
+                if getattr(args, 'pad_key', 'clock') == 'logic' and hold is not None:
+                    # --pad-key logic (16/12, test 633: anchored before the stub's first read, its logic count kept 0:
+                    # every pad wrong from 1169): the key k = the logic count of the game's read of the port's frame at-1
+                    # - (at-1), taken from the stub's record of its last read when that read is the just-played frame's
+                    # (the frame counter then usual, d == c) and the logic count one more than at the record before
+                    # (not a frame its logic did not run); kept otherwise. Before any such record: the count now.
+                    c_last = pine.read32(table - 24)
+                    f_last = pine.read32(table - 20)
+                    d_now = (pine.read32(hold) - f_last) & 0xFFFFFFFF
+                    seen = padtab.setdefault('d_seen', {})
+                    c_mode = max(seen, key=seen.get) if seen else 0
+                    prev = padtab.get('logic_prev')
+                    if prev is not None and f_last != prev[1] and c_last == prev[0] + 1 and d_now == c_mode:
+                        k_new = c_last - (at - 1)
+                        if padtab.get('k') != k_new:
+                            if padtab.get('k_said', 0) < 20:
+                                padtab['k_said'] = padtab.get('k_said', 0) + 1
+                                lines.append(f'padtable: by the logic count, the port\'s frame {at - 1} read at the count '
+                                             f'{c_last} (key {k_new}, was {padtab.get("k")})')
+                            padtab['k'] = k_new
+                    padtab['logic_prev'] = (c_last, f_last)
+                    if padtab.get('k') is None:
+                        padtab['k'] = pine.read32(args._padlogic) + 1 - at
+                    padtab['anchor'] = (padtab['k'] - 1 + at, at)  # entry of g: k + g
                 r0, g0 = padtab['anchor']
                 for g in range(at - PADTABLE_WINDOW, at + PADTABLE_WINDOW + 1):
                     data = pr_bytes.get(g + shift)
@@ -2347,7 +2371,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 # the TAS question (16/12): does the game read the pad on every frame, while it loads too?
                 padtab['polls_said'] = padtab.get('polls_said', 0) + 1
                 fc, fr = pine.read32(counter), pine.read32(table - 20)
-                if getattr(args, 'pad_key', 'clock') == 'read' and 0 <= fc - fr <= 4:
+                if getattr(args, 'pad_key', 'clock') in ('read', 'logic') and 0 <= fc - fr <= 4:
                     seen = padtab.setdefault('d_seen', {})
                     seen[fc - fr] = seen.get(fc - fr, 0) + 1
                 lines.append(f'padtable: at the port\'s frame {at}, PCSX2\'s frame counter {fc}, its pad '
