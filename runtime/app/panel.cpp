@@ -1170,6 +1170,28 @@ namespace bozo::app
                 bool use = on;
                 if (ui::toggleRow("Texture pack", withEnv("Your replacement textures, from " + folder + ".", "PS2X_TEXTURE_PACK").c_str(), &use))
                     edited.texturePack = use ? s_lastOn : "off";
+                // How much of the pack stays decoded in memory (video.ini texture_memory): auto, or a size.
+                // A size set by hand in video.ini (or PS2X_TEXTURE_MEMORY) listed too, as it is.
+                std::vector<int> megabytes = {0, 512, 1024, 2048, 4096, 8192};
+                std::vector<std::string> names = {"Auto", "512 MB", "1 GB", "2 GB", "4 GB", "8 GB"};
+                if (std::find(megabytes.begin(), megabytes.end(), edited.textureMemory) == megabytes.end())
+                {
+                    megabytes.push_back(edited.textureMemory);
+                    names.push_back(std::to_string(edited.textureMemory) + " MB");
+                }
+                std::vector<const char *> labels;
+                for (const std::string &name : names)
+                    labels.push_back(name.c_str());
+                int index = static_cast<int>(std::find(megabytes.begin(), megabytes.end(), edited.textureMemory) - megabytes.begin());
+                ImGui::BeginDisabled(!use);
+                if (ui::choiceRow("Texture pack memory",
+                                  withEnv("The pack's textures kept ready in memory: more means fewer reads from the disk, for "
+                                          "less stutter when a scene changes. Auto: 512 MB, or what the game asks for.",
+                                          "PS2X_TEXTURE_MEMORY")
+                                      .c_str(),
+                                  &index, labels.data(), static_cast<int>(labels.size())))
+                    edited.textureMemory = megabytes[static_cast<size_t>(index)];
+                ImGui::EndDisabled();
             }
         }
         // The port's own options for the picture (bozo::app::ui::registerVideoOptions), after the texture pack's.
