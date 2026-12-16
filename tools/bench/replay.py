@@ -2440,7 +2440,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # CP_VERSION in the key: raised by hand to drop them all.
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in sys.argv[2:] if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--pad-key', '--no-keep-going')) and a not in ('read', 'clock') and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--pad-key', '--no-keep-going', '--no-phasestate')) and a not in ('read', 'clock') and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3196,6 +3196,7 @@ def main():
                         help="padtable's key: clock (the match's clock, a held clock told apart: SC3's) or read (one pad "
                              "per read of the game, in order: games that skip reads while loading); state.txt "
                              "\"padkey read\" sets a game's default")
+    parser.add_argument('--no-phasestate', action='store_true', help="state.txt's phasestate not given (a test)")
     parser.add_argument('--no-keep-going', dest='keep_going', action='store_false',
                         help='stop at the first difference (by default: noted, the port\'s values given, the run goes on)')
     parser.add_argument('--no-sync-test', action='store_true', help="without the port's second pass of the match (sync test)")
@@ -3514,7 +3515,8 @@ def main():
                             if first_apart is not None else f'the same at all {len(check_values)} frames'))
         # The port's whole memory at each frame a phase word changes in the match (state.txt "phasestate"): what
         # PCSX2 is given when it reaches that phase later (check_state)
-        args._phase_state = load_phase_state(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+        args._phase_state = ([] if getattr(args, 'no_phasestate', False) else
+                             load_phase_state(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')))
         args._phase_ram = {}
         phase_frames = set()
         for p_address, p_size in PHASES:
