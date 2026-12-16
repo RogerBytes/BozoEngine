@@ -806,6 +806,9 @@ namespace bozo::app
                 {
                     runFirst = now;
                     runFirstFrames = game.framesEnded();
+                    statsFrames = ratesFrames = runFirstFrames;
+                    statsSince = ratesSince = now;
+                    presents = ratesPresents = 0;
                 }
             }
             // The frames ended before this present: its picture is at least the last of them (a frame publishes its
