@@ -641,6 +641,11 @@ namespace bozo::net
             h.frame = static_cast<uint32_t>(frames);
             h.ram = host_.hashMemory();
             h.sections = host_.hashSections(options_.hashSections);
+            if (options_.portDigest)
+            {
+                const uint64_t digest = options_.portDigest();
+                h.sections = hash::xxh64(&digest, sizeof digest, h.sections);
+            }
             if (std::getenv("BOZO_NET_HASHLOG"))
                 std::fprintf(stderr, "[hash] %u %016llx\n", h.frame, static_cast<unsigned long long>(h.ram));
             s->submitHash(h);
