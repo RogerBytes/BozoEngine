@@ -382,6 +382,12 @@ def padtable_tick_stub(tick, table):
             0x01495021,                         # addu t2, t2, t1
             0x8D4B0000, 0x8D4C0004,             # lw t3, 0(t2); lw t4, 4(t2)
             0xACCB0000, 0xACCC0004,             # sw t3, 0(a2); sw t4, 4(a2)
+            # the reads counted in the word before the table (16/12: does the game read the pad while it loads? the
+            # TAS way, inputs by read rather than by frame, works only if it does not)
+            0x3C0A0000 | th,                    # lui t2, hi(table)
+            0x8D4B0000 | ((tl - 16) & 0xFFFF),  # lw t3, lo(table) - 16(t2)
+            0x256B0001,                         # addiu t3, t3, 1
+            0xAD4B0000 | ((tl - 16) & 0xFFFF),  # sw t3, lo(table) - 16(t2)
             0x03E00008, 0x24020001]             # jr ra; addiu v0, zero, 1
 
 
@@ -2005,6 +2011,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     pine.write32(base_addr + 4, int.from_bytes(data[4:8], 'little'))
                     written[index] = data
                     changed += 1
+            if tick is not None and at % 25 == 0 and padtab.get('polls_said', 0) < 60:
+                padtab['polls_said'] = padtab.get('polls_said', 0) + 1
+                lines.append(f'padtable: at the port\'s frame {at}, PCSX2\'s frame counter {pine.read32(tick)}, its pad '
+                             f'reads {pine.read32(table - 16)}')
             jump = at in values and at - 1 in values and (values[at] - values[at - 1]) & 0xFFFF != 1
             if jump and padtab['tables'] < 20:
                 padtab['tables'] += 1
