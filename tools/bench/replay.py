@@ -58,6 +58,7 @@ PADREAD_FORCE = [False]  # replay.py --padread: a '# padread' line of state.txt 
 SPACING_RULE = False  # two pad changes kept at least as far apart in PCSX2's frames as in the port's: off (559)
 PHASE_GRACE = 20  # check_state: frames after a phase change where a few words apart are given from the port
 PHASE_GIVE_WORDS = 16  # (16/12, 578: 10 at 1327, the six intro flags of 1295 again and the inputs they hold)
+KEEP_GOING_MAX = 200  # differences given from the port before the run is stopped (--no-keep-going: at the first)
 PHASE_WAIT = 30  # check_state: frames PCSX2 is played on alone to reach the port's phase
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
@@ -1945,6 +1946,27 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             shown_words = ' '.join(f'0x{address + i:x}' for i in words[:12])
             if noted:
                 shown_words += ' (noted before: ' + ' '.join(f'0x{a:x}' for a in noted) + ')'
+            # The run kept going (16/12, decided: the bench to the recording's end first, the differences listed for
+            # later): the words apart written from the port's values, the difference in the report, the run goes on;
+            # at most KEEP_GOING times (past that, PCSX2 is no longer playing the same game: a stop)
+            if getattr(args, 'keep_going', True) and kept['count'] < KEEP_GOING_MAX:
+                kept['count'] += 1
+                theirs_all = checks[1][port_frame]
+                total = 0
+                for d_address, d_words in differ:
+                    for i in d_words:
+                        pine.write32(d_address + i, int.from_bytes(theirs_all[d_address][i:i + 4], 'little'))
+                        total += 1
+                for a in list(noted):  # the noted words given too: the port's values from here on
+                    for b, data in theirs_all.items():
+                        if b <= a < b + len(data):
+                            pine.write32(a, int.from_bytes(data[a - b:a - b + 4], 'little'))
+                    del noted[a]
+                kept['frames'].append(port_frame)
+                lines.append(f'DIFFERENCE {kept["count"]} after the port\'s frame {port_frame}: {total} word(s) apart, '
+                             f'block 0x{address:x}: {shown_words} -- the port\'s values given, the run goes on')
+                give_timers(port_frame)
+                return 0
             raise Diverged(port_frame + 1, f'PCSX2\'s memory differs from the port\'s after its frame {port_frame}: '
                            f'{sum(len(w) for _, w in differ)} word(s), in the block 0x{address:x}: {shown_words}'
                            f'{" ..." if len(words) > 12 else ""}')
@@ -2302,6 +2324,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         menu_seen = {'ground': None, 'listed': set()}
         noted = {}  # word address -> (PCSX2's, the port's) when noted
         phase_seen = {'at': None}
+        kept = {'count': 0, 'frames': []}
         pad_seen = {'said': 0, 'last': None}
         spacing = {'port': None, 'pcsx2': 0, 'held': 0, 'said': 0}  # the last pad change's frames, both sides  # the port's frame a phase word was last seen apart
         fields_given = {'times': 0}
@@ -2950,6 +2973,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                          f'(PCSX2 behind), {counted["unsure"]} with PCSX2 ahead')
         if random_frames:
             lines.append(f'random state followed frame by frame: {followed["frames"]} frames')
+            if kept['count']:
+                lines.append(f'DIFFERENCES: {kept["count"]} (the run went on with the port\'s values each time), at the '
+                             f'port\'s frames ' + ', '.join(str(f) for f in kept['frames'][:60])
+                             + (' ...' if len(kept['frames']) > 60 else ''))
         if getattr(args, '_padread', None) and args._padread[4]['written']:
             lines.append(f'padread: the port\'s pad bytes written before {args._padread[4]["written"]} of PCSX2\'s frames')
         if menu_stats['frames']:
@@ -3053,6 +3080,8 @@ def main():
                         help="padread: the port's pad bytes of the frame N after the one PCSX2 plays (a test)")
     parser.add_argument('--padtable-shift', type=int, default=PADTABLE_SHIFT, metavar='N',
                         help="padtable: the clock's entry holds the port's pad bytes of the frame N later")
+    parser.add_argument('--no-keep-going', dest='keep_going', action='store_false',
+                        help='stop at the first difference (by default: noted, the port\'s values given, the run goes on)')
     parser.add_argument('--no-sync-test', action='store_true', help="without the port's second pass of the match (sync test)")
     parser.add_argument('--no-why', action='store_true', help="at a stop, without the port's pass finding who wrote the word")
     parser.add_argument('--full', action='store_true',
