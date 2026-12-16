@@ -93,6 +93,9 @@ namespace bozo::app::video
         // bozo::app::setPictureAspect while it does). Off by default; offered in the Video tab once the port calls
         // offerWidescreen. A port without it ignores it.
         bool widescreen = false;
+        // Its shape when on: 16:10 instead of 16:9 (widescreen = 16:10, a 1920x1200 screen filled), for a port that
+        // offers it (offerWidescreen16x10); widescreenAspect gives the shape to show.
+        bool widescreen16x10 = false;
         // At the game's frame rate, wait for the monitor unless --no-vsync was given.
         // Interpolation uses its own swap interval (monitor always syncs, fixed rates never do).
         bool vsync = defaultVsync();
@@ -137,6 +140,14 @@ namespace bozo::app::video
     // A port that implements Settings::widescreen says so (any thread, before the window opens): the Video tab offers it.
     void offerWidescreen(bool offered);
     bool widescreenOffered();
+    // A port whose widescreen can take a 16:10 shape too says so (any thread, before the window opens): the Video tab
+    // then offers Off / 16:9 / 16:10.
+    void offerWidescreen16x10(bool offered);
+    bool widescreen16x10Offered();
+    // The widescreen picture's shape the settings ask for: 0 when off, 16/10 when 16:10 is chosen and offered, else 16/9.
+    float widescreenAspect(const Settings &settings);
+    // widescreen / PS2X_WIDESCREEN: on or 16:9, 16:10, off (false for anything else).
+    bool parseWidescreen(std::string_view text, bool &on, bool &sixteenTen);
 
     // Before the window opens: the file then the environment over the defaults (the port's window size). The port may
     // then change edited() (its command line) before the window opens.

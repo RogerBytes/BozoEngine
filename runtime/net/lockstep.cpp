@@ -69,6 +69,37 @@ namespace bozo::net
     {
         autoRepair_ = options_.autoRepair;
         host_.sync = this;
+        if (!options_.nameFile.empty())
+        {
+            std::ifstream in(std::filesystem::u8path(options_.nameFile), std::ios::binary);
+            std::string line;
+            if (in && std::getline(in, line))
+                name_ = cleanName(line);
+        }
+    }
+
+    std::string Lockstep::name() const
+    {
+        std::lock_guard lock(nameM_);
+        return name_;
+    }
+
+    void Lockstep::setName(const std::string &name)
+    {
+        const std::string clean = cleanName(name);
+        {
+            std::lock_guard lock(nameM_);
+            if (clean == name_)
+                return;
+            name_ = clean;
+        }
+        if (options_.nameFile.empty())
+            return;
+        std::error_code ec;
+        const auto path = std::filesystem::u8path(options_.nameFile);
+        std::filesystem::create_directories(path.parent_path(), ec);
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << clean << '\n';
     }
 
     Lockstep::~Lockstep()
@@ -138,6 +169,7 @@ namespace bozo::net
         c.loopbackOnly = settings.invite; // only the bridge reaches it
         c.delay = settings.delay;
         c.hostSlot = settings.slot;
+        c.name = cleanName(settings.name.empty() ? name() : settings.name);
         c.hashInterval = settings.hashInterval;
         c.maxPlayers = options_.maxPlayers;
         c.build = buildOf(options_, frameRate());
@@ -245,6 +277,7 @@ namespace bozo::net
         c.host = false;
         c.remote = settings.address;
         c.wantedSlot = settings.slot;
+        c.name = cleanName(settings.name.empty() ? name() : settings.name);
         c.build = buildOf(options_, frameRate());
         c.testLoss = testLoss_, c.testReorder = testReorder_;
         auto s = std::make_shared<Session>();
@@ -371,6 +404,7 @@ namespace bozo::net
         setGuest(false);
         setRemotePlayer(-1);
         setPlayers(0, -1);
+        setPlayerNames({});
         hashDue_ = -1;
         waitingSafe_ = false;
         if (s)
@@ -407,6 +441,7 @@ namespace bozo::net
         netInput_->setSlots(s.localSlot(), s.remoteSlot());
         setRemotePlayer(s.remoteSlot());
         setPlayers(s.players(), s.localSlot());
+        setPlayerNames(s.names());
         setGuest(!s.config().host);
         setLive(true);
         waitingSafe_ = false;
@@ -415,6 +450,17 @@ namespace bozo::net
             ++count;
         say("Online co-op: playing (you are player " + std::to_string(s.localSlot() + 1) +
             (count > 2 ? " of " + std::to_string(count) : std::string()) + ", delay " + std::to_string(s.inputs().delay()) + " frames).");
+    }
+
+    namespace
+    {
+        // The player's waiting line for as long as a scope holds the game.
+        struct Held
+        {
+            const std::function<void(const char *)> &waiting;
+            Held(const std::function<void(const char *)> &w, const char *text) : waiting(w) { if (waiting) waiting(text); }
+            ~Held() { if (waiting) waiting(nullptr); }
+        };
     }
 
     void Lockstep::hostGiveState(Session &s)
@@ -442,6 +488,7 @@ namespace bozo::net
             teardown(std::string("the state could not be saved: ") + e.what());
             return;
         }
+        const Held held(options_.waiting, "Syncing with the other players");
         for (bool offered = false;;)
         {
             if (!offered)
@@ -495,6 +542,7 @@ namespace bozo::net
         }
         waitingSafe_ = false;
         say("Receiving the host's state.");
+        const Held held(options_.waiting, "Syncing with the host");
         std::vector<uint8_t> raw;
         uint32_t frame = 0;
         for (;;)
@@ -645,7 +693,11 @@ namespace bozo::net
             hashDue_ = static_cast<int64_t>(frames);
             host_.requestSafePoint();
         }
-        const Wait w = s->waitFrame(static_cast<uint32_t>(frames), [this] { return host_.stopping(); });
+        Wait w = Wait::Ready;
+        {
+            const Held held(options_.waiting, "Waiting for the other players");
+            w = s->waitFrame(static_cast<uint32_t>(frames), [this] { return host_.stopping(); });
+        }
         if (w == Wait::Ended || w == Wait::Interrupted)
             host_.requestSafePoint();
     }
@@ -704,6 +756,8 @@ namespace bozo::net
         }
         else if (arg == "--net-delay")
             host.delay = static_cast<uint8_t>(std::stoul(value()));
+        else if (arg == "--net-name")
+            host.name = join.name = value();
         else if (arg == "--net-slot")
             host.slot = join.slot = static_cast<uint8_t>(std::stoul(value()));
         else if (arg == "--net-hash")

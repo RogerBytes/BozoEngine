@@ -7,12 +7,31 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <vector>
 using namespace bozo::render;
 namespace
 {
     int failures = 0;
+    int copies = 0;
+    decltype(gl::Api::CopyTexSubImage2D) copyTexture = nullptr;
+    void BOZO_GL_CALL countCopy(gl::GLenum target, gl::GLint level, gl::GLint dx, gl::GLint dy,
+                                gl::GLint x, gl::GLint y, gl::GLsizei width, gl::GLsizei height)
+    {
+        ++copies;
+        copyTexture(target, level, dx, dy, x, y, width, height);
+    }
+    void *loadProc(const char *name)
+    {
+        auto proc = SDL_GL_GetProcAddress(name);
+        if (proc && std::strcmp(name, "glCopyTexSubImage2D") == 0)
+        {
+            copyTexture = reinterpret_cast<decltype(copyTexture)>(proc);
+            return reinterpret_cast<void *>(countCopy);
+        }
+        return reinterpret_cast<void *>(proc);
+    }
     constexpr float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     Screen screen{0, 0, 16, 16};
     Renderer &renderer = Renderer::instance();
@@ -71,7 +90,7 @@ int main()
         return 1;
     }
     const auto context = SDL_GL_CreateContext(window);
-    if (!context || !gl::load([](const char *name) { return reinterpret_cast<void *>(SDL_GL_GetProcAddress(name)); }))
+    if (!context || !gl::load(loadProc))
         return 1;
     gl::api().Viewport(0, 0, 32, 32);
     renderer.setEnabled(true);
@@ -126,6 +145,29 @@ int main()
     present();
     renderer.present(0, 0, 32, 32);
     pixel("kept image in a later frame", 8, {0, 0, 255});
+    copies = 0;
+    for (uint32_t colour : {0x80000080u, 0x80008000u})
+    {
+        renderer.beginFrame(screen);
+        quad(plain, colour);
+        present();
+    }
+    if (copies != 0)
+    {
+        std::printf("FAIL unused history copied %d times\n", copies);
+        ++failures;
+    }
+    renderer.beginFrame(screen);
+    quad(copy, 0x80808080);
+    quad(plain, 0x80000080, 0, 8);
+    present();
+    renderer.present(0, 0, 32, 32);
+    pixel("history resumes with the last picture", 8, {0, 255, 0});
+    if (copies != 1)
+    {
+        std::printf("FAIL expected one history copy across two presents, got %d\n", copies);
+        ++failures;
+    }
     renderer.beginFrame(screen);
     quad(plain, 0x80008000);
     copy.source = 0;

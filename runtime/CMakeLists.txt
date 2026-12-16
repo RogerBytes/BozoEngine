@@ -136,7 +136,8 @@ if(BOZO_INVITES AND bozo_wyrmyon_platform)
   include(FetchContent)
   FetchContent_Declare(wyrmyon
     URL ${bozo_wyrmyon_url}
-    URL_HASH SHA256=${bozo_wyrmyon_sha256})
+    URL_HASH SHA256=${bozo_wyrmyon_sha256}
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   FetchContent_MakeAvailable(wyrmyon)
   if(EXISTS "${wyrmyon_SOURCE_DIR}/${bozo_wyrmyon_lib}")
     set(BOZO_WYRMYON_LIB "${wyrmyon_SOURCE_DIR}/${bozo_wyrmyon_lib}" CACHE INTERNAL "")

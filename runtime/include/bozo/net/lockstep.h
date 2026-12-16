@@ -26,6 +26,9 @@
 #include <thread>
 #include <vector>
 
+// Ports test for this to set NetplayOptions::waiting (engines from 0.7.73).
+#define BOZO_NET_WAITING 1
+
 namespace bozo::net
 {
     struct NetplayOptions
@@ -39,12 +42,18 @@ namespace bozo::net
         std::function<uint32_t()> frameRate; // frames a second the game is held to (60 when unset)
         std::string cardFolder;    // where the session's memory cards are exported (empty: nowhere)
         std::function<void(const std::string &)> notify; // a line for the player (app::notify)
+        // While the game is held for the session (the state on its way, another player's inputs late): a line for the
+        // player (app::showWaiting; a literal), nullptr when it goes on. Called from the game's thread, twice a frame.
+        std::function<void(const char *)> waiting;
         bool autoRepair = true;    // the host resends its state at a desync
         bool hold = false;         // the game waits at its first frame end until the session is on (tests)
         uint8_t holdPlayers = 0;   // with hold, the host: until this many players are in (0: the first guest is enough)
         // The players the game takes (2-4, the host included): a host refuses more. A game with four-player play (or a
         // port that gives guests parts of a one-player game) says 4.
         uint8_t maxPlayers = 2;
+        // The file that keeps the player's name between runs (one line of UTF-8; empty: not kept). The Online co-op tab
+        // edits it; a session started without a name of its own (--net-name, HostSettings::name) takes it.
+        std::string nameFile;
     };
 
     struct HostSettings
@@ -56,11 +65,13 @@ namespace bozo::net
         // An invite code (bozo/net/invite.h) instead of a forwarded port: the session listens on a free loopback port
         // the code's bridge feeds (`port` unused). False: the others join the address and `port`.
         bool invite = false;
+        std::string name;          // the player's name, shown to the others (playerName)
     };
     struct JoinSettings
     {
         std::string address;       // "1.2.3.4:7777", or the host's invite code ("4817263-word-word")
         uint8_t slot = 1;          // the pad slot the guest asks for
+        std::string name;          // the player's name, shown to the others (playerName)
     };
 
     struct LockstepStatus
@@ -94,6 +105,10 @@ namespace bozo::net
         // Host: sends the state again now (the Resync button).
         void resync();
         void setAutoRepair(bool on) { autoRepair_ = on; }
+        // The player's name (any thread): shown to the others from the next session's start (playerName). Kept in
+        // NetplayOptions::nameFile.
+        std::string name() const;
+        void setName(const std::string &name);
         // Tests: the datagrams this session sends are dropped / reordered at these percentages.
         void setTestLoss(unsigned dropPercent, unsigned reorderPercent) { testLoss_ = dropPercent, testReorder_ = reorderPercent; }
         // Tests: this machine flips a byte of EE RAM once, when this many frames have ended (the desync detector must find
@@ -137,6 +152,8 @@ namespace bozo::net
         std::atomic<bool> joinCancel_{false}, joining_{false};
         std::string message_, exported_;
         std::atomic<bool> autoRepair_{true}, live_{false};
+        mutable std::mutex nameM_;
+        std::string name_;
         // The game's thread only:
         InputQueue *queue_ = nullptr; // the session's
         std::unique_ptr<NetInput> netInput_;

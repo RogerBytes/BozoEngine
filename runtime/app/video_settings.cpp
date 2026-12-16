@@ -172,7 +172,7 @@ namespace bozo::app::video
                 else if (name == "pause_in_background")
                     parseSwitch(value, settings.pauseInBackground);
                 else if (name == "widescreen")
-                    parseSwitch(value, settings.widescreen);
+                    parseWidescreen(value, settings.widescreen, settings.widescreen16x10);
                 else if (name == "fast_forward")
                     parseFastForward(value, settings.fastForward);
                 else if (name == "vsync")
@@ -503,7 +503,7 @@ namespace bozo::app::video
         if (const char *pause = std::getenv("PS2X_PAUSE_IN_BACKGROUND"); pause && *pause)
             parseSwitch(pause, settings.pauseInBackground);
         if (const char *wide = std::getenv("PS2X_WIDESCREEN"); wide && *wide)
-            parseSwitch(wide, settings.widescreen);
+            parseWidescreen(wide, settings.widescreen, settings.widescreen16x10);
         if (const char *fast = std::getenv("PS2X_FAST_FORWARD"); fast && *fast)
             parseFastForward(fast, settings.fastForward);
         if (const char *vsync = std::getenv("PS2X_VSYNC"); vsync && *vsync)
@@ -646,6 +646,30 @@ namespace bozo::app::video
     }
     void offerWidescreen(bool offered) { g_widescreenOffered.store(offered, std::memory_order_relaxed); }
     bool widescreenOffered() { return g_widescreenOffered.load(std::memory_order_relaxed); }
+    namespace
+    {
+        std::atomic<bool> g_widescreen16x10Offered{false};
+    }
+    void offerWidescreen16x10(bool offered) { g_widescreen16x10Offered.store(offered, std::memory_order_relaxed); }
+    bool widescreen16x10Offered() { return g_widescreen16x10Offered.load(std::memory_order_relaxed); }
+    float widescreenAspect(const Settings &settings)
+    {
+        if (!settings.widescreen)
+            return 0.0f;
+        return settings.widescreen16x10 && widescreen16x10Offered() ? 16.0f / 10.0f : 16.0f / 9.0f;
+    }
+    bool parseWidescreen(std::string_view text, bool &on, bool &sixteenTen)
+    {
+        if (text == "16:9")
+            on = true, sixteenTen = false;
+        else if (text == "16:10")
+            on = true, sixteenTen = true;
+        else if (bool value = false; parseSwitch(text, value))
+            on = value, sixteenTen = value ? false : sixteenTen; // on: 16:9 (as before); off keeps the shape for later
+        else
+            return false;
+        return true;
+    }
 
     std::string texturePackFolder(const std::string &setting)
     {
@@ -717,7 +741,8 @@ namespace bozo::app::video
                 "# and menus, magnified evenly with sharp edges; PS2X_SHARP_PIXELS) or off (as the console). pause_in_background: on (the game held while another window has the focus or\n"
                 "# this one is minimised) or off (it runs on; PS2X_PAUSE_IN_BACKGROUND). fast_forward: the game's speed while\n"
                 "# fast forward is held (input.ini fast_forward; ` by default): 2x .. 10x or unlimited (as fast as the PC goes; PS2X_FAST_FORWARD).\n"
-                "# widescreen: on (a 16:9 picture where the game can show more at the sides; PS2X_WIDESCREEN) or off.\n"
+                "# widescreen: on (a 16:9 picture where the game can show more at the sides; PS2X_WIDESCREEN), 16:10 (that\n"
+                "# shape, where the port offers it: a 1920x1200 screen filled) or off.\n"
                 "# vsync: on waits for the monitor. Off may reduce latency but can cause tearing (PS2X_VSYNC).\n"
                 "# Defaults to off in a detected Wayland session and on elsewhere. Applies at the game's frame rate.\n"
                 "\n[video]\n"
@@ -733,7 +758,7 @@ namespace bozo::app::video
              << "sharp_pixels = " << (s.sharpPixels ? "on" : "off") << "\n"
              << "pause_in_background = " << (s.pauseInBackground ? "on" : "off") << "\n"
              << "fast_forward = " << fastForwardName(s.fastForward) << "\n"
-             << "widescreen = " << (s.widescreen ? "on" : "off") << "\n";
+             << "widescreen = " << (!s.widescreen ? "off" : s.widescreen16x10 ? "16:10" : "on") << "\n";
         if (s.vsync != defaultVsync()) // written only when it differs from the system's default (unset: that default)
             file << "vsync = " << (s.vsync ? "on" : "off") << "\n";
         if (!s.texturePack.empty())

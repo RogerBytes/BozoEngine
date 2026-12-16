@@ -134,6 +134,8 @@ namespace bozo::net
         uint8_t remoteSlot() const { return remoteSlot_.load(); }
         // The pad slots of the current epoch (a bit each): every machine of the session plays exactly these.
         uint8_t players() const { return players_.load(); }
+        // Each pad slot's player's name ("" none) in the current epoch: the same on every machine.
+        std::array<std::string, 4> names() const;
 
         // A new epoch starts at `frame` (the first frame both sides run from the state): the queue is reset (the first
         // `delay` frames neutral), the hashes forgotten, the state Running.
@@ -151,7 +153,8 @@ namespace bozo::net
         // ended: for a game that is held until the session is on.
         bool waitAttention(int timeoutMs);
         // Waits (up to timeoutMs) until the peer has acknowledged every frame published, so a Bye cannot overtake the last
-        // inputs the other side still needs (the end of a run).
+        // inputs the other side still needs (the end of a run); the host also until each guest holds the other guests'
+        // inputs it relays (a guest short of them played its last frames alone).
         bool flush(int timeoutMs);
 
         // ---- the host ----
@@ -248,6 +251,7 @@ namespace bozo::net
 
         std::atomic<bool> needState_{false}, incoming_{false};
         uint8_t offerPlayers_ = 0;  // the host: the players of the epoch being given
+        std::array<std::string, 4> offerNames_, incomingNames_, names_;
         bool restart_ = false;      // the host: a guest of the transfer left, give the state again
         // The host: a guest who left while playing: its inputs still play up to this frame (the first it lacks), then
         // a new epoch without it begins (0: no one left).

@@ -298,11 +298,33 @@ namespace bozo::net
         return r.ok();
     }
 
+    std::string cleanName(const std::string &name)
+    {
+        std::string out;
+        for (const char ch : name)
+            if (static_cast<unsigned char>(ch) >= 0x20 && ch != 0x7f)
+                out += ch;
+        if (out.size() > kNameBytes)
+        {
+            size_t cut = kNameBytes;
+            while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xC0) == 0x80) // not inside a character
+                --cut;
+            out.resize(cut);
+        }
+        while (!out.empty() && out.back() == ' ')
+            out.pop_back();
+        while (!out.empty() && out.front() == ' ')
+            out.erase(out.begin());
+        return out;
+    }
+
     std::vector<uint8_t> encode(const Header &h, const OfferBody &b)
     {
         Writer w = start(h);
         w.u64(b.rawBytes), w.u32(b.packedBytes), w.u32(b.chunks), w.u32(b.chunkBytes), w.u64(b.checksum), w.u32(b.frame);
         w.u8(b.players);
+        for (const std::string &n : b.names)
+            w.str(cleanName(n));
         return std::move(w.buf);
     }
     bool decode(Reader &r, OfferBody &b)
@@ -310,6 +332,11 @@ namespace bozo::net
         b.rawBytes = r.u64(), b.packedBytes = r.u32(), b.chunks = r.u32(), b.chunkBytes = r.u32(), b.checksum = r.u64(),
         b.frame = r.u32();
         b.players = r.u8();
+        for (std::string &n : b.names)
+            n = r.str();
+        for (const std::string &n : b.names)
+            if (n.size() > kNameBytes)
+                return false;
         return r.ok() && b.players <= 0x0F;
     }
 

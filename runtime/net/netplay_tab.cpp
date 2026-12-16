@@ -26,6 +26,8 @@ namespace bozo::net
             int joinSlot = 1;
             int mode = 0; // 0 host, 1 join
             int reach = -1; // the host: 0 an invite code, 1 an address and a forwarded port (-1: not chosen yet)
+            char name[kNameBytes + 1] = "";
+            bool nameRead = false;
             std::string error;
         };
 
@@ -59,6 +61,24 @@ namespace bozo::net
             ImGui::TextDisabled("Start it before the game's player selection: the other players' pads are opened by the session.");
             ImGui::Spacing();
 
+            if (!f.nameRead)
+            {
+                const std::string kept = net.name();
+                std::snprintf(f.name, sizeof f.name, "%s", kept.c_str());
+                f.nameRead = true;
+            }
+            ui::beginRow("Your name", "Shown to the other players over your characters, from the next session.");
+            ImGui::SetNextItemWidth(ui::rowWidth());
+            ImGui::InputTextWithHint("##name", "Player", f.name, sizeof f.name);
+            if (ImGui::IsItemDeactivatedAfterEdit())
+            {
+                net.setName(f.name);
+                const std::string kept = net.name();
+                std::snprintf(f.name, sizeof f.name, "%s", kept.c_str());
+            }
+            ui::endRow(ImGui::IsItemFocused());
+            ImGui::Spacing();
+
             if (!active)
             {
                 ui::heading("Start a session");
@@ -90,6 +110,7 @@ namespace bozo::net
                 if (ImGui::Button(f.mode == 0 ? "Host a session" : "Join the session"))
                 {
                     f.error.clear();
+                    net.setName(f.name);
                     if (f.mode == 0)
                     {
                         HostSettings h;
@@ -164,6 +185,16 @@ namespace bozo::net
                                         st.hasInvite ? "invited" : p.address.text().c_str(),
                                         p.name.empty() ? "" : (" (" + p.name + ")").c_str(), p.rttMs);
                     }
+                    std::string names;
+                    for (int slot = 0; slot < 4; ++slot)
+                        if (playerMask() & (1u << slot))
+                        {
+                            const std::string n = playerName(slot);
+                            names += (names.empty() ? "" : ", ") + std::string("player ") + std::to_string(slot + 1) + " " +
+                                     (n.empty() ? "(no name)" : n);
+                        }
+                    if (!names.empty())
+                        ImGui::TextDisabled("Names: %s", names.c_str());
                     ImGui::Text("Ping %.0f ms, input delay %d frames", s.rttMs, static_cast<int>(s.delay));
                     ImGui::Text("Waited for the other player on %llu frames (%.0f ms)",
                                 static_cast<unsigned long long>(s.stalls), s.stalledMs);

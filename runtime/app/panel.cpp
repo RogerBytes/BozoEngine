@@ -82,6 +82,79 @@ namespace bozo::app
             ImGui::End();
         }
 
+        // The labels on the picture (setPictureLabels) at the place the window put it (setPictureRect).
+        std::mutex s_labelMutex;
+        std::vector<PictureLabel> s_labels;
+        int64_t s_labelsAt = 0;
+        std::array<float, 4> s_pictureRect{0.0f, 0.0f, 1.0f, 1.0f};
+        int64_t nowNs();
+        void drawLabels()
+        {
+            std::vector<PictureLabel> labels;
+            std::array<float, 4> rect;
+            {
+                std::lock_guard lock(s_labelMutex);
+                if (s_labels.empty() || nowNs() - s_labelsAt > 250000000)
+                    return;
+                labels = s_labels;
+                rect = s_pictureRect;
+            }
+            const ImGuiViewport *viewport = ImGui::GetMainViewport();
+            ImDrawList *draw = ImGui::GetBackgroundDrawList(const_cast<ImGuiViewport *>(viewport));
+            const float px = viewport->Pos.x + rect[0] * viewport->Size.x, py = viewport->Pos.y + rect[1] * viewport->Size.y;
+            const float pw = rect[2] * viewport->Size.x, ph = rect[3] * viewport->Size.y;
+            ImFont *font = ImGui::GetFont();
+            for (const PictureLabel &l : labels)
+            {
+                if (l.text.empty())
+                    continue;
+                const float size = std::max(8.0f, l.height * ph);
+                const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, l.text.c_str());
+                const ImVec2 at(std::round(px + l.x * pw - extent.x * 0.5f), std::round(py + l.y * ph - extent.y));
+                const ImU32 colour = IM_COL32(l.rgba & 0xff, (l.rgba >> 8) & 0xff, (l.rgba >> 16) & 0xff, (l.rgba >> 24) & 0xff);
+                const ImU32 shade = IM_COL32(0, 0, 0, std::min<int>(220, static_cast<int>(l.rgba >> 24)));
+                const float o = std::max(1.0f, size / 14.0f);
+                for (const auto &d : {ImVec2(-o, 0), ImVec2(o, 0), ImVec2(0, -o), ImVec2(0, o), ImVec2(o, o)})
+                    draw->AddText(font, size, ImVec2(at.x + d.x, at.y + d.y), shade, l.text.c_str());
+                draw->AddText(font, size, at, colour, l.text.c_str());
+            }
+        }
+
+        // While the game is held (showWaiting): the picture dimmed, the line at its centre with moving dots.
+        std::atomic<const char *> s_waiting{nullptr};
+        std::atomic<int64_t> s_waitingSince{0};
+        int64_t nowNs()
+        {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+        void drawWaiting()
+        {
+            const char *text = s_waiting.load(std::memory_order_acquire);
+            if (!text)
+                return;
+            const double seconds = static_cast<double>(nowNs() - s_waitingSince.load(std::memory_order_relaxed)) * 1e-9;
+            if (seconds < 0.2)
+                return;
+            // Faded in over a quarter of a second.
+            const float in = static_cast<float>(std::min(1.0, (seconds - 0.2) / 0.25));
+            const ImGuiViewport *viewport = ImGui::GetMainViewport();
+            ImDrawList *draw = ImGui::GetBackgroundDrawList(const_cast<ImGuiViewport *>(viewport));
+            const ImVec2 lo = viewport->Pos, hi(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y);
+            draw->AddRectFilled(lo, hi, IM_COL32(0, 0, 0, static_cast<int>(150 * in)));
+            char line[160];
+            const int dots = static_cast<int>(seconds * 2.5) % 4;
+            std::snprintf(line, sizeof line, "%s%.*s%*s", text, dots, "...", 3 - dots, "");
+            const float scale = 1.6f;
+            ImFont *font = ImGui::GetFont();
+            const float size = ImGui::GetFontSize() * scale;
+            const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, line);
+            const ImVec2 at((lo.x + hi.x - extent.x) * 0.5f, (lo.y + hi.y - extent.y) * 0.5f);
+            const float pad = size * 0.8f;
+            draw->AddRectFilled(ImVec2(at.x - pad, at.y - pad * 0.6f), ImVec2(at.x + extent.x + pad, at.y + extent.y + pad * 0.6f),
+                                IM_COL32(0, 0, 0, static_cast<int>(170 * in)), size * 0.4f);
+            draw->AddText(font, size, at, IM_COL32(255, 255, 255, static_cast<int>(255 * in)), line);
+        }
+
         // While the game is fast-forwarded (FramePacer::speedPercent, set by the window): its speed at the top left.
         void drawFastForward()
         {
@@ -418,6 +491,8 @@ namespace bozo::app
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
+        drawLabels();
+        drawWaiting();
         if (m.settings)
             m.drawSettings();
         if (m.overlay)
@@ -464,6 +539,26 @@ namespace bozo::app
     {
         s_burstPictures.store(pictures, std::memory_order_relaxed);
         s_burst.store(on, std::memory_order_relaxed);
+    }
+
+    void setPictureLabels(std::vector<PictureLabel> labels)
+    {
+        std::lock_guard lock(s_labelMutex);
+        s_labels = std::move(labels);
+        s_labelsAt = nowNs();
+    }
+
+    void setPictureRect(float x, float y, float w, float h)
+    {
+        std::lock_guard lock(s_labelMutex);
+        s_pictureRect = {x, y, w, h};
+    }
+
+    void showWaiting(const char *text)
+    {
+        if (text && !s_waiting.load(std::memory_order_relaxed))
+            s_waitingSince.store(nowNs(), std::memory_order_relaxed);
+        s_waiting.store(text, std::memory_order_release);
     }
 
     void notify(const std::string &text)
@@ -1153,7 +1248,22 @@ namespace bozo::app
         }
         ui::toggleRow("Sharp pixels", withEnv("The HUD's and menus' pixels all one size, their edges sharp.", "PS2X_SHARP_PIXELS").c_str(),
                       &edited.sharpPixels);
-        if (video::widescreenOffered())
+        if (video::widescreenOffered() && video::widescreen16x10Offered())
+        {
+            static const char *kShapes[] = {"Off", "16:9", "16:10"};
+            int shape = !edited.widescreen ? 0 : edited.widescreen16x10 ? 2 : 1;
+            if (ui::choiceRow("Widescreen",
+                              withEnv("More of the scene at the sides where the game can show it, in your screen's shape.",
+                                      "PS2X_WIDESCREEN")
+                                  .c_str(),
+                              &shape, kShapes, IM_ARRAYSIZE(kShapes)))
+            {
+                edited.widescreen = shape != 0;
+                if (shape != 0)
+                    edited.widescreen16x10 = shape == 2;
+            }
+        }
+        else if (video::widescreenOffered())
             ui::toggleRow("Widescreen", withEnv("16:9: more of the scene at the sides where the game can show it.", "PS2X_WIDESCREEN").c_str(),
                           &edited.widescreen);
         ui::toggleRow("VSync", withEnv("Wait for the monitor at the game's frame rate. Turning this off may reduce latency or cause tearing.", "PS2X_VSYNC").c_str(),

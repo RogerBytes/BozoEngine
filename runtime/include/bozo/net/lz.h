@@ -2,7 +2,7 @@
 // Copyright (c) 2026 The Bozos (boubou666 and Arzaroth). MIT licence (see LICENSE at the repository root).
 //
 // A byte-oriented LZ compressor in the LZ4 block layout (token, literals, 16-bit offset, match), written from the
-// published format description, for the save state sent when a session starts: 32 MB of EE RAM, mostly zeros and
+// published format description, for the save state sent when a session starts: the EE RAM, mostly zeros and
 // repeats, goes in a few megabytes. No dependency, a few hundred MB/s.
 #pragma once
 

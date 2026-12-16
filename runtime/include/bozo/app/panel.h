@@ -27,6 +27,9 @@ namespace bozo::app
     int stateSlot();
     void setStateSlot(int slot);
     void registerStateTab(std::function<void(int)> save, std::function<void(int)> load);
+    // Where the window put the game's picture this present (the window's thread): fractions of its drawable, for the
+    // labels on the picture (setPictureLabels).
+    void setPictureRect(float x, float y, float w, float h);
 
     class Panel
     {

@@ -1845,8 +1845,8 @@ namespace bozo::run
         reference::FrameRecord fr;
         fr.frame = frame_;
         fr.thread = d_->kernel().running();
-        fr.ram = hash::xxh64(flat, 0x2000000, 0);
-        fr.scratchpad = hash::xxh64(flat + 0x2000000, 0x4000, 0);
+        fr.ram = hash::xxh64(flat, kConsoleRamSize, 0); // the console's RAM, as the reference's records take it
+        fr.scratchpad = hash::xxh64(flat + kFlatScratchpadOffset, 0x4000, 0);
         fr.calls = calls_.hash();
         fr.callCount = calls_.count();
         std::vector<int32_t> order;

@@ -33,6 +33,9 @@ namespace bozo::replay
         return t;
     }
 
+    // A capture's flat space is the console's (capture.md 3: 32 MB of RAM first); so is the runtime's here.
+    static_assert(kRamSize == kConsoleRamSize, "bozo-replay works on the console's 32 MB (BOZO_EE_RAM_MB 32)");
+
     uint32_t guestAddress(uint32_t flat)
     {
         if (flat >= kFlatVu0Offset)

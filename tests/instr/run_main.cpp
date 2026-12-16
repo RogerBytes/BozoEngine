@@ -19,7 +19,7 @@ int main(int argc, char **argv)
     const auto &cases = allCases();
     // RAM then the scratchpad, one block as the runtime's GuestMemory (runtime.h, kFlatScratchpadOffset): the generated
     // code reaches the scratchpad in place, right after RAM.
-    constexpr uint32_t kScratchpadInFlat = 0x2000000u;
+    constexpr uint32_t kScratchpadInFlat = bozo::kScratchpadInFlat;
     std::unique_ptr<uint8_t[]> ram(new uint8_t[kScratchpadInFlat + sizeof(Runtime::scratchpad)]);
     auto rt = std::make_unique<Runtime>();
     int passed = 0, failed = 0;
