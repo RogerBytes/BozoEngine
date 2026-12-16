@@ -362,14 +362,16 @@ def load_padtable(path):
     return None
 
 
-def padtable_stub(clock, table):
-    """The stub's words: t1 = clock halfword; t2 = table + t1 * 8; the buffer (a2) gets its 8 bytes; v0 = 1."""
+def padtable_stub(clock, table, shift=0):
+    """The stub's words: t1 = clock halfword (+ shift: --padtable-shift); t2 = table + t1 * 8; the buffer (a2) gets
+    its 8 bytes; v0 = 1."""
     def hi_lo(a):
         return ((a + 0x8000) >> 16) & 0xFFFF, a & 0xFFFF
     ch, cl = hi_lo(clock)
     th, tl = hi_lo(table)
     return [0x3C080000 | ch,                    # lui t0, hi(clock)
             0x95090000 | cl,                    # lhu t1, lo(clock)(t0)
+            0x25290000 | (shift & 0xFFFF),      # addiu t1, t1, shift
             0x000948C0,                         # sll t1, t1, 3
             0x3C0A0000 | th,                    # lui t2, hi(table)
             0x254A0000 | tl,                    # addiu t2, t2, lo(table)
@@ -1837,7 +1839,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 return
             call, buf, size, clock, table, stub = pt
             if not padtab['on']:
-                for i, w in enumerate(padtable_stub(clock, table)):
+                for i, w in enumerate(padtable_stub(clock, table, getattr(args, 'padtable_shift', 0))):
                     pine.write32(stub + 4 * i, w)
                 pine.write32(call, 0x0C000000 | ((stub >> 2) & 0x3FFFFFF))
                 padtab['on'] = True
@@ -2040,7 +2042,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # CP_VERSION in the key: raised by hand to drop them all.
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in sys.argv[2:] if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -2484,7 +2486,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             ld = last_down
                             m_words = re.search(r'(\d+) word\(s\)', str(why))
                             few = m_words is not None and int(m_words.group(1)) <= UNTIL_TAKEN_WORDS
+                            # (16/12, test 563: not with padtable on, the game no longer reads the bench's pad: PCSX2
+                            # only ran on, its table read further each frame)
                             if (getattr(args, 'press_until_taken', False) and ld and not ld.get('done')
+                                    and not padtab['on']
                                     and (ld['tries'] or (at - ld['port'] <= PRESS_RETRY_FRAMES and few))
                                     and ld['tries'] < UNTIL_TAKEN_TRIES):
                                 ld['tries'] += 1
@@ -2763,6 +2768,8 @@ def main():
     parser.add_argument('--padread', action='store_true', help="state.txt's padread line used even commented out")
     parser.add_argument('--padread-shift', type=int, default=0, metavar='N',
                         help="padread: the port's pad bytes of the frame N after the one PCSX2 plays (a test)")
+    parser.add_argument('--padtable-shift', type=int, default=0, metavar='N',
+                        help="padtable: the table's entry of the clock + N read (a test)")
     parser.add_argument('--full', action='store_true',
                         help='--auto-resume: this run from the boot (a whole one), its checkpoints the new ones')
     parser.add_argument('--no-defaults', action='store_true',
