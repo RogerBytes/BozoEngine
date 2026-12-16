@@ -180,6 +180,9 @@ options.portVersion = "1.4.0";              // the port's own version: both side
 options.hashSections = {};                  // the port's canonical sections, or none (EE RAM is always hashed)
 options.cardFolder = cardDirectory;         // where the session's memory cards are written
 options.notify = [](const std::string &s) { bozo::app::notify(s); };
+// While the session holds the game (a state on its way, another player's inputs late), the picture dimmed with a line
+// (0.7.73+, #ifdef BOZO_NET_WAITING): shown only after 0.2 s.
+options.waiting = [](const char *text) { bozo::app::showWaiting(text); };
 bozo::net::Lockstep lockstep(host, options); // sets host.sync
 
 // a window: the settings window's Online co-op tab
