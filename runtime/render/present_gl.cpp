@@ -2940,8 +2940,9 @@ void main()
             // A palette pass (ImageProcessing::paletteSource) is one of a game's GS image passes: its blend in bytes too.
             const bool palettePass = m.imageProcessing && m.imageProcessing->paletteSource;
             // A GS blend by the source alpha whose As can pass 0x80 (GS arithmetic): the GPU's blender would hold it to 1.0.
+            const bool gsArithmetic = Renderer::instance().gsArithmetic();
             bool alphaOverOne = false;
-            if (m.gsBlend && m.blendC == 0u && Renderer::instance().gsArithmetic())
+            if (m.gsBlend && m.blendC == 0u && gsArithmetic)
             {
                 uint32_t vertexAlpha = 0;
                 for (uint32_t v = batch.first; v < batch.first + batch.count && v < frame->vertices.size(); ++v)
@@ -2963,7 +2964,7 @@ void main()
             const bool overOneTerm = alphaOverOne && m.blendC == 0u && m.blendD == 1u && !(m.fromFrame && m.source) && !palettePass;
             const bool additiveOverOne = overOneTerm && m.blendA == 0u && m.blendB == 2u;
             const bool subtractiveOverOne = overOneTerm && m.blendA == 2u && m.blendB == 0u;
-            const bool shaderBlend = m.gsBlend && ((m.fromFrame && m.source && Renderer::instance().gsArithmetic()) || timesOnePlus ||
+            const bool shaderBlend = m.gsBlend && ((m.fromFrame && m.source && gsArithmetic) || timesOnePlus ||
                                                    palettePass || (alphaOverOne && !additiveOverOne && !subtractiveOverOne));
             // Material::alphaWeightedFilter: a texture blended by its own alpha times its colour.
             const bool blendsByAlpha = m.gsBlend ? m.blendC == 0u && (m.blendA == 0u || m.blendB == 0u)
@@ -2980,7 +2981,6 @@ void main()
             const bool gsAlphaForm = m.gsBlend && m.blendA == 0u && m.blendB == 1u && m.blendC == 0u && m.blendD == 1u;
             const bool truncatedAlpha = Renderer::instance().gsAlphaArithmetic() && !shaderBlend &&
                                         (gsAlphaForm || (!m.gsBlend && m.blend == Material::Blend::Alpha));
-            const bool gsArithmetic = Renderer::instance().gsArithmetic();
             const bool simple = gpu.simple.shader && !m.alphaTest && !m.imageProcessing && !shaderBlend && !bounded && !weighted && !sharp &&
                                 !gsArithmetic && !truncatedAdd && !truncatedAlpha && !subtractiveOverOne && !m.levels.enabled &&
                                 m.destinationAlpha == Material::DestinationAlpha::Off;
@@ -3350,7 +3350,7 @@ void main()
                     // Sharp pixels: a point-sampled texture without levels or a larger copy (those sample levels), its
                     // texels read at their centres by the shader; weighted by alpha where the draw blends by it (a
                     // transparent texel's colour, often black, would darken the edges it blends into).
-                    if (Renderer::instance().sharpPixels() && m.nearest && m.mipmap.levels == 0u && !m.imageProcessing &&
+                    if (sharp && m.mipmap.levels == 0u && !m.imageProcessing &&
                         !m.depthFromTexture && gpu.textures[key].shift == 0 &&
                         !(m.smoothFar && Renderer::instance().textureSmoothing() > 0))
                         g.Uniform1i(program.locSharpPixels, m.textureAlpha && blendsByAlpha ? 2 : 1);
