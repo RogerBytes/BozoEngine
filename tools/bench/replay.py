@@ -70,7 +70,7 @@ PHASE_WAIT_MAX = 900  # frames PCSX2 is played on alone at most to reach the por
 # before the next fight's intro at 4096 longer than 30 frames in PCSX2, the rest of the recording a few frames apart)
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 10  # raised by hand: every checkpoint dropped (16/12, 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
+CP_VERSION = 11  # raised by hand: every checkpoint dropped (16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -405,7 +405,7 @@ def padtable_tick_stub(tick, table):
             0x03E00008, 0x24020001]             # jr ra; addiu v0, zero, 1
 
 
-def padtable_read_stub(table, frame_counter=None):
+def padtable_read_stub(table, frame_counter=None, logic=None):
     """--pad-key read's stub: player 1's reads counted (the word 16 bytes before the table), the entry the count & 0xFFF:
     the port's pads taken one per read, in order, as the TAS tools carry a movie from one emulator to another (a read
     the game skips while it loads takes nothing)."""
@@ -415,8 +415,13 @@ def padtable_read_stub(table, frame_counter=None):
             ] + ([0x3C0B0000 | (((frame_counter + 0x8000) >> 16) & 0xFFFF),  # lui t3, hi(frame counter)
                   0x8D6B0000 | (frame_counter & 0xFFFF),                   # lw t3, lo(frame counter)(t3)
                   0xAD4BFFEC]                                              # sw t3, -20(t2): the frame of this read
-                 if frame_counter is not None else []) + [
-            0x31890000 | PADTABLE_MASK, 0x000948C0, 0x01494821,  # andi t1, t4, mask; sll t1, t1, 3; addu t1, t2, t1
+                 if frame_counter is not None else []) + (
+            # --pad-key logic (16/12, tests 628-631): the entry the game's count of its logic frames (a frame PCSX2's
+            # logic did not run reads the same entry again), kept 24 bytes before the table
+            [0x3C0B0000 | (((logic + 0x8000) >> 16) & 0xFFFF), 0x8D6B0000 | (logic & 0xFFFF),  # lw t3, logic counter
+             0xAD4BFFE8, 0x31690000 | PADTABLE_MASK]                                          # sw t3, -24(t2); andi t1, t3, mask
+            if logic is not None else [0x31890000 | PADTABLE_MASK]) + [                       # andi t1, t4, mask
+            0x000948C0, 0x01494821,                    # sll t1, t1, 3; addu t1, t2, t1
             0x8D2B0000, 0x8D2C0004,                    # lw t3, 0(t1); lw t4, 4(t1)
             0xACCB0000, 0xACCC0004,                    # sw t3, 0(a2); sw t4, 4(a2)
             0x03E00008, 0x24020001]                    # jr ra; addiu v0, zero, 1
@@ -1999,7 +2004,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     lagged['times'] += 1
                     # the read key anchored again (16/12, test 628: after the catch-up at 2275 the fighter's pads a frame
                     # off from 2282, its game having read the pad in the frame its logic did not run)
-                    padtab['anchor'] = None
+                    if getattr(args, 'pad_key', 'clock') == 'read':
+                        padtab['anchor'] = None
                     if lagged['times'] <= 40:
                         lines.append(f'after the port\'s frame {port_frame}: PCSX2\'s memory the port\'s of {lag} '
                                      f'frame(s) before (a frame its logic did not run): caught up')
@@ -2208,8 +2214,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 padtab['on'] = True
                 lines.append(f'padtable: the stub already in place (a checkpoint\'s), kept as it is')
             if not padtab['on']:
-                by_read = getattr(args, 'pad_key', 'clock') == 'read'
-                stub_words = (padtable_read_stub(table, hold) if by_read else
+                by_read = getattr(args, 'pad_key', 'clock') in ('read', 'logic')
+                logic = getattr(args, '_padlogic', None) if getattr(args, 'pad_key', 'clock') == 'logic' else None
+                stub_words = (padtable_read_stub(table, hold, logic) if by_read else
                               padtable_hold_stub(clock, hold, table) if hold is not None else
                               padtable_tick_stub(tick, table) if tick is not None else padtable_stub(clock, table))
                 pine.write32(table - 32, 0xFFFF)  # no clock kept yet
@@ -2258,7 +2265,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             shift = getattr(args, 'padtable_shift', PADTABLE_SHIFT)
             written = padtab.setdefault('entries', {})
             wanted = {}
-            if getattr(args, 'pad_key', 'clock') == 'read':
+            if getattr(args, 'pad_key', 'clock') in ('read', 'logic'):
                 # --pad-key read: the port's frame g's pad on PCSX2's read R0 + 1 + (g - g0), R0 its reads counted when
                 # the frame g0 was about to be played; anchored again after PCSX2 is played on to a phase (its reads
                 # then not the port's)
@@ -2268,7 +2275,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     # a read apart from one run to the next, a stop at 1336 in one of two runs) the count corrected by
                     # the frame counter the stub kept at its last read: d = the counter now - then, its usual value c
                     # (the mode of the 25-frame samples, 0 before any)
-                    r_last = pine.read32(table - 16)
+                    r_last = pine.read32(table - (24 if getattr(args, 'pad_key', 'clock') == 'logic' else 16))
                     d = (pine.read32(hold) - pine.read32(table - 20)) & 0xFFFFFFFF if hold is not None else 0
                     seen = padtab.setdefault('d_seen', {})
                     c = max(seen, key=seen.get) if seen else 0
@@ -2293,7 +2300,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     data = pr_bytes.get(g + shift)
                     if data is not None:
                         wanted[(now + g - at) & PADTABLE_MASK] = data
-            by_read = getattr(args, 'pad_key', 'clock') == 'read'
+            by_read = getattr(args, 'pad_key', 'clock') in ('read', 'logic')
             near = sorted((g for g in range(at - PADTABLE_WINDOW, at + PADTABLE_WINDOW + 1) if g in values),
                           key=lambda g: (-abs(g - at), g > at)) if tick is None and not by_read else []
             if hold is not None and not by_read:
@@ -3293,7 +3300,7 @@ def main():
     parser.add_argument('--give-floats', action='store_true',
                         help="a test: the floats a few last bits apart in the checked blocks written from the port's at "
                              "each frame (an aid, counted in the report)")
-    parser.add_argument('--pad-key', choices=('clock', 'read'), default=None,
+    parser.add_argument('--pad-key', choices=('clock', 'read', 'logic'), default=None,
                         help="padtable's key: clock (the match's clock, a held clock told apart: SC3's) or read (one pad "
                              "per read of the game, in order: games that skip reads while loading); state.txt "
                              "\"padkey read\" sets a game's default")
@@ -3406,12 +3413,19 @@ def main():
     padtable = load_padtable(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     args._padtick = load_padtick(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     args._padhold = load_padhold(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    args._padlogic = None
+    _state = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+    if os.path.isfile(_state):
+        for _line in open(_state, encoding='utf-8'):
+            _m = re.match(r'padlogic\s+0x([0-9a-fA-F]+)', _line)
+            if _m:
+                args._padlogic = int(_m.group(1), 16)
     if args.pad_key is None:  # the game's own (state.txt "padkey clock|read"), else by the clock
         args.pad_key = 'clock'
         path = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
         if os.path.isfile(path):
             for line in open(path, encoding='utf-8'):
-                m = re.match(r'padkey\s+(clock|read)\b', line)
+                m = re.match(r'padkey\s+(clock|read|logic)\b', line)
                 if m:
                     args.pad_key = m.group(1)
     if padtable and not padread:

@@ -45,7 +45,12 @@ padtable 0x130934 0x4733a0 8 0x4ba6d0 0x153fe0 0x153ef8 pad-by-clock
 # Keyed by PCSX2's pad reads (16/12, test 609): the clock key gave the game its pads a frame early or late now and then
 # (608: gaps 5/6, 20/21, 52/53, then a three-button press missed at 3505, the first difference at 3563); by read, 385
 # differences instead of 666 and the fighters the same to 3647. --pad-key clock for the other.
-padkey read
+# Keyed by the game's count of its logic frames (16/12, tests 628-631): by read, a frame PCSX2's logic did not run (a
+# catch-up) took a read anyway in some runs and not in others, the pads a frame off after it and two runs of the same
+# code apart. 0x473e10 counts the logic frames (PCSX2 4426 where its frame number 0x473e08, counting vertical blanks,
+# was 4443 at 3487; the port 3488 / 3486).
+padlogic 0x473e10
+padkey logic
 # The fighters' own frame count (14/12): a halfword at 0x4ba6d0 in fighter 1 (ShadowFighter1 0x4ba07c + 0x654, the
 # same at 0x4d7e50 in fighter 2), +1 at each frame of the match's logic, back to 0 at a new phase (the round's start).
 # PCSX2 was 10 frames behind the port by it in the intro and 2 at the round's start, while the presses kept the
