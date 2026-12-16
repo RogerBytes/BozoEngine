@@ -51,6 +51,7 @@ DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-
                    ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',),
                    ('--pcsx2-shot-later', '1'))
 PRUNE_HOURS = 2
+PADTABLE_SHIFT = 1  # padtable: the clock's entry the port's bytes of the next frame (16/12, tests 563-565)
 MENU_SHIFT = 30  # menu_frame_check: the port's frames searched for PCSX2's menu state
 PADREAD_FORCE = [False]  # replay.py --padread: a '# padread' line of state.txt used too
 SPACING_RULE = False  # two pad changes kept at least as far apart in PCSX2's frames as in the port's: off (559)
@@ -1839,7 +1840,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 return
             call, buf, size, clock, table, stub = pt
             if not padtab['on']:
-                for i, w in enumerate(padtable_stub(clock, table, getattr(args, 'padtable_shift', 0))):
+                for i, w in enumerate(padtable_stub(clock, table)):
                     pine.write32(stub + 4 * i, w)
                 pine.write32(call, 0x0C000000 | ((stub >> 2) & 0x3FFFFFF))
                 padtab['on'] = True
@@ -1854,7 +1855,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             padtab['segment'] = first
             g = first
             while g in values and (g == first or (values[g] - values[g - 1]) & 0xFFFF == 1):
-                data = pr_bytes.get(g)
+                # the entry of the clock at frame g: the port's bytes of frame g + shift (16/12, tests 563-565: shift 1,
+                # the press of 1168 taken; in the stub, the last frame of a phase read the next phase's entry, 1325)
+                data = pr_bytes.get(g + getattr(args, 'padtable_shift', PADTABLE_SHIFT))
                 if data is not None and values[g] < 4096:
                     base_addr = table + (values[g] & 0xFFFF) * 8
                     pine.write32(base_addr, int.from_bytes(data[0:4], 'little'))
@@ -2768,8 +2771,8 @@ def main():
     parser.add_argument('--padread', action='store_true', help="state.txt's padread line used even commented out")
     parser.add_argument('--padread-shift', type=int, default=0, metavar='N',
                         help="padread: the port's pad bytes of the frame N after the one PCSX2 plays (a test)")
-    parser.add_argument('--padtable-shift', type=int, default=0, metavar='N',
-                        help="padtable: the table's entry of the clock + N read (a test)")
+    parser.add_argument('--padtable-shift', type=int, default=PADTABLE_SHIFT, metavar='N',
+                        help="padtable: the clock's entry holds the port's pad bytes of the frame N later")
     parser.add_argument('--full', action='store_true',
                         help='--auto-resume: this run from the boot (a whole one), its checkpoints the new ones')
     parser.add_argument('--no-defaults', action='store_true',
