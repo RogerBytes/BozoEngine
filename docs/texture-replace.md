@@ -66,6 +66,9 @@ of a PNG's decode (about 25 ms for Soulcalibur III's 4x pack), and holds a quart
 | video.ini | `texture_pack` | a folder; `off`; unset: `texture_pack` in the user folder when it exists |
 | environment | `PS2X_TEXTURE_PACK` | the same, over the file |
 | Settings window (F2), Video tab | Texture pack | on / off (`texture_pack = off`), applies at once; shown when there is a pack |
+| video.ini | `texture_memory` | the replacements kept decoded on the CPU, in MB (256 to 65536); unset or `auto`: 512 MB, or what the port set (`TextureReplacements::setBudget`) |
+| environment | `PS2X_TEXTURE_MEMORY` | the same, over the file |
+| Settings window (F2), Video tab | Texture pack memory | Auto, 512 MB to 8 GB (a size set by hand listed too), applies at once; shown with the pack, greyed out while it is off |
 | environment | `PS2X_TEXTURE_PACK_RELOAD=1` | lists the folder again every 2 s on its own thread; changed files are read and drawn again (development) |
 | environment | `PS2X_TEXTURE_STATS=1` | logs replacements loaded, refused and kept, with texture memory, every 10 s |
 | environment | `PS2X_TEXTURE_DUMP` | `1` or a folder: the texture dump (above) |
@@ -96,8 +99,9 @@ of a PNG's decode (about 25 ms for Soulcalibur III's 4x pack), and holds a quart
 - A material drawn without mip levels samples a larger copy down to the texture's own size (level k). A minified
   draw then looks as it did, and a magnified one gets the detail. The larger level alone would alias and cost
   bandwidth where the texture is far away.
-- Loaded copies are kept on the CPU up to 512 MB, least recently used dropped first, so a texture drawn again
-  later does not read its file again.
+- Loaded copies are kept on the CPU up to 512 MB (or the Video tab's Texture pack memory, `texture_memory`), least
+  recently used dropped first, so a texture drawn again later does not read its file again. A pack larger than that
+  reads its files again as scenes change; with the memory to spare, a larger budget keeps them.
 
 ## Tests
 
@@ -114,3 +118,7 @@ of a PNG's decode (about 25 ms for Soulcalibur III's 4x pack), and holds a quart
 the dump: off until set, `1`'s folder, each texture once and assets only, every file read back with its identity, the
 index's lines, an earlier run's file kept, a folder that cannot be made, and a dumped file taken back as a pack's 2x
 replacement.
+
+`tests/app/texture_memory_tests.cpp` (no GPU, CI) covers `texture_memory`: `auto` and a size read, wrong values
+(empty, negative, units, too small or too large, hex) leaving the setting as it was, and the Video tab's change applied
+at once: a size sets the budget, `auto` gives back the one the port had set.

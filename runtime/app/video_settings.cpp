@@ -113,6 +113,8 @@ namespace bozo::app::video
                 settings.frameRate = -1;
             settings.renderScale = std::clamp(settings.renderScale, 0.25f, 4.0f);
             settings.gsScale = std::clamp(settings.gsScale, 1, 4);
+            if (settings.textureMemory != 0)
+                settings.textureMemory = std::clamp(settings.textureMemory, 256, 65536);
             if (settings.textureUpscale.factor != 2u && settings.textureUpscale.factor != 4u)
                 settings.textureUpscale.factor = 1u;
             if (settings.textureUpscale.filter != render::UpscaleFilter::Smooth)
@@ -165,6 +167,8 @@ namespace bozo::app::video
                     parseSwitch(value, settings.sharpPixels);
                 else if (name == "texture_pack")
                     settings.texturePack = value;
+                else if (name == "texture_memory")
+                    parseTextureMemory(value, settings.textureMemory);
                 else if (name == "pause_in_background")
                     parseSwitch(value, settings.pauseInBackground);
                 else if (name == "widescreen")
@@ -185,6 +189,24 @@ namespace bozo::app::video
             if (g_disableUpscaleWithPack && !texturePackFolder(settings.texturePack).empty())
                 upscale.factor = 1;
             render::Renderer::instance().setTextureUpscale(upscale);
+        }
+
+        // The texture pack's memory: a size set, the replacements' budget; auto, the budget the engine or the port had before
+        // the first size was set (g_autoBudget, taken then), given back.
+        size_t g_autoBudget = 0;
+        void applyTextureMemory(int megabytes)
+        {
+            auto &replacements = render::TextureReplacements::instance();
+            if (megabytes > 0)
+            {
+                if (g_autoBudget == 0)
+                    g_autoBudget = replacements.budget();
+                replacements.setBudget(static_cast<size_t>(megabytes) << 20);
+            }
+            else if (g_autoBudget != 0)
+                replacements.setBudget(g_autoBudget);
+            std::fprintf(stderr, "[video] texture pack memory %zu MB (%s)\n", replacements.budget() >> 20,
+                         megabytes > 0 ? "set" : "auto");
         }
 
         // The replacements' folder from the setting ("" the user folder's texture_pack if it exists, "off" none), and with
@@ -389,6 +411,24 @@ namespace bozo::app::video
         return level <= 0 ? "off" : level == 1 ? "trilinear" : std::to_string(level) + "x";
     }
 
+    bool parseTextureMemory(const std::string &text, int &megabytes)
+    {
+        if (text == "auto" || text == "0")
+        {
+            megabytes = 0;
+            return true;
+        }
+        if (text.empty() || text.size() > 5 || text.find_first_not_of("0123456789") != std::string::npos)
+            return false;
+        const int n = std::atoi(text.c_str());
+        if (n < 256 || n > 65536)
+            return false;
+        megabytes = n;
+        return true;
+    }
+
+    std::string textureMemoryName(int megabytes) { return megabytes > 0 ? std::to_string(megabytes) : std::string("auto"); }
+
     bool parseAntiAliasing(const std::string &text, int &samples)
     {
         if (text == "off" || text == "0" || text == "1")
@@ -452,6 +492,8 @@ namespace bozo::app::video
             render::parseUpscaleFilter(filter, settings.textureUpscale.filter);
         if (const char *pack = std::getenv("PS2X_TEXTURE_PACK"); pack && *pack)
             settings.texturePack = pack;
+        if (const char *memory = std::getenv("PS2X_TEXTURE_MEMORY"); memory && *memory)
+            parseTextureMemory(memory, settings.textureMemory);
         if (const char *smoothing = std::getenv("PS2X_TEXTURE_SMOOTHING"); smoothing && *smoothing)
             parseTextureSmoothing(smoothing, settings.textureSmoothing);
         if (const char *aa = std::getenv("PS2X_ANTI_ALIASING"); aa && *aa)
@@ -486,6 +528,7 @@ namespace bozo::app::video
         render::Renderer::instance().setAntiAliasing(target.antiAliasing);
         render::Renderer::instance().setSharpPixels(target.sharpPixels);
         applyTexturePack(target.texturePack);
+        applyTextureMemory(target.textureMemory);
         g_current = target;
         publish();
         std::fprintf(stderr, "[video] %dx%d %s, render scale %.2f, frame rate %s, texture upscale %s%s%s (%s)\n", g_current.width,
@@ -631,6 +674,8 @@ namespace bozo::app::video
         render::Renderer::instance().setSharpPixels(g_edited.sharpPixels);
         if (g_edited.texturePack != g_current.texturePack)
             applyTexturePack(g_edited.texturePack);
+        if (g_edited.textureMemory != g_current.textureMemory)
+            applyTextureMemory(g_edited.textureMemory);
         g_current = g_edited;
         publish();
         const auto [w, h] = windowSize();
@@ -663,6 +708,8 @@ namespace bozo::app::video
                 "# made (edge: sharp edges kept, smooth: bicubic; PS2X_TEXTURE_FILTER). texture_pack: a folder of texture\n"
                 "# replacements, <identity>.png files the player made (off: none; unset: texture_pack in this folder when it\n"
                 "# exists; PS2X_TEXTURE_PACK, PS2X_TEXTURE_PACK_RELOAD=1 to read changed files again while playing).\n"
+                "# texture_memory: the pack's textures kept decoded in memory, in MB (256 to 65536; the least recently drawn\n"
+                "# read again from the disk past it) or auto (512 MB, or what the game sets; PS2X_TEXTURE_MEMORY).\n"
                 "# texture_smoothing: off (textures sampled as the console does), trilinear (levels made from them: distant\n"
                 "# textures stop shimmering) or 2x .. 16x (trilinear with that much anisotropic filtering;\n"
                 "# PS2X_TEXTURE_SMOOTHING). anti_aliasing: off, 2x, 4x or 8x (the 3D's edges smoothed with that many samples\n"
@@ -691,6 +738,8 @@ namespace bozo::app::video
             file << "vsync = " << (s.vsync ? "on" : "off") << "\n";
         if (!s.texturePack.empty())
             file << "texture_pack = " << s.texturePack << "\n";
+        if (s.textureMemory != 0) // written only when set (unset: auto)
+            file << "texture_memory = " << textureMemoryName(s.textureMemory) << "\n";
         return static_cast<bool>(file);
     }
 
