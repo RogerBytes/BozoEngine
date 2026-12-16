@@ -64,7 +64,7 @@ KEEP_GOING_MAX = 200  # differences given from the port before the run is stoppe
 PHASE_WAIT = 30  # check_state: frames PCSX2 is played on alone to reach the port's phase
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 3  # raised by hand: every checkpoint dropped (16/12, 3: those after the padtable came on held the 8-pad stub, 595)
+CP_VERSION = 4  # raised by hand: every checkpoint dropped (16/12, 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -1906,16 +1906,25 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if ram_path and getattr(args, '_phase_state', None):
                         with open(ram_path, 'rb') as fh:
                             port_mem = fh.read()
-                        given = 0
+                        given = pointers = 0
                         for s_address, s_size in args._phase_state:
                             have = pine.read_block(s_address, s_size)
                             want = port_mem[s_address:s_address + s_size]
                             for i in range(0, min(len(have), len(want)) - 3, 4):
                                 if have[i:i + 4] != want[i:i + 4]:
-                                    pine.write32(s_address + i, int.from_bytes(want[i:i + 4], 'little'))
+                                    u = int.from_bytes(have[i:i + 4], 'little')
+                                    v = int.from_bytes(want[i:i + 4], 'little')
+                                    # never a pointer of the port's (16/12, tests 591-598: PCSX2's game hung at the
+                                    # first hit after the fight's start, its fighters given the port's heap addresses;
+                                    # the heaps are laid out otherwise on each side)
+                                    if (0x100000 <= v < 0x2000000 and not v & 3) and (u == 0 or (0x100000 <= u < 0x2000000 and not u & 3)):
+                                        pointers += 1
+                                        continue
+                                    pine.write32(s_address + i, v)
                                     given += 1
                         lines.append(f'after the port\'s frame {port_frame}: the game\'s state of the phase\'s start '
-                                     f'given from the port: {given} word(s) (PCSX2 there {waited} frame(s) later)')
+                                     f'given from the port: {given} word(s), {pointers} pointer(s) left as PCSX2 has them '
+                                     f'(PCSX2 there {waited} frame(s) later)')
                     mine = {address: pine.read_block(address, size) for address, size in checks[0]}
                     differ = differing(port_frame)
                     if lagged['times'] <= 40:
