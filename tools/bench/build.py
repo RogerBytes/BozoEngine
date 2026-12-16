@@ -16,6 +16,7 @@ game folder's copied, times kept, nothing deleted. The build's log: runs/<game>/
 import argparse
 import datetime
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -163,11 +164,24 @@ def main():
     # from the game folder's copied with scp (times kept), nothing deleted.
     port = game['port']
     _, _, _, config = port_run.find_game(port.get('lutris_game') or None, port['program'])
-    target = os.path.dirname(config.get('game.exe', ''))
+    target = port_run.game_folder(port, config)
     output = build['output'].replace('\\', '/')
     if args.branch:  # --try: the pull request's build (sc3_build.py --out C:/sc3/build-pr-check)
         output = 'C:/sc3/build-pr-check/' + output.rstrip('/').rsplit('/', 1)[-1]
     skip = set(build.get('skip', []))
+    # A folder of its own ([port] folder): the disc and the ELF the install never copies, linked from the Lutris game's
+    # folder once (the same file, no copy of the disc).
+    lutris_folder = os.path.dirname(config.get('game.exe', ''))
+    if os.path.abspath(target) != os.path.abspath(lutris_folder):
+        os.makedirs(target, exist_ok=True)
+        for name in skip:
+            source, there = os.path.join(lutris_folder, name), os.path.join(target, name)
+            if os.path.isfile(source) and not os.path.exists(there):
+                try:
+                    os.link(source, there)
+                except OSError:
+                    shutil.copy2(source, there)
+                print(f'  {name} linked from {lutris_folder}', flush=True)
     code, listing = ssh(host, f'"{msys2}\\usr\\bin\\find.exe" "{output}" -type f -printf "%s %T@ %P\\n"', timeout=120)
     if code != 0:
         raise SystemExit(f'the build\'s output cannot be listed ({output}): {listing.strip()}')
