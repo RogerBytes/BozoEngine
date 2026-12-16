@@ -3007,7 +3007,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             if dropped:
                 lines.append(f'checkpoints at or after the divergence dropped: {", ".join(map(str, dropped))}')
         except Stuck as e:
-            message = f'STOPPED: {e} -- PCSX2 hung or paused (its picture: the run folder\'s last screenshot)'
+            message = f'STOPPED: {e} -- PCSX2 hung or paused'
+            try:  # what it was doing: its memory, its screen word, a picture
+                os.makedirs(os.path.join(run, 'ram'), exist_ok=True)
+                with open(os.path.join(run, 'ram', 'pcsx2_stuck.bin'), 'wb') as fh:
+                    fh.write(pine.read_block(0, 32 * 1024 * 1024))
+                message += (f'; its screen word 0x{pine.read32(scene_word):x}, its memory in ram/pcsx2_stuck.bin, its '
+                            'phase words ' + ' '.join(f'0x{pine.read32(a):x}' for a, _ in PHASES)
+                            + '; its picture in shots/ (99999)')
+                shot(99999, now=True)
+            except Exception as why:  # noqa: BLE001 (a hung PCSX2 may not answer)
+                message += f' (its memory not read: {why})'
             lines.append(message)
             print('\n' + message, flush=True)
         except Desync as e:
