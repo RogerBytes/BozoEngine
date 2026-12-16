@@ -658,6 +658,7 @@ namespace bozo::net
                 takeReady_ = false;
                 incomingEpoch_ = h.epoch;
                 incomingPlayers_ = o.players;
+                incomingNames_ = o.names;
                 state_ = SessionState::Transferring;
                 text_ = "Receiving the host's state";
                 // Inputs of the old epoch are over.
@@ -813,6 +814,12 @@ namespace bozo::net
 
     // ---- the game's thread ----
 
+    std::array<std::string, 4> Session::names() const
+    {
+        std::lock_guard lock(m_);
+        return names_;
+    }
+
     void Session::beginEpoch(uint32_t frame)
     {
         std::lock_guard lock(m_);
@@ -820,6 +827,7 @@ namespace bozo::net
             return;
         const uint8_t players = config_.host ? offerPlayers_ : incomingPlayers_;
         players_ = players;
+        names_ = config_.host ? offerNames_ : incomingNames_;
         queue_.reset(frame, delay_, players);
         localNewest_ = frame + delay_ - 1;
         localAny_ = true;
@@ -1000,6 +1008,10 @@ namespace bozo::net
         for (const auto &p : peers_)
             players = static_cast<uint8_t>(players | (1u << p->slot));
         offerPlayers_ = players;
+        offerNames_ = {};
+        offerNames_[localSlot_ & 3] = cleanName(config_.name);
+        for (const auto &p : peers_)
+            offerNames_[p->slot & 3] = cleanName(p->name);
         restart_ = false;
         cut_.fill(0);
         const uint64_t now = steadyMs();
@@ -1008,6 +1020,7 @@ namespace bozo::net
             Peer &p = *pp;
             p.sender.begin(packed, raw.size(), frame);
             p.sender.setPlayers(players);
+            p.sender.setNames(offerNames_);
             p.delivered = false;
             p.failed = false;
             p.why.clear();

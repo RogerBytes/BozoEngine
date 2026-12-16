@@ -16,7 +16,10 @@
 namespace bozo::net
 {
     constexpr uint16_t kMagic = 0xB07E;
-    constexpr uint8_t kProtocol = 2; // 2: up to four players, the host relays every player's inputs
+    constexpr uint8_t kProtocol = 3; // 2: up to four players, the host relays every player's inputs; 3: players' names
+    constexpr size_t kNameBytes = 24; // a player's name: at most this many bytes of UTF-8 (longer ones are cut)
+    // A name as it goes on the wire: control characters dropped, cut to kNameBytes at a character's start.
+    std::string cleanName(const std::string &name);
     constexpr size_t kMaxDatagram = 1200; // below every path MTU worth supporting (IPv6's minimum is 1280)
     constexpr size_t kHeaderBytes = 10;
     constexpr uint32_t kMaxInputFrames = 64; // frames one INPUT packet carries at most
@@ -187,6 +190,7 @@ namespace bozo::net
         uint64_t checksum = 0; // of the packed bytes
         uint32_t frame = 0;    // the game frame the state is at (both sides start from it)
         uint8_t players = 0;   // the pad slots of the epoch it starts (a bit each): every machine plays these
+        std::array<std::string, 4> names; // each pad slot's player's name ("" none), the same on every machine
     };
     struct ChunkBody
     {

@@ -888,6 +888,8 @@ namespace bozo::app
                     rh = rw / aspect;
                 renderer.present((static_cast<float>(pw) - rw) * 0.5f, (static_cast<float>(ph) - rh) * 0.5f, rw, rh);
             }
+            setPictureRect((static_cast<float>(pw) - rw) * 0.5f / static_cast<float>(pw), (static_cast<float>(ph) - rh) * 0.5f / static_cast<float>(ph),
+                           rw / static_cast<float>(pw), rh / static_cast<float>(ph));
             ++presents;
             ++ratesPresents;
             if (options.lockstep && options.onPresented) // (interpolating: reported too, so a holding host never stalls)
