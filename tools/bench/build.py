@@ -165,6 +165,8 @@ def main():
     port = game['port']
     _, _, _, config = port_run.find_game(port.get('lutris_game') or None, port['program'])
     target = port_run.game_folder(port, config)
+    if args.branch:  # --try: a pull request's build into the player's game (Lutris's folder), never the bench's own
+        target = os.path.dirname(config.get('game.exe', ''))  # (16/12, 567: it went into the bench's, 568 ran on it)
     output = build['output'].replace('\\', '/')
     if args.branch:  # --try: the pull request's build (sc3_build.py --out C:/sc3/build-pr-check)
         output = 'C:/sc3/build-pr-check/' + output.rstrip('/').rsplit('/', 1)[-1]
