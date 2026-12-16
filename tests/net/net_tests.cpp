@@ -335,6 +335,24 @@ namespace
         std::vector<uint32_t> second;
         slow.due(5010, 500, 100000, second);
         check(first.size() < slow.offer().chunks && first.size() + second.size() < 40, "the sender keeps to its rate");
+
+        // Players' names ride in the offer, cleaned: control characters out, cut at a character's start.
+        OfferBody named = tx.offer();
+        named.players = 0x7;
+        named.names = {"Alice", "", std::string("B\x01ob"), ""};
+        std::vector<uint8_t> datagram = encode(Header{Type::StateOffer, 1, 1}, named);
+        Header h;
+        Reader body(nullptr, 0);
+        OfferBody back;
+        check(decodeHeader(datagram.data(), datagram.size(), h, body) && decode(body, back) && back.names[0] == "Alice" &&
+                  back.names[1].empty() && back.names[2] == "Bob" && back.players == 0x7,
+              "names arrive with the offer");
+        std::string e;
+        for (int i = 0; i < 12; ++i)
+            e += "\xC3\xA9"; // e acute, 2 bytes each: 24 bytes
+        check(cleanName(e + "\xC3\xA9") == e, "a name is cut to 24 bytes");
+        check(cleanName("x" + e) == "x" + e.substr(0, 22), "never inside a character");
+        check(cleanName("  Bob  ") == "Bob", "spaces around a name go");
     }
 
     // ---- the session ----

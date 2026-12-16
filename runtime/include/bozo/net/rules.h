@@ -5,7 +5,10 @@
 // session is live (docs/netplay.md, "Rules while a session is live"). Header only.
 #pragma once
 
+#include <array>
 #include <atomic>
+#include <mutex>
+#include <string>
 
 // Ports test for this to use playerMask() / playerCount() / localPlayer() (engines from 0.7.69: up to four players).
 #define BOZO_NET_PLAYER_MASK 1
@@ -85,5 +88,37 @@ namespace bozo::net
     {
         detail::playerMaskValue().store(mask, std::memory_order_release);
         detail::localSlotValue().store(local, std::memory_order_release);
+    }
+
+    // The name each player chose (the Online co-op tab's "Your name", --net-name), by pad slot: "" for none or outside a
+    // session. The same on every machine from the epoch's start; for what a port shows only (labels), never for what the
+    // game computes. Any thread. (BOZO_NET_PLAYER_NAMES: engines from 0.7.75.)
+#define BOZO_NET_PLAYER_NAMES 1
+    namespace detail
+    {
+        struct Names
+        {
+            std::mutex m;
+            std::array<std::string, 4> names;
+        };
+        inline Names &namesValue()
+        {
+            static Names n;
+            return n;
+        }
+    }
+    inline std::string playerName(int slot)
+    {
+        if (!live() || slot < 0 || slot > 3)
+            return {};
+        auto &n = detail::namesValue();
+        std::lock_guard lock(n.m);
+        return n.names[static_cast<size_t>(slot)];
+    }
+    inline void setPlayerNames(const std::array<std::string, 4> &names)
+    {
+        auto &n = detail::namesValue();
+        std::lock_guard lock(n.m);
+        n.names = names;
     }
 }

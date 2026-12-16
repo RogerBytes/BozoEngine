@@ -49,6 +49,9 @@ namespace bozo::net
         // The players the game takes (2-4, the host included): a host refuses more. A game with four-player play (or a
         // port that gives guests parts of a one-player game) says 4.
         uint8_t maxPlayers = 2;
+        // The file that keeps the player's name between runs (one line of UTF-8; empty: not kept). The Online co-op tab
+        // edits it; a session started without a name of its own (--net-name, HostSettings::name) takes it.
+        std::string nameFile;
     };
 
     struct HostSettings
@@ -57,11 +60,13 @@ namespace bozo::net
         uint8_t delay = 3;         // frames of input delay (1-15)
         uint8_t slot = 0;          // the host's pad slot
         uint16_t hashInterval = 60;
+        std::string name;          // the player's name, shown to the others (playerName)
     };
     struct JoinSettings
     {
         std::string address;       // "1.2.3.4:7777"
         uint8_t slot = 1;          // the pad slot the guest asks for
+        std::string name;          // the player's name, shown to the others (playerName)
     };
 
     struct LockstepStatus
@@ -89,6 +94,10 @@ namespace bozo::net
         // Host: sends the state again now (the Resync button).
         void resync();
         void setAutoRepair(bool on) { autoRepair_ = on; }
+        // The player's name (any thread): shown to the others from the next session's start (playerName). Kept in
+        // NetplayOptions::nameFile.
+        std::string name() const;
+        void setName(const std::string &name);
         // Tests: the datagrams this session sends are dropped / reordered at these percentages.
         void setTestLoss(unsigned dropPercent, unsigned reorderPercent) { testLoss_ = dropPercent, testReorder_ = reorderPercent; }
         // Tests: this machine flips a byte of EE RAM once, when this many frames have ended (the desync detector must find
@@ -127,6 +136,8 @@ namespace bozo::net
         std::shared_ptr<Session> session_;
         std::string message_, exported_;
         std::atomic<bool> autoRepair_{true}, live_{false};
+        mutable std::mutex nameM_;
+        std::string name_;
         // The game's thread only:
         InputQueue *queue_ = nullptr; // the session's
         std::unique_ptr<NetInput> netInput_;
