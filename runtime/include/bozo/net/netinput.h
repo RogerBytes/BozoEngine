@@ -24,7 +24,8 @@ namespace bozo::net
             local_ = local;
             devicePlayer_ = devicePlayer;
         }
-        // The pad slots (0-3) of the two players.
+        // The pad slots (0-3) of the local player and the first other one (every player of the session's epoch reads its
+        // input from the queue).
         void setSlots(int local, int remote)
         {
             localSlot_ = local;

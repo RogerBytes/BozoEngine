@@ -112,7 +112,15 @@ namespace bozo::net
                     ImGui::Text("Joined %s", s.peer.text().c_str());
                 if (st.live)
                 {
-                    ImGui::Text("You are player %d, the other player is player %d", s.localSlot + 1, s.remoteSlot + 1);
+                    if (s.peers.size() <= 1)
+                        ImGui::Text("You are player %d, the other player is player %d", s.localSlot + 1, s.remoteSlot + 1);
+                    else
+                    {
+                        ImGui::Text("You are player %d", s.localSlot + 1);
+                        for (const PeerStatus &p : s.peers)
+                            ImGui::Text("Player %d: %s%s, ping %.0f ms", p.slot + 1, p.address.text().c_str(),
+                                        p.name.empty() ? "" : (" (" + p.name + ")").c_str(), p.rttMs);
+                    }
                     ImGui::Text("Ping %.0f ms, input delay %d frames", s.rttMs, static_cast<int>(s.delay));
                     ImGui::Text("Waited for the other player on %llu frames (%.0f ms)",
                                 static_cast<unsigned long long>(s.stalls), s.stalledMs);

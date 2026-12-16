@@ -51,4 +51,36 @@ namespace bozo::net
 
     inline int remotePlayer() noexcept { return detail::remoteSlotValue().load(std::memory_order_acquire); }
     inline void setRemotePlayer(int player) noexcept { detail::remoteSlotValue().store(player, std::memory_order_release); }
+
+    // Every player of the live session, a bit per pad slot (0x3: players 1 and 2; up to four), 0 outside one, and the
+    // slot this machine plays (-1 outside one). The same on every machine from the frame the session's epoch starts, so a
+    // port that hands parts of the game to players reads them each frame (a player who leaves starts a new epoch without
+    // it). Any thread.
+    namespace detail
+    {
+        inline std::atomic<unsigned> &playerMaskValue() noexcept
+        {
+            static std::atomic<unsigned> mask{0};
+            return mask;
+        }
+        inline std::atomic<int> &localSlotValue() noexcept
+        {
+            static std::atomic<int> slot{-1};
+            return slot;
+        }
+    }
+    inline unsigned playerMask() noexcept { return live() ? detail::playerMaskValue().load(std::memory_order_acquire) : 0u; }
+    inline int playerCount() noexcept
+    {
+        int n = 0;
+        for (unsigned m = playerMask(); m; m &= m - 1)
+            ++n;
+        return n;
+    }
+    inline int localPlayer() noexcept { return live() ? detail::localSlotValue().load(std::memory_order_acquire) : -1; }
+    inline void setPlayers(unsigned mask, int local) noexcept
+    {
+        detail::playerMaskValue().store(mask, std::memory_order_release);
+        detail::localSlotValue().store(local, std::memory_order_release);
+    }
 }

@@ -20,6 +20,7 @@ namespace bozo::net
         // Starts sending `packed` (the offer's frame and raw size are the caller's).
         void begin(std::vector<uint8_t> packed, uint64_t rawBytes, uint32_t frame);
         OfferBody offer() const { return offer_; }
+        void setPlayers(uint8_t players) { offer_.players = players; } // the epoch's players, told in the offer
         bool active() const { return active_; }
         bool done() const { return active_ && base_ >= offer_.chunks; }
         void onAck(const AckBody &a);

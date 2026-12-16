@@ -61,6 +61,7 @@ int main(int argc, char **argv)
     options.gameTag = opt.gameTag;
     options.portVersion = portVersion;
     options.hold = net.hold;
+    options.holdPlayers = net.holdPlayers;
     bozo::net::Lockstep lockstep(host, options);
     if (!net.start(lockstep, error))
     {

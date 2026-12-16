@@ -69,16 +69,21 @@ namespace
         check(w.custom, "other pressures are sent");
         check(fromWire(w).pressure == s.pressure, "custom pressure round trip");
 
-        // An INPUT with frames and hashes.
+        // An INPUT with two players' frames (the host relays) and hashes.
         InputBody in;
         in.link = {123456, 654321, 17};
-        in.ack = 900;
+        in.ackMask = 0x6;
+        in.ack = {0, 900, 905, 0};
         in.hashAck = 840;
-        in.first = 1000;
+        in.blocks.resize(2);
+        in.blocks[0].player = 0, in.blocks[0].first = 1000;
+        in.blocks[1].player = 3, in.blocks[1].first = 998;
         for (uint32_t i = 0; i < 10; ++i)
-            in.frames.push_back(pad(static_cast<uint16_t>(i * 3), static_cast<uint8_t>(i)));
-        in.frames[4].custom = true;
-        in.frames[4].pressure = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+            in.blocks[0].frames.push_back(pad(static_cast<uint16_t>(i * 3), static_cast<uint8_t>(i)));
+        for (uint32_t i = 0; i < 4; ++i)
+            in.blocks[1].frames.push_back(pad(static_cast<uint16_t>(i * 5 + 1), static_cast<uint8_t>(i)));
+        in.blocks[0].frames[4].custom = true;
+        in.blocks[0].frames[4].pressure = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
         in.hashes = {{960, 0xAAAAull, 0xBBBBull}, {1020, 1, 2}};
         const Header h{Type::Input, 0xCAFEF00Du, 7};
         const std::vector<uint8_t> bytes = encode(h, in);
@@ -91,9 +96,36 @@ namespace
             check(h2.type == Type::Input && h2.session == 0xCAFEF00Du && h2.epoch == 7, "header fields");
             check(decode(body, out), "input decodes");
         }
-        check(out.link.sentMs == 123456 && out.link.echoMs == 654321 && out.link.echoAgeMs == 17 && out.ack == 900 &&
-                  out.hashAck == 840 && out.first == 1000 && out.frames == in.frames && out.hashes == in.hashes,
+        check(out.link.sentMs == 123456 && out.link.echoMs == 654321 && out.link.echoAgeMs == 17 && out.ackMask == 0x6 &&
+                  out.ack == in.ack && out.hashAck == 840 && out.blocks.size() == 2 && out.blocks[0].player == 0 &&
+                  out.blocks[0].first == 1000 && out.blocks[0].frames == in.blocks[0].frames && out.blocks[1].player == 3 &&
+                  out.blocks[1].first == 998 && out.blocks[1].frames == in.blocks[1].frames && out.hashes == in.hashes,
               "input fields round trip");
+        {
+            // Three players' full backlogs share one datagram: each gets frames, none is starved.
+            InputBody big;
+            big.blocks.resize(3);
+            for (int k = 0; k < 3; ++k)
+            {
+                big.blocks[static_cast<size_t>(k)].player = static_cast<uint8_t>(k + 1);
+                for (uint32_t i = 0; i < kMaxInputFrames; ++i)
+                {
+                    PadWire w = pad(static_cast<uint16_t>(i), 1);
+                    w.custom = true;
+                    big.blocks[static_cast<size_t>(k)].frames.push_back(w);
+                }
+            }
+            big.hashes = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}, {10, 11, 12}};
+            const std::vector<uint8_t> bb = encode(Header{Type::Input, 1, 1}, big);
+            Reader r(nullptr, 0);
+            Header hb2;
+            InputBody back;
+            check(bb.size() <= kMaxDatagram && decodeHeader(bb.data(), bb.size(), hb2, r) && decode(r, back), "a full backlog fits");
+            bool shared = back.blocks.size() == 3 && back.hashes.size() == 4;
+            for (const InputBlock &b : back.blocks)
+                shared = shared && b.frames.size() >= 8;
+            check(shared, "every player's frames go in it, and the hashes");
+        }
 
         // The handshake bodies.
         HelloBody hello;
@@ -132,7 +164,7 @@ namespace
             Reader r(nullptr, 0);
             InputBody x;
             if (decodeHeader(f.data(), f.size(), h2, r) && decode(r, x))
-                check(x.frames.size() <= kMaxInputFrames && x.hashes.size() <= 8, "a flipped packet stays bounded");
+                check(x.blocks.size() <= 4 && x.hashes.size() <= 8, "a flipped packet stays bounded");
         }
 
         // Builds that may not play together say why.
@@ -380,6 +412,192 @@ namespace
         }
     };
 
+    // A host and n-1 guests (the host relays): every machine must see every other player's exact inputs, frame by frame.
+    struct Group
+    {
+        Session host;
+        std::array<Session, 3> guests;
+        int n = 0;
+        bool give(uint32_t frame, const std::vector<uint8_t> &state, std::vector<int> who)
+        {
+            if (!host.offerState(state, frame))
+                return std::printf("no offer\n"), false;
+            for (int g : who)
+            {
+                std::vector<uint8_t> got;
+                uint32_t at = 0;
+                bool failed = false;
+                // (A state of an older offer may still be there until the new offer arrives: its frame differs.)
+                for (int i = 0; i < 400 && !(guests[static_cast<size_t>(g)].takeState(got, at, 50, failed) && at == frame); ++i)
+                    if (failed)
+                        return false;
+                if (got != state || at != frame)
+                    return std::printf("guest %d: the state differs\n", g), false;
+                guests[static_cast<size_t>(g)].stateLoaded(true, "");
+                guests[static_cast<size_t>(g)].beginEpoch(frame);
+            }
+            std::string why;
+            Session::Delivery d = Session::Delivery::Pending;
+            for (int i = 0; i < 200 && (d = host.delivery(why, 50)) == Session::Delivery::Pending; ++i)
+            {
+            }
+            if (d != Session::Delivery::Done)
+                return std::printf("not delivered (%d): %s\n", static_cast<int>(d), why.c_str()), false;
+            host.beginEpoch(frame);
+            return true;
+        }
+        bool start(int players, unsigned loss, unsigned reorder, uint32_t frame, const std::vector<uint8_t> &state)
+        {
+            n = players;
+            std::string error;
+            SessionConfig hc = hostConfig();
+            hc.maxPlayers = 4;
+            hc.testLoss = loss, hc.testReorder = reorder, hc.testSeed = 3;
+            if (!host.start(hc, error))
+                return std::printf("host: %s\n", error.c_str()), false;
+            std::vector<int> who;
+            for (int g = 0; g < n - 1; ++g)
+            {
+                SessionConfig gc = guestConfig(host.status().port);
+                gc.testLoss = loss, gc.testReorder = reorder, gc.testSeed = 4 + static_cast<uint32_t>(g);
+                gc.wantedSlot = 1; // all ask for player 2: the host gives the next free slots
+                if (!guests[static_cast<size_t>(g)].start(gc, error))
+                    return std::printf("guest: %s\n", error.c_str()), false;
+                // One at a time, so the slots are 2, 3, 4 in order.
+                if (!until([&] { return guests[static_cast<size_t>(g)].status().state == SessionState::Accepted; }, 8000))
+                    return std::printf("no handshake for guest %d\n", g), false;
+                who.push_back(g);
+            }
+            if (!until([&] { return host.needsState() && host.status().peers.size() == static_cast<size_t>(n - 1); }, 8000))
+                return false;
+            return give(frame, state, who);
+        }
+    };
+
+    // Plays frames [from, from + count) on every listed machine at once; each records every player's input of the frame.
+    bool playTogether(std::vector<Session *> machines, uint32_t from, uint32_t count)
+    {
+        std::vector<std::vector<std::array<uint16_t, 4>>> seen(machines.size());
+        const auto play = [&](size_t m)
+        {
+            Session &me = *machines[m];
+            const uint32_t d = me.inputs().delay();
+            const uint8_t mine = me.localSlot();
+            uint32_t next = from + d;
+            for (uint32_t f = from; f < from + count; ++f)
+            {
+                while (next <= f + d)
+                {
+                    libs::PadInputState s;
+                    s.connected = true;
+                    s.buttons = static_cast<uint16_t>((next * (mine + 3)) & 0xFFFF);
+                    me.publishLocal(next, s);
+                    ++next;
+                }
+                if (me.waitFrame(f, nullptr) != Wait::Ready)
+                    return;
+                std::array<uint16_t, 4> row{};
+                for (int p = 0; p < 4; ++p)
+                    row[static_cast<size_t>(p)] = me.inputs().active(p) ? me.inputs().get(p, f).buttons : uint16_t{0xFFFF};
+                seen[m].push_back(row);
+            }
+            me.flush(3000);
+        };
+        std::vector<std::thread> threads;
+        for (size_t m = 1; m < machines.size(); ++m)
+            threads.emplace_back(play, m);
+        play(0);
+        for (auto &t : threads)
+            t.join();
+        const uint8_t players = machines[0]->players();
+        for (size_t m = 0; m < machines.size(); ++m)
+        {
+            if (seen[m].size() != count || machines[m]->players() != players)
+                return std::printf("machine %zu ran %zu of %u frames\n", m, seen[m].size(), count), false;
+            for (uint32_t i = 0; i < count; ++i)
+                for (int p = 0; p < 4; ++p)
+                {
+                    const uint32_t f = from + i;
+                    const uint16_t want = !(players & (1u << p)) ? uint16_t{0xFFFF}
+                                          : i < machines[m]->inputs().delay() ? uint16_t{0}
+                                                                              : static_cast<uint16_t>((f * (p + 3)) & 0xFFFF);
+                    if (seen[m][i][static_cast<size_t>(p)] != want)
+                        return std::printf("machine %zu frame %u player %d: %04x, not %04x\n", m, f, p,
+                                           seen[m][i][static_cast<size_t>(p)], want),
+                               false;
+                }
+        }
+        return true;
+    }
+
+    void group(int players, unsigned loss, unsigned reorder, const char *label)
+    {
+        Group g;
+        const std::vector<uint8_t> state(30000, 9);
+        check(g.start(players, loss, reorder, 200, state), label);
+        std::vector<Session *> all{&g.host};
+        for (int i = 0; i < players - 1; ++i)
+            all.push_back(&g.guests[static_cast<size_t>(i)]);
+        uint8_t mask = 0;
+        for (Session *s : all)
+            mask = static_cast<uint8_t>(mask | (1u << s->localSlot()));
+        check(mask == ((1u << players) - 1) && g.host.players() == mask, "the players take slots 1 to n");
+        check(playTogether(all, 200, 300), "every machine saw every player's exact inputs (relayed by the host)");
+        if (players < 3)
+            return;
+        // The last guest leaves: the others are still there, so the host wants a new epoch without it.
+        Session &last = g.guests[static_cast<size_t>(players - 2)];
+        const uint8_t gone = last.localSlot();
+        last.stop("left");
+        // (Over a lossy link both Byes may be lost: the host then finds out at its 10 s timeout.)
+        check(until([&] { return g.host.needsState() && g.host.status().peers.size() == static_cast<size_t>(players - 2); }, 15000),
+              "a guest leaving asks the host for a new epoch");
+        check(!g.host.ended(), "and the session goes on");
+        std::vector<int> rest;
+        for (int i = 0; i < players - 2; ++i)
+            rest.push_back(i);
+        check(g.give(600, state, rest), "the others take the new state");
+        check(g.host.players() == (mask & ~(1u << gone)), "the new epoch is without the player who left");
+        all.pop_back();
+        check(playTogether(all, 600, 120), "and they play on together");
+    }
+
+    void groupJoinsAndRefusals()
+    {
+        // Two players only (the default): a third is refused with the old reason.
+        {
+            Pair p;
+            check(p.start(0, 0, 0, std::vector<uint8_t>(500, 1)), "a pair");
+            Session third;
+            std::string error;
+            check(third.start(guestConfig(p.host.status().port), error), "a third starts");
+            check(until([&] { return third.ended(); }, 5000) && third.status().text.find("two players") != std::string::npos,
+                  "a third player is refused by a two-player session");
+        }
+        // Four at most.
+        Group g;
+        const std::vector<uint8_t> state(20000, 4);
+        check(g.start(4, 0, 0, 100, state), "four players");
+        Session fifth;
+        std::string error;
+        check(fifth.start(guestConfig(g.host.status().port), error), "a fifth starts");
+        check(until([&] { return fifth.ended(); }, 5000) && fifth.status().text.find("full") != std::string::npos,
+              "a fifth player is refused");
+        // A guest who leaves while the state is on its way: the host is told to give it again (Restart).
+        Group h;
+        check(h.start(3, 0, 0, 100, state), "three players");
+        check(h.host.offerState(std::vector<uint8_t>(400000, 5), 300), "a second state");
+        h.guests[1].stop("left");
+        std::string why;
+        Session::Delivery d = Session::Delivery::Pending;
+        for (int i = 0; i < 100 && (d = h.host.delivery(why, 50)) == Session::Delivery::Pending; ++i)
+        {
+        }
+        check(d == Session::Delivery::Restart, "a guest leaving during a transfer restarts it");
+        check(h.give(301, state, {0}), "and the one left takes the new state");
+        check(h.host.players() == 0x3 && playTogether({&h.host, &h.guests[0]}, 301, 60), "two play on");
+    }
+
     void handshake()
     {
         {
@@ -612,6 +830,10 @@ int main()
         handshake();
         inputsOverLoss(0, 0, "a clean link");
         inputsOverLoss(25, 15, "a link losing 25% and reordering 15%");
+        group(3, 0, 0, "three players on a clean link");
+        group(4, 0, 0, "four players on a clean link");
+        group(4, 20, 10, "four players losing 20% and reordering 10%");
+        groupJoinsAndRefusals();
         stall();
         hashes();
         bigState();

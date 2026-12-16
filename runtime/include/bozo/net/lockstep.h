@@ -39,6 +39,10 @@ namespace bozo::net
         std::function<void(const std::string &)> notify; // a line for the player (app::notify)
         bool autoRepair = true;    // the host resends its state at a desync
         bool hold = false;         // the game waits at its first frame end until the session is on (tests)
+        uint8_t holdPlayers = 0;   // with hold, the host: until this many players are in (0: the first guest is enough)
+        // The players the game takes (2-4, the host included): a host refuses more. A game with four-player play (or a
+        // port that gives guests parts of a one-player game) says 4.
+        uint8_t maxPlayers = 2;
     };
 
     struct HostSettings
@@ -73,7 +77,8 @@ namespace bozo::net
         // The player starts a session (any thread). False with `error` (a port in use, an address that is not one).
         bool startHost(const HostSettings &settings, std::string &error);
         bool startJoin(const JoinSettings &settings, std::string &error);
-        // Leaves the session (any thread): the other player is told, the game goes on alone.
+        // Leaves the session (any thread): the others are told. The host leaving ends it for everyone; a guest leaving, the
+        // host and the other guests go on from a new state without it.
         void leave();
         // Host: sends the state again now (the Resync button).
         void resync();
@@ -135,6 +140,7 @@ namespace bozo::net
     //   --net-delay n       input delay in frames (3)       --net-slot n   the pad slot to play (host 0, guest 1)
     //   --net-hash n        frames between state hashes (60)
     //   --net-hold          hold the game at its first frame until the session is on (headless runs, tests)
+    //   --net-players n     with --net-hold, the host: until n players (itself included) are in
     //   --net-corrupt n     test: flip a byte of EE RAM on this machine at frame n (the detector must report it)
     //   --net-loss p[,r]    test: drop p% of the datagrams, delay r% of them (also BOZO_NET_TEST_LOSS)
     struct CommandLine
@@ -144,6 +150,7 @@ namespace bozo::net
         HostSettings host;
         JoinSettings join;
         bool hold = false;
+        uint8_t holdPlayers = 0;
         unsigned loss = 0, reorder = 0;
         uint64_t corruptAt = 0;
         bool consume(const std::string &arg, const std::function<std::string()> &value);

@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <thread>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -132,6 +133,7 @@ namespace bozo::net
         c.delay = settings.delay;
         c.hostSlot = settings.slot;
         c.hashInterval = settings.hashInterval;
+        c.maxPlayers = options_.maxPlayers;
         c.build = buildOf(options_, frameRate());
         c.testLoss = testLoss_, c.testReorder = testReorder_;
         auto s = std::make_shared<Session>();
@@ -139,7 +141,8 @@ namespace bozo::net
         if (!s->start(c, error))
             return false;
         attach(s);
-        say("Hosting on UDP port " + std::to_string(s->status().port) + ": waiting for the other player.");
+        say("Hosting on UDP port " + std::to_string(s->status().port) + ": waiting for the other player" +
+            (options_.maxPlayers > 2 ? "s (up to " + std::to_string(options_.maxPlayers) + " players)." : "."));
         host_.requestSafePoint();
         return true;
     }
@@ -263,6 +266,7 @@ namespace bozo::net
         setLive(false);
         setGuest(false);
         setRemotePlayer(-1);
+        setPlayers(0, -1);
         hashDue_ = -1;
         waitingSafe_ = false;
         if (s)
@@ -285,12 +289,17 @@ namespace bozo::net
         nextLocal_ = frame + s.inputs().delay();
         hashDue_ = -1;
         live_ = true;
+        netInput_->setSlots(s.localSlot(), s.remoteSlot());
         setRemotePlayer(s.remoteSlot());
+        setPlayers(s.players(), s.localSlot());
         setGuest(!s.config().host);
         setLive(true);
         waitingSafe_ = false;
-        say("Online co-op: playing (you are player " + std::to_string(s.localSlot() + 1) + ", delay " +
-            std::to_string(s.inputs().delay()) + " frames).");
+        int count = 0;
+        for (unsigned m = s.players(); m; m &= m - 1)
+            ++count;
+        say("Online co-op: playing (you are player " + std::to_string(s.localSlot() + 1) +
+            (count > 2 ? " of " + std::to_string(count) : std::string()) + ", delay " + std::to_string(s.inputs().delay()) + " frames).");
     }
 
     void Lockstep::hostGiveState(Session &s)
@@ -318,18 +327,29 @@ namespace bozo::net
             teardown(std::string("the state could not be saved: ") + e.what());
             return;
         }
-        if (!s.offerState(a.data(), frame))
+        for (bool offered = false;;)
         {
-            teardown("the other player is gone");
-            return;
-        }
-        say("Sending the state to the other player.");
-        for (;;)
-        {
+            if (!offered)
+            {
+                // Again after a Restart: a guest joined or left while the state was on its way (the same state, the same
+                // frame: the game has not moved).
+                if (!s.offerState(a.data(), frame))
+                {
+                    teardown("the other player is gone");
+                    return;
+                }
+                say(s.status().peers.size() > 1 ? "Sending the state to the other players." : "Sending the state to the other player.");
+                offered = true;
+            }
             std::string why;
             const Session::Delivery d = s.delivery(why, 50);
             if (d == Session::Delivery::Done)
                 break;
+            if (d == Session::Delivery::Restart)
+            {
+                offered = false;
+                continue;
+            }
             if (d == Session::Delivery::Failed)
             {
                 teardown(why.empty() ? "the other player did not get the state" : why);
@@ -481,8 +501,18 @@ namespace bozo::net
                 host_.requestSafePoint();
             if (options_.hold && !entered_)
             {
-                // Held until the session is on: wait for the state to give or take (or the end), a few ms at a time.
-                while (!host_.stopping() && !s->waitAttention(50))
+                // Held until the session is on: wait for the state to give or take (or the end), a few ms at a time; a host
+                // asked for more players waits until they are all in, so every one starts at the same frame.
+                const auto ready = [&]
+                {
+                    if (!s->waitAttention(50))
+                        return false;
+                    if (s->ended() || !s->config().host || s->status().peers.size() + 1 >= options_.holdPlayers)
+                        return true;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                    return false;
+                };
+                while (!host_.stopping() && !ready())
                 {
                 }
                 host_.requestSafePoint();
@@ -559,6 +589,8 @@ namespace bozo::net
             host.hashInterval = static_cast<uint16_t>(std::stoul(value()));
         else if (arg == "--net-hold")
             hold = true;
+        else if (arg == "--net-players")
+            holdPlayers = static_cast<uint8_t>(std::stoul(value()));
         else if (arg == "--net-corrupt")
             corruptAt = std::stoull(value());
         else if (arg == "--net-loss")
