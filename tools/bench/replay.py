@@ -397,6 +397,19 @@ def load_phases(path):
     return out
 
 
+def load_phase_state(path):
+    """[(address, bytes)] of the game's state given from the port when PCSX2 reaches a phase later than the port
+    (games/<game>/state.txt: "phasestate <address> <bytes> [what]"; 16/12, tests 575-577: the match's intro 6 or 7
+    frames longer in PCSX2, its loads, the fighters then otherwise at the fight's start)."""
+    out = []
+    if os.path.isfile(path):
+        for line in open(path, encoding='utf-8'):
+            m = re.match(r'phasestate\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', line)
+            if m:
+                out.append((int(m.group(1), 16), int(m.group(2), 16)))
+    return out
+
+
 def load_vblank(path):
     """[address] of the game's count of vertical blanks (games/<game>/state.txt: "vblank <address> [<address>...]
     [what]"): +1 a field in both, but now and then +2 in a frame of the port (its accounting of a frame's cycles, 14/12:
@@ -1702,6 +1715,23 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     phase_seen['waited_at'] = port_frame
                     lagged['frames'] += waited
                     lagged['times'] += 1
+                    # the game's state of the phase's start given from the port (state.txt "phasestate"): PCSX2's
+                    # longer intro (its loads) leaves its fighters otherwise when the fight starts (tests 575-577)
+                    phase_ram = getattr(args, '_phase_ram', {})
+                    ram_path = next((phase_ram[port_frame - d] for d in range(4) if port_frame - d in phase_ram), None)
+                    if ram_path and getattr(args, '_phase_state', None):
+                        with open(ram_path, 'rb') as fh:
+                            port_mem = fh.read()
+                        given = 0
+                        for s_address, s_size in args._phase_state:
+                            have = pine.read_block(s_address, s_size)
+                            want = port_mem[s_address:s_address + s_size]
+                            for i in range(0, min(len(have), len(want)) - 3, 4):
+                                if have[i:i + 4] != want[i:i + 4]:
+                                    pine.write32(s_address + i, int.from_bytes(want[i:i + 4], 'little'))
+                                    given += 1
+                        lines.append(f'after the port\'s frame {port_frame}: the game\'s state of the phase\'s start '
+                                     f'given from the port: {given} word(s) (PCSX2 there {waited} frame(s) later)')
                     mine = {address: pine.read_block(address, size) for address, size in checks[0]}
                     differ = differing(port_frame)
                     if lagged['times'] <= 40:
@@ -3121,6 +3151,28 @@ def main():
                 clock_values[f] = int.from_bytes(data[a & 3:(a & 3) + size], 'little')
         lines.append('match screens ' + ', '.join(f'0x{anchors[k][1]:x}' for k in sorted(match_screens))
                      + f': the clock 0x{a:x} watched at {len(clock_values)} frames')
+        # The port's whole memory at each frame a phase word changes in the match (state.txt "phasestate"): what
+        # PCSX2 is given when it reaches that phase later (check_state)
+        args._phase_state = load_phase_state(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+        args._phase_ram = {}
+        phase_frames = set()
+        for p_address, p_size in PHASES:
+            before = None
+            for f in sorted(check_values):
+                value = None
+                for b, data in check_values[f].items():
+                    if b <= p_address < b + len(data):
+                        value = data[p_address - b:p_address - b + p_size]
+                if value is not None and before is not None and value != before:
+                    phase_frames.add(f)
+                before = value if value is not None else before
+        if args._phase_state and phase_frames:
+            print('the port, run 5 (its memory at the match\'s phase changes) ...', flush=True)
+            run5, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-5', ram=sorted(phase_frames))
+            args._phase_ram = {f: os.path.join(run5, 'ram', f'ram_{f}.bin') for f in phase_frames
+                               if os.path.isfile(os.path.join(run5, 'ram', f'ram_{f}.bin'))}
+            lines.append('the match\'s phase changes in the port: ' + ', '.join(str(f) for f in sorted(phase_frames))
+                         + f' ({len(args._phase_ram)} memories kept)')
     random_at, random_anchor = {}, {}
     # A0 (14/12): the menus checked too, press by press: the game's data as the port had it before each press of the
     # screens before the match, compared with PCSX2's at the same press (menu_check)

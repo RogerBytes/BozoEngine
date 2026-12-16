@@ -93,3 +93,8 @@ check 0x4f2ee0 0x20 intro-step
 phase 0x4f2ee8 0x4 intro-step
 check 0x4f30b0 0x10 intro-step-2
 check 0x50e938 0x10 intro-step-3
+# The fighters' state given from the port when PCSX2 reaches a phase of the match later (16/12, tests 575-577: the
+# intro's step 6 to 7, the fight's start, 6 or 7 frames later in PCSX2 by its loads; the fighters' counters then that
+# many frames apart): from fighter 1's block to fighter 2's end (0x4b7a64 .. 0x4d926c seen apart), not the pad's
+# struct (0x473310) nor the phase words (0x4f2ee8).
+phasestate 0x4b5000 0x3d000 fighters
