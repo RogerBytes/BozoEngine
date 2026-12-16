@@ -70,7 +70,7 @@ PHASE_WAIT_MAX = 900  # frames PCSX2 is played on alone at most to reach the por
 # before the next fight's intro at 4096 longer than 30 frames in PCSX2, the rest of the recording a few frames apart)
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 9  # raised by hand: every checkpoint dropped (16/12, 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
+CP_VERSION = 10  # raised by hand: every checkpoint dropped (16/12, 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -405,13 +405,17 @@ def padtable_tick_stub(tick, table):
             0x03E00008, 0x24020001]             # jr ra; addiu v0, zero, 1
 
 
-def padtable_read_stub(table):
+def padtable_read_stub(table, frame_counter=None):
     """--pad-key read's stub: player 1's reads counted (the word 16 bytes before the table), the entry the count & 0xFFF:
     the port's pads taken one per read, in order, as the TAS tools carry a movie from one emulator to another (a read
     the game skips while it loads takes nothing)."""
     th, tl = ((table + 0x8000) >> 16) & 0xFFFF, table & 0xFFFF
     return [0x3C0A0000 | th, 0x254A0000 | tl,          # lui t2, hi(table); addiu t2, t2, lo(table)
             0x8D4CFFF0, 0x258C0001, 0xAD4CFFF0,        # lw t4, -16(t2); addiu t4, t4, 1; sw t4, -16(t2)
+            ] + ([0x3C0B0000 | (((frame_counter + 0x8000) >> 16) & 0xFFFF),  # lui t3, hi(frame counter)
+                  0x8D6B0000 | (frame_counter & 0xFFFF),                   # lw t3, lo(frame counter)(t3)
+                  0xAD4BFFEC]                                              # sw t3, -20(t2): the frame of this read
+                 if frame_counter is not None else []) + [
             0x31890000 | PADTABLE_MASK, 0x000948C0, 0x01494821,  # andi t1, t4, mask; sll t1, t1, 3; addu t1, t2, t1
             0x8D2B0000, 0x8D2C0004,                    # lw t3, 0(t1); lw t4, 4(t1)
             0xACCB0000, 0xACCC0004,                    # sw t3, 0(a2); sw t4, 4(a2)
@@ -2202,7 +2206,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 lines.append(f'padtable: the stub already in place (a checkpoint\'s), kept as it is')
             if not padtab['on']:
                 by_read = getattr(args, 'pad_key', 'clock') == 'read'
-                stub_words = (padtable_read_stub(table) if by_read else
+                stub_words = (padtable_read_stub(table, hold) if by_read else
                               padtable_hold_stub(clock, hold, table) if hold is not None else
                               padtable_tick_stub(tick, table) if tick is not None else padtable_stub(clock, table))
                 pine.write32(table - 32, 0xFFFF)  # no clock kept yet
@@ -2257,11 +2261,22 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 # then not the port's)
                 wait_mark = phase_seen.get('waited_at')
                 if padtab.get('anchor') is None or padtab.get('anchor_wait') != wait_mark:
-                    padtab['anchor'] = (pine.read32(table - 16), at)
+                    # (16/12, tests 622/627: the read count taken at a pause, the frame's read done or not yet: anchored
+                    # a read apart from one run to the next, a stop at 1336 in one of two runs) the count corrected by
+                    # the frame counter the stub kept at its last read: d = the counter now - then, its usual value c
+                    # (the mode of the 25-frame samples, 0 before any)
+                    r_last = pine.read32(table - 16)
+                    d = (pine.read32(hold) - pine.read32(table - 20)) & 0xFFFFFFFF if hold is not None else 0
+                    seen = padtab.setdefault('d_seen', {})
+                    c = max(seen, key=seen.get) if seen else 0
+                    if d > 4:  # no read kept yet (a stub of a checkpoint without it), or a load: as before
+                        d = c
+                    padtab['anchor'] = (r_last + (d - c), at)
                     padtab['anchor_wait'] = wait_mark
                     if padtab.get('anchors_said', 0) < 20:
                         padtab['anchors_said'] = padtab.get('anchors_said', 0) + 1
-                        lines.append(f'padtable: by read, the port\'s frame {at} on PCSX2\'s read {padtab["anchor"][0] + 1}')
+                        lines.append(f'padtable: by read, the port\'s frame {at} on PCSX2\'s read {padtab["anchor"][0] + 1} '
+                                     f'(the count {r_last}, frames since its last read {d}, usually {c})')
                 r0, g0 = padtab['anchor']
                 for g in range(at - PADTABLE_WINDOW, at + PADTABLE_WINDOW + 1):
                     data = pr_bytes.get(g + shift)
@@ -2317,8 +2332,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             if counter is not None and at % 25 == 0 and padtab.get('polls_said', 0) < 80:
                 # the TAS question (16/12): does the game read the pad on every frame, while it loads too?
                 padtab['polls_said'] = padtab.get('polls_said', 0) + 1
-                lines.append(f'padtable: at the port\'s frame {at}, PCSX2\'s frame counter {pine.read32(counter)}, its pad '
-                             f'reads {pine.read32(table - 16)}')
+                fc, fr = pine.read32(counter), pine.read32(table - 20)
+                if getattr(args, 'pad_key', 'clock') == 'read' and 0 <= fc - fr <= 4:
+                    seen = padtab.setdefault('d_seen', {})
+                    seen[fc - fr] = seen.get(fc - fr, 0) + 1
+                lines.append(f'padtable: at the port\'s frame {at}, PCSX2\'s frame counter {fc}, its pad '
+                             f'reads {pine.read32(table - 16)} (the last at its frame {fr})')
             jump = at in values and at - 1 in values and (values[at] - values[at - 1]) & 0xFFFF != 1
             if jump and padtab['tables'] < 20:
                 padtab['tables'] += 1
