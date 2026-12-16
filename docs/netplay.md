@@ -98,8 +98,10 @@ offer names the epoch's players, so every machine plays exactly those slots from
 on failure), both call `beginEpoch(frame)` and go on from that frame with the input queue reset. The same path serves
 the first join, a later guest joining (the guests already playing take the state too), a guest leaving while others stay
 (they go on from a state without it: only that way does its input end at the same frame everywhere), a desync repair, the
-*Resync* button and the host's F7 (a state load by the host is offered to the guests as a new epoch). A guest who joins or
-leaves while a state is on its way makes the host give it again (`Session::Delivery::Restart`). The host leaving ends the
+*Resync* button and the host's F7 (a state load by the host is offered to the guests as a new epoch). A guest who leaves
+while playing first has its last inputs played (the host keeps relaying what it sent); the new epoch starts at the first
+frame it lacks, so every machine runs the same frames. A guest who joins or leaves while a state is on its way makes
+the host give it again (`Session::Delivery::Restart`). The host leaving ends the
 session for everyone; the last guest leaving ends it as with two players (the frames whose inputs arrived still play).
 Packets of an older epoch are ignored. The state is the whole save state of `docs/save-states.md`, so
 it works for a guest that has only just started its process (a state loads in a new process).

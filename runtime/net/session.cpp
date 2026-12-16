@@ -252,8 +252,9 @@ namespace bozo::net
     void Session::dropPeer(size_t index, const std::string &text, bool tellIt)
     {
         // (the lock is held; the host) A guest left. The last one ends the session as with two players (what it sent
-        // still plays); with others left, they go on from a new state without it (its inputs end at the same frame
-        // everywhere only that way).
+        // still plays). With others left, what it sent still plays too (the host goes on relaying it); at the first
+        // frame it lacks, they go on from a new state without it (its inputs end at the same frame everywhere only that
+        // way: waitFrame).
         if (index >= peers_.size())
             return;
         Peer &p = *peers_[index];
@@ -267,13 +268,13 @@ namespace bozo::net
             end(text, false, false);
             return;
         }
+        if (wasPlaying && state_ == SessionState::Running)
+            cut_[p.slot & 3] = std::max(queue_.nextMissing(p.slot), queue_.start() + delay_);
         peers_.erase(peers_.begin() + static_cast<std::ptrdiff_t>(index));
         remoteSlot_ = peers_.front()->slot;
         text_ = who + " left: " + text;
         if (inTransfer)
             restart_ = true;
-        if (wasPlaying && !needState_.exchange(true))
-            requestReason_ = who + " left";
         cv_.notify_all();
         attention();
     }
@@ -832,6 +833,7 @@ namespace bozo::net
         if (desynced_)
             ++repairs_;
         desynced_ = false;
+        desyncTaken_ = true; // a mismatch found before this state (another guest's of the same frame) is repaired too
         state_ = SessionState::Running;
         text_ = bitCount(players) > 2 ? "Playing (" + std::to_string(bitCount(players)) + " players)" : "Playing";
         const uint64_t now = steadyMs();
@@ -896,6 +898,21 @@ namespace bozo::net
             }
             if (needState_.load() || incoming_.load())
             {
+                result = Wait::Interrupted;
+                break;
+            }
+            bool cut = false;
+            for (int s = 0; s < 4; ++s)
+                if (cut_[static_cast<size_t>(s)] && frame >= cut_[static_cast<size_t>(s)])
+                {
+                    // A guest who left: its last input has played, the others go on from a new state without it.
+                    requestReason_ = "player " + std::to_string(s + 1) + " left";
+                    cut = true;
+                }
+            if (cut)
+            {
+                cut_.fill(0);
+                needState_ = true;
                 result = Wait::Interrupted;
                 break;
             }
@@ -969,6 +986,7 @@ namespace bozo::net
             players = static_cast<uint8_t>(players | (1u << p->slot));
         offerPlayers_ = players;
         restart_ = false;
+        cut_.fill(0);
         const uint64_t now = steadyMs();
         for (auto &pp : peers_)
         {

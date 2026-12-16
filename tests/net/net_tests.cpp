@@ -545,13 +545,25 @@ namespace
         check(playTogether(all, 200, 300), "every machine saw every player's exact inputs (relayed by the host)");
         if (players < 3)
             return;
-        // The last guest leaves: the others are still there, so the host wants a new epoch without it.
+        // The last guest leaves: the others are still there. What it sent still plays (frames up to 502, its delay ahead);
+        // at the first frame it lacks the host wants a new epoch without it.
         Session &last = g.guests[static_cast<size_t>(players - 2)];
         const uint8_t gone = last.localSlot();
         last.stop("left");
         // (Over a lossy link both Byes may be lost: the host then finds out at its 10 s timeout.)
-        check(until([&] { return g.host.needsState() && g.host.status().peers.size() == static_cast<size_t>(players - 2); }, 15000),
-              "a guest leaving asks the host for a new epoch");
+        check(until([&] { return g.host.status().peers.size() == static_cast<size_t>(players - 2); }, 15000), "the host drops the guest who left");
+        Wait w = Wait::Ready;
+        uint32_t stoppedAt = 0;
+        for (uint32_t f = 500; f < 520 && w == Wait::Ready; ++f)
+        {
+            libs::PadInputState s;
+            g.host.publishLocal(f + g.host.inputs().delay(), s);
+            const auto began = std::chrono::steady_clock::now();
+            w = g.host.waitFrame(f, [&] { return std::chrono::steady_clock::now() - began > std::chrono::seconds(3); });
+            stoppedAt = f;
+        }
+        check(w == Wait::Interrupted && g.host.needsState() && stoppedAt == 500 + g.host.inputs().delay(),
+              "its inputs play to their end, then the host asks for a new epoch");
         check(!g.host.ended(), "and the session goes on");
         std::vector<int> rest;
         for (int i = 0; i < players - 2; ++i)

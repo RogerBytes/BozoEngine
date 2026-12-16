@@ -249,6 +249,9 @@ namespace bozo::net
         std::atomic<bool> needState_{false}, incoming_{false};
         uint8_t offerPlayers_ = 0;  // the host: the players of the epoch being given
         bool restart_ = false;      // the host: a guest of the transfer left, give the state again
+        // The host: a guest who left while playing: its inputs still play up to this frame (the first it lacks), then
+        // a new epoch without it begins (0: no one left).
+        std::array<uint32_t, 4> cut_{};
         StateReceiver receiver_;
         bool takeReady_ = false;
         uint16_t incomingEpoch_ = 0;
