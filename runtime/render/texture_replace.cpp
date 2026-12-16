@@ -507,6 +507,12 @@ namespace bozo::render
         m_state->trim();
     }
 
+    size_t TextureReplacements::budget() const
+    {
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        return m_state->budget;
+    }
+
     TextureReplacements::Stats TextureReplacements::stats() const
     {
         std::lock_guard<std::mutex> lock(m_state->mutex);

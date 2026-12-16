@@ -69,6 +69,7 @@ namespace bozo::render
         // Tests and checks: returns once the queue is empty and no worker is busy.
         void waitIdle();
         void setBudget(size_t bytes); // loaded copies kept on the CPU, least recently used dropped first (512 MB)
+        size_t budget() const;
         struct Stats
         {
             uint64_t files = 0, loaded = 0, refused = 0, found = 0;
