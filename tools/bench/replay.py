@@ -2059,13 +2059,32 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         wanted[(now + g - at) & 0xFFF] = data
             near = sorted((g for g in range(at - PADTABLE_WINDOW, at + PADTABLE_WINDOW + 1) if g in values),
                           key=lambda g: (-abs(g - at), g > at)) if tick is None else []  # a tie: the later frame's
-            for g in near:  # the farthest first: the nearest frame's bytes last, kept
+            if hold is not None:
+                # padhold: a frame's bytes also for the later entries of its clock value (d up to 7), PCSX2 holding a
+                # clock the port did not (its lag) reading the last frame's, as by the clock alone (test 584); a
+                # later frame of the same run its own entries on; runs of the same value, the nearest to `at` kept
+                best = {}
+                for g in sorted(g for g in range(at - PADTABLE_WINDOW, at + PADTABLE_WINDOW + 1) if g in values):
+                    data = pr_bytes.get(g + shift)
+                    if data is None:
+                        continue
+                    d0 = (padhold_index(values, g) - values[g] * 8) & 7
+                    r = g - d0
+                    while r - 1 in values and values[r - 1] == values[g]:
+                        r -= 1
+                    e = g
+                    while e + 1 in values and values[e + 1] == values[g]:
+                        e += 1
+                    far = 0 if r <= at <= e else min(abs(r - at), abs(e - at))
+                    for d in range(d0, 8):
+                        index = (values[g] * 8 + d) & 0xFFF
+                        old = best.get(index)
+                        if old is None or far < old[0] or (far == old[0] and g > old[1]):
+                            best[index] = (far, g, data)
+                wanted = {index: v[2] for index, v in best.items()}
+            for g in near if hold is None else []:  # the farthest first: the nearest frame's bytes last, kept
                 data = pr_bytes.get(g + shift)
-                if data is None:
-                    continue
-                if hold is not None:
-                    wanted[padhold_index(values, g)] = data
-                elif values[g] < 4096:
+                if data is not None and values[g] < 4096:
                     wanted[values[g] & 0xFFFF] = data
             changed = 0
             for index, data in wanted.items():
