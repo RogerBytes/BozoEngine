@@ -907,6 +907,7 @@ namespace bozo::host
         soundDue_.store(false, std::memory_order_relaxed);
         ++stats_.frames;
         framesEnded_.store(stats_.frames, std::memory_order_relaxed);
+        bozo::benchFrameEnd(stats_.frames + 1); // the bench's watches: the frame now under way (the port's frame N+1)
         // The press to picture latency: the frame that read the press, done.
         if (app::debug::pressFrame.load(std::memory_order_acquire) == stats_.frames)
             app::debug::pressDoneNs.store(frameEndNs_.load(std::memory_order_relaxed), std::memory_order_relaxed);

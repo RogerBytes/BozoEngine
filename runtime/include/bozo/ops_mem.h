@@ -75,9 +75,24 @@ namespace bozo
     // calls an access (bozo_memory_slow, GuestMemory::flatOffset). The same bytes either way.
     constexpr uint32_t kScratchpadAt = 0x70000000u, kScratchpadSize = 0x4000u, kScratchpadInFlat = 0x2000000u;
 
+    // Bench option (PS2X_READ_WATCH_FN=<function>:<first frame>-<last frame>, hexadecimal then decimal; off without it):
+    // each load the guest function makes (ctx->pc, set at its entry) during those frames logged with its value: what a
+    // function read when it wrote a word that differs (tools/bench, the trace of a difference).
+    extern uint32_t g_readWatchFn;
+    extern uint64_t g_benchFrame;
+    void readWatched(R5900Context *ctx, uint32_t addr, uint32_t size, const void *value);
+    void benchFrameEnd(uint64_t frames);
+
     template <typename T>
     BOZO_INLINE T load(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr)
     {
+        if (BOZO_UNLIKELY(g_readWatchFn != 0 && ctx->pc == g_readWatchFn))
+        {
+            T v{};
+            if (addr <= kRamSize - sizeof(T))
+                v = loadRaw<T>(rdram + addr);
+            readWatched(ctx, addr, sizeof(T), &v);
+        }
         if (BOZO_LIKELY(addr <= kRamSize - sizeof(T)))
             return loadRaw<T>(rdram + addr);
         if (BOZO_LIKELY(addr - kScratchpadAt <= kScratchpadSize - sizeof(T)))
@@ -111,6 +126,8 @@ namespace bozo
     inline void load128(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, void *out)
     {
         addr &= ~15u;
+        if (BOZO_UNLIKELY(g_readWatchFn != 0 && ctx->pc == g_readWatchFn) && addr < kRamSize)
+            readWatched(ctx, addr, 16u, rdram + addr);
         if (BOZO_LIKELY(addr < kRamSize))
         {
             std::memcpy(out, rdram + addr, 16);

@@ -1226,6 +1226,10 @@ namespace bozo
 {
     // PS2X_WRITE_WATCH=<address>:<bytes> (hexadecimal; the bench, tools/bench): see ops_mem.h. Read once at start-up.
     uint32_t g_writeWatchAt = 0, g_writeWatchBytes = 0;
+    uint32_t g_readWatchFn = 0;
+    uint64_t g_benchFrame = 1;
+    static uint64_t g_readWatchFirst = 0, g_readWatchLast = 0;
+    static uint32_t g_readWatchFnSet = 0;
 
     namespace
     {
@@ -1242,14 +1246,45 @@ namespace bozo
                                  g_writeWatchAt, g_writeWatchBytes);
                 }
             }
+            // PS2X_READ_WATCH_FN=<function>:<first>-<last> (see ops_mem.h): armed by benchFrameEnd on those frames only
+            if (const char *e = std::getenv("PS2X_READ_WATCH_FN"))
+            {
+                char *end = nullptr;
+                const unsigned long fn = std::strtoul(e, &end, 16);
+                if (end != e && *end == ':')
+                {
+                    g_readWatchFnSet = static_cast<uint32_t>(fn);
+                    g_readWatchFirst = std::strtoull(end + 1, &end, 10);
+                    g_readWatchLast = *end == '-' ? std::strtoull(end + 1, nullptr, 10) : g_readWatchFirst;
+                    std::fprintf(stderr, "[bench] reads of function 0x%08x logged on frames %llu-%llu (PS2X_READ_WATCH_FN)\n",
+                                 g_readWatchFnSet, static_cast<unsigned long long>(g_readWatchFirst),
+                                 static_cast<unsigned long long>(g_readWatchLast));
+                }
+            }
             return true;
         }();
     }
 
+    // The host's frame end (free_host.cpp): the frame the next one is, the read watch armed on its frames.
+    void benchFrameEnd(uint64_t frames)
+    {
+        g_benchFrame = frames;
+        g_readWatchFn = (g_readWatchFnSet && frames >= g_readWatchFirst && frames <= g_readWatchLast) ? g_readWatchFnSet : 0;
+    }
+
+    void readWatched(R5900Context *ctx, uint32_t addr, uint32_t size, const void *value)
+    {
+        uint32_t w[4] = {};
+        std::memcpy(w, value, size < 16 ? size : 16);
+        std::fprintf(stderr, "[bench] read 0x%08x size %u value 0x%08x %08x %08x %08x frame %llu by function 0x%08x\n",
+                     addr, size, w[0], w[1], w[2], w[3], static_cast<unsigned long long>(g_benchFrame), ctx->pc);
+    }
+
     void writeWatched(R5900Context *ctx, uint32_t addr, uint32_t size, uint64_t value)
     {
-        std::fprintf(stderr, "[bench] write 0x%08x size %u value 0x%llx by function 0x%08x from 0x%08x\n", addr, size,
-                     static_cast<unsigned long long>(value), ctx->pc, ctx->r[31].uw[0]);
+        std::fprintf(stderr, "[bench] write 0x%08x size %u value 0x%llx by function 0x%08x from 0x%08x frame %llu\n", addr,
+                     size, static_cast<unsigned long long>(value), ctx->pc, ctx->r[31].uw[0],
+                     static_cast<unsigned long long>(g_benchFrame));
     }
 
     void writeWatchedNative(R5900Context *ctx, uint32_t addr, uint32_t size)
