@@ -11,7 +11,6 @@
 #include "bozo/ops_mem.h"
 #include "bozo/runtime_api.h"
 
-#include <cstdlib>
 #include <cstring>
 
 #if !defined(BOZO_PS2F_EXACT_ONLY) && (defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64))
@@ -34,14 +33,6 @@ namespace bozo::vu0
     BOZO_INLINE Vec bc(const Vec &t, uint32_t field) { return broadcast(t.u[field]); }
 
     // ---- Arithmetic of one field ----
-    // PS2X_VU0_ADD=truncate: VU0's adder as the FPU's (one guard bit, then truncation, ops_fpu.h) instead of rounding to
-    // nearest even. A comparison setting, off by default: PCSX2 rounds VU0's sums toward zero; with it the port's sums
-    // can be set beside PCSX2's (16/12, the bench: the computer fighter's floats, computed with VU0 sums and outer
-    // products, apart from PCSX2's by a few hundred units in the last place from frame 1624 of a recorded match).
-    inline const bool kAddTruncate = [] {
-        const char *e = std::getenv("PS2X_VU0_ADD");
-        return e && std::strcmp(e, "truncate") == 0;
-    }();
     // VU0's adder rounds to nearest even (unlike the FPU's, ops_fpu.h); its multiplier is the FPU's.
     // A result below the smallest normal becomes zero without the U flag (a sum that cancels, a product of a tiny
     // factor): the reference never sets U (nor its sticky bit) in TMB's runs (match1p #41542199: vu0MulMatrix3x3's
@@ -50,14 +41,14 @@ namespace bozo::vu0
     inline uint32_t addf(uint32_t a, uint32_t b, uint32_t &fl)
     {
         uint32_t f = 0;
-        const uint32_t r = kAddTruncate ? ps2f::add(a, b, f) : ps2f::addNearest(a, b, f);
+        const uint32_t r = ps2f::addNearest(a, b, f);
         fl |= f & ~(ps2f::kFlagU | ps2f::kFlagSU);
         return r;
     }
     inline uint32_t subf(uint32_t a, uint32_t b, uint32_t &fl)
     {
         uint32_t f = 0;
-        const uint32_t r = kAddTruncate ? ps2f::sub(a, b, f) : ps2f::subNearest(a, b, f);
+        const uint32_t r = ps2f::subNearest(a, b, f);
         fl |= f & ~(ps2f::kFlagU | ps2f::kFlagSU);
         return r;
     }
@@ -175,8 +166,6 @@ namespace bozo::vu0
         template <Op op>
         BOZO_INLINE bool fmac(R5900Context *ctx, Vec &d, const Vec &acc, const Vec &s, const Vec &t, uint32_t dest)
         {
-            if (op != Op::Mul && kAddTruncate) // the sums field by field (addf / subf)
-                return false;
             const __m128i S = load(s), T = load(t), on = lanes(dest);
             __m128i bad = _mm_setzero_si128(), R;
             if constexpr (op == Op::Add)
