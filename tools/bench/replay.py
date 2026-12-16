@@ -65,10 +65,12 @@ PHASE_GIVE_WORDS = 16  # (16/12, 578: 10 at 1327, the six intro flags of 1295 ag
 STUCK_ADVANCES = 5  # frame advances in a row with PCSX2's frame counter still: a stop (Stuck)
 STUCK_SECONDS = 60
 KEEP_GOING_MAX = 100000  # differences given from the port before the run is stopped (--no-keep-going: at the first); all counted and reported
-PHASE_WAIT = 30  # check_state: frames PCSX2 is played on alone to reach the port's phase
+PHASE_WAIT = 30  # check_state: frames looked back for the phase word's value before the port's change
+PHASE_WAIT_MAX = 900  # frames PCSX2 is played on alone at most to reach the port's phase (16/12, test 605: the load
+# before the next fight's intro at 4096 longer than 30 frames in PCSX2, the rest of the recording a few frames apart)
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 7  # raised by hand: every checkpoint dropped (16/12, 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
+CP_VERSION = 8  # raised by hand: every checkpoint dropped (16/12, 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -1896,7 +1898,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # port's; the frames it took counted as its lag, then compared with the timers left out as above.
             if transition:
                 waited = 0
-                while waited < PHASE_WAIT and phase_behind(port_frame):
+                while waited < PHASE_WAIT_MAX and phase_behind(port_frame):
                     advance()
                     waited += 1
                 if waited:
@@ -2566,6 +2568,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 follow_until, last_down, skip_checked = cp['follow_until'], cp['last_down'], cp['skip_checked']
                 args._lined = cp['lined']
                 args._lined_pcsx2 = cp.get('lined_pcsx2')
+                args._resumed_at = f
                 for b in held:
                     if b not in DIRECTIONS:
                         pad.set(b, True)
@@ -3674,6 +3677,11 @@ def main():
         if lined_port and lined_pcsx2:
             pcsx2_changes = [c for c in pcsx2_changes if c[0] >= lined_pcsx2] or pcsx2_changes
             port_changes = [c for c in port_changes if c[0] >= lined_port] or port_changes
+        # Resumed from a checkpoint (16/12, test 605): PCSX2's trace starts there, so the port's too (paired from the
+        # port's first change of the same value in the menus otherwise: 'not the same buttons' at once)
+        resumed_at = getattr(args, '_resumed_at', None)
+        if resumed_at:
+            port_changes = [c for c in port_changes if c[0] >= resumed_at - 2] or port_changes
         start = next((i for i, (_, v) in enumerate(port_changes) if v == pcsx2_changes[0][1]), None)
         report = []
         if start is not None:
