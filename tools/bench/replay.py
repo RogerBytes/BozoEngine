@@ -64,7 +64,7 @@ KEEP_GOING_MAX = 200  # differences given from the port before the run is stoppe
 PHASE_WAIT = 30  # check_state: frames PCSX2 is played on alone to reach the port's phase
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 4  # raised by hand: every checkpoint dropped (16/12, 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598)
+CP_VERSION = 5  # raised by hand: every checkpoint dropped (16/12, 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -2168,12 +2168,27 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 original = pine.read32(call)
                 target = (original & 0x3FFFFFF) << 2 if original >> 26 == 3 else 0x427700
                 bh, bl = ((buf + 0x8000) >> 16) & 0xFFFF, buf & 0xFFFF
-                stub_words = [0x3C080000 | bh,                       # lui t0, hi(buf)
-                              0x25080000 | bl,                       # addiu t0, t0, lo(buf)
-                              0x10C80003,                            # beq a2, t0, +3 (player 1's)
-                              0x00000000,                            # nop
-                              0x08000000 | ((target >> 2) & 0x3FFFFFF),  # j scePadRead (ra: the game's)
-                              0x00000000] + stub_words               # nop
+                # Player 1's read made too, then its buffer overwritten (16/12, tests 591-600: PCSX2's game hung at the
+                # first hit of the fight, the pad's own read of player 1 left out since the table came on: its
+                # library's state not moved on, the hit's vibration waited on): the stub's body without its return
+                assert stub_words[-2:] == [0x03E00008, 0x24020001]
+                body = stub_words[:-2]
+                stub_words = ([0x3C080000 | bh,                      # lui t0, hi(buf)
+                               0x25080000 | bl,                      # addiu t0, t0, lo(buf)
+                               0x10C80003,                           # beq a2, t0, +3 (player 1's)
+                               0x00000000,                           # nop
+                               0x08000000 | ((target >> 2) & 0x3FFFFFF),  # j scePadRead (ra: the game's)
+                               0x00000000,                           # nop
+                               0x27BDFFF0,                           # addiu sp, sp, -16
+                               0xAFBF0000, 0xAFA60004,               # sw ra, 0(sp); sw a2, 4(sp)
+                               0x0C000000 | ((target >> 2) & 0x3FFFFFF),  # jal scePadRead (its own work done)
+                               0x00000000,                           # nop
+                               0x8FA60004]                           # lw a2, 4(sp)
+                              + body +
+                              [0x8FBF0000,                           # lw ra, 0(sp)
+                               0x24020001,                           # addiu v0, zero, 1
+                               0x03E00008,                           # jr ra
+                               0x27BD0010])                          # addiu sp, sp, 16
                 for i, w in enumerate(stub_words):
                     pine.write32(stub + 4 * i, w)
                 pine.write32(call, 0x0C000000 | ((stub >> 2) & 0x3FFFFFF))
