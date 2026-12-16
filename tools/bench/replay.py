@@ -57,6 +57,7 @@ PADREAD_FORCE = [False]  # replay.py --padread: a '# padread' line of state.txt 
 SPACING_RULE = False  # two pad changes kept at least as far apart in PCSX2's frames as in the port's: off (559)
 PHASE_GRACE = 20  # check_state: frames after a phase change where a few words apart are given from the port
 PHASE_GIVE_WORDS = 8
+PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
 CP_VERSION = 2  # raised by hand: every checkpoint dropped
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
@@ -1702,12 +1703,16 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # earlier in PCSX2, its reads and sounds timed otherwise; then fighter 1's 6 intro flags set in the port,
             # not in PCSX2): a few words apart given from the port, once, said in the report (an aid, like 'loaded')
             if (phase_seen['at'] is not None and port_frame - phase_seen['at'] <= PHASE_GRACE
-                    and total <= PHASE_GIVE_WORDS and phase_seen.get('given') != phase_seen['at']):
+                    and total <= PHASE_GIVE_WORDS
+                    and phase_seen.get('gives', {}).get(phase_seen['at'], 0) < PHASE_GIVES):
                 theirs_all = checks[1][port_frame]
                 for address, words in differ:
                     for i in words:
                         pine.write32(address + i, int.from_bytes(theirs_all[address][i:i + 4], 'little'))
-                phase_seen['given'] = phase_seen['at']  # once a phase change
+                # PHASE_GIVES times a phase change (16/12, 565/571: given at 1295, 0x4ba1b8 apart the frame after,
+                # noted, then the fighters' inputs apart at 1325)
+                gives = phase_seen.setdefault('gives', {})
+                gives[phase_seen['at']] = gives.get(phase_seen['at'], 0) + 1
                 lines.append(f'after the port\'s frame {port_frame}, {port_frame - phase_seen["at"]} frame(s) after a '
                              f'phase change: {total} word(s) given from the port (' + ' '.join(
                                  f'0x{address + i:x}' for address, words in differ for i in words) + ')')
