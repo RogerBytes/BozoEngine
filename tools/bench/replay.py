@@ -697,6 +697,22 @@ def same_but_float_bits(a, b, tally=None, base=0, frame=None):
     return out
 
 
+FLOATS_GIVEN = {'words': 0}
+
+
+def float_bits_apart(a, b):
+    """The offsets of the words that are floats a few last bits apart (same_but_float_bits's rule), nothing else."""
+    out = []
+    for i in range(0, min(len(a), len(b)) - 3, 4):
+        u, v = int.from_bytes(a[i:i + 4], 'little'), int.from_bytes(b[i:i + 4], 'little')
+        if u == v or (u | v) & 0x7FFFFFFF == 0:
+            continue
+        eu = (u >> 23) & 0xFF
+        if (u >> 23) == (v >> 23) and 0 < eu < 255 and abs((u & 0x7FFFFF) - (v & 0x7FFFFF)) <= RESYNC_ULPS:
+            out.append(i)
+    return out
+
+
 def transitions(trace):
     """[(frame, value)] where the value changes, from [(frame, value)] in order."""
     out = []
@@ -1842,6 +1858,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         data = masked(address, mine[address], f) if mask else mine[address]
                         own = f == port_frame and mask
                         words = same_but_float_bits(data, theirs[address], TOLERATED if own else None, address, f)
+                        # --give-floats (16/12, a test: the first real difference at 3487, 0x4d7ae0's last bits apart
+                        # since 3370 before it): the floats a few last bits apart written from the port's, an aid
+                        if own and getattr(args, 'give_floats', False):
+                            for i in float_bits_apart(data, theirs[address]):
+                                pine.write32(address + i, int.from_bytes(theirs[address][i:i + 4], 'little'))
+                                FLOATS_GIVEN['words'] += 1
                         # a word noted (below), each side still at its value then: not a new difference
                         words = [i for i in words if noted.get(address + i) !=
                                  (data[i:i + 4], theirs[address][i:i + 4])]
@@ -3130,6 +3152,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 lines.append(f'left out of the comparison, {kind}: {t["words"]} word(s) at {len(t["frames"])} frame(s); '
                              'first: ' + ', '.join(f'0x{a:x} at {f} (PCSX2 {u:08x}, the port {v:08x})'
                                                    for f, a, u, v in t['examples'][:4]))
+            if FLOATS_GIVEN['words']:
+                lines.append(f'AID (--give-floats): {FLOATS_GIVEN["words"]} float word(s) a few last bits apart written '
+                             'from the port\'s')
             if kept['count']:
                 lines.append(f'DIFFERENCES: {kept["count"]} (the run went on with the port\'s values each time), at the '
                              f'port\'s frames ' + ', '.join(str(f) for f in kept['frames'][:60])
@@ -3237,6 +3262,9 @@ def main():
                         help="padread: the port's pad bytes of the frame N after the one PCSX2 plays (a test)")
     parser.add_argument('--padtable-shift', type=int, default=PADTABLE_SHIFT, metavar='N',
                         help="padtable: the clock's entry holds the port's pad bytes of the frame N later")
+    parser.add_argument('--give-floats', action='store_true',
+                        help="a test: the floats a few last bits apart in the checked blocks written from the port's at "
+                             "each frame (an aid, counted in the report)")
     parser.add_argument('--pad-key', choices=('clock', 'read'), default=None,
                         help="padtable's key: clock (the match's clock, a held clock told apart: SC3's) or read (one pad "
                              "per read of the game, in order: games that skip reads while loading); state.txt "
