@@ -58,6 +58,8 @@ PADREAD_FORCE = [False]  # replay.py --padread: a '# padread' line of state.txt 
 SPACING_RULE = False  # two pad changes kept at least as far apart in PCSX2's frames as in the port's: off (559)
 PHASE_GRACE = 20  # check_state: frames after a phase change where a few words apart are given from the port
 PHASE_GIVE_WORDS = 16  # (16/12, 578: 10 at 1327, the six intro flags of 1295 again and the inputs they hold)
+STUCK_ADVANCES = 5  # frame advances in a row with PCSX2's frame counter still: a stop (Stuck)
+STUCK_SECONDS = 60
 KEEP_GOING_MAX = 200  # differences given from the port before the run is stopped (--no-keep-going: at the first)
 PHASE_WAIT = 30  # check_state: frames PCSX2 is played on alone to reach the port's phase
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
@@ -125,6 +127,11 @@ DIRECTIONS = {'UP': 'Y', 'DOWN': 'Y', 'LEFT': 'X', 'RIGHT': 'X'}
 
 class Desync(Exception):
     """PCSX2 no longer on the recording's way (a screen that never came)."""
+
+
+class Stuck(Exception):
+    """PCSX2's frame counter standing still (16/12, test 591: the run hung 30 min at the port's frame ~1660, no line
+    written): the run stopped and said, not left waiting."""
 
 
 class Diverged(Exception):
@@ -1247,6 +1254,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
 
         pad_cur = {'f': None}  # padread: the port's frame whose pad bytes the next frame PCSX2 plays gets
 
+        stall = {'n': 0}
+
         def advance():
             pr = getattr(args, '_padread', None)
             if pr and pr[4]['on'] and pad_cur['f'] is not None:
@@ -1263,6 +1272,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             while after == before and time.monotonic() < deadline:
                 time.sleep(0.01)
                 after = pine.read32(frame_word)
+            stall['n'] = stall['n'] + 1 if after == before else 0
+            if stall['n'] >= STUCK_ADVANCES:
+                raise Stuck(f'PCSX2\'s frame counter stood still over {stall["n"]} frame advances (at {after})')
             time.sleep(0.05)
             note_scene()
             now_frame = pine.read32(frame_word)
@@ -2003,9 +2015,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         def run_to(frame):
             if frame_now() < frame:
                 resume()
+                last, since = frame_now(), time.monotonic()
                 while frame_now() < frame:
                     note_scene()
                     time.sleep(0.002)
+                    now = frame_now()
+                    if now != last:
+                        last, since = now, time.monotonic()
+                    elif time.monotonic() - since > STUCK_SECONDS:
+                        raise Stuck(f'PCSX2\'s frame counter stood still {STUCK_SECONDS} s (at {now}, for {frame})')
 
         def wait_ready(port_frame, k):
             """A press on a screen standing still in the port (or the first on its screen): from its frame counted in
@@ -2988,6 +3006,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         pass
             if dropped:
                 lines.append(f'checkpoints at or after the divergence dropped: {", ".join(map(str, dropped))}')
+        except Stuck as e:
+            message = f'STOPPED: {e} -- PCSX2 hung or paused (its picture: the run folder\'s last screenshot)'
+            lines.append(message)
+            print('\n' + message, flush=True)
         except Desync as e:
             k, now = e.args
             scene = seen[-1][1] if seen else 0
