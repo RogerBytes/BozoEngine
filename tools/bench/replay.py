@@ -1699,6 +1699,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     advance()
                     waited += 1
                 if waited:
+                    phase_seen['waited_at'] = port_frame
                     lagged['frames'] += waited
                     lagged['times'] += 1
                     mine = {address: pine.read_block(address, size) for address, size in checks[0]}
@@ -1709,10 +1710,19 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if not differ:
                         give_timers(port_frame)
                         return waited
+            # Shortly after PCSX2 was played on to a phase (16/12, test 575: 7 frames at 1324, then at 1333 its fighters'
+            # counters 7 behind the port's, the timers started otherwise): the timers left out, a single earlier
+            # frame of the port the same (several: the fighters standing still, test 532, nothing taken)
+            masked_lag = None
+            if (phase_seen.get('waited_at') is not None and port_frame - phase_seen['waited_at'] <= PHASE_GRACE):
+                found = [lag for lag in range(1, CHECK_SHIFT + 1)
+                         if checks[1].get(port_frame - lag) and not differing(port_frame - lag, True)]
+                if len(found) == 1:
+                    masked_lag = found[0]
             for lag in range(1, CHECK_SHIFT + 1):
                 # (unmasked always: masked during a phase change, the fighters standing still, every earlier frame
                 # looked the same and PCSX2 was run on and on, test 532)
-                if checks[1].get(port_frame - lag) and not differing(port_frame - lag, False):
+                if checks[1].get(port_frame - lag) and (lag == masked_lag or not differing(port_frame - lag, False)):
                     for i in range(lag):
                         f = port_frame - lag + 1 + i  # the port's frame PCSX2 plays now
                         if random_frames and (f - 1) in random_frames:
