@@ -1108,11 +1108,7 @@ static void serialize_parts(bozo::state::Archive &a, Ctx &ctx)
     scene_serialize(a);
     if (g_options && g_options->stateSections)
         for (bozo::state::Section &sec : g_options->stateSections->all())
-        {
-            a.begin(sec.name.c_str());
-            sec.serialize(a);
-            a.end();
-        }
+            bozo::state::serializeSection(a, sec);
 }
 
 static const std::string &state_tag()

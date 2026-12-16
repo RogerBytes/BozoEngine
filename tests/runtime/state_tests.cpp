@@ -251,6 +251,45 @@ namespace
         d2.kernel().processEvents(10);
         check(fired == 1, "a native deadline rebuilt from its kind runs");
     }
+
+    // Optional sections (Section::absent): a file written before a section existed still loads; the section's absent
+    // runs instead. A required section that is missing still fails.
+    void optionalSections()
+    {
+        uint32_t first = 5, added = 9;
+        state::Section one{"one", [&](state::Archive &a) { state::fields(a, first); }, {}, {}};
+        bool wasAbsent = false;
+        state::Section later{"later", [&](state::Archive &a) { state::fields(a, added); }, {}, [&] {
+                                 wasAbsent = true;
+                                 added = 1;
+                             }};
+        state::Archive old; // a file from before "later"
+        state::serializeSection(old, one);
+        state::Archive now;
+        state::serializeSection(now, one);
+        state::serializeSection(now, later);
+
+        first = 0;
+        state::Archive r(old.data());
+        state::serializeSection(r, one);
+        state::serializeSection(r, later);
+        check(r.atEnd() && first == 5 && wasAbsent && added == 1, "an older file loads without an optional section");
+
+        added = 0;
+        wasAbsent = false;
+        state::Archive r2(now.data());
+        state::serializeSection(r2, one);
+        state::serializeSection(r2, later);
+        check(r2.atEnd() && added == 9 && !wasAbsent, "a file with the optional section reads it");
+
+        state::Section required{"later", later.serialize, {}, {}};
+        check(throws([&] {
+                  state::Archive x(old.data());
+                  state::serializeSection(x, one);
+                  state::serializeSection(x, required);
+              }),
+              "a missing required section fails");
+    }
 }
 
 int main()
@@ -258,6 +297,7 @@ int main()
     try
     {
         archives();
+        optionalSections();
         files();
         runtimes();
     }

@@ -84,6 +84,11 @@ Things a port must think about:
   callback) must be kept as data in the section and registered again on load, after dropping the ones of the run
   being replaced (a load can happen mid-run, from F7).
 - **Caches of guest data.** Textures, meshes or pictures keyed by guest addresses are stale after a load: clear them.
+- **Sections added later.** Sections are read in the order they were added, and each is required: a state written
+  before a section existed fails to load. A section added to a port with states in use gives the `Section` an
+  `absent` callback (fourth member; engines with `BOZO_STATE_OPTIONAL_SECTIONS`): a state without it loads, and
+  `absent` puts the part in the state such a file implies (often taken from where an older build kept it, e.g. guest
+  memory, which is loaded before the sections). `state::serializeSection` walks one section this way.
 - **Facts the game told the port once.** If the port noted something as the game loaded it (where a resource sits),
   save it: the loaded state will not tell it again.
 
