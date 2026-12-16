@@ -98,3 +98,6 @@ check 0x50e938 0x10 intro-step-3
 # many frames apart): from fighter 1's block to fighter 2's end (0x4b7a64 .. 0x4d926c seen apart), not the pad's
 # struct (0x473310) nor the phase words (0x4f2ee8).
 phasestate 0x4b5000 0x3d000 fighters
+# The padtable keyed by the game's frame counter (FrameNumber, every frame) instead of the match's clock (16/12, test
+# 580: the clock held at 0 from 1509 to 1514, six frames' pads on one entry, the fighters' inputs apart at 1515).
+padtick 0x473e08 frame-number

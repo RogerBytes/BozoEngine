@@ -366,6 +366,37 @@ def load_padtable(path):
     return None
 
 
+def padtable_tick_stub(tick, table):
+    """padtick's stub: t1 = the game's frame counter (a word at <tick>) & 0xFFF; t2 = table + t1 * 8; the buffer (a2)
+    gets its 8 bytes; v0 = 1."""
+    def hi_lo(a):
+        return ((a + 0x8000) >> 16) & 0xFFFF, a & 0xFFFF
+    kh, kl = hi_lo(tick)
+    th, tl = hi_lo(table)
+    return [0x3C080000 | kh,                    # lui t0, hi(tick)
+            0x8D090000 | kl,                    # lw t1, lo(tick)(t0)
+            0x31290FFF,                         # andi t1, t1, 0xfff
+            0x000948C0,                         # sll t1, t1, 3
+            0x3C0A0000 | th,                    # lui t2, hi(table)
+            0x254A0000 | tl,                    # addiu t2, t2, lo(table)
+            0x01495021,                         # addu t2, t2, t1
+            0x8D4B0000, 0x8D4C0004,             # lw t3, 0(t2); lw t4, 4(t2)
+            0xACCB0000, 0xACCC0004,             # sw t3, 0(a2); sw t4, 4(a2)
+            0x03E00008, 0x24020001]             # jr ra; addiu v0, zero, 1
+
+
+def load_padtick(path):
+    """games/<game>/state.txt "padtick <address> [what]": the padtable keyed by the game's frame counter there (a word
+    counting every frame) instead of the match's clock (16/12, test 580: the clock held at 0 for 6 frames at 1509, one
+    entry for six frames' pads)."""
+    if os.path.isfile(path):
+        for line in open(path, encoding='utf-8'):
+            m = re.match(r'padtick\s+0x([0-9a-fA-F]+)', line)
+            if m:
+                return int(m.group(1), 16)
+    return None
+
+
 def padtable_stub(clock, table, shift=0):
     """The stub's words: t1 = clock halfword (+ shift: --padtable-shift); t2 = table + t1 * 8; the buffer (a2) gets
     its 8 bytes; v0 = 1."""
@@ -1937,8 +1968,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             if not pt or not values or not pr_bytes or at not in values:
                 return
             call, buf, size, clock, table, stub = pt
+            tick = getattr(args, '_padtick', None)
             if not padtab['on']:
-                for i, w in enumerate(padtable_stub(clock, table)):
+                for i, w in enumerate(padtable_tick_stub(tick, table) if tick is not None else padtable_stub(clock, table)):
                     pine.write32(stub + 4 * i, w)
                 pine.write32(call, 0x0C000000 | ((stub >> 2) & 0x3FFFFFF))
                 padtab['on'] = True
@@ -1950,9 +1982,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # written when it changes.
             shift = getattr(args, 'padtable_shift', PADTABLE_SHIFT)
             written = padtab.setdefault('entries', {})
-            near = sorted((g for g in range(at - PADTABLE_WINDOW, at + PADTABLE_WINDOW + 1) if g in values),
-                          key=lambda g: (-abs(g - at), g > at))  # a tie: the later frame's (PCSX2 ahead)
             wanted = {}
+            if tick is not None:
+                # padtick: the entry of PCSX2's frame counter when it plays the port's frame g, its counter now taken
+                # for `at` (PCSX2 ahead or behind: the entries moved with it at the next call)
+                now = pine.read32(tick)
+                for g in range(at - PADTABLE_WINDOW, at + PADTABLE_WINDOW + 1):
+                    data = pr_bytes.get(g + shift)
+                    if data is not None:
+                        wanted[(now + g - at) & 0xFFF] = data
+            near = sorted((g for g in range(at - PADTABLE_WINDOW, at + PADTABLE_WINDOW + 1) if g in values),
+                          key=lambda g: (-abs(g - at), g > at)) if tick is None else []  # a tie: the later frame's
             for g in near:  # the farthest first: the nearest frame's bytes last, kept
                 data = pr_bytes.get(g + shift)
                 if data is not None and values[g] < 4096:
@@ -2974,6 +3014,7 @@ def main():
     pad_word = load_pad(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     padread = load_padread(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     padtable = load_padtable(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    args._padtick = load_padtick(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     if padtable and not padread:
         padread = padtable[:3]  # the buffer watched in the port the same way
     decided = load_decided(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
