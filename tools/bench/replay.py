@@ -584,15 +584,19 @@ def analyse_stop(args, game, script_path, lines, timers):
         # Who wrote them in the port (the record-and-replay debuggers' question, 16/12): a pass of the port up to the
         # stop with a write watch on the first of them, its last writes (the function and its caller)
         if not getattr(args, 'no_why', False):
-            a = words[0]
+            # --why-word A[:N]: another word watched (16/12: the CPU fighter's input object, its decision's writer)
+            a, n = words[0], 4
+            if getattr(args, 'why_word', None):
+                a, _, n = args.why_word.partition(':')
+                a, n = int(a, 16), int(n or '4', 0)
             saved = list(getattr(args, 'port_env', None) or [])
-            args.port_env = saved + [f'PS2X_WRITE_WATCH={a:x}:4']
+            args.port_env = saved + [f'PS2X_WRITE_WATCH={a:x}:{n}']
             try:
                 why_run, _ = port_replay_run(args, game, script_path, at, [], f'replay-{args.name}-why')
                 log = open(os.path.join(why_run, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
                 writes = [l for l in log if l.startswith('[bench] write') or l.startswith('[bench] native write')]
                 lines.append(f'the port\'s last writes to 0x{a:x} before its frame {at} ({len(writes)} in all):')
-                for l in writes[-4:]:
+                for l in writes[-(12 if getattr(args, 'why_word', None) else 4):]:
                     lines.append('  ' + l)
             except (SystemExit, OSError) as e:
                 lines.append(f'the port\'s writes to 0x{a:x}: not found ({str(e)[:120]})')
@@ -2500,7 +2504,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # CP_VERSION in the key: raised by hand to drop them all.
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in sys.argv[2:] if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--give-floats', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--give-floats', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3262,6 +3266,8 @@ def main():
                         help="padread: the port's pad bytes of the frame N after the one PCSX2 plays (a test)")
     parser.add_argument('--padtable-shift', type=int, default=PADTABLE_SHIFT, metavar='N',
                         help="padtable: the clock's entry holds the port's pad bytes of the frame N later")
+    parser.add_argument('--why-word', metavar='ADDR[:SIZE]',
+                        help="at a stop, the port's last writes to this word (hex) instead of the first stopping one's")
     parser.add_argument('--give-floats', action='store_true',
                         help="a test: the floats a few last bits apart in the checked blocks written from the port's at "
                              "each frame (an aid, counted in the report)")

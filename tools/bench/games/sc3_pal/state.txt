@@ -72,6 +72,10 @@ check 0x4d7748 0xfb8 fighter-2-and-its-actions
 # the time a frame took, not by its logic. Given from the port to PCSX2 at each compared frame, not compared.
 timer 0x4ba6d0 0xf8 fighter-1-counters
 timer 0x4d7e50 0xf8 fighter-2-counters
+# The game's frame counters (FrameNumber 0x473e08 and the ones after it, halves, quarters...): PCSX2's ~957 ahead of
+# the port's in the match, its loads longer (16/12, test 613: the first difference left at 3487, the CPU fighter's
+# input, the pad the same on both sides). Tried as timers (tests 615, 616): the bench lost its place (0x473e08 is its
+# frame word; the others given, a stop at 2401): not kept.
 # 0x4d7828 (15/12, A0): two halfwords, one a player, copied each frame by the code around 0x1de474 from 0x4d7816/18
 # (player 1) and 0x4d782a (player 2), -1 while the player's character loads. The port's load ends at its frame 1019,
 # before the character's confirm press (1041); PCSX2's after it, when the copy has stopped: 0xffff (player 1 -1) kept
