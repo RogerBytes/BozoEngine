@@ -2,6 +2,7 @@
 // state compressor, the input buffer and its stall rule, the state transfer under loss, the session between two peers
 // over loopback sockets (handshake, refusal, inputs under loss, the stall, a state and the hash check), and NetInput.
 #include "bozo/net/input_queue.h"
+#include "bozo/net/invite.h"
 #include "bozo/net/lz.h"
 #include "bozo/net/netinput.h"
 #include "bozo/net/session.h"
@@ -11,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <thread>
@@ -852,6 +854,46 @@ namespace
     }
 }
 
+namespace
+{
+    // Invite codes: what the join field takes for a code; without the bridge beside this test, unavailable with a reason;
+    // with it, a host gets a code (against a mailbox that is not there: no public server is reached).
+    void invites()
+    {
+        check(Invite::looksLikeCode("4817263-guitarist-revenge") && Invite::looksLikeCode("7-a-b"), "codes are codes");
+        check(!Invite::looksLikeCode("203.0.113.5:7777") && !Invite::looksLikeCode("host.example:7777") &&
+                  !Invite::looksLikeCode("") && !Invite::looksLikeCode("4817263") && !Invite::looksLikeCode("-word"),
+              "addresses are not codes");
+        std::string why;
+        if (!Invite::available(why))
+        {
+            check(why.find("wyrmyon_link_udp") != std::string::npos, "an unavailable bridge names its library");
+            std::string error;
+            check(!Invite::host("game", 7777, error) && error == why, "no host without the bridge");
+            check(!Invite::join("game", "1-a-b", error) && error == why, "no join without the bridge");
+            return;
+        }
+#if defined(_WIN32)
+        _putenv_s("WYRMYON_RELAY_URL", "ws://127.0.0.1:9/v1");
+        _putenv_s("WYRMYON_IROH_RELAYS", "disabled");
+#else
+        setenv("WYRMYON_RELAY_URL", "ws://127.0.0.1:9/v1", 1);
+        setenv("WYRMYON_IROH_RELAYS", "disabled", 1);
+#endif
+        std::string error;
+        auto host = Invite::host("game", 7777, error);
+        check(host && Invite::looksLikeCode(host->code()), "a host gets a code");
+        check(host && host->port() == 0 && host->status().phase != InviteStatus::Linked, "a host has no guest yet");
+        check(!Invite::join("game", "not a code", error) && !error.empty(), "a join refuses what is not a code");
+        auto guest = Invite::join("game", "1234567-some-words", error);
+        check(guest != nullptr, "a join with a code starts");
+        for (int i = 0; guest && i < 200 && guest->status().phase != InviteStatus::Ended; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        check(guest && guest->status().phase == InviteStatus::Ended && !guest->status().text.empty(),
+              "a join with no mailbox ends, saying why");
+    }
+}
+
 int main()
 {
     try
@@ -872,6 +914,7 @@ int main()
         bigState();
         offerRace();
         netInput();
+        invites();
     }
     catch (const std::exception &e)
     {

@@ -25,6 +25,7 @@ namespace bozo::net
             int slot = 0;
             int joinSlot = 1;
             int mode = 0; // 0 host, 1 join
+            int reach = -1; // the host: 0 an invite code, 1 an address and a forwarded port (-1: not chosen yet)
             std::string error;
         };
 
@@ -47,11 +48,15 @@ namespace bozo::net
         {
             namespace ui = bozo::app::ui;
             const LockstepStatus st = net.status();
-            const bool active = st.hasSession && !st.session.ended;
+            const bool active = (st.hasSession && !st.session.ended) || st.inviting;
+            std::string noInvite;
+            const bool invites = Invite::available(noInvite);
+            if (f.reach < 0)
+                f.reach = invites ? 0 : 1;
 
-            ImGui::TextWrapped("Two players, one game each, the same build. Only the controllers cross the network: "
-                               "both games run the same frames. Online is off until you start a session below.");
-            ImGui::TextDisabled("Start it before the game's player selection: the second player's pad is opened by the session.");
+            ImGui::TextWrapped("Each player on their own PC, with the same build of the game. Only the controllers cross the "
+                               "network: every game runs the same frames. Online is off until you start a session below.");
+            ImGui::TextDisabled("Start it before the game's player selection: the other players' pads are opened by the session.");
             ImGui::Spacing();
 
             if (!active)
@@ -61,14 +66,21 @@ namespace bozo::net
                 ui::choiceRow("Mode", "Host waits for the other player; Join connects to a host.", &f.mode, modes, 2);
                 if (f.mode == 0)
                 {
-                    ui::sliderRow("UDP port", "The port the other player connects to (forward it on your router).", &f.port, 1024, 65535, "%d");
+                    const char *reaches[] = {"Invite code", "Address and port"};
+                    ui::choiceRow("Others join with", "An invite code works through most routers with nothing to set up. "
+                                  "Address and port needs a UDP port forwarded on your router.", &f.reach, reaches, 2);
+                    if (f.reach == 0 && !invites)
+                        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", noInvite.c_str());
+                    if (f.reach == 1)
+                        ui::sliderRow("UDP port", "The port the others connect to (forward it on your router).", &f.port, 1024, 65535, "%d");
                     const char *slots[] = {"Player 1", "Player 2", "Player 3", "Player 4"};
                     ui::choiceRow("Your player", "The controller slot you play; the other player gets the next one.", &f.slot, slots, 4);
                     ui::sliderRow("Input delay", "Frames the controllers are held back so the network can keep up (3 is 50 ms).", &f.delay, 1, 15, "%d frames");
                 }
                 else
                 {
-                    ui::beginRow("Host address", "The host's address and port, like 203.0.113.5:7777.");
+                    ui::beginRow("Invite code", "The code the host gives you, like 4817263-guitarist-revenge "
+                                 "(or the host's address and port, like 203.0.113.5:7777).");
                     ImGui::SetNextItemWidth(ui::rowWidth());
                     ImGui::InputText("##address", f.address, sizeof f.address);
                     ui::endRow(ImGui::IsItemFocused());
@@ -84,12 +96,16 @@ namespace bozo::net
                         h.port = static_cast<uint16_t>(f.port);
                         h.delay = static_cast<uint8_t>(f.delay);
                         h.slot = static_cast<uint8_t>(f.slot);
+                        h.invite = f.reach == 0;
                         net.startHost(h, f.error);
                     }
                     else
                     {
                         JoinSettings j;
                         j.address = f.address;
+                        // A pasted code may carry spaces or a line end.
+                        j.address.erase(0, j.address.find_first_not_of(" \t\r\n"));
+                        j.address.erase(j.address.find_last_not_of(" \t\r\n") + 1);
                         j.slot = static_cast<uint8_t>(f.joinSlot);
                         net.startJoin(j, f.error);
                     }
@@ -100,13 +116,39 @@ namespace bozo::net
             else
             {
                 ui::heading("Session");
+                if (st.inviting && !st.hasSession)
+                {
+                    ImGui::Text("Connecting to the host");
+                    ImGui::TextDisabled("%s", st.invite.text.c_str());
+                    if (ImGui::Button("Cancel"))
+                        net.leave();
+                    return;
+                }
                 const SessionStatus &s = st.session;
+                if (s.host && st.hasInvite)
+                {
+                    ImGui::Text("Invite code");
+                    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
+                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1.0f), "%s", st.inviteCode.c_str());
+                    ImGui::PopFont();
+                    if (ImGui::Button("Copy the code"))
+                        ImGui::SetClipboardText(st.inviteCode.c_str());
+                    ImGui::TextDisabled("Give it to the other players (a message, a chat): they type it in Join. "
+                                        "Nothing to set up on your router.");
+                    ImGui::Spacing();
+                }
                 ImGui::Text("%s", stateName(s.state));
-                if (!s.text.empty())
+                if (!s.text.empty() && !(st.hasInvite && s.state == SessionState::Listening)) // (its loopback port)
                     ImGui::TextDisabled("%s", s.text.c_str());
                 if (s.state == SessionState::Transferring)
                     ImGui::ProgressBar(s.transfer, ImVec2(-1.0f, 0.0f));
-                if (s.host)
+                if (st.hasInvite)
+                {
+                    if (st.invite.linked > 0)
+                        ImGui::Text("%s%s", s.host ? "Linked to the other players" : "Linked to the host",
+                                    st.invite.relayed ? ", through a relay (a little more delay)" : ", directly");
+                }
+                else if (s.host)
                     ImGui::Text("Hosting on UDP port %u", static_cast<unsigned>(s.port));
                 else
                     ImGui::Text("Joined %s", s.peer.text().c_str());
@@ -118,7 +160,8 @@ namespace bozo::net
                     {
                         ImGui::Text("You are player %d", s.localSlot + 1);
                         for (const PeerStatus &p : s.peers)
-                            ImGui::Text("Player %d: %s%s, ping %.0f ms", p.slot + 1, p.address.text().c_str(),
+                            ImGui::Text("Player %d: %s%s, ping %.0f ms", p.slot + 1,
+                                        st.hasInvite ? "invited" : p.address.text().c_str(),
                                         p.name.empty() ? "" : (" (" + p.name + ")").c_str(), p.rttMs);
                     }
                     ImGui::Text("Ping %.0f ms, input delay %d frames", s.rttMs, static_cast<int>(s.delay));

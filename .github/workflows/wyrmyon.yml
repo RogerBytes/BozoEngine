@@ -1,7 +1,8 @@
 # wyrmyon's UDP bridge (MarcDownHQ/wyrmyon, crates/link-udp, MIT), prebuilt for the invite codes of netplay
-# (runtime/include/bozo/net/invite.h). Pushing a tag wyrmyon-<40-hex commit> builds that commit of wyrmyon for every
-# platform the engine ships and publishes the archives on a pre-release of that tag; cmake/wyrmyon.cmake pins them by
-# URL and SHA-256.
+# (runtime/include/bozo/net/invite.h). wyrmyon's own releases ship its CLI, not this library, so it is built here from a
+# wyrmyon release: pushing a tag wyrmyon-v<version> builds wyrmyon's tag v<version> (wyrmyon-<40-hex commit>: that commit,
+# for testing before a release) for every platform the engine ships and publishes the archives on a pre-release of that
+# tag; runtime/CMakeLists.txt pins them by URL and SHA-256.
 name: wyrmyon
 on:
   push:
@@ -31,8 +32,10 @@ jobs:
       - name: The commit
         run: |
           rev="${GITHUB_REF_NAME#wyrmyon-}"
-          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::tag $GITHUB_REF_NAME: wyrmyon-<40-hex commit>"; exit 1; }
+          [[ "$rev" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$rev" =~ ^[0-9a-f]{40}$ ]] ||
+            { echo "::error::tag $GITHUB_REF_NAME: wyrmyon-v<version> or wyrmyon-<40-hex commit>"; exit 1; }
           echo "REV=$rev" >> "$GITHUB_ENV"
+          [[ "$rev" == v* ]] && echo "NAME=$rev" >> "$GITHUB_ENV" || echo "NAME=${rev:0:12}" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           repository: MarcDownHQ/wyrmyon
@@ -48,7 +51,7 @@ jobs:
           cargo build --release --locked -p wyrmyon-link-udp --target ${{ matrix.target }}
       - name: Archive
         run: |
-          name="wyrmyon-link-udp-${REV:0:12}-${{ matrix.platform }}"
+          name="wyrmyon-link-udp-$NAME-${{ matrix.platform }}"
           mkdir -p "dist/$name"
           cp "wyrmyon/target/${{ matrix.target }}/release/${{ matrix.lib }}" "dist/$name/"
           cp wyrmyon/LICENSE wyrmyon/crates/link-udp/include/wyrmyon_link_udp.h "dist/$name/"
@@ -73,7 +76,8 @@ jobs:
           cd dist
           sha256sum *.tar.gz > SHA256SUMS
           rev="${GITHUB_REF_NAME#wyrmyon-}"
-          printf 'wyrmyon UDP bridge (MarcDownHQ/wyrmyon@%s, crates/link-udp, MIT) for netplay invite codes.\n\n```\n%s\n```\n' \
+          [[ "$rev" == v* ]] && name="$rev" || name="${rev:0:12}"
+          printf 'wyrmyon UDP bridge (MarcDownHQ/wyrmyon %s, crates/link-udp, MIT) for netplay invite codes.\n\n```\n%s\n```\n' \
             "$rev" "$(cat SHA256SUMS)" > notes.md
           gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" *.tar.gz SHA256SUMS \
-            --title "wyrmyon bridge ${rev:0:12}" --notes-file notes.md --prerelease --latest=false --verify-tag
+            --title "wyrmyon bridge $name" --notes-file notes.md --prerelease --latest=false --verify-tag
