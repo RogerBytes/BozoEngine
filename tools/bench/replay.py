@@ -560,13 +560,20 @@ def analyse_stop(args, game, script_path, lines, timers):
     print('analysis of the stop: the port\'s memory at the same frames ...', flush=True)
     port_run, _ = port_replay(args, game, script_path, at + 2, [], f'replay-{args.name}-analysis', ram=[lined - 1, at - 1])
     try:
-        x0 = open(os.path.join(run, 'ram', f'pcsx2_lined_{lined}.bin'), 'rb').read()
         x1 = open(os.path.join(run, 'ram', f'pcsx2_diverged_{at}.bin'), 'rb').read()
-        p0 = open(os.path.join(port_run, 'ram', f'ram_{lined - 1}.bin'), 'rb').read()
         p1 = open(os.path.join(port_run, 'ram', f'ram_{at - 1}.bin'), 'rb').read()
     except OSError as e:
         lines.append(f'analysis of the stop: a memory missing ({e})')
         return
+    # the lining up's memories: none in a run resumed from a checkpoint (16/12, test 612: the analysis and the "why"
+    # skipped for it); then the words apart at the stop all listed
+    try:
+        x0 = open(os.path.join(run, 'ram', f'pcsx2_lined_{lined}.bin'), 'rb').read()
+        p0 = open(os.path.join(port_run, 'ram', f'ram_{lined - 1}.bin'), 'rb').read()
+    except OSError:
+        x0, p0 = bytes(len(x1)), bytes(len(p1))
+        lines.append('analysis of the stop: no memory of the lining up (a resumed run): the words apart at the stop '
+                     'all listed, their values then shown as 0')
     # The words that stopped the run, both sides' values (16/12: read by hand from the memories until then)
     words = getattr(args, '_diverged_words', [])
     if words:
