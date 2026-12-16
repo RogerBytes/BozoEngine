@@ -2033,8 +2033,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             pine.write32(a, int.from_bytes(data[a - b:a - b + 4], 'little'))
                     del noted[a]
                 kept['frames'].append(port_frame)
+                # the values on both sides (16/12, test 606: the same words apart every frame, each time given)
+                values = ' '.join(f'0x{d_address + i:x} {mine[d_address][i:i + 4][::-1].hex()}/'
+                                  f'{theirs_all[d_address][i:i + 4][::-1].hex()}'
+                                  for d_address, d_words in differ for i in d_words[:6])
                 lines.append(f'DIFFERENCE {kept["count"]} after the port\'s frame {port_frame}: {total} word(s) apart, '
-                             f'block 0x{address:x}: {shown_words} -- the port\'s values given, the run goes on')
+                             f'block 0x{address:x}: {shown_words} -- the port\'s values given, the run goes on '
+                             f'(PCSX2/the port: {values})')
                 give_timers(port_frame)
                 return 0
             raise Diverged(port_frame + 1, f'PCSX2\'s memory differs from the port\'s after its frame {port_frame}: '
