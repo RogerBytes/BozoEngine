@@ -7,6 +7,9 @@
 
 #include <atomic>
 
+// Ports test for this to use playerMask() / playerCount() / localPlayer() (engines from 0.7.69: up to four players).
+#define BOZO_NET_PLAYER_MASK 1
+
 namespace bozo::net
 {
     namespace detail
