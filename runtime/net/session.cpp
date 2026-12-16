@@ -36,6 +36,10 @@ namespace bozo::net
             return 1000 + static_cast<uint64_t>(
                               std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - base).count());
         }
+
+        // Milliseconds since a stamp. The game thread stamps too (a state offer, the start of play), after the network thread
+        // read its own now: that stamp is then later than now, and an unsigned now - at would be ~585 million years of silence.
+        uint64_t elapsed(uint64_t now, uint64_t at) { return now > at ? now - at : 0; }
     }
 
     uint32_t Session::nowMs() const { return static_cast<uint32_t>(steadyMs()); }
@@ -313,13 +317,13 @@ namespace bozo::net
         case SessionState::Connecting:
         {
             Peer &host = *peers_.front();
-            if (now - startedAt_ > 12000)
+            if (elapsed(now, startedAt_) > 12000)
             {
                 end("No answer from " + host.address.text() + ": check the address, the host's port forwarding and its firewall.", true,
                     false);
                 return;
             }
-            if (now - lastHello_ >= 300)
+            if (elapsed(now, lastHello_) >= 300)
             {
                 lastHello_ = now;
                 HelloBody b;
@@ -334,7 +338,7 @@ namespace bozo::net
             break;
         }
         for (size_t i = 0; i < peers_.size(); ++i)
-            if (now - peers_[i]->lastHeard > config_.timeoutMs)
+            if (elapsed(now, peers_[i]->lastHeard) > config_.timeoutMs)
             {
                 const std::string text = (config_.host ? "Player " + std::to_string(peers_[i]->slot + 1) : std::string("The other player")) +
                                          " stopped answering (" + std::to_string(config_.timeoutMs / 1000) + " s without a packet).";
@@ -368,14 +372,14 @@ namespace bozo::net
                         send(p, encodeChunk(Header{Type::StateChunk, sessionId_, epoch_}, i, c, size));
                 }
                 // The offer is repeated until something is acknowledged (its first datagram may be lost).
-                if (p.sender.acknowledged() == 0 && now - p.lastOffer >= 250)
+                if (p.sender.acknowledged() == 0 && elapsed(now, p.lastOffer) >= 250)
                 {
                     p.lastOffer = now;
                     send(p, encode(header(Type::StateOffer), p.sender.offer()));
                 }
             }
         }
-        if (!config_.host && receiver_.active() && incoming_ && now - lastAck_ >= 25)
+        if (!config_.host && receiver_.active() && incoming_ && elapsed(now, lastAck_) >= 25)
         {
             lastAck_ = now;
             send(*peers_.front(), encode(Header{Type::StateAck, sessionId_, incomingEpoch_}, receiver_.ack()));
@@ -391,7 +395,7 @@ namespace bozo::net
                 for (int s = 0; s < 4 && !lacking; ++s)
                     if ((players_ & (1u << s)) && s != p.slot && (config_.host || s == localSlot_))
                         lacking = p.ack[static_cast<size_t>(s)] < heldThrough(s);
-                if ((lacking && now - p.lastSent >= 12) || now - p.lastSent >= 100)
+                if ((lacking && elapsed(now, p.lastSent) >= 12) || elapsed(now, p.lastSent) >= 100)
                     sendInputLocked(p, now);
             }
     }
@@ -405,7 +409,7 @@ namespace bozo::net
         InputBody b;
         b.link.sentMs = static_cast<uint32_t>(now);
         b.link.echoMs = p.link.sentMs;
-        b.link.echoAgeMs = p.linkAt ? static_cast<uint16_t>(std::min<uint64_t>(now - p.linkAt, 65535)) : 0;
+        b.link.echoAgeMs = p.linkAt ? static_cast<uint16_t>(std::min<uint64_t>(elapsed(now, p.linkAt), 65535)) : 0;
         b.hashAck = p.myHashAck;
         const uint8_t players = players_;
         for (int s = 0; s < 4; ++s)
@@ -670,7 +674,7 @@ namespace bozo::net
                 return;
             if (h.epoch == epoch_ && epoch_ != 0)
             {
-                if (now - lastAck_ >= 25)
+                if (elapsed(now, lastAck_) >= 25)
                 {
                     lastAck_ = now;
                     AckBody a;
@@ -723,7 +727,7 @@ namespace bozo::net
             std::string why;
             if (!config_.host || h.epoch != epoch_ || state_ != SessionState::Running || !decodeText(r, why))
                 return;
-            if (now - lastResync_ < 2000)
+            if (elapsed(now, lastResync_) < 2000)
                 return;
             lastResync_ = now;
             requestReason_ = "player " + std::to_string(p.slot + 1) + " asked: " + why;

@@ -784,6 +784,27 @@ namespace
         check(p.host.status().state == SessionState::Running && p.guest.status().state == SessionState::Running, "both running after it");
     }
 
+    // An offer stamps the peers' clocks from the game thread, while the network thread may wait for the lock with an older
+    // now: the silence check must not read that as ~585 million years without a packet (it ended DC's sessions at once).
+    // Offers back to back keep the lock busy, so the network thread often holds a now older than the latest stamp.
+    void offerRace()
+    {
+        Pair p;
+        check(p.start(0, 0, 50, std::vector<uint8_t>(1000, 1)), "a session to offer states in");
+        const std::vector<uint8_t> state(4096, 7);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+        int offers = 0;
+        bool ended = false;
+        while (!ended && std::chrono::steady_clock::now() < until)
+        {
+            p.host.offerState(state, 100 + static_cast<uint32_t>(offers++));
+            ended = p.host.status().state == SessionState::Ended;
+        }
+        if (ended)
+            std::printf("  ended at offer %d: %s\n", offers, p.host.status().text.c_str());
+        check(!ended, "the host lives through state offers back to back");
+    }
+
     // ---- NetInput ----
 
     void netInput()
@@ -849,6 +870,7 @@ int main()
         stall();
         hashes();
         bigState();
+        offerRace();
         netInput();
     }
     catch (const std::exception &e)
