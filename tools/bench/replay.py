@@ -58,6 +58,7 @@ PADREAD_FORCE = [False]  # replay.py --padread: a '# padread' line of state.txt 
 SPACING_RULE = False  # two pad changes kept at least as far apart in PCSX2's frames as in the port's: off (559)
 PHASE_GRACE = 20  # check_state: frames after a phase change where a few words apart are given from the port
 PHASE_GIVE_WORDS = 8
+PHASE_WAIT = 30  # check_state: frames PCSX2 is played on alone to reach the port's phase
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
 CP_VERSION = 2  # raised by hand: every checkpoint dropped
@@ -1547,6 +1548,29 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         def lined_now():
             return bool(counters and anchor_at and max(anchor_at) in counters[2] and max(anchor_at) in logic['done'])
 
+        def phase_behind(port_frame):
+            """A phase word (state.txt "phase") in PCSX2 at the value the port had before its frame port_frame's: PCSX2
+            not yet in the port's phase."""
+            for p_address, p_size in PHASES:
+                now = before = None
+                for address, data in checks[1].get(port_frame, {}).items():
+                    if address <= p_address < address + len(data):
+                        now = data[p_address - address:p_address - address + p_size]
+                for g in range(port_frame - 1, port_frame - PHASE_WAIT - 1, -1):
+                    for address, data in checks[1].get(g, {}).items():
+                        if address <= p_address < address + len(data):
+                            value = data[p_address - address:p_address - address + p_size]
+                            if value != now:
+                                before = value
+                    if before is not None:
+                        break
+                if now is None or before is None:
+                    continue
+                have = b''.join(pine.read32(p_address + i).to_bytes(4, 'little') for i in range(0, p_size, 4))
+                if have == before:
+                    return True
+            return False
+
         def check_state(port_frame):
             """PCSX2 having just played the port's frame port_frame: the check blocks against the port's at the end of
             that frame; the run stopped at the first one differing (but for a float's last bits)."""
@@ -1665,6 +1689,26 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             if transition and lagged['times'] <= 40:
                 lines.append(f'after the port\'s frame {port_frame}: a phase word apart (a phase changed on one side '
                              f'first): timers left out of the search for the same frame')
+            # PCSX2 still in the phase the port has just left (16/12, test 574: the intro's step 0x4f2ee8 6 in PCSX2, 7
+            # in the port at 1325, the fighters' inputs then apart; no earlier frame of the port the same, the timers
+            # started otherwise): PCSX2 played on alone, PHASE_WAIT frames at most, until its phase word is the
+            # port's; the frames it took counted as its lag, then compared with the timers left out as above.
+            if transition:
+                waited = 0
+                while waited < PHASE_WAIT and phase_behind(port_frame):
+                    advance()
+                    waited += 1
+                if waited:
+                    lagged['frames'] += waited
+                    lagged['times'] += 1
+                    mine = {address: pine.read_block(address, size) for address, size in checks[0]}
+                    differ = differing(port_frame)
+                    if lagged['times'] <= 40:
+                        lines.append(f'after the port\'s frame {port_frame}: PCSX2 played {waited} frame(s) on to the '
+                                     f'port\'s phase ({sum(len(w) for _, w in differ)} word(s) apart then)')
+                    if not differ:
+                        give_timers(port_frame)
+                        return waited
             for lag in range(1, CHECK_SHIFT + 1):
                 # (unmasked always: masked during a phase change, the fighters standing still, every earlier frame
                 # looked the same and PCSX2 was run on and on, test 532)
