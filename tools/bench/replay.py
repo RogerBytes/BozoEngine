@@ -1838,7 +1838,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
 
         def padtable_update(at):
             """padtable: once lined up, the stub and the call written (once), and the table kept written around the port's
-            frame `at` is in another phase of the match's clock (a run of frames where it counts up by one)."""
+            frame `at` (the entries of the match's clock values PADTABLE_WINDOW frames each way)."""
             pt = getattr(args, '_padtable', None)
             values = counters[1] if counters else None
             pr_bytes = getattr(args, '_padtable_bytes', None)
