@@ -2641,7 +2641,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             _argv = _kept
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--shot-paused', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--shot-paused', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -2762,6 +2762,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             for n, port_frame in enumerate(order):
                 if n < resume_n:
                     continue
+                if getattr(args, 'until', 0) and port_frame > args.until:
+                    lines.append(f'stopped after the port\'s frame {args.until} (--until): a test on one question, '
+                                 f'not the whole recording')
+                    print('\n' + lines[-1], flush=True)
+                    break
                 moment_n = n
                 if CHECKPOINTS and n > resume_n and not getattr(args, 'no_checkpoints', False):
                     k_now = locate(anchors, port_frame)[0]
@@ -3369,6 +3374,9 @@ def main():
     parser.add_argument('--field-per-frame', action='store_true',
                         help='the port\'s frames never more than one field (port.py --field-per-frame; 14/12: the port '
                              'counted 2 fields at the match\'s load, PCSX2 one, the game\'s time a field apart)')
+    parser.add_argument('--until', type=int, default=0, metavar='FRAME',
+                        help="PCSX2 stopped after the port's frame FRAME, the comparison made up to there: a test on one "
+                             "question in minutes, not the whole recording (0, the default: to the end)")
     parser.add_argument('--stop-on-divergence', type=int, default=0, metavar='FRAMES',
                         help="stop as soon as PCSX2's match clock is this many frames or more from the port's (the "
                              "match went otherwise), PCSX2's memory kept there: a test ended in minutes, not half an "
