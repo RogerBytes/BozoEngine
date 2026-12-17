@@ -77,6 +77,10 @@ check 0x4d7748 0xfb8 fighter-2-and-its-actions
 # The computer fighter's input object (16/12, tests 617-619: 0x523658 + 0x1aac per player, the CPU's at 0x525104;
 # its +0x15e8 decided the press that differed at 3487, the random state given at every frame changed nothing)
 check 0x525104 0x1aac cpu-input-object
+# The camera (17/12, test 654: at 3647 PCSX2's memory is the port's 3647 for 3499 of 4131 moving floats, the fighters'
+# blocks the same, its picture still another camera: 0x46ea50 -505.41/-579.95, 0x46ea54 162.49/93.35..., two copies
+# at 0x46ea50 and 0x46ec10, more at 0x46eed0-0x46f828; never checked, never given, apart since a frame not known)
+check 0x46ea40 0xdf0 camera
 # The fighters' counters (14/12): 62 words from each fighter's frame count (0x4ba6d0, 0x4d7e50), +2 in one frame of the
 # port at the match's start (its 1074) and +1 in PCSX2, every other word of both fighters the same: counters moved by
 # the time a frame took, not by its logic. Given from the port to PCSX2 at each compared frame, not compared.

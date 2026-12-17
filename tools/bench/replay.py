@@ -140,10 +140,10 @@ class Stuck(Exception):
     written): the run stopped and said, not left waiting."""
 
 
-# The port's pictures kept around each screenshot, PCSX2's picture matched among them (17/12, test 654: at 3647 PCSX2's
-# memory is the port's 3647 for 3499 of 4131 floats, its picture 2 frames or more behind: the picture PCSX2 shows lags
-# its memory, not its game; f - 1..f + 1 was too narrow)
-SHOT_SPAN = range(-4, 2)
+# The port's pictures kept around each screenshot, PCSX2's picture matched among them (15/12: f - 1..f + 1; 17/12, test
+# 655: f - 4..f + 1 tried, the closest at the window's end, 3643 for 3647: PCSX2's camera at 3647 is none of the port's,
+# its memory apart (test 654, 0x46ea50...), not a picture late: back to f - 1..f + 1)
+SHOT_SPAN = range(-1, 2)
 
 
 class Diverged(Exception):
