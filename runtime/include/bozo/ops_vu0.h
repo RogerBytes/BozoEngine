@@ -42,6 +42,39 @@ namespace bozo::vu0
         const char *e = std::getenv("PS2X_VU0_ADD");
         return e && std::strcmp(e, "truncate") == 0;
     }();
+    // PS2X_VU0_MATH=chop: VU0's sums and products of normal numbers as the host's single-precision operation rounded
+    // toward zero (SSE with MXCSR's rounding set to zero), PCSX2's way with its VU rounding mode at "Chop / Zero"; other
+    // cases as below. A comparison setting, off by default (17/12, the bench: PS2X_VU0_ADD=truncate alone left the
+    // computer fighter's floats apart at 1624; the products were still rounded to nearest).
+    inline const bool kChop = [] {
+        const char *e = std::getenv("PS2X_VU0_MATH");
+        return e && std::strcmp(e, "chop") == 0;
+    }();
+    // a (op) b toward zero when a, b and the result are normal; false otherwise (the caller's own path then).
+    inline bool chopOp(char op, uint32_t a, uint32_t b, uint32_t &r)
+    {
+#if defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64)
+        const uint32_t ea = (a >> 23) & 0xFFu, eb = (b >> 23) & 0xFFu;
+        if (ea == 0 || eb == 0 || ea == 0xFFu || eb == 0xFFu)
+            return false;
+        float fa, fb;
+        std::memcpy(&fa, &a, 4);
+        std::memcpy(&fb, &b, 4);
+        volatile float va = fa, vb = fb;
+        volatile float vr;
+        const unsigned saved = _mm_getcsr();
+        _mm_setcsr((saved & ~0x6000u) | 0x6000u);
+        vr = op == '*' ? va * vb : op == '+' ? va + vb : va - vb;
+        _mm_setcsr(saved);
+        const float fr = vr;
+        std::memcpy(&r, &fr, 4);
+        const uint32_t er = (r >> 23) & 0xFFu;
+        return er != 0 && er != 0xFFu;
+#else
+        (void)op, (void)a, (void)b, (void)r;
+        return false;
+#endif
+    }
     // VU0's adder rounds to nearest even (unlike the FPU's, ops_fpu.h); its multiplier is the FPU's.
     // A result below the smallest normal becomes zero without the U flag (a sum that cancels, a product of a tiny
     // factor): the reference never sets U (nor its sticky bit) in TMB's runs (match1p #41542199: vu0MulMatrix3x3's
@@ -50,6 +83,8 @@ namespace bozo::vu0
     inline uint32_t addf(uint32_t a, uint32_t b, uint32_t &fl)
     {
         uint32_t f = 0;
+        if (uint32_t c; kChop && chopOp('+', a, b, c))
+            return c;
         const uint32_t r = kAddTruncate ? ps2f::add(a, b, f) : ps2f::addNearest(a, b, f);
         fl |= f & ~(ps2f::kFlagU | ps2f::kFlagSU);
         return r;
@@ -57,6 +92,8 @@ namespace bozo::vu0
     inline uint32_t subf(uint32_t a, uint32_t b, uint32_t &fl)
     {
         uint32_t f = 0;
+        if (uint32_t c; kChop && chopOp('-', a, b, c))
+            return c;
         const uint32_t r = kAddTruncate ? ps2f::sub(a, b, f) : ps2f::subNearest(a, b, f);
         fl |= f & ~(ps2f::kFlagU | ps2f::kFlagSU);
         return r;
@@ -64,6 +101,8 @@ namespace bozo::vu0
     inline uint32_t mulf(uint32_t a, uint32_t b, uint32_t &fl)
     {
         uint32_t f = 0;
+        if (uint32_t c; kChop && chopOp('*', a, b, c))
+            return c;
         const uint32_t r = ps2f::mul(a, b, f);
         fl |= f & ~(ps2f::kFlagU | ps2f::kFlagSU);
         return r;
@@ -175,7 +214,7 @@ namespace bozo::vu0
         template <Op op>
         BOZO_INLINE bool fmac(R5900Context *ctx, Vec &d, const Vec &acc, const Vec &s, const Vec &t, uint32_t dest)
         {
-            if (op != Op::Mul && kAddTruncate) // the sums field by field (addf / subf)
+            if ((op != Op::Mul && kAddTruncate) || kChop) // field by field (addf / subf / mulf)
                 return false;
             const __m128i S = load(s), T = load(t), on = lanes(dest);
             __m128i bad = _mm_setzero_si128(), R;
