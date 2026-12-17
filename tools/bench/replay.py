@@ -1507,6 +1507,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             now_frame = pine.read32(frame_word)
             if pad_word is not None:
                 pad_trace.append((now_frame, pine.read32(pad_word)))
+                # (17/12, test 724: pads 0 or 1 frame off from the port's, one press of a frame lost) the stub's read
+                # count and the game's frame at its last read, each frame, for padreads.txt
+                pt = getattr(args, '_padtable', None)
+                if pt:
+                    table = pt[4]
+                    args._padreads = getattr(args, '_padreads', [])
+                    args._padreads.append((now_frame, pine.read32(pad_word), pine.read32(table - 16),
+                                           pine.read32(table - 20)))
             return now_frame
 
         anchor_at = {}  # anchor index -> PCSX2 frame it came on
@@ -4024,6 +4032,10 @@ def main():
         first = pad_trace[0][0]
         pcsx2_changes = transitions(sorted(set(pad_trace)))
         port_changes = [c for c in transitions(port_pad)]
+        if getattr(args, '_padreads', None):
+            with open(os.path.join(out_dir, 'padreads.txt'), 'w', encoding='utf-8') as fh:
+                fh.write('PCSX2 frame, pad seen by the game, the stub\'s read count, the game\'s frame at the last read\n')
+                fh.write('\n'.join(f'{f} {v:08x} {c} {r}' for f, v, c, r in args._padreads) + '\n')
         with open(os.path.join(out_dir, 'pad.txt'), 'w', encoding='utf-8') as fh:
             fh.write('PCSX2 (its frame, pad):\n' + '\n'.join(f'{f} {v:08x}' for f, v in pcsx2_changes)
                      + '\nport (its frame, pad):\n' + '\n'.join(f'{f} {v:08x}' for f, v in port_changes) + '\n')
