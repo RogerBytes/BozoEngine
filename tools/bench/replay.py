@@ -140,6 +140,12 @@ class Stuck(Exception):
     written): the run stopped and said, not left waiting."""
 
 
+# The port's pictures kept around each screenshot, PCSX2's picture matched among them (17/12, test 654: at 3647 PCSX2's
+# memory is the port's 3647 for 3499 of 4131 floats, its picture 2 frames or more behind: the picture PCSX2 shows lags
+# its memory, not its game; f - 1..f + 1 was too narrow)
+SHOT_SPAN = range(-4, 2)
+
+
 class Diverged(Exception):
     """--stop-on-divergence: PCSX2's match clock this far from the port's (the match went otherwise)."""
 
@@ -3511,7 +3517,7 @@ def main():
     # The port's pictures at the presses that may wait, and STILL_BEFORE frames before them (a press on a screen standing
     # still, waiting for it, waits in PCSX2 too; one in a moving match keeps its frame).
     # and the frames beside each screenshot's, to tell which of the port's pictures PCSX2's shows (15/12)
-    port_frames = sorted(set(shots) | {f + d for f in shots for d in (-1, 1)} | candidates
+    port_frames = sorted(set(shots) | {f + d for f in shots for d in SHOT_SPAN if d} | candidates
                          | {f - STILL_BEFORE for f in candidates if f > STILL_BEFORE}
                          | {f - 1 for f in args.dump_frames})  # --dumps: the port's picture there too
     run1, screens1 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-1')
@@ -3943,26 +3949,30 @@ def main():
         d = ImageDraw.Draw(sheet)
         with Image.open(taken[f][1]) as im:
             sheet.paste(im.convert('RGB').resize((w, h)), (0, 24))
-        # Which of the port's pictures at f - 1, f, f + 1 PCSX2's is closest to (15/12: the poses a frame apart at 1547
+        # Which of the port's pictures at f - 4..f + 1 (SHOT_SPAN) PCSX2's is closest to (15/12: the poses a frame apart at 1547
         # with the port's captures right: PCSX2's screenshot may show another frame than the one its memory is at)
         closest, best = f, None
         try:
             from PIL import ImageChops, ImageStat
             with Image.open(taken[f][1]) as theirs:
                 theirs = theirs.convert('L').resize((160, 120))
-                for g in (f - 1, f, f + 1):
+                scores = {}
+                for g in [f + d for d in SHOT_SPAN]:
                     path_g = os.path.join(reference, 'shots', f'frame_{g}.png')
                     if not os.path.isfile(path_g):
                         continue
                     with Image.open(path_g) as mine:
-                        score = ImageStat.Stat(ImageChops.difference(theirs, mine.convert('L').resize((160, 120)))).mean[0]
-                    if best is None or score < best - 0.5:
-                        closest, best = g, score
+                        scores[g] = ImageStat.Stat(ImageChops.difference(
+                            theirs, mine.convert('L').resize((160, 120)))).mean[0]
+                if scores:
+                    g = min(scores, key=scores.get)  # the closest; f kept unless another is clearly closer
+                    closest = g if f not in scores or scores[g] < scores[f] - 0.5 else f
+                    best = scores[closest]
         except (OSError, ValueError):
             pass
         if closest != f:
             lines.append(f'screenshot at the port\'s frame {f}: PCSX2\'s picture closest to the port\'s frame {closest} '
-                         f'(its picture a frame {"before" if closest < f else "after"} its memory\'s)')
+                         f'(its picture {abs(closest - f)} frame(s) {"before" if closest < f else "after"} its memory\'s)')
         # (16/12, test 645 at 3647: the water and the camera a frame apart on the sheet) the port's picture set beside
         # PCSX2's is the one PCSX2's shows (its screenshot is taken while a frame is played: the picture of the frame
         # before or after its memory's); the memory is still compared at f, the sheet's title says both
