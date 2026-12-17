@@ -180,6 +180,9 @@ def set_ini(path, settings):
 
 
 def main():
+    if '--elf' in sys.argv[1:]:  # an ELF without a disc (elf_run.py)
+        import elf_run
+        return elf_run.main(sys.argv[1:])
     # --cpu-settings [--default] (17/12): pcsx2_settings.py through the queue (its allowed tools)
     if '--cpu-settings' in sys.argv:
         import pcsx2_settings

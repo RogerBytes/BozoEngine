@@ -58,6 +58,11 @@ static u32 vu0(int op, u32 a, u32 b, int *same)
     return vr[0];
 }
 
+/* The results also kept in memory, for a reader that cannot see the screen (an emulator driven by a script):
+ * 'VU0R', the count, then FPU and VU0 per case (0 for the FPU on the LERP lines), then 'DONE'. */
+#define NRES (sizeof cases / sizeof cases[0] + sizeof lerps / sizeof lerps[0])
+volatile u32 g_results[2 + 2 * NRES + 1];
+
 static void out(const char *s)
 {
     scr_printf("%s", s);
@@ -70,11 +75,15 @@ int main(void)
     char line[96];
     unsigned n;
     init_scr();
+    g_results[0] = 0x52305556; /* "VU0R" */
+    g_results[1] = NRES;
     out("vu0_round 1\n\n #  op   a        b         FPU       VU0\n");
     for (n = 0; n < sizeof cases / sizeof cases[0]; n++) {
         const Case *c = &cases[n];
         int same;
         u32 f = fpu(c->op, c->a, c->b), v = vu0(c->op, c->a, c->b, &same);
+        g_results[2 + 2 * n] = f;
+        g_results[3 + 2 * n] = v;
         snprintf(line, sizeof line, "%2u  %s  %08x %08x  %08x  %08x%s\n", n + 1, name[c->op], (unsigned)c->a,
                  (unsigned)c->b, (unsigned)f, (unsigned)v, same ? "" : " (lanes differ)");
         out(line);
@@ -83,10 +92,13 @@ int main(void)
     for (unsigned k = 0; k < sizeof lerps / sizeof lerps[0]; k++) {
         int same;
         u32 v = vu0_lerp(lerps[k].a, lerps[k].b, lerps[k].t, &same);
+        g_results[2 + 2 * (n + k)] = 0;
+        g_results[3 + 2 * (n + k)] = v;
         snprintf(line, sizeof line, "%2u  %08x %08x %08x  %08x%s\n", n + k + 1, (unsigned)lerps[k].a,
                  (unsigned)lerps[k].b, (unsigned)lerps[k].t, (unsigned)v, same ? "" : " (lanes differ)");
         out(line);
     }
+    g_results[2 + 2 * NRES] = 0x454e4f44; /* "DONE" */
     out("\ndone\n");
     SleepThread();
     return 0;
