@@ -407,8 +407,10 @@ namespace bozo::host
         const bool deferred = d_->takeDeferredStop(ctx, pc);
         d_->markOutcallEnd(ctx);
         // It leaves to the dispatcher when it stopped, when its thread no longer runs, or when it goes on elsewhere than
-        // its return address (abi.md section 3: the dispatcher runs the thread on from there).
-        if (deferred || d_->kernel().running() != selfId || pc != ra)
+        // its return address (abi.md section 3: the dispatcher runs the thread on from there). Going on at 0 is the
+        // thread's or the handler's end, as the bottom function's return there: the return reaches the dispatcher
+        // (every caller's check of pc fails), which ends it.
+        if (deferred || d_->kernel().running() != selfId || (pc != ra && pc != 0))
             d_->stop(ctx, pc);
     }
 
