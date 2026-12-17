@@ -1517,8 +1517,27 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if pt:
                     table = pt[4]
                     args._padreads = getattr(args, '_padreads', [])
-                    args._padreads.append((now_frame, pine.read32(pad_word), pine.read32(table - 16),
-                                           pine.read32(table - 20)))
+                    count = pine.read32(table - 16)
+                    args._padreads.append((now_frame, pine.read32(pad_word), count, pine.read32(table - 20)))
+                    # (17/12, test 731: PCSX2's frame advance makes the game read twice then not at all) each read's
+                    # entry against the port's frame it stands for: the bytes the game got at each read, right or not
+                    prev = getattr(args, '_readcheck_last', None)
+                    try:
+                        anchor = padtab.get('anchor')
+                    except NameError:  # before the table's state exists
+                        anchor = None
+                    pr_bytes = getattr(args, '_padtable_bytes', None)
+                    if prev is not None and anchor and pr_bytes and 0 < count - prev <= 8:
+                        r0, g0 = anchor
+                        shift = getattr(args, 'padtable_shift', PADTABLE_SHIFT)
+                        for i in range(prev + 1, count + 1):
+                            base = table + (i & PADTABLE_MASK) * 8
+                            got = pine.read32(base).to_bytes(4, 'little') + pine.read32(base + 4).to_bytes(4, 'little')
+                            g = i - r0 - 1 + g0
+                            want = pr_bytes.get(g + shift)
+                            args._readcheck = getattr(args, '_readcheck', [])
+                            args._readcheck.append((now_frame, i, g, got == want if want is not None else None))
+                    args._readcheck_last = count
             return now_frame
 
         anchor_at = {}  # anchor index -> PCSX2 frame it came on
@@ -4088,6 +4107,13 @@ def main():
             with open(os.path.join(out_dir, 'padreads.txt'), 'w', encoding='utf-8') as fh:
                 fh.write('PCSX2 frame, pad seen by the game, the stub\'s read count, the game\'s frame at the last read\n')
                 fh.write('\n'.join(f'{f} {v:08x} {c} {r}' for f, v, c, r in args._padreads) + '\n')
+            rc = getattr(args, '_readcheck', [])
+            if rc:
+                wrong = [x for x in rc if x[3] is False]
+                lines.append(f'pad reads checked: {len(rc)}, the port\'s bytes of the right frame at '
+                             f'{sum(1 for x in rc if x[3])}, wrong at {len(wrong)}, unknown at '
+                             f'{sum(1 for x in rc if x[3] is None)}' + (': ' + ', '.join(
+                                 f'PCSX2 {f} read {i} (the port\'s {g})' for f, i, g, _ in wrong[:20]) if wrong else ''))
         with open(os.path.join(out_dir, 'pad.txt'), 'w', encoding='utf-8') as fh:
             fh.write('PCSX2 (its frame, pad):\n' + '\n'.join(f'{f} {v:08x}' for f, v in pcsx2_changes)
                      + '\nport (its frame, pad):\n' + '\n'.join(f'{f} {v:08x}' for f, v in port_changes) + '\n')
