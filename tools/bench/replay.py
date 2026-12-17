@@ -122,6 +122,8 @@ CURSOR_LARGEST = 4096  # a cursor's word stays below this
 CURSOR_STEP = 16    # and moves by at most this much a direction
 PAD_SETTLE = 0.25   # seconds between a change of the virtual pad and the next frame let go (PCSX2 paused)
 FLOAT_DRIFT = None  # --float-drift REL: floats of one sign at most REL apart (relative), left out as drift
+FLOAT_DRIFT_ABS = 1e-4  # with it: two floats both this close to zero, whatever their signs (751: 0x4d9930 at 1536,
+                        # 34800000 / b4000000, the same near-zero speed on either side of zero)
 RESYNC_ULPS = 64    # --resync: a float this many last-bit steps from the port's is the same number computed otherwise
 NOTE_WORDS = 2  # --stop-on-divergence: words apart noted instead of a stop, the rest the same
 CHECK_SHIFT = 30    # --stop-on-divergence: PCSX2's memory the port's of a frame this far before or after: caught up
@@ -861,11 +863,17 @@ def same_but_float_bits(a, b, tally=None, base=0, frame=None):
         # --float-drift (17/12, test 746: of 16170 words in the differences of a whole fight, 15437 floats less than
         # 10 % apart, 341 not floats): the same quantity drifted by the arithmetic's last bits, not the game's logic
         ev = (v >> 23) & 0xFF
-        if FLOAT_DRIFT and (u >> 31) == (v >> 31) and 0 < eu < 255 and 0 < ev < 255:
+        # floats only: an exponent from 0x40 (about 1e-19) to below 255, or a zero; small integers and flags (exponent
+        # 0 to 0x3f, e.g. 00abcdef, the control test's poke) are never taken for floats
+        def floaty(w, e):
+            return 0x40 <= e < 255 or w & 0x7FFFFFFF == 0
+        if FLOAT_DRIFT and floaty(u, eu) and floaty(v, ev):
             fu = struct.unpack('<f', x)[0]
             fv = struct.unpack('<f', y)[0]
-            if abs(fu - fv) <= FLOAT_DRIFT * max(abs(fu), abs(fv)):
-                left_out(f'floats drifted apart (at most {FLOAT_DRIFT:g} relative, --float-drift)')
+            if (((u >> 31) == (v >> 31) and abs(fu - fv) <= FLOAT_DRIFT * max(abs(fu), abs(fv)))
+                    or (abs(fu) <= FLOAT_DRIFT_ABS and abs(fv) <= FLOAT_DRIFT_ABS)):
+                left_out(f'floats drifted apart (at most {FLOAT_DRIFT:g} relative, or both within {FLOAT_DRIFT_ABS:g} of zero, '
+                         '--float-drift)')
                 continue
         out.append(i)
     return out
