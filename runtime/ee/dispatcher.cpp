@@ -578,6 +578,11 @@ namespace bozo::ee
             const bool leaveNow = pinned ? host_.outcallLeave(*this, ctx) : mustStop(ctx, ctx->cycles);
             if (leaveNow)
             {
+                // The end of a time slice gives way as anywhere (below): the stop deferred to the override's end runs
+                // the next thread of its priority, not this one again (which would leave at its every checkpoint).
+                if (!pinned && current_ && current_->depth() == 0 && ctx->cycles >= sliceStart_ + kTimeSlice &&
+                    kernel_.sliceContender() && !eventDue(ctx, ctx->cycles))
+                    kernel_.deschedule(true);
                 leave(ctx, ctx->pc);
                 return;
             }
