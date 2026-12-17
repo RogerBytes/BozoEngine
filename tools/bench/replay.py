@@ -2698,6 +2698,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     continue
                 _kept.append(_a)
             _argv = _kept
+        # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
+        # its difference at 1626 for 1624) the values of the options left out are left out with them
+        _vals = ('--trace', '--trace-fn', '--why-word', '--dumps', '--state-dumps', '--resume-at', '--until')
+        _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
                                                           '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--shot-paused', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
