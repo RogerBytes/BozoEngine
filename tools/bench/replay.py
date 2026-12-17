@@ -2777,7 +2777,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--mtvu', '--shot-paused', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--mtvu', '--shot-paused', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -2903,8 +2903,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     log, last = [], None
                     start_frame = pine.read32(frame_word)
                     t0 = time.monotonic()
-                    resume()
-                    while time.monotonic() - t0 < 120:
+                    if getattr(args, 'freerun_advance', False):
+                        # --freerun-advance: the same frames by PCSX2's frame advance alone, nothing written or
+                        # read between (17/12: is the frame advance itself what makes the pairs?)
+                        for _ in range(args.freerun):
+                            control.tap('CIRCLE', 0.05)
+                            time.sleep(0.05)
+                            fw = pine.read32(frame_word)
+                            rc = pine.read32(table - 16) if table else 0
+                            log.append((round(time.monotonic() - t0, 4), fw, rc))
+                    else:
+                        resume()
+                    while not getattr(args, 'freerun_advance', False) and time.monotonic() - t0 < 120:
                         fw = pine.read32(frame_word)
                         rc = pine.read32(table - 16) if table else 0
                         if (fw, rc) != last:
@@ -2912,11 +2922,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             last = (fw, rc)
                         if fw - start_frame >= args.freerun:
                             break
-                    pause()
+                    if not getattr(args, 'freerun_advance', False):
+                        pause()
                     steps = [(b[1] - a[1], b[2] - a[2]) for a, b in zip(log, log[1:])]
                     pairs = sum(1 for df, dr in steps if df == 2)
-                    lines.append(f'FREERUN: PCSX2 on its own from its frame {start_frame}, {len(log)} changes seen; '
-                                 f'frame counter steps of 2: {pairs}, of 1: {sum(1 for df, dr in steps if df == 1)}')
+                    lines.append(f'FREERUN: PCSX2 {"by frame advances" if getattr(args, "freerun_advance", False) else "on its own"} '
+                                 f'from its frame {start_frame}, {len(log)} changes seen; frame counter steps of 2: '
+                                 f'{pairs}, of 1: {sum(1 for df, dr in steps if df == 1)}; read steps of 2: '
+                                 f'{sum(1 for df, dr in steps if dr == 2)}, of 0: {sum(1 for df, dr in steps if dr == 0)}')
                     lines += [f'  {t:.4f} s: frame {fw}, reads {rc}' for t, fw, rc in log[:400]]
                     print('\n'.join(lines[-min(len(log), 400) - 1:]), flush=True)
                     resume_n = len(order)  # nothing compared after it
@@ -3541,6 +3554,8 @@ def main():
     parser.add_argument('--field-per-frame', action='store_true',
                         help='the port\'s frames never more than one field (port.py --field-per-frame; 14/12: the port '
                              'counted 2 fields at the match\'s load, PCSX2 one, the game\'s time a field apart)')
+    parser.add_argument('--freerun-advance', action='store_true',
+                        help="with --freerun N: the N frames by PCSX2's frame advance, nothing else between")
     parser.add_argument('--mtvu', action='store_true',
                         help="PCSX2's VU1 on its own thread (MTVU) as set; default: off for the run (its game ran its "
                              "logic twice a frame then not at all, advanced frame by frame with it on, 17/12)")
