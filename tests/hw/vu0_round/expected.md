@@ -12,3 +12,11 @@
 | 10 | mul | 3f800001 | 3fffffff | 40000000 | 40000000 | - |
 | 11 | mul | 3f800000 | 3fffffff | 3fffffff | 3fffffff | - |
 | 12 | mul | 3fffffff | 3f800000 | 3fffffff | 3fffffff | - |
+
+Accumulator sequence (VU0, the LERP lines): ACC = a; ACC -= a*t; r = ACC + b*t, each product and sum rounded by the rule (a model: the VU0 may keep ACC wider)
+
+| # | a | b | t | to nearest (even) | toward zero |
+|---|---|---|---|---|---|
+| 13 | 401147ae | 40114000 | 3e4ccccd | 40114625 | 40114624 |
+| 14 | 3fb70a3c | 3fb70000 | 3f000001 | 3fb7051e | 3fb7051e |
+| 15 | 3f800000 | 40000000 | 3eaaaaab | 3faaaaaa | 3faaaaaa |

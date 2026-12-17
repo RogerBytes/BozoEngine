@@ -14,6 +14,24 @@ static const Case cases[] = {
 #include "cases.h"
 };
 
+typedef struct { u32 a, b, t; } Lerp;
+static const Lerp lerps[] = { LERP_CASES };
+
+/* ACC = a * vf0.w (1.0); ACC -= a * t; r = ACC + b * t: the accumulator sequence of a game's interpolation. */
+static u32 vu0_lerp(u32 a, u32 b, u32 t, int *same)
+{
+    u32 va[4] __attribute__((aligned(16))) = { a, a, a, a };
+    u32 vb[4] __attribute__((aligned(16))) = { b, b, b, b };
+    u32 vt[4] __attribute__((aligned(16))) = { t, t, t, t };
+    u32 vr[4] __attribute__((aligned(16)));
+    __asm__ volatile("lqc2 $vf1, 0(%0)\n lqc2 $vf2, 0(%1)\n lqc2 $vf3, 0(%2)\n"
+                     " vmulaw.xyzw $ACC, $vf1, $vf0w\n vmsubax.xyzw $ACC, $vf1, $vf3x\n"
+                     " vmaddx.xyzw $vf4, $vf2, $vf3x\n sqc2 $vf4, 0(%3)"
+                     :: "r"(va), "r"(vb), "r"(vt), "r"(vr) : "memory");
+    *same = vr[0] == vr[1] && vr[0] == vr[2] && vr[0] == vr[3];
+    return vr[0];
+}
+
 static u32 fpu(int op, u32 a, u32 b)
 {
     u32 r;
@@ -59,6 +77,14 @@ int main(void)
         u32 f = fpu(c->op, c->a, c->b), v = vu0(c->op, c->a, c->b, &same);
         snprintf(line, sizeof line, "%2u  %s  %08x %08x  %08x  %08x%s\n", n + 1, name[c->op], (unsigned)c->a,
                  (unsigned)c->b, (unsigned)f, (unsigned)v, same ? "" : " (lanes differ)");
+        out(line);
+    }
+    out("\n #  lerp a   b        t         VU0\n");
+    for (unsigned k = 0; k < sizeof lerps / sizeof lerps[0]; k++) {
+        int same;
+        u32 v = vu0_lerp(lerps[k].a, lerps[k].b, lerps[k].t, &same);
+        snprintf(line, sizeof line, "%2u  %08x %08x %08x  %08x%s\n", n + k + 1, (unsigned)lerps[k].a,
+                 (unsigned)lerps[k].b, (unsigned)lerps[k].t, (unsigned)v, same ? "" : " (lanes differ)");
         out(line);
     }
     out("\ndone\n");

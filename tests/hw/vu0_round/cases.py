@@ -40,6 +40,19 @@ CASES = [
     ('mul', 0x3fffffff, 0x3f800000),  # x * 1.0
 ]
 
+# Accumulator sequence (VU0 only; a game's interpolation, Soulcalibur III 0x102fd0):
+# ACC = a * 1.0 (vmulabc.w with vf0); ACC -= a * t (vmsubabc.x); r = ACC + b * t (vmaddbc.x)
+LERPS = [
+    (0x401147ae, 0x40114000, 0x3e4ccccd),
+    (0x3fb70a3c, 0x3fb70000, 0x3f000001),
+    (0x3f800000, 0x40000000, 0x3eaaaaab),
+]
+
+def lerp(a, b, t, mode):
+    acc = rnd(val(a), mode)
+    acc = rnd(val(acc) - val(rnd(val(a) * val(t), mode)), mode)
+    return rnd(val(acc) + val(rnd(val(b) * val(t), mode)), mode)
+
 def predict(op, a, b):
     if op == 'mul':
         x = val(a) * val(b)
@@ -59,4 +72,11 @@ if __name__ == '__main__':
             p = predict(op, a, b)
             m.write('| %d | %s | %08x | %08x | %08x | %08x | %s |\n' % (n, op, a, b, p['nearest'], p['chop'],
                     '%08x' % p['guard bit, chop'] if 'guard bit, chop' in p else '-'))
+        m.write('\nAccumulator sequence (VU0, the LERP lines): ACC = a; ACC -= a*t; r = ACC + b*t, each product and sum '
+                'rounded by the rule (a model: the VU0 may keep ACC wider)\n\n| # | a | b | t | to nearest (even) | '
+                'toward zero |\n|---|---|---|---|---|---|\n')
+        for n, (a, b, t) in enumerate(LERPS, len(CASES) + 1):
+            m.write('| %d | %08x | %08x | %08x | %08x | %08x |\n' % (n, a, b, t, lerp(a, b, t, 'nearest'), lerp(a, b, t, 'chop')))
+    with open('cases.h', 'a') as h:
+        h.write('#define LERP_CASES \\\n' + ' \\\n'.join('{ 0x%08x, 0x%08x, 0x%08x },' % c for c in LERPS) + '\n')
     print(open('expected.md').read())

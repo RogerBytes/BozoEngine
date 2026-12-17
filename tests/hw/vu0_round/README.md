@@ -29,5 +29,8 @@ only) the FPU's rule in `r5900.md` (one guard bit, then toward zero). Each colum
 match one rule for every case. The FPU column also checks the test itself against ps2autotests: case 11
 (`mul 1.0, 0x3fffffff`) should print `3ffffffe` there.
 
+Cases 13 to 15 run, on the VU0 only, the accumulator sequence of a game's interpolation (`vmula`, `vmsuba`,
+`vmadd`); `expected.md` gives a model of it (each step rounded by the rule).
+
 Case 8 comes from a game (Soulcalibur III, PAL): a squared distance between the fighters, where the port and
 PCSX2 drift apart by one step.
