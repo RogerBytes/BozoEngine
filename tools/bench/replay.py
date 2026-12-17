@@ -120,6 +120,7 @@ DRAW_WINDOW = 30    # the port's draw looked for up to this many frames after th
 ANCHOR_STEPS = 600  # frames PCSX2 is taken one by one to a screen whose first frame gets the random state
 CURSOR_LARGEST = 4096  # a cursor's word stays below this
 CURSOR_STEP = 16    # and moves by at most this much a direction
+ADVANCE_PRESS = 0.025  # seconds the frame advance's button is held
 PAD_SETTLE = 0.25   # seconds between a change of the virtual pad and the next frame let go (PCSX2 paused)
 FLOAT_DRIFT = None  # --float-drift REL: floats of one sign at most REL apart (relative), left out as drift
 FLOAT_DRIFT_ABS = 1e-4  # with it: two floats both this close to zero, whatever their signs (751: 0x4d9930 at 1536,
@@ -1504,7 +1505,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     pr[4]['written'] += 1
                 pad_cur['f'] += 1
             before = pine.read32(frame_word)
-            control.tap('CIRCLE', 0.05)
+            # (17/12, test 759, --profile: 164 ms an advance, 50 of them the press held, 50 a wait after) held 25 ms,
+            # the counter's change waited for as before, no fixed wait after it
+            control.tap('CIRCLE', ADVANCE_PRESS)
             deadline = time.monotonic() + 3
             after = before
             while after == before and time.monotonic() < deadline:
@@ -1527,7 +1530,6 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                  f'frame advance (at {before}; then {after}): waiting on its memory card or a load')
                 if after == before:
                     raise Stuck(f'PCSX2\'s frame counter stood still {STUCK_SECONDS} s running (at {after})')
-            time.sleep(0.05)
             note_scene()
             now_frame = pine.read32(frame_word)
             if pad_word is not None:
