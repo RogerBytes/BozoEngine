@@ -1334,7 +1334,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     # MTVU off (17/12, tests 727-729: paused and advanced frame by frame, PCSX2's game ran its logic twice a frame then
     # not at all from the port's 1572, on its own once a frame; its log: "MTVU speedhack is enabled, saved states may
     # not be stable"), unless --mtvu
-    extra = () if getattr(args, 'mtvu', False) else (('EmuCore/Speedhacks', 'vuThread', 'false'),)
+    # (test 730: MTVU off, the pairs the same, 28 from 2525; 731: PCSX2's frame advance alone makes them) MTVU left as
+    # set; --no-mtvu for a run without it
+    extra = (('EmuCore/Speedhacks', 'vuThread', 'false'),) if getattr(args, 'no_mtvu', False) else ()
     for section, key, value in (('Folders', 'Logs', run), ('Logging', 'EnableFileLogging', 'true')) + extra:
         restore.setdefault(section, {})[key] = probe.get_ini(probe.INI, section, key)
         settings.setdefault(section, {})[key] = value
@@ -2796,7 +2798,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--mtvu', '--shot-paused', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--no-mtvu', '--shot-paused', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3575,9 +3577,8 @@ def main():
                              'counted 2 fields at the match\'s load, PCSX2 one, the game\'s time a field apart)')
     parser.add_argument('--freerun-advance', action='store_true',
                         help="with --freerun N: the N frames by PCSX2's frame advance, nothing else between")
-    parser.add_argument('--mtvu', action='store_true',
-                        help="PCSX2's VU1 on its own thread (MTVU) as set; default: off for the run (its game ran its "
-                             "logic twice a frame then not at all, advanced frame by frame with it on, 17/12)")
+    parser.add_argument('--no-mtvu', action='store_true',
+                        help="PCSX2's VU1 thread (MTVU) off for the run (17/12, test 730: no change to the pairs)")
     parser.add_argument('--freerun', type=int, default=0, metavar='N',
                         help="with --resume-at: PCSX2 let run on its own N frames from the checkpoint, its frame counter "
                              "and the pad's read count noted at each change, nothing compared")
