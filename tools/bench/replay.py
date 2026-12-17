@@ -2324,9 +2324,21 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 values = ' '.join(f'0x{d_address + i:x} {mine[d_address][i:i + 4][::-1].hex()}/'
                                   f'{theirs_all[d_address][i:i + 4][::-1].hex()}'
                                   for d_address, d_words in differ for i in d_words[:6])
+                # (17/12, tests 755 and 756: PCSX2's values were the port's of the frame before, the next frame the
+                # same on both sides) the words apart that are the port's of a frame before or after: an event's
+                # timing one frame apart, told as such and counted
+                timing = ''
+                for step, said in ((-1, 'one frame ahead'), (1, 'one frame behind')):
+                    other = checks[1].get(port_frame + step, {})
+                    if all(d_address in other and not same_but_float_bits(
+                            mine[d_address][i:i + 4], other[d_address][i:i + 4])
+                            for d_address, d_words in differ for i in d_words):
+                        timing = f' [timing: PCSX2 {said} of the port, its values the port\'s of frame {port_frame + step}]'
+                        kept.setdefault('timing', []).append(port_frame)
+                        break
                 lines.append(f'DIFFERENCE {kept["count"]} after the port\'s frame {port_frame}: {total} word(s) apart, '
                              f'block 0x{address:x}: {shown_words} -- the port\'s values given, the run goes on '
-                             f'(PCSX2/the port: {values})')
+                             f'(PCSX2/the port: {values}){timing}')
                 give_timers(port_frame)
                 return 0
             raise Diverged(port_frame + 1, f'PCSX2\'s memory differs from the port\'s after its frame {port_frame}: '
@@ -3531,6 +3543,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 lines.append(f'DIFFERENCES: {kept["count"]} (the run went on with the port\'s values each time), at the '
                              f'port\'s frames ' + ', '.join(str(f) for f in kept['frames'][:60])
                              + (' ...' if len(kept['frames']) > 60 else ''))
+                if kept.get('timing'):
+                    lines.append(f'DIFFERENCES of timing (PCSX2 a frame ahead or behind, its values the port\'s of the '
+                                 f'next or last frame): {len(kept["timing"])}; the others: '
+                                 f'{kept["count"] - len(kept["timing"])}, at the port\'s frames '
+                                 + ', '.join(str(f) for f in kept['frames'] if f not in kept['timing'][:]) [:600])
         if getattr(args, '_padread', None) and args._padread[4]['written']:
             lines.append(f'padread: the port\'s pad bytes written before {args._padread[4]["written"]} of PCSX2\'s frames')
         if menu_stats['frames']:
