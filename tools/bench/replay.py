@@ -2914,7 +2914,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     lines.append(f'FREERUN: PCSX2 on its own from its frame {start_frame}, {len(log)} changes seen; '
                                  f'frame counter steps of 2: {pairs}, of 1: {sum(1 for df, dr in steps if df == 1)}')
                     lines += [f'  {t:.4f} s: frame {fw}, reads {rc}' for t, fw, rc in log[:400]]
-                    raise Diverged('--freerun: PCSX2 let run on its own, nothing compared')
+                    resume_n = len(order)  # nothing compared after it
         try:
             shown = len(lines)
             for n, port_frame in enumerate(order):
