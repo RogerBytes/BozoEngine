@@ -122,6 +122,7 @@ CURSOR_LARGEST = 4096  # a cursor's word stays below this
 CURSOR_STEP = 16    # and moves by at most this much a direction
 PAD_SETTLE = 0.25   # seconds between a change of the virtual pad and the next frame let go (PCSX2 paused)
 FLOAT_DRIFT = None  # --float-drift REL: floats of one sign at most REL apart (relative), left out as drift
+FLOAT_DRIFT_STEP = 1e-3  # with it: two floats at most this far apart (absolute)
 FLOAT_DRIFT_ABS = 1e-4  # with it: two floats both this close to zero, whatever their signs (751: 0x4d9930 at 1536,
                         # 34800000 / b4000000, the same near-zero speed on either side of zero)
 RESYNC_ULPS = 64    # --resync: a float this many last-bit steps from the port's is the same number computed otherwise
@@ -870,10 +871,13 @@ def same_but_float_bits(a, b, tally=None, base=0, frame=None):
         if FLOAT_DRIFT and floaty(u, eu) and floaty(v, ev):
             fu = struct.unpack('<f', x)[0]
             fv = struct.unpack('<f', y)[0]
+            # (17/12, test 757: fighter 2's small speeds, 0.005 to 0.03, 1 to 10 % apart from 3472) two floats at most
+            # FLOAT_DRIFT_STEP apart whatever their size: a small quantity's drift, its percentage large
             if (((u >> 31) == (v >> 31) and abs(fu - fv) <= FLOAT_DRIFT * max(abs(fu), abs(fv)))
-                    or (abs(fu) <= FLOAT_DRIFT_ABS and abs(fv) <= FLOAT_DRIFT_ABS)):
-                left_out(f'floats drifted apart (at most {FLOAT_DRIFT:g} relative, or both within {FLOAT_DRIFT_ABS:g} of zero, '
-                         '--float-drift)')
+                    or (abs(fu) <= FLOAT_DRIFT_ABS and abs(fv) <= FLOAT_DRIFT_ABS)
+                    or abs(fu - fv) <= FLOAT_DRIFT_STEP):
+                left_out(f'floats drifted apart (at most {FLOAT_DRIFT:g} relative or {FLOAT_DRIFT_STEP:g} absolute, or both '
+                         f'within {FLOAT_DRIFT_ABS:g} of zero, --float-drift)')
                 continue
         out.append(i)
     return out
