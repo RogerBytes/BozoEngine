@@ -77,6 +77,11 @@ check 0x4d7748 0xfb8 fighter-2-and-its-actions
 # The computer fighter's input object (16/12, tests 617-619: 0x523658 + 0x1aac per player, the CPU's at 0x525104;
 # its +0x15e8 decided the press that differed at 3487, the random state given at every frame changed nothing)
 check 0x525104 0x1aac cpu-input-object
+# The fighters' positions as the computer's AI reads them (17/12, tests 680-684: 0x242b28 reads fighter + 0x4190..0x421c,
+# the fighters at 0x4b7f40 and 0x4d5730; outside the checked blocks, a few last bits apart from 1300 on (0x4bc150: 2
+# steps at 1350, 20 at 1500, 90 at 1600, 15 at 1623), the AI's 0x5267d8 apart at 1624 from them)
+check 0x4bc0d0 0x90 fighter-1-position
+check 0x4d98c0 0x90 fighter-2-position
 # The camera (17/12, test 654: at 3647 PCSX2's memory is the port's 3647 for 3499 of 4131 moving floats, the fighters'
 # blocks the same, its picture still another camera: 0x46ea50 -505.41/-579.95, 0x46ea54 162.49/93.35..., two copies
 # at 0x46ea50 and 0x46ec10, more at 0x46eed0-0x46f828; never checked, never given, apart since a frame not known).
