@@ -26,6 +26,7 @@ import pickle
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -120,6 +121,7 @@ ANCHOR_STEPS = 600  # frames PCSX2 is taken one by one to a screen whose first f
 CURSOR_LARGEST = 4096  # a cursor's word stays below this
 CURSOR_STEP = 16    # and moves by at most this much a direction
 PAD_SETTLE = 0.25   # seconds between a change of the virtual pad and the next frame let go (PCSX2 paused)
+FLOAT_DRIFT = None  # --float-drift REL: floats of one sign at most REL apart (relative), left out as drift
 RESYNC_ULPS = 64    # --resync: a float this many last-bit steps from the port's is the same number computed otherwise
 NOTE_WORDS = 2  # --stop-on-divergence: words apart noted instead of a stop, the rest the same
 CHECK_SHIFT = 30    # --stop-on-divergence: PCSX2's memory the port's of a frame this far before or after: caught up
@@ -856,6 +858,15 @@ def same_but_float_bits(a, b, tally=None, base=0, frame=None):
         if (u >> 23) == (v >> 23) and 0 < eu < 255 and abs((u & 0x7FFFFF) - (v & 0x7FFFFF)) <= RESYNC_ULPS:
             left_out(f'floats a few last bits apart (at most {RESYNC_ULPS})')
             continue
+        # --float-drift (17/12, test 746: of 16170 words in the differences of a whole fight, 15437 floats less than
+        # 10 % apart, 341 not floats): the same quantity drifted by the arithmetic's last bits, not the game's logic
+        ev = (v >> 23) & 0xFF
+        if FLOAT_DRIFT and (u >> 31) == (v >> 31) and 0 < eu < 255 and 0 < ev < 255:
+            fu = struct.unpack('<f', x)[0]
+            fv = struct.unpack('<f', y)[0]
+            if abs(fu - fv) <= FLOAT_DRIFT * max(abs(fu), abs(fv)):
+                left_out(f'floats drifted apart (at most {FLOAT_DRIFT:g} relative, --float-drift)')
+                continue
         out.append(i)
     return out
 
@@ -2796,11 +2807,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             _argv = _kept
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
-        _vals = ('--trace', '--trace-fn', '--why-word', '--freerun', '--dumps', '--state-dumps', '--resume-at', '--until')
+        _vals = ('--trace', '--trace-fn', '--why-word', '--freerun', '--dumps', '--state-dumps', '--resume-at', '--until',
+                 '--float-drift')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--no-mtvu', '--shot-paused', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3639,6 +3651,9 @@ def main():
     parser.add_argument('--trace', metavar='ADDR@FRAME',
                         help="the trace of a difference: who wrote ADDR (hex) in the port's frame FRAME, what it read "
                              "then, which of those words were already apart (needs --dumps FRAME)")
+    parser.add_argument('--float-drift', type=float, default=None, metavar='REL',
+                        help="floats of one sign at most REL apart (relative, e.g. 0.01) left out of the comparison as "
+                             "drift, counted in the report: the differences left are the game's logic")
     parser.add_argument('--give-floats', action='store_true',
                         help="a test: the floats a few last bits apart in the checked blocks written from the port's at "
                              "each frame (an aid, counted in the report)")
@@ -3668,6 +3683,8 @@ def main():
             if (option[-1] if option[0] == '--pcsx2-set' else option[0]) not in sys.argv:
                 sys.argv += list(option)
     args = parser.parse_args()
+    global FLOAT_DRIFT
+    FLOAT_DRIFT = args.float_drift
     PADREAD_FORCE[0] = bool(getattr(args, 'padread', False))
     if args.save_elf:  # the disc's executable written to results/<game>/<its name> (to read the game's code)
         game = bench_game.load(args.game)
