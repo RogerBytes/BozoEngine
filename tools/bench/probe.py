@@ -180,6 +180,12 @@ def set_ini(path, settings):
 
 
 def main():
+    # --cpu-settings [--default] (17/12): pcsx2_settings.py through the queue (its allowed tools)
+    if '--cpu-settings' in sys.argv:
+        import pcsx2_settings
+        sys.argv = [sys.argv[0]] + (['--default'] if '--default' in sys.argv else [])
+        pcsx2_settings.main()
+        return 0
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--frames', type=int, help="the game's frame to stop at (default 3000; with a route, its end)")
     parser.add_argument('--timeout', type=float, default=600.0, help='seconds before giving up (default 600)')
