@@ -1386,8 +1386,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         import headless
         compositor = headless.Compositor()
         environment = compositor.environment(environment)
-    pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, env=environment)
+    # PCSX2's own log kept (17/12: the game database's settings it applies, its rounding and clamping among them)
+    pcsx2_log = open(os.path.join(run, 'pcsx2.log'), 'wb')
+    pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=pcsx2_log,
+                             stderr=subprocess.STDOUT, env=environment)
     taken, seen, held = {}, [], set()
     started = time.monotonic()
     try:
