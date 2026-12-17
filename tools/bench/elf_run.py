@@ -17,7 +17,11 @@ MAGIC, DONE = 0x52305556, 0x454e4f44
 
 
 def cases_module(elf):
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tests', 'hw', 'vu0_round', 'cases.py')
+    # the copy next to the bench's files (vu0_round_cases.py), else the repository's
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, 'vu0_round_cases.py')
+    if not os.path.exists(path):
+        path = os.path.join(here, '..', '..', 'tests', 'hw', 'vu0_round', 'cases.py')
     spec = importlib.util.spec_from_file_location('vu0_cases', path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
