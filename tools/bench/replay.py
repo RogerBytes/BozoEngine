@@ -1323,6 +1323,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     settings['MemoryCards'] = {'Slot1_Enable': 'true', 'Slot1_Filename': 'Mcd001.ps2', 'Slot2_Enable': 'false'}
     skips = getattr(args, 'skips', None) or []
     restore, skip_original = {}, {}
+    # PCSX2's log (emulog.txt) in the run's folder, put back after (17/12: the game database's settings it applies to
+    # the game, its rounding and clamping among them, are written there, not to its standard output)
+    for section, key, value in (('Folders', 'Logs', run), ('Logging', 'EnableFileLogging', 'true')):
+        restore.setdefault(section, {})[key] = probe.get_ini(probe.INI, section, key)
+        settings.setdefault(section, {})[key] = value
     for item in getattr(args, 'pcsx2_set', None) or []:  # --pcsx2-set SECTION/KEY=VALUE: one of PCSX2's settings, this run
         where, value = item.split('=', 1)
         section, key = where.rsplit('/', 1)
@@ -1342,8 +1347,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         for file_name in (f'{game["game"]["serial"]}_{crc:08X}.pnach', f'{crc:08X}.pnach'):
             with open(os.path.join(cheats, file_name), 'w', encoding='utf-8') as fh:
                 fh.write(skip_pnach(skips))
-        restore = {'EmuCore': {'EnableCheats': probe.get_ini(probe.INI, 'EmuCore', 'EnableCheats') or 'false'},
-                   'Folders': {'Cheats': probe.get_ini(probe.INI, 'Folders', 'Cheats') or 'cheats'}}
+        # (17/12) added to what is put back, not in its place: a --pcsx2-set was not put back when a skip was there
+        restore.setdefault('EmuCore', {})['EnableCheats'] = probe.get_ini(probe.INI, 'EmuCore', 'EnableCheats') or 'false'
+        restore.setdefault('Folders', {})['Cheats'] = probe.get_ini(probe.INI, 'Folders', 'Cheats') or 'cheats'
         settings['EmuCore'] = dict(settings['EmuCore'], EnableCheats='true')
         settings['Folders']['Cheats'] = cheats
         lines.append('skipped on both sides: ' + ', '.join(f'0x{a:x} ({w})' for a, w in skips)
