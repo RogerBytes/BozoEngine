@@ -720,7 +720,10 @@ def trace_reads(args, game, script_path, lines, pcsx2_run, port_run):
     out (the value read is not the port's before the frame); so are the stack's (above STACK_FROM)."""
     f_s, _, fr_s = args.trace_fn.partition('@')
     frame = int(fr_s)
-    spec = 'all' if f_s == 'all' else f'{int(f_s, 16):x}'
+    # FN: a function's entry (hex), 'all', or LO-HI (hex): every read made under a label in [LO, HI], a function's body
+    # after its calls returned too (17/12: 0x1fb540 reads nothing before its first call, the rest under its labels)
+    spec = 'all' if f_s == 'all' else ('-'.join(f'{int(x, 16):x}' for x in f_s.split('-')) if '-' in f_s
+                                       else f'{int(f_s, 16):x}')
     try:
         pcsx2_mem = open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{frame}.bin'), 'rb').read()
         port_mem = open(os.path.join(port_run, 'ram', f'ram_{frame - 1}.bin'), 'rb').read()

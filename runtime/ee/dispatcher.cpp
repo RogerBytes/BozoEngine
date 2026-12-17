@@ -1230,6 +1230,7 @@ namespace bozo
     uint64_t g_benchFrame = 1;
     static uint64_t g_readWatchFirst = 0, g_readWatchLast = 0;
     static uint32_t g_readWatchFnSet = 0;
+    static uint32_t g_readWatchLo = 0, g_readWatchHi = 0; // PS2X_READ_WATCH_FN=<lo>-<hi>:...: ctx->pc in [lo, hi]
 
     namespace
     {
@@ -1251,6 +1252,14 @@ namespace bozo
             {
                 char *end = nullptr;
                 unsigned long fn = std::strtoul(e, &end, 16);
+                // <lo>-<hi>:<first>-<last> (17/12): every read made with ctx->pc (a function's entry or the label after
+                // a call returned) in [lo, hi], a function's body whatever label it runs under
+                if (end != e && *end == '-')
+                {
+                    g_readWatchLo = static_cast<uint32_t>(fn);
+                    g_readWatchHi = static_cast<uint32_t>(std::strtoul(end + 1, &end, 16));
+                    fn = 0xFFFFFFFFul;
+                }
                 if (std::strncmp(e, "all:", 4) == 0)
                 {
                     fn = 0xFFFFFFFFul;
@@ -1279,6 +1288,8 @@ namespace bozo
 
     void readWatched(R5900Context *ctx, uint32_t addr, uint32_t size, const void *value)
     {
+        if (g_readWatchHi != 0 && (ctx->pc < g_readWatchLo || ctx->pc > g_readWatchHi))
+            return;
         uint32_t w[4] = {};
         std::memcpy(w, value, size < 16 ? size : 16);
         std::fprintf(stderr, "[bench] read 0x%08x size %u value 0x%08x %08x %08x %08x frame %llu by function 0x%08x\n",
