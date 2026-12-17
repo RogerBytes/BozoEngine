@@ -1185,6 +1185,15 @@ def port_build_stamp(game):
         return None
 
 
+def state_lines(game):
+    """games/<game>/state.txt's lines that are not comments, for the port's cache key."""
+    try:
+        path = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+        return [l.strip() for l in open(path, encoding='utf-8') if l.strip() and not l.lstrip().startswith('#')]
+    except OSError:
+        return []
+
+
 def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=()):
     """port_replay_run, a pass kept (runs/<game>/port_cache.json) while the port's program, the recording and the
     pass's options are the same: the port gives the same pass each time (its memory the same to the byte), its
@@ -1198,7 +1207,10 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
                                    sorted(set(ram)), [list(w) for w in watch], [list(w) for w in watch_frames],
                                    [a for a, _ in getattr(args, 'skips', None) or []],
                                    bool(getattr(args, 'field_per_frame', False)),
-                                   sorted(getattr(args, 'port_env', None) or [])]).encode()).hexdigest()
+                                   sorted(getattr(args, 'port_env', None) or []),
+                                   # (17/12, test 685: blocks added to state.txt, the pass kept from before them, their
+                                   # memory never recorded, nothing compared and nothing said) the state's lines
+                                   state_lines(game)]).encode()).hexdigest()
     cache_path = os.path.join(game['runs'], 'port_cache.json')
     try:
         cache = json.load(open(cache_path))
@@ -1984,12 +1996,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             lines.append(f'after the port\'s frame {f}: timer 0x{t_address:x} given (PCSX2\'s '
                                          f'{have[:4].hex()}, the port\'s {want[:4].hex()})')
 
+            unrecorded = set()
+
             def differing(f, mask=True):
                 # unmasked for finding a frame lost or gained (14/12: the fighters standing still, the timers
                 # left out, frames 3 apart looked the same: PCSX2 put 3 frames ahead wrongly, a press then late)
                 theirs = checks[1].get(f, {})
                 out = []
                 for address, _ in checks[0]:
+                    if address not in theirs and theirs and address not in unrecorded:
+                        unrecorded.add(address)  # (17/12, test 685) said, not skipped unseen
+                        lines.append(f'block 0x{address:x}: the port\'s pass has no memory of it (not compared)')
                     if address in theirs:
                         data = masked(address, mine[address], f) if mask else mine[address]
                         own = f == port_frame and mask
