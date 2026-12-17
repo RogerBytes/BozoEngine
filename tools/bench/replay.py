@@ -3035,7 +3035,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         fh.write(pine.read_block(0, 32 * 1024 * 1024))
                     lines.append(f'PCSX2\'s memory at the port\'s frame {port_frame} (its {now}): '
                                  f'ram/pcsx2_at_{port_frame}.bin, the port\'s: ram/ram_{port_frame - 1}.bin of run 2')
-                    shot(port_frame, now=True)  # its picture too (shots/at_<frame>.png; the port's: shots/frame_<frame - 1>.png)
+                    # its picture too only when asked (--dump-shots): shot() plays a frame (17/12, tests 683, 684, 694,
+                    # 701: a memory at 1623 or 1624 put the AI's difference at 1625 or 1626, the same values, PCSX2 a
+                    # frame on; at 1500 or 1700 nothing changed after the lining up)
+                    if getattr(args, 'dump_shots', False):
+                        shot(port_frame, now=True)  # shots/at_<frame>.png; the port's: shots/frame_<frame - 1>.png
                 if downs and cursors and port_frame in cursors:
                     if cursors[port_frame]['first']:  # the menu settled before its first direction
                         settled_at = wait_settled(port_frame, cursors[port_frame]['words'])
@@ -3465,6 +3469,9 @@ def main():
                         help="from the last screen on, every FRAMES frames: PCSX2's floats that differ from the port's in "
                              "their last bits only set to the port's (the FPU's rounding differs between PCSX2 and the "
                              "console): a long match compared further")
+    parser.add_argument('--dump-shots', action='store_true',
+                        help="with --dumps: PCSX2's picture at each memory too (it plays a frame: the run after it a "
+                             "frame on until lined up again)")
     parser.add_argument('--dumps', help="FRAME[,...]: PCSX2's whole memory at these port frames (run/ram/pcsx2_at_F.bin) "
                                         "and the port's at the end of the frame before (run 2's ram/ram_<F-1>.bin)")
     parser.add_argument('--state-dumps', action='store_true',
