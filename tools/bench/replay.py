@@ -751,12 +751,42 @@ def trace_reads(args, game, script_path, lines, pcsx2_run, port_run):
                 x, y = word(pcsx2_mem, a), word(port_mem, a)
                 if v == y and x != y:
                     by_fn.setdefault(fn, []).append((a, x, y))
+        # (17/12, test 703: a word the frame wrote before reading it is left out above, the fighters' positions among
+        # them) with --dumps FRAME+1 too: the words whose value read is the port's at the end of the frame (not changed
+        # after the read) and not PCSX2's then: apart when read, whoever wrote them in the frame
+        after = None
+        try:
+            after = (open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{frame + 1}.bin'), 'rb').read(),
+                     open(os.path.join(port_run, 'ram', f'ram_{frame}.bin'), 'rb').read())
+        except OSError:
+            pass
+        when_read = {}
+        if after:
+            for l in open(os.path.join(run_r, 'port.log'), encoding='utf-8', errors='replace'):
+                m = re.search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
+                              r'frame \d+ by function 0x([0-9a-f]+)', l)
+                if not m:
+                    continue
+                a0, size, fn = int(m.group(1), 16), int(m.group(2)), int(m.group(7), 16)
+                for k in range(0, min(max(size, 4), 16), 4):
+                    a = (a0 + k) & 0x1FFFFFF
+                    if a >= STACK_FROM or a + 4 > len(after[1]) or (a, fn) in when_read:
+                        continue
+                    v = int(m.group(3 + k // 4), 16)
+                    x, y = word(after[0], a), word(after[1], a)
+                    if v == y and x != y:
+                        when_read[(a, fn)] = (x, v)
         total = sum(len(v) for v in by_fn.values())
         lines.append(f'TRACE-FN {spec} at the port\'s frame {frame}: {len(seen)} (word, function) read(s), {total} of the '
                      f'words already apart before the frame (PCSX2 / the port), by function:')
         for fn, items in sorted(by_fn.items(), key=lambda kv: -len(kv[1]))[:40]:
             lines.append(f'  function 0x{fn:x}: {len(items)} word(s): ' +
                          ' '.join(f'0x{a:x} {x:08x}/{y:08x}' for a, x, y in items[:8]))
+        if after:
+            lines.append(f'TRACE-FN {spec}: {len(when_read)} word(s) read in the frame, unchanged after in the port and '
+                         f'not PCSX2\'s at the frame\'s end (PCSX2 / the port\'s value read):')
+            for (a, fn), (x, v) in sorted(when_read.items())[:40]:
+                lines.append(f'  0x{a:x} by 0x{fn:x}: {x:08x} / {v:08x}')
     except (SystemExit, OSError) as e:
         lines.append(f'TRACE-FN: stopped ({str(e)[:160]})')
     finally:
