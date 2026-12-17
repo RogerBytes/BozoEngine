@@ -713,6 +713,56 @@ def trace_difference(args, game, script_path, lines, pcsx2_run, port_run):
         args.port_env = saved
 
 
+def trace_reads(args, game, script_path, lines, pcsx2_run, port_run):
+    """--trace-fn FN@FRAME (17/12, trace 2): every word the port's function FN (hex, or 'all': every function) read
+    during its frame FRAME (PS2X_READ_WATCH_FN), those already apart before the frame (PCSX2's memory at FRAME, the
+    port's at the end of FRAME - 1: --dumps FRAME) listed by function. A word the frame wrote before reading it is left
+    out (the value read is not the port's before the frame); so are the stack's (above STACK_FROM)."""
+    f_s, _, fr_s = args.trace_fn.partition('@')
+    frame = int(fr_s)
+    spec = 'all' if f_s == 'all' else f'{int(f_s, 16):x}'
+    try:
+        pcsx2_mem = open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{frame}.bin'), 'rb').read()
+        port_mem = open(os.path.join(port_run, 'ram', f'ram_{frame - 1}.bin'), 'rb').read()
+    except OSError as e:
+        lines.append(f'TRACE-FN: a memory missing ({e}); run with --dumps {frame}')
+        return
+    word = lambda m, a: int.from_bytes(m[a:a + 4], 'little')
+    saved = list(getattr(args, 'port_env', None) or [])
+    try:
+        args.port_env = saved + [f'PS2X_READ_WATCH_FN={spec}:{frame}-{frame}']
+        run_r, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-trace-fn')
+        by_fn, seen = {}, set()
+        for l in open(os.path.join(run_r, 'port.log'), encoding='utf-8', errors='replace'):
+            m = re.search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
+                          r'frame \d+ by function 0x([0-9a-f]+)', l)
+            if not m:
+                continue
+            a0, size, fn = int(m.group(1), 16), int(m.group(2)), int(m.group(7), 16)
+            for k in range(0, max(size, 4), 4):
+                a = (a0 + k) & 0x1FFFFFF
+                if k >= 16 or (a, fn) in seen or a + 4 > len(port_mem) or a >= STACK_FROM:
+                    continue
+                seen.add((a, fn))
+                v = int(m.group(3 + k // 4), 16)
+                x, y = word(pcsx2_mem, a), word(port_mem, a)
+                if v == y and x != y:
+                    by_fn.setdefault(fn, []).append((a, x, y))
+        total = sum(len(v) for v in by_fn.values())
+        lines.append(f'TRACE-FN {spec} at the port\'s frame {frame}: {len(seen)} (word, function) read(s), {total} of the '
+                     f'words already apart before the frame (PCSX2 / the port), by function:')
+        for fn, items in sorted(by_fn.items(), key=lambda kv: -len(kv[1]))[:40]:
+            lines.append(f'  function 0x{fn:x}: {len(items)} word(s): ' +
+                         ' '.join(f'0x{a:x} {x:08x}/{y:08x}' for a, x, y in items[:8]))
+    except (SystemExit, OSError) as e:
+        lines.append(f'TRACE-FN: stopped ({str(e)[:160]})')
+    finally:
+        args.port_env = saved
+
+
+STACK_FROM = 0x1F00000  # the game's stacks (SC3: sp near 0x1ff....), left out of the traces
+
+
 def apart_words(a, b):
     """same_but_float_bits for megabytes (numpy): the offsets of the words apart, a float's last bits, zeros and pointers
     on both sides left out."""
@@ -3426,6 +3476,9 @@ def main():
                         help="checkpoints shared whatever --port-env (runs that only change the port, from one savestate)")
     parser.add_argument('--shot-paused', action='store_true',
                         help="PCSX2's screenshots asked once the frame is played, PCSX2 paused (its picture standing still)")
+    parser.add_argument('--trace-fn', metavar='FN@FRAME',
+                        help="the words function FN (hex, or all) read in the port's frame FRAME that were already "
+                             "apart before it, by function (needs --dumps FRAME)")
     parser.add_argument('--trace', metavar='ADDR@FRAME',
                         help="the trace of a difference: who wrote ADDR (hex) in the port's frame FRAME, what it read "
                              "then, which of those words were already apart (needs --dumps FRAME)")
@@ -3880,6 +3933,8 @@ def main():
         analyse_stop(args, game, script_path, lines, timer_blocks)
     if getattr(args, 'trace', None):
         trace_difference(args, game, script_path, lines, run_p, run2)
+    if getattr(args, 'trace_fn', None):
+        trace_reads(args, game, script_path, lines, run_p, run2)
     if pad_word is not None and pad_trace:
         # The pad as the game saw it, both sides: its changes in order, and the frames between them (the same gaps:
         # each press reached the game at the same spacing; another gap: where the presses' timing went apart).
