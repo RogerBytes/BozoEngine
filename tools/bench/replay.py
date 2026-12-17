@@ -1520,7 +1520,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     table = pt[4]
                     args._padreads = getattr(args, '_padreads', [])
                     count = pine.read32(table - 16)
-                    args._padreads.append((now_frame, pine.read32(pad_word), count, pine.read32(table - 20)))
+                    logic_word = getattr(args, '_padlogic', None)
+                    args._padreads.append((now_frame, pine.read32(pad_word), count,
+                                           pine.read32(logic_word) if logic_word else pine.read32(table - 20)))
                     # (17/12, test 731: PCSX2's frame advance makes the game read twice then not at all) each read's
                     # entry against the port's frame it stands for: the bytes the game got at each read, right or not
                     prev = getattr(args, '_readcheck_last', None)
@@ -4106,7 +4108,7 @@ def main():
         port_changes = [c for c in transitions(port_pad)]
         if getattr(args, '_padreads', None):
             with open(os.path.join(out_dir, 'padreads.txt'), 'w', encoding='utf-8') as fh:
-                fh.write('PCSX2 frame, pad seen by the game, the stub\'s read count, the game\'s frame at the last read\n')
+                fh.write('PCSX2 frame, pad seen by the game, the stub\'s read count, the game\'s logic count (padlogic)\n')
                 fh.write('\n'.join(f'{f} {v:08x} {c} {r}' for f, v, c, r in args._padreads) + '\n')
             rc = getattr(args, '_readcheck', [])
             if rc:
