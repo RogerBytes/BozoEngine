@@ -2769,11 +2769,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             _argv = _kept
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
-        _vals = ('--trace', '--trace-fn', '--why-word', '--dumps', '--state-dumps', '--resume-at', '--until')
+        _vals = ('--trace', '--trace-fn', '--why-word', '--freerun', '--dumps', '--state-dumps', '--resume-at', '--until')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--shot-paused', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--shot-paused', '--give-floats', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -2889,6 +2889,32 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 cp_last['k'], cp_last['frame'] = locate(anchors, f)[0], f
                 lines.append(f'resumed from the checkpoint at the port\'s frame {f} (PCSX2 frame {cp["frame"]})')
                 print(lines[-1], flush=True)
+                if getattr(args, 'freerun', 0):
+                    # --freerun N (17/12, test 727: from the port's 1572 PCSX2's game read the pad twice a frame then
+                    # not at all, its frame counter +2 then +0, paused and advanced frame by frame): PCSX2 let run on
+                    # its own from the checkpoint, its frame counter and the stub's read count noted at each change,
+                    # nothing compared; the pads of the table as they are (the reads' count only matters)
+                    pt = getattr(args, '_padtable', None)
+                    table = pt[4] if pt else None
+                    log, last = [], None
+                    start_frame = pine.read32(frame_word)
+                    t0 = time.monotonic()
+                    resume()
+                    while time.monotonic() - t0 < 120:
+                        fw = pine.read32(frame_word)
+                        rc = pine.read32(table - 16) if table else 0
+                        if (fw, rc) != last:
+                            log.append((round(time.monotonic() - t0, 4), fw, rc))
+                            last = (fw, rc)
+                        if fw - start_frame >= args.freerun:
+                            break
+                    pause()
+                    steps = [(b[1] - a[1], b[2] - a[2]) for a, b in zip(log, log[1:])]
+                    pairs = sum(1 for df, dr in steps if df == 2)
+                    lines.append(f'FREERUN: PCSX2 on its own from its frame {start_frame}, {len(log)} changes seen; '
+                                 f'frame counter steps of 2: {pairs}, of 1: {sum(1 for df, dr in steps if df == 1)}')
+                    lines += [f'  {t:.4f} s: frame {fw}, reads {rc}' for t, fw, rc in log[:400]]
+                    raise Diverged('--freerun: PCSX2 let run on its own, nothing compared')
         try:
             shown = len(lines)
             for n, port_frame in enumerate(order):
@@ -3510,6 +3536,9 @@ def main():
     parser.add_argument('--field-per-frame', action='store_true',
                         help='the port\'s frames never more than one field (port.py --field-per-frame; 14/12: the port '
                              'counted 2 fields at the match\'s load, PCSX2 one, the game\'s time a field apart)')
+    parser.add_argument('--freerun', type=int, default=0, metavar='N',
+                        help="with --resume-at: PCSX2 let run on its own N frames from the checkpoint, its frame counter "
+                             "and the pad's read count noted at each change, nothing compared")
     parser.add_argument('--until', type=int, default=0, metavar='FRAME',
                         help="PCSX2 stopped after the port's frame FRAME, the comparison made up to there: a test on one "
                              "question in minutes, not the whole recording (0, the default: to the end)")
