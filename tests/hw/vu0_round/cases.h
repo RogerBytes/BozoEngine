@@ -1,0 +1,13 @@
+/* written by cases.py */
+{ OP_ADD, 0x3f800000, 0x33c00000 },
+{ OP_ADD, 0x3f800000, 0x33a00000 },
+{ OP_ADD, 0x3f800001, 0x33800000 },
+{ OP_ADD, 0x3f800000, 0x34400000 },
+{ OP_SUB, 0x3f800000, 0x33c00000 },
+{ OP_SUB, 0x3f800000, 0x33a00000 },
+{ OP_ADD, 0x3f59a903, 0x3d23d70a },
+{ OP_MUL, 0x3f599999, 0x3f599999 },
+{ OP_MUL, 0x3fc00001, 0x3fc00001 },
+{ OP_MUL, 0x3f800001, 0x3fffffff },
+{ OP_MUL, 0x3f800000, 0x3fffffff },
+{ OP_MUL, 0x3fffffff, 0x3f800000 },
