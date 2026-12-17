@@ -51,6 +51,8 @@ DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-
                    ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',),
                    ('--pcsx2-shot-later', '1'))
 PRUNE_HOURS = 2
+KEEP_RUNS = 40  # run folders kept at least (a test makes up to 9: the port's passes, PCSX2's, the analysis)
+KEEP_RESULTS = 3  # a record's results kept: the newest and the 2 before (replay_<record>.<date>)
 PADTABLE_WINDOW = 3  # padtable: the frames each way whose entries are kept written
 # The table's size (16/12, test 601: the stub and table at 0x1d7fe00, thought free, overwritten by the game at the
 # fight's first hit, its call then into garbage: PCSX2 hung; now in the dead body of the skipped 0x153ef0, 784 bytes:
@@ -342,6 +344,10 @@ def prune_runs(runs):
             keys = sorted((os.path.join(cps, r, k) for k in os.listdir(os.path.join(cps, r))), key=os.path.getmtime)
             kept.update(os.path.normpath(k) for k in keys[-1:])
             folders += keys
+    # (17/12) the newest KEEP_RUNS run folders kept whatever their age, not only those younger than PRUNE_HOURS: a
+    # test's folders are there until enough later tests have run (a pause, a night, no longer takes them)
+    newest = sorted((f for f in folders if os.path.isdir(f) and os.path.dirname(f) == runs), key=os.path.getmtime)
+    kept.update(os.path.normpath(f) for f in newest[-KEEP_RUNS:])
     for path in folders:
         if not os.path.isdir(path) or os.path.normpath(path) in kept or os.path.getmtime(path) >= limit:
             continue
@@ -3623,7 +3629,13 @@ def main():
     candidates |= menu_downs
     out_dir = os.path.join(game['results'], f'replay_{args.name}')
     if os.path.isdir(out_dir):
-        shutil.rmtree(out_dir)
+        # (17/12) the previous results kept beside, not deleted: replay_<record>.<date of their run>, the newest
+        # KEEP_RESULTS - 1 of them
+        stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(os.path.getmtime(out_dir)))
+        shutil.move(out_dir, f'{out_dir}.{stamp}')
+        old = sorted(d for d in os.listdir(game['results']) if d.startswith(f'replay_{args.name}.'))
+        for d in old[:-(KEEP_RESULTS - 1)] if KEEP_RESULTS > 1 else old:
+            shutil.rmtree(os.path.join(game['results'], d), ignore_errors=True)
     os.makedirs(out_dir)
     lines = [f'record {args.name}: {len(presses)} presses, {len(anchors)} screens, {len(shots)} screenshots, up to the '
              f'port\'s frame {end}']
