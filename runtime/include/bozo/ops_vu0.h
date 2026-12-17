@@ -64,7 +64,7 @@ namespace bozo::vu0
         volatile float vr;
         const unsigned saved = _mm_getcsr();
         _mm_setcsr((saved & ~0x6000u) | 0x6000u);
-        vr = op == '*' ? va * vb : op == '+' ? va + vb : va - vb;
+        vr = op == '*' ? va * vb : op == '+' ? va + vb : op == '/' ? va / vb : va - vb;
         _mm_setcsr(saved);
         const float fr = vr;
         std::memcpy(&r, &fr, 4);

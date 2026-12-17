@@ -164,15 +164,48 @@ namespace bozo
     // ---- FPU wrappers ----
     // The arithmetic leaves FCR31's flags as they are (Q7: the reference captures never show an operation changing
     // them, division by zero and overflow included); only the compares change FCR31 (its C bit).
-    BOZO_INLINE uint32_t fadd(R5900Context *, uint32_t a, uint32_t b) { uint32_t f = 0; return ps2f::add(a, b, f); }
-    BOZO_INLINE uint32_t fsub(R5900Context *, uint32_t a, uint32_t b) { uint32_t f = 0; return ps2f::sub(a, b, f); }
-    BOZO_INLINE uint32_t fmul(R5900Context *, uint32_t a, uint32_t b) { uint32_t f = 0; return ps2f::mul(a, b, f); }
+    // PS2X_FPU_MATH=chop: the FPU's sums, products and quotients of normal numbers as the host's single-precision
+    // operation rounded toward zero, PCSX2's way with its EE rounding mode at "Chop / Zero"; other cases as below. A
+    // comparison setting, off by default (17/12, the bench: the computer fighter's floats apart at 1624 with the VU0's
+    // arithmetic set either way).
+    inline const bool kFpuChop = [] {
+        const char *e = std::getenv("PS2X_FPU_MATH");
+        return e && std::strcmp(e, "chop") == 0;
+    }();
+    BOZO_INLINE uint32_t fchop(char op, uint32_t a, uint32_t b, uint32_t fallback)
+    {
+        uint32_t r;
+        return vu0::chopOp(op, a, b, r) ? r : fallback;
+    }
+    BOZO_INLINE uint32_t fadd(R5900Context *, uint32_t a, uint32_t b)
+    {
+        uint32_t f = 0;
+        if (BOZO_UNLIKELY(kFpuChop))
+            return fchop('+', a, b, ps2f::add(a, b, f));
+        return ps2f::add(a, b, f);
+    }
+    BOZO_INLINE uint32_t fsub(R5900Context *, uint32_t a, uint32_t b)
+    {
+        uint32_t f = 0;
+        if (BOZO_UNLIKELY(kFpuChop))
+            return fchop('-', a, b, ps2f::sub(a, b, f));
+        return ps2f::sub(a, b, f);
+    }
+    BOZO_INLINE uint32_t fmul(R5900Context *, uint32_t a, uint32_t b)
+    {
+        uint32_t f = 0;
+        if (BOZO_UNLIKELY(kFpuChop))
+            return fchop('*', a, b, ps2f::mul(a, b, f));
+        return ps2f::mul(a, b, f);
+    }
     // Division by zero (x/0 and 0/0) sets FCR31 bit 20, which the reference keeps (Q7); nothing else touches it.
     BOZO_INLINE uint32_t fdiv(R5900Context *ctx, uint32_t a, uint32_t b)
     {
         uint32_t f = 0;
         if (BOZO_UNLIKELY(ps2f::isZero(b)))
             ctx->fcr31 |= ps2f::kFlagDivZeroSeen;
+        if (BOZO_UNLIKELY(kFpuChop))
+            return fchop('/', a, b, ps2f::div(a, b, f));
         return ps2f::div(a, b, f);
     }
     BOZO_INLINE uint32_t fsqrt(R5900Context *, uint32_t b) { uint32_t f = 0; return ps2f::sqrt(b, f); }
@@ -182,11 +215,21 @@ namespace bozo
     BOZO_INLINE uint32_t fmadd(R5900Context *, uint32_t acc, uint32_t a, uint32_t b)
     {
         uint32_t f = 0;
+        if (BOZO_UNLIKELY(kFpuChop))
+        {
+            const uint32_t p = fchop('*', a, b, ps2f::mul(a, b, f));
+            return fchop('+', acc, p, ps2f::add(acc, p, f));
+        }
         return ps2f::add(acc, ps2f::mul(a, b, f), f);
     }
     BOZO_INLINE uint32_t fmsub(R5900Context *, uint32_t acc, uint32_t a, uint32_t b)
     {
         uint32_t f = 0;
+        if (BOZO_UNLIKELY(kFpuChop))
+        {
+            const uint32_t p = fchop('*', a, b, ps2f::mul(a, b, f));
+            return fchop('-', acc, p, ps2f::sub(acc, p, f));
+        }
         return ps2f::sub(acc, ps2f::mul(a, b, f), f);
     }
     BOZO_INLINE void fcompare(R5900Context *ctx, bool c)
