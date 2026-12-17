@@ -172,6 +172,14 @@ namespace bozo
         const char *e = std::getenv("PS2X_FPU_MATH");
         return e && std::strcmp(e, "chop") == 0;
     }();
+    // PS2X_FPU_MUL=chop: only the products (mul.s and the products of madd/msub) rounded toward zero, the sums
+    // left as they are. A comparison setting, off by default (17/12, the bench: the first drift, fighter 1's
+    // +0x3900 at 1170, is a mul.s rounded up by the nearest rule; the console's own results (ps2autotests,
+    // ee_fpu/muldiv: 1.0 * 0x3fffffff gives 0x3ffffffe) are not rounded to nearest).
+    inline const bool kFpuMulChop = [] {
+        const char *e = std::getenv("PS2X_FPU_MUL");
+        return e && std::strcmp(e, "chop") == 0;
+    }();
     BOZO_INLINE uint32_t fchop(char op, uint32_t a, uint32_t b, uint32_t fallback)
     {
         uint32_t r;
@@ -194,7 +202,7 @@ namespace bozo
     BOZO_INLINE uint32_t fmul(R5900Context *, uint32_t a, uint32_t b)
     {
         uint32_t f = 0;
-        if (BOZO_UNLIKELY(kFpuChop))
+        if (BOZO_UNLIKELY(kFpuChop || kFpuMulChop))
             return fchop('*', a, b, ps2f::mul(a, b, f));
         return ps2f::mul(a, b, f);
     }
@@ -220,6 +228,8 @@ namespace bozo
             const uint32_t p = fchop('*', a, b, ps2f::mul(a, b, f));
             return fchop('+', acc, p, ps2f::add(acc, p, f));
         }
+        if (BOZO_UNLIKELY(kFpuMulChop))
+            return ps2f::add(acc, fchop('*', a, b, ps2f::mul(a, b, f)), f);
         return ps2f::add(acc, ps2f::mul(a, b, f), f);
     }
     BOZO_INLINE uint32_t fmsub(R5900Context *, uint32_t acc, uint32_t a, uint32_t b)
@@ -230,6 +240,8 @@ namespace bozo
             const uint32_t p = fchop('*', a, b, ps2f::mul(a, b, f));
             return fchop('-', acc, p, ps2f::sub(acc, p, f));
         }
+        if (BOZO_UNLIKELY(kFpuMulChop))
+            return ps2f::sub(acc, fchop('*', a, b, ps2f::mul(a, b, f)), f);
         return ps2f::sub(acc, ps2f::mul(a, b, f), f);
     }
     BOZO_INLINE void fcompare(R5900Context *ctx, bool c)
