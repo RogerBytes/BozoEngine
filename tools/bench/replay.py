@@ -4159,7 +4159,12 @@ def main():
             if before:
                 lines.append(f'THE BENCH, likely: a press reached PCSX2\'s game at another spacing than the port\'s '
                              f'before the divergence at {diverged[1]} ({before[-1]})')
-        lines.append(f'pad seen by the game from PCSX2\'s frame {first}: {len(pcsx2_changes)} changes; '
+        # (17/12, tests 727-733: PCSX2's frame advance makes the game read its pad twice in a frame then not at all,
+        # its logic count still one a frame, 937 from the port's at 1600-1603; the pad above is seen once a frame, the
+        # second read's: gaps 0/1 frame off and a press of one frame "lost" that the game did read) the reads' own
+        # check is the one to trust; these gaps are the pad seen at PCSX2's frames
+        lines.append(f'pad seen by the game at PCSX2\'s frames (not each read) from its frame {first}: '
+                     f'{len(pcsx2_changes)} changes; '
                      + (f'{len(report)} gap(s) not the same (pad.txt)' if report else 'the same gaps as the port\'s'))
         lines += report[:40]
     pcsx2_scenes = ' '.join(f'0x{s:x}@{f}' for f, s in seen)
