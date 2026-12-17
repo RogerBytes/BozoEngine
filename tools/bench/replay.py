@@ -4316,4 +4316,18 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    # --profile (17/12: a whole fight about 50 min, 1 to 2 PCSX2 frames a second): where the time goes, the 30 most
+    # costly functions (their own time and with what they call) printed at the end
+    if '--profile' in sys.argv:
+        sys.argv.remove('--profile')
+        import cProfile
+        import pstats
+        profiler = cProfile.Profile()
+        try:
+            profiler.runcall(main)
+        finally:
+            for order in ('cumulative', 'tottime'):
+                print(f'\nPROFILE by {order}:')
+                pstats.Stats(profiler, stream=sys.stdout).sort_stats(order).print_stats(30)
+    else:
+        main()
