@@ -1,6 +1,6 @@
 # Spec: shared library decomps (`bozo::decomp`)
 
-Status: draft, 2026-12-18. Owners: the TMB, DC (Dark Cloud, SDK 2.1.x) and VP2S (Silmeria USA, SDK 3.0.x) decomps.
+Status: step 1 implemented, 2026-12-18. Owners: the TMB, DC (Dark Cloud, SDK 2.1.x) and VP2S (Silmeria USA, SDK 3.0.x) decomps.
 
 ## 1. Why
 
@@ -25,49 +25,113 @@ A shared routine carries the signature of the original function it was written f
   - `lui` immediates, and the 16-bit immediate of every `addiu`/`ori`/load/store whose base register holds a `lui`
     value at that point (the `%hi`/`%lo` pairs to globals; found by a forward scan of the function's basic blocks);
   - the immediate of every load/store/`addiu` whose base is `$gp` (gp-relative globals);
-- hashed (64-bit FNV-1a over the masked words, then the length).
+- the function's jump tables (`.rodata` switch tables of absolute label addresses: vfprintf's, dtoa's), each entry
+  rebased to the function's entry, so that a table's order is part of the signature;
+- hashed: 64-bit FNV-1a over the masked words (each 4 bytes, little-endian), then each jump table's rebased words
+  (in the order of their `jr`s), then the length in bytes (4 bytes, little-endian).
+
+The scan (`runtime/decomp/bind.cpp`, and `tools/decomp_sig.py` written again from it: both must give the same hashes):
+
+- basic blocks: leaders at the entry, every branch target inside the function, after every branch's or jump's delay
+  slot, and every case of a jump table found; a forward dataflow over them (a register's state at a block's entry is
+  the meet of its predecessors': two different `lui`s still count as a `%hi`, anything else forgets it) to a fixed
+  point;
+- a register holds a `%hi` after `lui`; it stays one through a move (`addu`/`daddu`/`or` with `$zero`) and through
+  `addu`/`daddu` with a register that holds nothing followed (an array index added: `lui at; addu at, at, v0; lw v0,
+  %lo(x)(at)`); `addiu`/`ori` from it completes the address (no longer a `%hi`: a later `lw t, 4(a0)` is a field
+  offset, not masked); any other write forgets it;
+- a `jal`/`jalr` forgets the caller-saved registers (all but s0-s7, gp, sp, fp) after its delay slot (a `%lo` in the
+  delay slot, `jal f; addiu a0, a0, %lo(x)`, is still one);
+- a jump table: a `jr` (not through ra) of a word loaded from a `%hi`/`%lo` address plus an index; its length is the
+  immediate of the nearest `sltiu` in the 64 instructions before the `jr` (the switch's bound check), or, with none,
+  the words from the table's start that are labels of the function, up to the first that is not. A table whose
+  entries are not all labels of the function leaves the scan incomplete: it never binds.
+
+A `lui`/`ori` (or `lui`/`addiu`) pair that makes a constant (`0x7fffffff`, a float) is masked like an address: the
+scan cannot tell them apart. The constant is then a reference like a global's (its value decoded the same way).
 
 Two games with the same library code at different addresses get the same signature. A different SDK version (any
 other instruction differs) gets another signature and keeps its own lifted or hand-written code.
 
 ## 3. References: the game's addresses without a symbol table
 
-Every masked field is a **reference**, numbered in the order the scan meets them. At bind time the binder decodes the
-game's real value of each one from the game's own bytes (a `jal` target, a `%hi`/`%lo` pair combined, `$gp` plus an
-offset) and gives the routine the table. The routine body never names an address; it asks:
+Every masked field is a **reference**, numbered in one sequence in the order of the instructions that hold them. At
+bind time the binder decodes the game's real value of each one from the game's own bytes and gives the routine the
+table. The kinds:
 
-- `call.ref(n)`: the address of global n (for example newlib's `_impure_ptr`, the ctype table);
-- `call.callee(n)`: the routine the n-th `jal` calls;
-- the routine's own labels and resume points as offsets from its entry: `call.at(offset)`.
+- `global`: a `%lo` use (the `addiu`/`ori`/load/store from a `%hi`), the address its `lui` and it make (one reference
+  per use: two loads of one global are two references; the `lui` itself is not numbered);
+- `hi`: a `lui` that no `%lo` use completes (a float constant, a 64 KB-aligned address): its immediate << 16;
+- `gp`: a load, store or `addiu` from `$gp`: gp + offset (gp: the ELF's `_gp`, or what its entry code loads; 0 when
+  unknown, the bare offset);
+- `callee`: a `jal`'s target; `tail`: a `j`'s target outside the function (a tail call); `label`: a `j`'s target
+  inside it.
+
+`tools/decomp_sig.py <elf> <function>` prints the numbered list. The routine body never names an address; it asks:
+
+- `call.ref(n)`: reference n's value (for example newlib's `_impure_ptr`, the ctype table);
+- `call.callee(n)`: reference n, which must be a `callee` or a `tail`: the routine it calls;
+- the routine's own labels and resume points as offsets from its entry: `call.at(offset)` (and `call.fromOffset()`,
+  where it was resumed).
 
 No symbol table is needed, so stripped games and static functions work (DC ships no symbols for most statics).
 
 ## 4. Binding
 
-`bozo::decomp::bindShared(elf, text)` finds candidates two ways:
+`bozo::decomp::bindShared(image, candidates, options)` hashes each candidate (address, size) and looks the signature
+up. The port gives the candidates, from either source:
 
-1. by name, when the ELF has a symbol for the function: hash the function at that symbol, look the hash up;
-2. by scan, for stripped code: every function entry the port's lifter already knows (its routine list) is hashed and
-   looked up.
+1. the ELF's function symbols (the symbol's address and size);
+2. for stripped code, every function the port's lifter already knows (its routine list, with each one's extent).
 
-Signatures are taken from the ELF's original image, never from a patched one (VP2S patches some main-image sites:
-`native.patches`). Only an exact signature match binds. The result is a list of (address, shared routine, reference table) that the
-port's decomp core installs like its own routines (`TMB_ROUTINE`, `DC_ROUTINE`). A port's own hand-written routine
-at the same address wins over a shared one. `TMB_DECOMP_SHARED=0` (and the DC/VP2S equivalents) turns sharing off for
-a check.
+Signatures are taken from the ELF's original image, never from a patched one (`Image`: its loaded segments and gp).
+Only an exact signature match binds (hash and length), and only when the scan is complete (its jump tables read).
+The result is a list of `Binding`s (address, size, shared routine, references, jump tables, patched sites) sorted by
+address, that the port's decomp core installs like its own routines (`TMB_ROUTINE`, `DC_ROUTINE`).
+
+The options:
+
+- **the port's own wins**: `skip` holds the addresses of the port's hand-written routines and of everything it replaces
+  or overrides (`TMB_REPLACED`, DC's 110 `DC_REPLACED`, its native overrides): never bound;
+- **patches inside library code**: a port may patch sites of the original image (DC: `bozo_native_instruction` at
+  0x121264, 0x121278, 0x121334 and 0x12134c from `dc_native.patches`; VP2S: `native.patches`). `patched` holds the
+  sites the port patches and supplies through `Port::native`. A routine binds over such a site only if it declares it
+  (`SHARED_NATIVE(name, offsets...)`) and calls `call.native(offset)` there, as the lifted code calls
+  `bozo_native_instruction`; `call.native` is false (the routine does the original instruction) where the port
+  patches nothing;
+- two library routines with one signature are a mistake: neither binds;
+- `notes`: why each matching candidate did not bind.
+
+`TMB_DECOMP_SHARED=0` (and the DC/VP2S equivalents) turns sharing off for a check.
 
 ## 5. The `Call` API
 
 `bozo/decomp/call.h` holds the API the routines use, the common part of TMB's and DC's (they share an ancestor):
 `arg`, `ret`, `leave*`, `reg`, `move`, `open`/`close`/`open64`/`close64`, `checkpoint`, `callSite`, `callGuest`,
-`tailCall`, `jumpGuest`, `left`, the VU0 and FPU helpers, plus `ref`/`callee`/`at`. Each port's core implements the
-few hooks the engine cannot (`checkpoint`, `callGuest`, the resume table) behind one interface, so a shared routine
-runs inside any port's decomp unchanged.
+`tailCall`, `jumpGuest`, `jump`, `native`, `returnTo`, `left`, the guest memory views (`at`, `Ptr`, `Vec4`, `Mat4`),
+the FPU and VU0 arithmetic (`bozo/decomp/ps2float.h`), plus `ref`/`callee`/`at(offset)`. Each port's core implements
+the hooks the engine cannot behind one interface, `bozo::decomp::Port`, so a shared routine runs inside any port's
+decomp unchanged:
+
+- `checkpoint(call, cycles, pc)`, `callGuest(call, cycles, callee, site)`, `tailCall(call, callee)`,
+  `jumpGuest(call, callee)`, `jump(call, target)` (a `jr` through a register: `bozo_jump`), `native(call, pc)`
+  (`bozo_native_instruction`), `wrote(address, size)`;
+- a port that keeps guest RAM natively sets `bozo::decomp::g_nativeAt` (its blocks' homes), which `at()` asks first.
+
+**Resumes.** The labels a routine runs on from after a stop inside it (each call's return address that can stop, each
+loop head whose back edge has a checkpoint) are entry offsets in shared form (`SHARED_RESUMES(name, offsets...)`).
+The port's resume table maps the game address (entry + offset) to (routine, offset), beside its checkpoint hooks;
+`call.from` is then that game address (`call.fromOffset()` the offset).
+
+**Checks.** A shared routine keeps the port's check and its sampling (DC checks the first 64 calls, then every 256th):
+the check policy stays the port's.
 
 **Writes into guest RAM.** A port that moves game state out of RAM (VP2S's native records) must hear of every range a
 shared routine writes (memcpy, memset, a disc read into a buffer): `Call` reports each store range through the port's
 `wrote(address, size)` hook, batched per routine call, before the routine returns. Ports that need nothing leave it
-empty.
+empty. `call.write`, `writeQuad`, `copy` and `fill` report their ranges; a routine writing through a view (`Ptr`,
+`quad`) reports the range itself (`call.wrote`). The port's core calls `call.flushWrites()` after the body (and
+before a guest call).
 
 Exactness rules, learned the hard way:
 
@@ -76,22 +140,32 @@ Exactness rules, learned the hard way:
   (DC found 21 such sites, only by calling the routines directly);
 - leave VU0 registers (vf/vi/ACC/Q) exactly as the original does: a whole-register store elsewhere can carry a
   leftover `w` into RAM (DC's MulMatrix);
+- leave the temporaries as the original does too (at, v1, t0-t9, HI/LO: `leave`, `leaveHiLo`): the checks compare
+  every GPR at return;
 - an indirect jump (`jr` through a register that is not a return) is a thread stop in the engine: call `bozo_jump`
   first, as the lifted code does, or the dispatcher's timing shifts (VP2S);
 - `addiu` sign-extends: `%hi` is the rounded half (TMB's prep string addresses).
 
 ## 6. Layout
 
-- `runtime/include/bozo/decomp/call.h`, `shared.h` (the registry, `SHARED_ROUTINE(name, signature, kind, result)`)
-- `runtime/decomp/bind.cpp` (signatures, the reference decoder, `bindShared`)
+- `runtime/include/bozo/decomp/call.h` (`Call`, `Port`, `Binding`), `ps2float.h`, `shared.h` (the registry,
+  `SHARED_ROUTINE(name, SHARED_SIG(hash, length), kind, result)`, `SHARED_RESUMES`, `SHARED_NATIVE`, `SHARED_WAITS`;
+  `scanFunction`, `bindShared`)
+- `runtime/decomp/bind.cpp` (signatures, the reference decoder, `bindShared`): CMake target `bozo_decomp`
 - `runtime/decomp/lib/<library>.cpp`: the routines, one file per library and version (`newlib_libc.cpp`,
-  `libgcc2.cpp`, `fpbit.cpp`, `sdk_libkernel_2110.cpp`...)
-- `tools/decomp_sig.py <elf> [<symbol|address>...]`: prints signatures and references; with `--match`, which shared
-  routines bind in that ELF.
+  `libgcc2.cpp`, `fpbit.cpp`, `sdk_libkernel_2110.cpp`...), in an OBJECT library so that their static registrations
+  are linked in (a static library would drop them)
+- `tools/decomp_sig.py <elf> [<symbol|address[:size]>...]`: prints signatures and references; `--all`, every function
+  symbol's; with `--match <file>` (lines `<hash> <length> <name>`), which signatures bind in that ELF; `--words`, a
+  bare word sequence.
 
 ## 7. Verification
 
-- the engine's tests: the signature and reference decoder on the three games' ELFs (golden lists);
+- the engine's tests (`tests/decomp/decomp_sig_tests.cpp`, ctest `decomp_sig`): masking, references, jump tables and
+  the binder's rules on hand-made MIPS sequences, with `decomp_sig.py`'s hashes; with `-DBOZO_TEST_ELF=<elf>`,
+  `decomp_sig_elf` (TMB's library functions' golden signatures, when it is TMB's US ELF) and `decomp_sig_python`
+  (every function symbol hashed by `bind.cpp` and `decomp_sig.py`: the same lines). DC's and VP2S's golden lists come
+  with step 2;
 - each port: its decomp check (on/off/check) with sharing on must give the same hashes as before; a shared routine
   is checked against the generated original like any routine;
 - coverage: routines no game reaches are checked by direct calls (DC's warp `call`; a harness of random states).
