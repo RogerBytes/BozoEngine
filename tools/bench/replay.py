@@ -1444,6 +1444,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     pad = vpad.VirtualPad()
     time.sleep(0.5)
     control = vpad.VirtualPad(product=CONTROL_PRODUCT, name=b'BozoEngine bench control')
+    if getattr(args, 'no_vsync', False):
+        # --no-vsync (18/12, C5, test 801: ~80 ms of a frame advance spent waiting for PCSX2's frame): its picture not
+        # waited on the screen's refresh (its emulation the same); a test option
+        settings['EmuCore/GS'] = dict(settings.get('EmuCore/GS', {}), VsyncEnable='false')
     probe.set_ini(probe.INI, settings)
     compositor = None
     if not args.visible:
@@ -1531,7 +1535,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     pr[4]['written'] += 1
                 pad_cur['f'] += 1
             before = pine.read32(frame_word)
-            control.tap('CIRCLE', getattr(args, 'advance_press', None) or 0.05)
+            control.tap('CIRCLE', getattr(args, 'advance_press', None) or 0.02)  # (18/12, 801/802: 0.02 s, was 0.05)
             deadline = time.monotonic() + 3
             after = before
             while after == before and time.monotonic() < deadline:
@@ -2914,7 +2918,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3775,8 +3779,10 @@ def main():
     parser.add_argument('--advance-wait-pause', action='store_true',
                         help="(the default since 18/12, kept for older commands) after a frame advance, wait until PCSX2 "
                              "is paused again (the frame done)")
+    parser.add_argument('--no-vsync', action='store_true',
+                        help="PCSX2's picture not waited on the screen's refresh (a test option, for speed)")
     parser.add_argument('--advance-press', type=float, default=None, metavar='S',
-                        help="seconds the frame advance's button is held (default 0.05); a test option")
+                        help="seconds the frame advance's button is held (default 0.02 since 18/12, 801/802)")
     parser.add_argument('--advance-fixed-wait', action='store_true',
                         help="the old way: a fixed 0.05 s after each frame advance")
     parser.add_argument('--pad-anchor-keep', type=int, default=None, metavar='N',
