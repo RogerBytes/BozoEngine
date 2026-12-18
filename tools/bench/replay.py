@@ -3154,6 +3154,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             time.sleep(0.001)
                         pause()
                         time.sleep(0.03)
+                        if getattr(args, 'fast_settle', False):
+                            # (18/12, 863: the match's clock the same, the other counters a unit behind: the pause
+                            # lands within a frame) one frame advance after it, PCSX2 then paused at a frame's end
+                            advance()
                         fw = pine.read32(frame_word)
                         at_port = f + (fw - start_fw)
                         # (18/12, 857-862: the checks a frame off, PCSX2's counters a unit behind the frame word's
@@ -3925,6 +3929,8 @@ def main():
     parser.add_argument('--padread', action='store_true', help="state.txt's padread line used even commented out")
     parser.add_argument('--padread-shift', type=int, default=0, metavar='N',
                         help="padread: the port's pad bytes of the frame N after the one PCSX2 plays (a test)")
+    parser.add_argument('--fast-settle', action='store_true',
+                        help='--fast: one frame advance after each pause (a frame\'s end, not within one)')
     parser.add_argument('--fast-by-clock', action='store_true',
                         help='--fast: the port\'s frame of each check found by the match\'s clock, not the frame word')
     parser.add_argument('--padtable-shift', type=int, default=PADTABLE_SHIFT, metavar='N',
