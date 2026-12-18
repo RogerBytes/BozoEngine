@@ -2,10 +2,13 @@
 // function table with its overrides looked up first.
 #include "bozo/runtime.h"
 #include "bozo/ops_fpu.h"
+#include "bozo/hash.h"
 
 #include <cstdio>
 #include <memory>
 #include <thread>
+#include <vector>
+#include <algorithm>
 
 namespace
 {
@@ -192,6 +195,56 @@ int main()
             eq("ps2f mul at the smallest normal", bozo::ps2f::mul(c[0], c[1], flags), c[2]);
             eq("ps2f mul's underflow flags", flags, c[3]);
         }
+    }
+
+    {
+        // XXH64 in pieces is XXH64 in one run, however the bytes are cut.
+        std::vector<uint8_t> bytes(300);
+        for (size_t i = 0; i < bytes.size(); ++i)
+            bytes[i] = static_cast<uint8_t>(i * 37u + 11u);
+        for (size_t len : {0u, 3u, 31u, 32u, 33u, 64u, 100u, 300u})
+            for (size_t cut : {1u, 5u, 16u, 31u, 32u, 33u, 77u})
+            {
+                bozo::hash::Xxh64 h(7);
+                for (size_t at = 0; at < len; at += cut)
+                    h.update(bytes.data() + at, std::min(cut, len - at));
+                eq("Xxh64 in pieces", static_cast<long long>(h.digest()),
+                   static_cast<long long>(bozo::hash::xxh64(bytes.data(), len, 7)));
+            }
+    }
+    {
+        // visit(): one run without a resolver; with one, host pages, each from where the resolver says it lives.
+        GuestMemory memory;
+        uint8_t *const flat = memory.flat();
+        flat[0x10] = 1;
+        uint32_t runs = 0, total = 0;
+        memory.visit(0, 0x3000u, [&](const uint8_t *, uint32_t n) { ++runs, total += n; });
+        eq("visit without a resolver: runs", runs, 1);
+        eq("visit without a resolver: bytes", total, 0x3000);
+        static uint8_t native[0x2000];
+        native[0x10] = 2;
+        const uint32_t firstPage = 0x1000u - static_cast<uint32_t>(reinterpret_cast<uintptr_t>(flat) & 0xFFFu);
+        struct Where
+        {
+            uint32_t from;
+        } where{firstPage};
+        memory.setResolver(
+            [](void *user, uint32_t offset, uint32_t size) -> uint8_t * {
+                const uint32_t from = static_cast<Where *>(user)->from;
+                return offset >= from && offset + size <= from + 0x1000u ? native + (offset - from) : nullptr;
+            },
+            &where);
+        std::vector<uint8_t> seen;
+        runs = 0;
+        memory.visit(0, firstPage + 0x2000u, [&](const uint8_t *p, uint32_t n) {
+            ++runs;
+            seen.insert(seen.end(), p, p + n);
+        });
+        eq("visit with a resolver: runs (host pages)", runs, firstPage ? 3 : 2);
+        eq("visit with a resolver: bytes", static_cast<long long>(seen.size()), firstPage + 0x2000u);
+        eq("visit: the flat byte", seen[0x10 < firstPage ? 0x10 : firstPage + 0x1000u + 0x10], 0x10 < firstPage ? 1 : 0);
+        eq("visit: the native page's byte", seen[firstPage + 0x10], 2);
+        memory.setResolver(nullptr, nullptr);
     }
 
     std::printf("runtime tests: %s\n", g_failures ? "FAILED" : "passed");

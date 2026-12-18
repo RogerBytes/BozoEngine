@@ -1217,7 +1217,7 @@ namespace bozo::ee
         // a 4 KB page (set: not all zero), then those pages; a state without it (an older one) leaves it zero.
         uint8_t *const flat = rt_.memory.flat();
         a.begin("memory");
-        a.raw(flat, kConsoleRamSize);
+        rt_.memory.visit(0, kConsoleRamSize, [&](uint8_t *p, uint32_t n) { a.raw(p, n); });
         a.raw(flat + kFlatScratchpadOffset, kFlatBytes - kFlatScratchpadOffset);
         a.end();
         if constexpr (kRamSize > kConsoleRamSize)

@@ -66,7 +66,9 @@ What the replay runs on, split into what phase 2 keeps and what only the replay 
   while its game's data is outside the block (a decompilation's native state), else nullptr. The libraries' guest
   accessors (`libs::Guest`'s reads, writes and strings) ask it first, so an engine service (a SIF RPC's buffers, the
   libc and libm results written through a pointer) reaches the data where it is; a journal (`libs::Guest::Journal`)
-  still records flat offsets.
+  still records flat offsets. What reads or writes all of memory goes through `visit` (a host page at a time, each
+  from where it lives): the records' RAM hash, netplay's memory hash and save states' memory section, so the bytes
+  hashed and saved are the same wherever they live (`hash::Xxh64` hashes them in pieces, to the same value).
 - `FunctionTable`: the generated table and the override table (sorted, looked up first). An override runs with
   `ctx->pc` = the address it was reached at, so one native function can serve several addresses.
 - COP0 Status: `ei`/`di` set and clear Status.EIE (bit 16); `mfc0`/`mtc0` 12 read and write it. Other COP0 registers
