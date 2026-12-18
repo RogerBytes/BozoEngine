@@ -92,6 +92,9 @@ check 0x4d98c0 0x90 fighter-2-position
 # 3773 apart through it) compared, never given:
 observe 0x46ea50 0x40 camera
 observe 0x46ec10 0x40 camera-copy
+# (18/12, test 779: the two copies above swapped between the sides; the object *(0x51c330) points to, 0x46eec0, its
+# +0x10/+0x18 read by 0x23f590: 0.408/0.866 in PCSX2, 0.374/0.918 in the port at 3921)
+observe 0x46eec0 0x60 camera-object
 # The fighters' counters (14/12): 62 words from each fighter's frame count (0x4ba6d0, 0x4d7e50), +2 in one frame of the
 # port at the match's start (its 1074) and +1 in PCSX2, every other word of both fighters the same: counters moved by
 # the time a frame took, not by its logic. Given from the port to PCSX2 at each compared frame, not compared.
