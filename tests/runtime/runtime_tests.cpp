@@ -244,6 +244,8 @@ int main()
         eq("visit with a resolver: bytes", static_cast<long long>(seen.size()), firstPage + 0x2000u);
         eq("visit: the flat byte", seen[0x10 < firstPage ? 0x10 : firstPage + 0x1000u + 0x10], 0x10 < firstPage ? 1 : 0);
         eq("visit: the native page's byte", seen[firstPage + 0x10], 2);
+        eq("hostPointer: the resolver's answer", static_cast<long long>(memory.hostPointer(firstPage + 0x10u, 4) - native), 0x10);
+        eq("hostPointer: the flat block elsewhere", static_cast<long long>(memory.hostPointer(0x10u, 4) - flat), 0x10);
         memory.setResolver(nullptr, nullptr);
     }
 
