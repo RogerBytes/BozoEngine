@@ -2991,6 +2991,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             lines.append(f'checkpoint at the port\'s frame {port_frame} (PCSX2 frame {frame_now()}): {cp_dir}')
 
         resume_n, gate_ref = 0, None
+        fast_fn, fast_skip = None, -1  # (18/12, C6) the fast mode, run again inside the detailed loop
         # C1 bis, --auto-resume: from the last checkpoint before the last run's first divergence (or its last one), a
         # whole run from the boot once in FULL_EVERY runs (the checkpoints checked against a fresh run).
         auto_path = os.path.join(cp_dir, 'auto.json')
@@ -3122,132 +3123,138 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     # float's last bits left out). The pads: the table entries of the next N frames written at each
                     # pause (padtable_update, the match's clock as key). Nothing given (random state, timers): a check
                     # apart is told, the detailed mode tells why. N under 57 (the table's 64 entries).
-                    step = max(1, min(int(args.fast), 40))  # (18/12, 866: entries written step + 16 ahead, the table's 64)
-                    end_port = getattr(args, 'until', 0) or order[-1]
-                    start_fw = pine.read32(frame_word)
-                    checks_done, same_at, fast_lag, apart = 0, 0, {}, []
-                    t_fast = time.monotonic()
-                    at_port = f
-                    # --fast-handover (18/12, 869/871: the fast mode apart at 2580, the detailed mode gives the random
-                    # state at the phase change of 2588): the fast mode stopped before the port's next phase change,
-                    # the detailed mode going on from there
-                    handover = getattr(args, 'fast_handover', False)
-                    phases_next = sorted(p for p in (getattr(args, '_phase_ram', None) or {}) if p > f)
-                    handed = None
-                    while at_port < end_port:
-                        if handover:
-                            p_next = next((p for p in phases_next if p > at_port), None)
-                            if p_next is not None and at_port + step + 12 >= p_next:
-                                handed = at_port
-                                lines.append(f'FAST: handed over to the detailed mode at the port\'s frame {at_port} '
-                                             f'(its phase change at {p_next})')
-                                print(lines[-1], flush=True)
+                    def fast_run(f):
+                        step = max(1, min(int(args.fast), 40))  # (18/12, 866: entries written step + 16 ahead, the table's 64)
+                        end_port = getattr(args, 'until', 0) or order[-1]
+                        start_fw = pine.read32(frame_word)
+                        checks_done, same_at, fast_lag, apart = 0, 0, {}, []
+                        t_fast = time.monotonic()
+                        at_port = f
+                        # --fast-handover (18/12, 869/871: the fast mode apart at 2580, the detailed mode gives the random
+                        # state at the phase change of 2588): the fast mode stopped before the port's next phase change,
+                        # the detailed mode going on from there
+                        handover = getattr(args, 'fast_handover', False)
+                        phases_next = sorted(p for p in (getattr(args, '_phase_ram', None) or {}) if p > f)
+                        handed = None
+                        while at_port < end_port:
+                            if handover:
+                                p_next = next((p for p in phases_next if p > at_port), None)
+                                if p_next is not None and at_port + step + 12 >= p_next:
+                                    handed = at_port
+                                    lines.append(f'FAST: handed over to the detailed mode at the port\'s frame {at_port} '
+                                                 f'(its phase change at {p_next})')
+                                    print(lines[-1], flush=True)
+                                    break
+                            pad_note = 'no padtable'
+                            if getattr(args, '_padtable', None):
+                                before_w = len(padtab.get('entries', {}))
+                                pad_note = ''
+                                for g in range(at_port, at_port + step + 16, 3):  # (18/12, 866: the pause ~7 late, its frames' pads stale)
+                                    try:
+                                        padtable_update(g)
+                                    except Exception as e:
+                                        pad_note = f'padtable_update({g}) failed: {e!r}'[:200]
+                                        break
+                                pad_note = pad_note or (f'pads on {padtab.get("on")}, entries {before_w} -> '
+                                                        f'{len(padtab.get("entries", {}))}')
+                            if checks_done < 6:  # (18/12, 853) the first pauses described
+                                vals = counters[1] if counters else {}
+                                ca = counters[0][0] if counters and counters[0] else None
+                                clock_now = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & 0xFFFF if ca is not None else None
+                                lines.append(f'FAST: pause {checks_done}: the port\'s frame {at_port}, PCSX2\'s clock '
+                                             f'{clock_now}, the port\'s {vals.get(at_port)}; {pad_note}')
+                            target = pine.read32(frame_word) + step
+                            resume()
+                            limit = time.monotonic() + 30
+                            while pine.read32(frame_word) < target and time.monotonic() < limit:
+                                time.sleep(0.001)
+                            pause()
+                            time.sleep(0.03)
+                            if getattr(args, 'fast_settle', False):
+                                # (18/12, 863: the match's clock the same, the other counters a unit behind: the pause
+                                # lands within a frame) one frame advance after it, PCSX2 then paused at a frame's end
+                                advance()
+                            fw = pine.read32(frame_word)
+                            at_port = f + (fw - start_fw)
+                            # (18/12, 857-862: the checks a frame off, PCSX2's counters a unit behind the frame word's
+                            # reckoning) the port's frame taken by the match's clock: the nearest frame with PCSX2's value
+                            if getattr(args, 'fast_by_clock', False) and counters and counters[0]:
+                                ca = counters[0][0]
+                                clock_now = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & 0xFFFF
+                                by_clock = [g for g in range(at_port - 6, at_port + 7) if counters[1].get(g) == clock_now]
+                                if by_clock:
+                                    at_port = min(by_clock, key=lambda g: (abs(g - at_port), g))
+                            if at_port > end_port:
                                 break
-                        pad_note = 'no padtable'
-                        if getattr(args, '_padtable', None):
-                            before_w = len(padtab.get('entries', {}))
-                            pad_note = ''
-                            for g in range(at_port, at_port + step + 16, 3):  # (18/12, 866: the pause ~7 late, its frames' pads stale)
-                                try:
-                                    padtable_update(g)
-                                except Exception as e:
-                                    pad_note = f'padtable_update({g}) failed: {e!r}'[:200]
-                                    break
-                            pad_note = pad_note or (f'pads on {padtab.get("on")}, entries {before_w} -> '
-                                                    f'{len(padtab.get("entries", {}))}')
-                        if checks_done < 6:  # (18/12, 853) the first pauses described
-                            vals = counters[1] if counters else {}
-                            ca = counters[0][0] if counters and counters[0] else None
-                            clock_now = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & 0xFFFF if ca is not None else None
-                            lines.append(f'FAST: pause {checks_done}: the port\'s frame {at_port}, PCSX2\'s clock '
-                                         f'{clock_now}, the port\'s {vals.get(at_port)}; {pad_note}')
-                        target = pine.read32(frame_word) + step
-                        resume()
-                        limit = time.monotonic() + 30
-                        while pine.read32(frame_word) < target and time.monotonic() < limit:
-                            time.sleep(0.001)
-                        pause()
-                        time.sleep(0.03)
-                        if getattr(args, 'fast_settle', False):
-                            # (18/12, 863: the match's clock the same, the other counters a unit behind: the pause
-                            # lands within a frame) one frame advance after it, PCSX2 then paused at a frame's end
-                            advance()
-                        fw = pine.read32(frame_word)
-                        at_port = f + (fw - start_fw)
-                        # (18/12, 857-862: the checks a frame off, PCSX2's counters a unit behind the frame word's
-                        # reckoning) the port's frame taken by the match's clock: the nearest frame with PCSX2's value
-                        if getattr(args, 'fast_by_clock', False) and counters and counters[0]:
-                            ca = counters[0][0]
-                            clock_now = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & 0xFFFF
-                            by_clock = [g for g in range(at_port - 6, at_port + 7) if counters[1].get(g) == clock_now]
-                            if by_clock:
-                                at_port = min(by_clock, key=lambda g: (abs(g - at_port), g))
-                        if at_port > end_port:
-                            break
-                        checks_done += 1
-                        # (18/12, 851: every check hundreds of words apart) the timer words (state.txt "timer": the
-                        # fighters' counters, PCSX2's ~957 ahead, the detailed mode gives them each frame) left out of
-                        # the comparison, then given for the frames after
-                        tmrs = checks[2] if len(checks) > 2 else []
-                        mine_f = {address: bytearray(pine.read_block(address, size)) for address, size in checks[0]}
+                            checks_done += 1
+                            # (18/12, 851: every check hundreds of words apart) the timer words (state.txt "timer": the
+                            # fighters' counters, PCSX2's ~957 ahead, the detailed mode gives them each frame) left out of
+                            # the comparison, then given for the frames after
+                            tmrs = checks[2] if len(checks) > 2 else []
+                            mine_f = {address: bytearray(pine.read_block(address, size)) for address, size in checks[0]}
 
-                        def apart_from(g):
-                            theirs = checks[1].get(g)
-                            if not theirs:
-                                return None
-                            n = 0
-                            for address, size in checks[0]:
-                                if address not in theirs:
-                                    continue
-                                a1, b1 = bytearray(mine_f[address]), bytearray(theirs[address])
-                                for t_address, t_size in tmrs:
-                                    lo = max(t_address, address)
-                                    hi = min(t_address + t_size, address + len(b1))
-                                    if lo < hi:
-                                        a1[lo - address:hi - address] = b1[lo - address:hi - address]
-                                n += len(same_but_float_bits(bytes(a1), bytes(b1)))
-                            return n
-                        n_differ = apart_from(at_port)
-                        if n_differ is None:
-                            continue
-                        near_same = [g for g in sorted(range(at_port - 6, at_port + 7), key=lambda x: abs(x - at_port))
-                                     if apart_from(g) == 0]
-                        g_same = near_same[0] if near_same else None
-                        g_give = g_same if g_same is not None else at_port
-                        theirs_give = checks[1].get(g_give, {})
-                        for t_address, t_size in tmrs:
-                            for address, data in theirs_give.items():
-                                if address <= t_address and t_address + t_size <= address + len(data):
-                                    o = t_address - address
-                                    for i in range(0, t_size - 3, 4):
-                                        pine.write32(t_address + i, int.from_bytes(data[o + i:o + i + 4], 'little'))
-                                    break
-                        if n_differ == 0:
-                            same_at += 1
-                        elif g_same is not None:
-                            fast_lag[g_same - at_port] = fast_lag.get(g_same - at_port, 0) + 1
-                        else:
-                            apart.append((at_port, n_differ))
-                            if len(apart) <= 3:  # the words, for the first ones
-                                theirs = checks[1].get(at_port, {})
-                                sample = []
+                            def apart_from(g):
+                                theirs = checks[1].get(g)
+                                if not theirs:
+                                    return None
+                                n = 0
                                 for address, size in checks[0]:
-                                    if address in theirs:
-                                        for i in same_but_float_bits(bytes(mine_f[address]), theirs[address])[:6]:
-                                            sample.append(f'0x{address + i:x} {bytes(mine_f[address][i:i + 4])[::-1].hex()}/'
-                                                          f'{theirs[address][i:i + 4][::-1].hex()}')
-                                lines.append(f'FAST: apart at the port\'s frame {at_port}: ' + ' '.join(sample[:24]))
-                    took = time.monotonic() - t_fast
-                    lines.append(f'FAST (every {step} frames of PCSX2, from the port\'s frame {f} to {min(at_port, end_port)}, '
-                                 f'{took:.0f} s): {checks_done} checks; the same: {same_at}; the same as the port\'s '
-                                 f'frame a few away (lag: count): '
-                                 + (', '.join(f'{d:+d}: {n}' for d, n in sorted(fast_lag.items())) or 'none')
-                                 + f'; apart: {len(apart)}'
-                                 + (' at the port\'s frames ' + ', '.join(f'{a} ({n} words)' for a, n in apart[:40])
-                                    if apart else ''))
-                    print(lines[-1], flush=True)
+                                    if address not in theirs:
+                                        continue
+                                    a1, b1 = bytearray(mine_f[address]), bytearray(theirs[address])
+                                    for t_address, t_size in tmrs:
+                                        lo = max(t_address, address)
+                                        hi = min(t_address + t_size, address + len(b1))
+                                        if lo < hi:
+                                            a1[lo - address:hi - address] = b1[lo - address:hi - address]
+                                    n += len(same_but_float_bits(bytes(a1), bytes(b1)))
+                                return n
+                            n_differ = apart_from(at_port)
+                            if n_differ is None:
+                                continue
+                            near_same = [g for g in sorted(range(at_port - 6, at_port + 7), key=lambda x: abs(x - at_port))
+                                         if apart_from(g) == 0]
+                            g_same = near_same[0] if near_same else None
+                            g_give = g_same if g_same is not None else at_port
+                            theirs_give = checks[1].get(g_give, {})
+                            for t_address, t_size in tmrs:
+                                for address, data in theirs_give.items():
+                                    if address <= t_address and t_address + t_size <= address + len(data):
+                                        o = t_address - address
+                                        for i in range(0, t_size - 3, 4):
+                                            pine.write32(t_address + i, int.from_bytes(data[o + i:o + i + 4], 'little'))
+                                        break
+                            if n_differ == 0:
+                                same_at += 1
+                            elif g_same is not None:
+                                fast_lag[g_same - at_port] = fast_lag.get(g_same - at_port, 0) + 1
+                            else:
+                                apart.append((at_port, n_differ))
+                                if len(apart) <= 3:  # the words, for the first ones
+                                    theirs = checks[1].get(at_port, {})
+                                    sample = []
+                                    for address, size in checks[0]:
+                                        if address in theirs:
+                                            for i in same_but_float_bits(bytes(mine_f[address]), theirs[address])[:6]:
+                                                sample.append(f'0x{address + i:x} {bytes(mine_f[address][i:i + 4])[::-1].hex()}/'
+                                                              f'{theirs[address][i:i + 4][::-1].hex()}')
+                                    lines.append(f'FAST: apart at the port\'s frame {at_port}: ' + ' '.join(sample[:24]))
+                        took = time.monotonic() - t_fast
+                        lines.append(f'FAST (every {step} frames of PCSX2, from the port\'s frame {f} to {min(at_port, end_port)}, '
+                                     f'{took:.0f} s): {checks_done} checks; the same: {same_at}; the same as the port\'s '
+                                     f'frame a few away (lag: count): '
+                                     + (', '.join(f'{d:+d}: {n}' for d, n in sorted(fast_lag.items())) or 'none')
+                                     + f'; apart: {len(apart)}'
+                                     + (' at the port\'s frames ' + ', '.join(f'{a} ({n} words)' for a, n in apart[:40])
+                                        if apart else ''))
+                        print(lines[-1], flush=True)
+                        return handed
+
+                    fast_fn = fast_run
+                    handed = fast_run(f)
                     if handed is not None:
                         resume_n = next((i for i, g in enumerate(order) if g > handed), len(order))
+                        fast_skip = handed
                     else:
                         resume_n = len(order)  # the detailed comparison skipped
         try:
@@ -3255,6 +3262,25 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             for n, port_frame in enumerate(order):
                 if n < resume_n:
                     continue
+                if port_frame <= fast_skip:
+                    continue
+                if (fast_fn is not None and getattr(args, 'fast_return', False) and n > 0 and counters
+                        and port_frame > fast_skip + 30):
+                    # --fast-return (18/12, C6): back to the fast mode once the match's clock runs again after a phase
+                    # change, the next one far enough away; from the last frame the detailed mode played
+                    c_now, c_before = counters[1].get(port_frame), counters[1].get(port_frame - 10)
+                    phases = sorted(getattr(args, '_phase_ram', None) or {})
+                    p_prev = max((p for p in phases if p <= port_frame), default=None)
+                    p_next = min((p for p in phases if p > port_frame), default=None)
+                    far = p_next is None or p_next - port_frame > int(args.fast) + 40
+                    settled = p_prev is None or port_frame - p_prev >= 20
+                    if c_now and c_before is not None and c_now != c_before and far and settled:
+                        lines.append(f'FAST: back to the fast mode from the port\'s frame {order[n - 1]}')
+                        print(lines[-1], flush=True)
+                        handed = fast_fn(order[n - 1])
+                        fast_skip = handed if handed is not None else 10 ** 9
+                        if port_frame <= fast_skip:
+                            continue
                 if getattr(args, 'until', 0) and port_frame > args.until:
                     lines.append(f'stopped after the port\'s frame {args.until} (--until): a test on one question, '
                                  f'not the whole recording')
@@ -3946,6 +3972,8 @@ def main():
     parser.add_argument('--padread', action='store_true', help="state.txt's padread line used even commented out")
     parser.add_argument('--padread-shift', type=int, default=0, metavar='N',
                         help="padread: the port's pad bytes of the frame N after the one PCSX2 plays (a test)")
+    parser.add_argument('--fast-return', action='store_true',
+                        help='--fast-handover: back to the fast mode after a phase change, once the match\'s clock runs')
     parser.add_argument('--fast-handover', action='store_true',
                         help='--fast: stopped before the port\'s next phase change, the detailed mode going on from there')
     parser.add_argument('--fast-settle', action='store_true',
