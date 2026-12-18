@@ -2950,12 +2950,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             _argv = _kept
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
-        _vals = ('--trace', '--trace-fn', '--why-word', '--freerun', '--dumps', '--state-dumps', '--resume-at', '--until',
+        _vals = ('--trace', '--trace-fn', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
                  '--float-drift', '--pad-anchor-keep', '--advance-press', '--clock-drift')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3115,6 +3115,58 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     lines += [f'  {t:.4f} s: frame {fw}, reads {rc}' for t, fw, rc in log[:400]]
                     print('\n'.join(lines[-min(len(log), 400) - 1:]), flush=True)
                     resume_n = len(order)  # nothing compared after it
+                elif getattr(args, 'fast', 0):
+                    # --fast N (18/12, C6, the fast mode): PCSX2 let run on its own from the checkpoint (728: its frames
+                    # then one by one, none in pairs), paused every N of its frames; its memory then compared with the
+                    # port's at the frame it has reached and the 6 either side (memory_state: the check blocks, a
+                    # float's last bits left out). The pads: the table entries of the next N frames written at each
+                    # pause (padtable_update, the match's clock as key). Nothing given (random state, timers): a check
+                    # apart is told, the detailed mode tells why. N under 57 (the table's 64 entries).
+                    step = max(1, min(int(args.fast), 56))
+                    end_port = getattr(args, 'until', 0) or order[-1]
+                    start_fw = pine.read32(frame_word)
+                    checks_done, same_at, lagged, apart = 0, 0, {}, []
+                    t_fast = time.monotonic()
+                    at_port = f
+                    while at_port < end_port:
+                        if getattr(args, '_padtable', None):
+                            for g in range(at_port, at_port + step + 4, 3):
+                                try:
+                                    padtable_update(g)
+                                except Exception:
+                                    break
+                        target = pine.read32(frame_word) + step
+                        resume()
+                        limit = time.monotonic() + 30
+                        while pine.read32(frame_word) < target and time.monotonic() < limit:
+                            time.sleep(0.001)
+                        pause()
+                        time.sleep(0.03)
+                        fw = pine.read32(frame_word)
+                        at_port = f + (fw - start_fw)
+                        if at_port > end_port:
+                            break
+                        st = memory_state(at_port)
+                        checks_done += 1
+                        if st is None:
+                            continue
+                        n_differ, g_same = st
+                        if n_differ == 0:
+                            same_at += 1
+                        elif g_same is not None:
+                            lagged[g_same - at_port] = lagged.get(g_same - at_port, 0) + 1
+                        else:
+                            apart.append((at_port, n_differ))
+                    took = time.monotonic() - t_fast
+                    lines.append(f'FAST (every {step} frames of PCSX2, from the port\'s frame {f} to {min(at_port, end_port)}, '
+                                 f'{took:.0f} s): {checks_done} checks; the same: {same_at}; the same as the port\'s '
+                                 f'frame a few away (lag: count): '
+                                 + (', '.join(f'{d:+d}: {n}' for d, n in sorted(lagged.items())) or 'none')
+                                 + f'; apart: {len(apart)}'
+                                 + (' at the port\'s frames ' + ', '.join(f'{a} ({n} words)' for a, n in apart[:40])
+                                    if apart else ''))
+                    print(lines[-1], flush=True)
+                    resume_n = len(order)  # the detailed comparison skipped
         try:
             shown = len(lines)
             for n, port_frame in enumerate(order):
@@ -3764,6 +3816,9 @@ def main():
                         help="with --freerun N: the N frames by PCSX2's frame advance, nothing else between")
     parser.add_argument('--no-mtvu', action='store_true',
                         help="PCSX2's VU1 thread (MTVU) off for the run (17/12, test 730: no change to the pairs)")
+    parser.add_argument('--fast', type=int, default=0, metavar='N',
+                        help="the fast mode (C6): from a checkpoint, PCSX2 runs on its own, paused every N of its "
+                             "frames (under 57) for a comparison with the port's memory; nothing given")
     parser.add_argument('--freerun', type=int, default=0, metavar='N',
                         help="with --resume-at: PCSX2 let run on its own N frames from the checkpoint, its frame counter "
                              "and the pad's read count noted at each change, nothing compared")
