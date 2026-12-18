@@ -1096,6 +1096,7 @@ namespace bozo::app
             ImGui::PopStyleColor(2);
             ImGui::EndPopup();
         }
+        ui::endFocusFrame();
         ImGui::PopStyleVar();
         ImGui::End();
     }

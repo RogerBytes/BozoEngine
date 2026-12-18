@@ -44,6 +44,8 @@ namespace bozo::app::observe
     // Reported by the focused control each frame; the listeners are called when it, or its value, changed since the
     // last report (and again after the settings window opens).
     void focus(const Focus &focus);
+    // The focus moved to a control that reports nothing: the next report is heard even if it repeats the last.
+    void focusLost();
 
     // May change a player's (0-3) live input before the game reads it.
     using PadFilter = void (*)(int player, libs::PadInputState &state, void *user);

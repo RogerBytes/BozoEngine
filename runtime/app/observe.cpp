@@ -68,6 +68,12 @@ namespace bozo::app::observe
             listener(kind, text.c_str(), user);
     }
 
+    void focusLost()
+    {
+        std::lock_guard<std::mutex> lock(g_lastMutex);
+        g_lastAny = false;
+    }
+
     void focus(const Focus &focus)
     {
         if (!g_focus.any.load(std::memory_order_acquire))

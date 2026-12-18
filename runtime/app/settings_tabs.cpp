@@ -238,16 +238,30 @@ namespace bozo::app::ui
         }
     }
 
+    namespace
+    {
+        ImGuiID g_reported = 0;
+    }
+
     void setSection(const char *name)
     {
         g_section = name ? name : "";
         g_heading.clear();
     }
 
+    void endFocusFrame()
+    {
+        const ImGuiID focused = ImGui::GetFocusID();
+        if (focused != 0 && focused != g_reported)
+            observe::focusLost();
+        g_reported = 0;
+    }
+
     void reportFocus(const char *part, const char *value, const char *label)
     {
         if (!ImGui::IsItemFocused())
             return;
+        g_reported = ImGui::GetItemID();
         observe::Focus focus;
         focus.section = g_section.c_str();
         focus.heading = g_heading.c_str();
