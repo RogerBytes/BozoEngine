@@ -15,7 +15,7 @@ namespace bozo::render::packs
     // zlib's CRC-32, eight bytes a step (slicing by 8: the same value as a byte at a time, about four times as fast). A
     // leaf's binding checks a whole leaf (up to 4.5 MB) on the game's thread right after its read, twice (the meshes', the
     // 2D's): a byte at a time it took about 17 ms, a hitch at each load.
-    uint32_t crc32(const uint8_t *data, size_t size)
+    uint32_t crc32(const uint8_t *data, size_t size, uint32_t crc)
     {
         static uint32_t s_table[8][256];
         static const bool s_made = []
@@ -33,7 +33,7 @@ namespace bozo::render::packs
             return true;
         }();
         (void)s_made;
-        uint32_t c = 0xffffffffu;
+        uint32_t c = crc ^ 0xffffffffu;
         for (; size >= 8u; size -= 8u, data += 8)
         {
             const uint32_t lo = (static_cast<uint32_t>(data[0]) | static_cast<uint32_t>(data[1]) << 8 | static_cast<uint32_t>(data[2]) << 16 |
@@ -215,6 +215,13 @@ namespace bozo::render::packs
 
     LoadedImages::Bound LoadedImages::bind(const MeshPack &pack, const uint8_t *rdram, const std::string &name, uint32_t base, uint32_t size, bool replace)
     {
+        return bind(pack, name, base, size, replace,
+                    [&] { return uint64_t(base & kRamMask) + size <= kRamSize ? crc32(rdram + (base & kRamMask), size) : 0u; });
+    }
+
+    LoadedImages::Bound LoadedImages::bind(const MeshPack &pack, const std::string &name, uint32_t base, uint32_t size, bool replace,
+                                           const std::function<uint32_t()> &crcOf)
+    {
         Bound bound;
         bound.image.base = base;
         bound.image.size = size;
@@ -222,7 +229,7 @@ namespace bozo::render::packs
         if (const MeshFile *file = pack.file(name, &index))
         {
             bound.named = file;
-            bound.crc = size == file->size && uint64_t(base & kRamMask) + size <= kRamSize ? crc32(rdram + (base & kRamMask), size) : 0u;
+            bound.crc = size == file->size ? crcOf() : 0u;
             if (size == file->size && bound.crc == file->crc)
             {
                 bound.image.file = file;

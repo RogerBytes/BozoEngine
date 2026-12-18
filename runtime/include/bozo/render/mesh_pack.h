@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -31,7 +32,9 @@
 namespace bozo::render::packs
 {
     // CRC-32 (IEEE, zlib's crc32): a loaded image against the one the pack was converted from.
-    uint32_t crc32(const uint8_t *data, size_t size);
+    // crc: the CRC-32 of the bytes before these (zlib's running value, 0 to start), so an image read in pieces (a port
+    // whose memory is not one block) is checked as one.
+    uint32_t crc32(const uint8_t *data, size_t size, uint32_t crc = 0);
 
     // A section tag from four characters ("AUX "), as the writer packs it (little-endian u32).
     constexpr uint32_t fourcc(const char (&s)[5])
@@ -188,6 +191,10 @@ namespace bozo::render::packs
         // An image of `size` bytes at `base` (rdram: EE memory, base masked to its size), named as the pack names files.
         // replace: the game's list of loaded files starts again with this one.
         Bound bind(const MeshPack &pack, const uint8_t *rdram, const std::string &name, uint32_t base, uint32_t size, bool replace);
+        // The same, the image's CRC-32 from the port (crcOf(), called only when the size matches the pack's file): for a
+        // port whose memory is not one flat block, which reads the image where it lives (GuestMemory::visit).
+        Bound bind(const MeshPack &pack, const std::string &name, uint32_t base, uint32_t size, bool replace,
+                   const std::function<uint32_t()> &crcOf);
         void clear();
         // The images in the order they were bound, under the lock: fn(const Image &) returns false to stop.
         template <typename F>
