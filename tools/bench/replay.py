@@ -3156,6 +3156,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         time.sleep(0.03)
                         fw = pine.read32(frame_word)
                         at_port = f + (fw - start_fw)
+                        # (18/12, 857-862: the checks a frame off, PCSX2's counters a unit behind the frame word's
+                        # reckoning) the port's frame taken by the match's clock: the nearest frame with PCSX2's value
+                        if getattr(args, 'fast_by_clock', False) and counters and counters[0]:
+                            ca = counters[0][0]
+                            clock_now = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & 0xFFFF
+                            by_clock = [g for g in range(at_port - 6, at_port + 7) if counters[1].get(g) == clock_now]
+                            if by_clock:
+                                at_port = min(by_clock, key=lambda g: (abs(g - at_port), g))
                         if at_port > end_port:
                             break
                         checks_done += 1
@@ -3917,6 +3925,8 @@ def main():
     parser.add_argument('--padread', action='store_true', help="state.txt's padread line used even commented out")
     parser.add_argument('--padread-shift', type=int, default=0, metavar='N',
                         help="padread: the port's pad bytes of the frame N after the one PCSX2 plays (a test)")
+    parser.add_argument('--fast-by-clock', action='store_true',
+                        help='--fast: the port\'s frame of each check found by the match\'s clock, not the frame word')
     parser.add_argument('--padtable-shift', type=int, default=PADTABLE_SHIFT, metavar='N',
                         help="padtable: the clock's entry holds the port's pad bytes of the frame N later")
     parser.add_argument('--why-word', metavar='ADDR[:SIZE]',
