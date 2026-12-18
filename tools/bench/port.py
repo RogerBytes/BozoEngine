@@ -663,6 +663,12 @@ def main():
         log = os.path.join(run, 'port.log')
         env = dict(base_env)
         env['PS2X_USER_DIR'] = windows_path(os.path.join(run, 'user'), prefix)
+        if getattr(args, 'record', None):
+            # (18/12) a recording played full screen (borderless, the desktop's size): the picture only, the game's
+            # logic and the buttons written the same
+            os.makedirs(os.path.join(run, 'user'), exist_ok=True)
+            with open(os.path.join(run, 'user', 'video.ini'), 'w', encoding='utf-8') as fh:
+                fh.write('mode = borderless\n')
         env['PS2X_LOG_FILE'] = windows_path(log, prefix)
         program_args = [os.path.join(game_dir, program)]
         if elf:
