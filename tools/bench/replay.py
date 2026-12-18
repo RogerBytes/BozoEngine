@@ -918,6 +918,7 @@ def same_but_float_bits(a, b, tally=None, base=0, frame=None):
 
 
 FLOATS_GIVEN = {'words': 0}
+ADVANCE_T = {'n': 0, 'tap': 0.0, 'counter': 0.0, 'pause': 0.0}
 NOTED_WORDS = []  # (the port's frame, address, PCSX2's value, the port's): single words apart, noted
 
 
@@ -1551,12 +1552,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     pr[4]['written'] += 1
                 pad_cur['f'] += 1
             before = pine.read32(frame_word)
+            t0 = time.monotonic()
             control.tap('CIRCLE', getattr(args, 'advance_press', None) or 0.02)  # (18/12, 801/802: 0.02 s, was 0.05)
+            t1 = time.monotonic()
             deadline = time.monotonic() + 3
             after = before
             while after == before and time.monotonic() < deadline:
                 time.sleep(0.01)
                 after = pine.read32(frame_word)
+            t2 = time.monotonic()
             if after == before:
                 # The game's counter still after a frame advance (16/12, tests 591, 594, 596: after the port's frame
                 # 1668, the memory card written then, the game waiting on it without counting frames): PCSX2 let run
@@ -1581,6 +1585,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 limit = time.monotonic() + 0.05
                 while time.monotonic() < limit and pine.status() != 1:
                     time.sleep(0.002)
+                # (18/12, C5: 100 ms a frame, neither vsync nor the limiter) the advance's parts timed: the press, until
+                # the game's counter moves, until PCSX2 is paused again; in the report
+                t3 = time.monotonic()
+                ADVANCE_T['n'] += 1
+                ADVANCE_T['tap'] += t1 - t0
+                ADVANCE_T['counter'] += t2 - t1
+                ADVANCE_T['pause'] += t3 - t2
             else:
                 time.sleep(0.05)
             note_scene()
@@ -3662,6 +3673,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                  + (f'; PCSX2\'s the port\'s of another frame (lag: count) {lags}' if lags else ''))
                 else:
                     lines.append(f'OBSERVED (compared, never given) 0x{o_address:x} {o_name}: the same at every frame')
+            if ADVANCE_T['n']:
+                n = ADVANCE_T['n']
+                lines.append(f'advance timing ({n} frames, ms a frame): press {1000 * ADVANCE_T["tap"] / n:.1f}, until the '
+                             f'game\'s counter moved {1000 * ADVANCE_T["counter"] / n:.1f}, until PCSX2 paused again '
+                             f'{1000 * ADVANCE_T["pause"] / n:.1f}')
             if kept['count']:
                 lines.append(f'DIFFERENCES: {kept["count"]} (the run went on with the port\'s values each time), at the '
                              f'port\'s frames ' + ', '.join(str(f) for f in kept['frames'][:60])
