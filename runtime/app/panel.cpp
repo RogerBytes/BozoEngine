@@ -1248,19 +1248,47 @@ namespace bozo::app
         }
         ui::toggleRow("Sharp pixels", withEnv("The HUD's and menus' pixels all one size, their edges sharp.", "PS2X_SHARP_PIXELS").c_str(),
                       &edited.sharpPixels);
-        if (video::widescreenOffered() && video::widescreen16x10Offered())
+        if (video::widescreenOffered() && (video::widescreen16x10Offered() || video::widescreenUltrawideOffered()))
         {
-            static const char *kShapes[] = {"Off", "16:9", "16:10"};
-            int shape = !edited.widescreen ? 0 : edited.widescreen16x10 ? 2 : 1;
+            // Off, 16:9, (16:10), (21:9, 32:9, 48:9): the shapes the port offers
+            const bool tall = video::widescreen16x10Offered(), ultra = video::widescreenUltrawideOffered();
+            const char *shapes[6] = {"Off", "16:9"};
+            int count = 2, tallAt = -1, ultraAt = -1;
+            if (tall)
+                tallAt = count, shapes[count++] = "16:10";
+            if (ultra)
+            {
+                ultraAt = count;
+                for (int u = 1; u <= 3; ++u)
+                    shapes[count++] = video::ultrawideName(u);
+            }
+            int shape = !edited.widescreen                                             ? 0
+                        : ultra && video::ultrawideName(edited.widescreenUltrawide) ? ultraAt + edited.widescreenUltrawide - 1
+                        : tall && edited.widescreen16x10                              ? tallAt
+                                                                                      : 1;
             if (ui::choiceRow("Widescreen",
                               withEnv("More of the scene at the sides where the game can show it, in your screen's shape.",
                                       "PS2X_WIDESCREEN")
                                   .c_str(),
-                              &shape, kShapes, IM_ARRAYSIZE(kShapes)))
+                              &shape, shapes, count))
             {
                 edited.widescreen = shape != 0;
                 if (shape != 0)
-                    edited.widescreen16x10 = shape == 2;
+                {
+                    edited.widescreenUltrawide = ultraAt >= 0 && shape >= ultraAt ? shape - ultraAt + 1 : 0;
+                    if (edited.widescreenUltrawide == 0)
+                        edited.widescreen16x10 = shape == tallAt;
+                }
+            }
+            if (ultra)
+            {
+                static const char *kPlaces[] = {"Screen edges", "16:9"};
+                int place = edited.widescreenHud16x9 ? 1 : 0;
+                ImGui::BeginDisabled(!edited.widescreen || !video::ultrawideName(edited.widescreenUltrawide));
+                if (ui::choiceRow("HUD (ultrawide)", "In 21:9, 32:9 and 48:9: the HUD at the screen's edges, or within a 16:9 area in the middle.",
+                                  &place, kPlaces, 2))
+                    edited.widescreenHud16x9 = place == 1;
+                ImGui::EndDisabled();
             }
         }
         else if (video::widescreenOffered())
