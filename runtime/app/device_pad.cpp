@@ -273,10 +273,11 @@ namespace bozo::app
             if (allowed && (player == 0 || g))
             {
                 states[static_cast<size_t>(player)] = input::padState(player, devices, m.heldPads ? nullptr : g);
-                observe::filterPad(player, states[static_cast<size_t>(player)]);
                 windowActions |= input::windowActions(player, devices, g);
             }
             states[static_cast<size_t>(player)].connected = player == 0 || g != nullptr;
+            if (allowed && (player == 0 || g))
+                observe::filterPad(player, states[static_cast<size_t>(player)]);
         }
         {
             std::lock_guard<std::mutex> lock(m.mutex);
