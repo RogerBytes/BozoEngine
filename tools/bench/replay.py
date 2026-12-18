@@ -312,6 +312,7 @@ def load_checks(path):
     return out
 
 
+OBSERVE_LAG = 12  # frames each way an observed block apart is looked for in the port's
 OBSERVE_BLOCKS = []  # (address, bytes, name): compared at every frame, never given (state.txt "observe")
 OBSERVED = {}        # address -> {'first': (frame, offset, PCSX2's word, the port's), 'frames': n}
 
@@ -2156,11 +2157,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 mine_o = pine.read_block(o_address, o_size)
                 apart_o = same_but_float_bits(mine_o, theirs_o)
                 if apart_o:
-                    rec = OBSERVED.setdefault(o_address, {'frames': 0})
+                    rec = OBSERVED.setdefault(o_address, {'frames': 0, 'lags': {}})
                     rec['frames'] += 1
                     if 'first' not in rec:
                         i = apart_o[0]
                         rec['first'] = (port_frame, i, mine_o[i:i + 4][::-1].hex(), theirs_o[i:i + 4][::-1].hex())
+                    # (18/12, test 783: the victory camera's first frame on one side only) PCSX2's block the port's of
+                    # a frame up to OBSERVE_LAG before or after: counted by that lag
+                    for lag in sorted(range(-OBSERVE_LAG, OBSERVE_LAG + 1), key=abs):
+                        other_o = checks[1].get(port_frame + lag, {}).get(o_address)
+                        if lag and other_o is not None and not same_but_float_bits(mine_o, other_o):
+                            rec['lags'][lag] = rec['lags'].get(lag, 0) + 1
+                            break
             differ = differing(port_frame)
             # the game's pad copy against the port's at this frame (15/12: a press reaching PCSX2's game a frame off
             # was seen only 160 frames later by the fighters): said when it differs, the run goes on
@@ -3601,8 +3609,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 rec = OBSERVED.get(o_address)
                 if rec:
                     f0, i, u, v = rec['first']
+                    lags = ', '.join(f'{lag:+d}: {n}' for lag, n in sorted(rec['lags'].items()))
                     lines.append(f'OBSERVED (compared, never given) 0x{o_address:x} {o_name}: apart at {rec["frames"]} '
-                                 f'frame(s), first at {f0} (0x{o_address + i:x}: PCSX2 {u}, the port {v})')
+                                 f'frame(s), first at {f0} (0x{o_address + i:x}: PCSX2 {u}, the port {v})'
+                                 + (f'; PCSX2\'s the port\'s of another frame (lag: count) {lags}' if lags else ''))
                 else:
                     lines.append(f'OBSERVED (compared, never given) 0x{o_address:x} {o_name}: the same at every frame')
             if kept['count']:
