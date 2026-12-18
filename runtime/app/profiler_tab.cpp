@@ -51,6 +51,7 @@ namespace bozo::app
                 }
                 refreshed = {};
             }
+            ui::reportFocus("button", "", running ? "Stop" : "Start");
             ImGui::SameLine();
             ImGui::BeginDisabled(shown.threads.empty());
             if (ImGui::Button("Save report"))
@@ -59,6 +60,7 @@ namespace bozo::app
                 saved = profiler::writeReport(path) ? "Saved to " + path : "Could not write " + path;
                 notify(saved);
             }
+            ui::reportFocus("button", "", "Save report");
             ImGui::EndDisabled();
             if (!saved.empty())
                 ImGui::TextDisabled("%s", saved.c_str());
@@ -84,6 +86,7 @@ namespace bozo::app
                 const std::string label = shown.threads[static_cast<size_t>(i)].name + " (" +
                                           std::to_string(shown.threads[static_cast<size_t>(i)].samples) + ")";
                 ImGui::RadioButton(label.c_str(), &thread, i);
+                ui::reportFocus(thread == i ? "selected" : "radio", "", label.c_str());
             }
             const profiler::Thread &t = shown.threads[static_cast<size_t>(thread)];
             if (ImGui::BeginTable("profile", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY,

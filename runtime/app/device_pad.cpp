@@ -8,6 +8,7 @@
 
 #include "bozo/app/app.h"
 #include "bozo/app/input_bindings.h"
+#include "bozo/app/observe.h"
 
 #include <SDL3/SDL.h>
 
@@ -275,6 +276,8 @@ namespace bozo::app
                 windowActions |= input::windowActions(player, devices, g);
             }
             states[static_cast<size_t>(player)].connected = player == 0 || g != nullptr;
+            if (allowed && (player == 0 || g))
+                observe::filterPad(player, states[static_cast<size_t>(player)]);
         }
         {
             std::lock_guard<std::mutex> lock(m.mutex);

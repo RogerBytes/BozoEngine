@@ -159,6 +159,13 @@ target_include_directories(bozo_profiler PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/incl
 target_compile_options(bozo_profiler PRIVATE -Wall -Wextra)
 target_link_libraries(bozo_profiler PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 
+# Mods' hooks (bozo/app/observe.h): the engine's events, the settings window's focus, the pads before the game reads
+# them. No SDL3: a port's runtime and a headless program link it too; bozo_ui and bozo_app bring it.
+add_library(bozo_observe STATIC app/observe.cpp)
+target_include_directories(bozo_observe PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_options(bozo_observe PRIVATE -Wall -Wextra)
+target_link_libraries(bozo_observe PUBLIC Threads::Threads)
+
 # The real-time platform layer (bozo/app/: window.h, device_pad.h, input_bindings.h, app.h, png.h) on SDL3, static,
 # pinned to release 3.4.20 (zlib licence). Downloaded at configure unless FETCHCONTENT_SOURCE_DIR_SDL3 names a source
 # tree of that release.
@@ -200,6 +207,7 @@ if(BOZO_APP)
     ${imgui_SOURCE_DIR}/imgui_demo.cpp)
   target_include_directories(bozo_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${imgui_SOURCE_DIR})
   target_compile_definitions(bozo_ui PUBLIC BOZO_SETTINGS_UI IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+  target_link_libraries(bozo_ui PUBLIC bozo_observe)
 
   add_library(bozo_app STATIC
     app/window.cpp
@@ -220,7 +228,7 @@ if(BOZO_APP)
   target_link_libraries(bozo_netplay_ui PUBLIC bozo_netplay bozo_ui)
   target_compile_options(bozo_netplay_ui PRIVATE -Wall -Wextra)
   target_include_directories(bozo_app PRIVATE ${imgui_SOURCE_DIR}/backends)
-  target_link_libraries(bozo_app PUBLIC bozo_render bozo_libs bozo_ui bozo_profiler SDL3::SDL3-static)
+  target_link_libraries(bozo_app PUBLIC bozo_render bozo_libs bozo_ui bozo_profiler bozo_observe SDL3::SDL3-static)
   target_compile_options(bozo_app PRIVATE -Wall -Wextra)
   set_source_files_properties(${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
                               ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp PROPERTIES COMPILE_OPTIONS "-w")

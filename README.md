@@ -49,6 +49,10 @@ without writing them:
   that tab with `ui::registerDebugOptions`.
 - **Its own tabs** beside Controls and Video (`bozo/app/settings_tabs.h`): cheats, a port's own options, drawn with
   the window's rows (`ui::toggleRow`, `ui::choiceRow`, `ui::sliderRow`, `ui::beginRow` / `ui::endRow`) to look like it.
+- **Hooks for mods** (`bozo/app/observe.h`), a screen reader's say: the engine's own actions as they happen (each
+  notice, the settings window opened or closed, F3, the window mode, fast forward, pause, the captures), the settings
+  window's focused control (its section, heading, label, value and description; a tab's own ImGui widget reports
+  its with `ui::reportFocus`), and filters that change the pads before the game reads them.
 - **Its saves, settings and logs** in a user folder (`%APPDATA%\<port>`, `~/.local/share/<port>`), with a crash
   report (Windows) and message boxes instead of a silent exit.
 

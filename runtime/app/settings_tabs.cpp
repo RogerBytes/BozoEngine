@@ -5,13 +5,15 @@
 // look, written fresh: the colours, ImGui's style, and the rows, switches, choices and key caps its tabs are drawn with.
 #include "bozo/app/settings_tabs.h"
 
+#include "bozo/app/observe.h"
 #include "bozo/net/rules.h"
 #include "imgui.h"
-#include "imgui_internal.h" // ImGui::RenderArrow
+#include "imgui_internal.h" // ImGui::RenderArrow, ImGui::DataTypeFormatString
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <mutex>
 
 namespace bozo::app::ui
@@ -208,7 +210,10 @@ namespace bozo::app::ui
             float leftBottom = 0.0f;
             bool open = false;
             bool focused = false;
+            std::string label, description;
         } g_row;
+
+        std::string g_section, g_heading; // the focus's (setSection, heading)
 
         constexpr float kPad = 14.0f;      // inside a card
         constexpr float kGap = 6.0f;       // between cards
@@ -219,10 +224,57 @@ namespace bozo::app::ui
             if (g_row.open && ImGui::IsItemFocused())
                 g_row.focused = true;
         }
+
+        // An id's or a label's text shown (before "##").
+        std::string shown(const char *text)
+        {
+            return std::string(text, ImGui::FindRenderedTextEnd(text));
+        }
+
+        // A control's own text as the focus's label with no row open (none in a row: the row's).
+        const char *alone(const std::string &text)
+        {
+            return g_row.open || text.empty() ? nullptr : text.c_str();
+        }
+    }
+
+    namespace
+    {
+        ImGuiID g_reported = 0;
+    }
+
+    void setSection(const char *name)
+    {
+        g_section = name ? name : "";
+        g_heading.clear();
+    }
+
+    void endFocusFrame()
+    {
+        const ImGuiID focused = ImGui::GetFocusID();
+        if (focused != 0 && focused != g_reported)
+            observe::focusLost();
+        g_reported = 0;
+    }
+
+    void reportFocus(const char *part, const char *value, const char *label)
+    {
+        if (!ImGui::IsItemFocused())
+            return;
+        g_reported = ImGui::GetItemID();
+        observe::Focus focus;
+        focus.section = g_section.c_str();
+        focus.heading = g_heading.c_str();
+        focus.label = label ? label : g_row.open ? g_row.label.c_str() : "";
+        focus.value = value ? value : "";
+        focus.part = part ? part : "";
+        focus.description = g_row.open ? g_row.description.c_str() : "";
+        observe::focus(focus);
     }
 
     void heading(const char *text)
     {
+        g_heading = text ? text : "";
         ImGui::Dummy(ImVec2(0.0f, 6.0f * unit()));
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(palette().dim));
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.85f);
@@ -241,6 +293,8 @@ namespace bozo::app::ui
         ImGui::PushID(label);
         g_row = Row{};
         g_row.open = true;
+        g_row.label = label;
+        g_row.description = description ? description : "";
         g_row.start = ImGui::GetCursorScreenPos();
         g_row.width = ImGui::GetContentRegionAvail().x;
         const float pad = kPad * u;
@@ -297,22 +351,32 @@ namespace bozo::app::ui
         ImGui::Dummy(ImVec2(g_row.width, std::max(0.0f, kGap * u - ImGui::GetStyle().ItemSpacing.y)));
     }
 
+    namespace
+    {
+        bool drawSwitch(const char *id, bool *value)
+        {
+            const float u = unit();
+            const Palette &p = palette();
+            const ImVec2 size(40.0f * u, 22.0f * u);
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const bool pressed = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
+            noteFocus();
+            if (pressed)
+                *value = !*value;
+            ImDrawList *draw = ImGui::GetWindowDrawList();
+            const bool hovered = ImGui::IsItemHovered();
+            const uint32_t track = *value ? (hovered ? p.accentHover : p.accent) : (hovered ? p.dim : p.border);
+            draw->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), track, size.y * 0.5f);
+            const float x = *value ? at.x + size.x - size.y * 0.5f : at.x + size.y * 0.5f;
+            draw->AddCircleFilled(ImVec2(x, at.y + size.y * 0.5f), size.y * 0.5f - 3.0f * u, *value ? IM_COL32_WHITE : p.text);
+            return pressed;
+        }
+    }
+
     bool toggle(const char *id, bool *value)
     {
-        const float u = unit();
-        const Palette &p = palette();
-        const ImVec2 size(40.0f * u, 22.0f * u);
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const bool pressed = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
-        noteFocus();
-        if (pressed)
-            *value = !*value;
-        ImDrawList *draw = ImGui::GetWindowDrawList();
-        const bool hovered = ImGui::IsItemHovered();
-        const uint32_t track = *value ? (hovered ? p.accentHover : p.accent) : (hovered ? p.dim : p.border);
-        draw->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), track, size.y * 0.5f);
-        const float x = *value ? at.x + size.x - size.y * 0.5f : at.x + size.y * 0.5f;
-        draw->AddCircleFilled(ImVec2(x, at.y + size.y * 0.5f), size.y * 0.5f - 3.0f * u, *value ? IM_COL32_WHITE : p.text);
+        const bool pressed = drawSwitch(id, value);
+        reportFocus("switch", *value ? "On" : "Off", alone(shown(id)));
         return pressed;
     }
 
@@ -324,8 +388,10 @@ namespace bozo::app::ui
         const float lift = (ImGui::GetFrameHeight() - 22.0f * u) * 0.5f;
         const ImVec2 at = ImGui::GetCursorScreenPos();
         ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + lift));
-        bool changed = toggle("##switch", value);
+        bool changed = drawSwitch("##switch", value);
         const char *end = ImGui::FindRenderedTextEnd(label);
+        const std::string text(label, end);
+        reportFocus("checkbox", *value ? "On" : "Off", text.empty() ? nullptr : text.c_str());
         if (end != label)
         {
             // The label clicks the switch too.
@@ -359,7 +425,7 @@ namespace bozo::app::ui
         }
 
         // Side by side buttons on a dark track, the selected one filled with the accent.
-        bool choiceButtons(int *index, const char *const *names, int count)
+        bool choiceButtons(int *index, const char *const *names, int count, const char *label)
         {
             const float u = unit();
             const Palette &p = palette();
@@ -383,6 +449,7 @@ namespace bozo::app::ui
                 }
                 noteFocus();
                 const bool selected = *index == i;
+                reportFocus(selected ? "selected" : "choice", names[i], label);
                 const bool hovered = ImGui::IsItemHovered();
                 if (selected)
                     draw->AddRectFilled(min, max, hovered ? p.accentHover : p.accent, 6.0f * u);
@@ -399,7 +466,7 @@ namespace bozo::app::ui
         }
 
         // The choice between two arrows (a long list, or a narrow row): the arrows step, wrapping round.
-        bool choiceArrows(int *index, const char *const *names, int count, float width)
+        bool choiceArrows(int *index, const char *const *names, int count, float width, const char *label)
         {
             const float u = unit();
             const Palette &p = palette();
@@ -409,7 +476,7 @@ namespace bozo::app::ui
             draw->AddRectFilled(at, ImVec2(at.x + width, at.y + height), p.nav, 8.0f * u);
             bool changed = false;
             const float arrow = height;
-            const auto step = [&](const char *id, float x, int delta, ImGuiDir dir)
+            const auto step = [&](const char *id, const char *part, float x, int delta, ImGuiDir dir)
             {
                 ImGui::SetCursorScreenPos(ImVec2(x, at.y));
                 if (ImGui::InvisibleButton(id, ImVec2(arrow, height), ImGuiButtonFlags_EnableNav) && count > 0)
@@ -418,6 +485,7 @@ namespace bozo::app::ui
                     changed = true;
                 }
                 noteFocus();
+                reportFocus(part, *index >= 0 && *index < count ? names[*index] : "", label);
                 const bool hovered = ImGui::IsItemHovered();
                 if (hovered)
                     draw->AddRectFilled(ImVec2(x + 2.0f * u, at.y + 2.0f * u), ImVec2(x + arrow - 2.0f * u, at.y + height - 2.0f * u),
@@ -425,8 +493,8 @@ namespace bozo::app::ui
                 const float s = ImGui::GetFontSize() * 0.55f;
                 ImGui::RenderArrow(draw, ImVec2(x + (arrow - s) * 0.5f, at.y + (height - s) * 0.5f), hovered ? p.text : p.dim, dir, 0.55f);
             };
-            step("##previous", at.x, -1, ImGuiDir_Left);
-            step("##next", at.x + width - arrow, 1, ImGuiDir_Right);
+            step("##previous", "previous", at.x, -1, ImGuiDir_Left);
+            step("##next", "next", at.x + width - arrow, 1, ImGuiDir_Right);
             const char *name = *index >= 0 && *index < count ? names[*index] : "";
             const ImVec2 text = ImGui::CalcTextSize(name);
             draw->PushClipRect(ImVec2(at.x + arrow, at.y), ImVec2(at.x + width - arrow, at.y + height), true);
@@ -440,6 +508,7 @@ namespace bozo::app::ui
 
     bool choice(const char *id, int *index, const char *const *names, int count, float width)
     {
+        const std::string text = shown(id);
         ImGui::PushID(id);
         bool changed;
         const float fits = choicesWidth(names, count);
@@ -448,10 +517,10 @@ namespace bozo::app::ui
             // Right-aligned in the width given.
             const ImVec2 at = ImGui::GetCursorScreenPos();
             ImGui::SetCursorScreenPos(ImVec2(at.x + width - fits, at.y));
-            changed = choiceButtons(index, names, count);
+            changed = choiceButtons(index, names, count, alone(text));
         }
         else
-            changed = choiceArrows(index, names, count, width);
+            changed = choiceArrows(index, names, count, width, alone(text));
         ImGui::PopID();
         return changed;
     }
@@ -465,6 +534,7 @@ namespace bozo::app::ui
         const ImVec2 at = ImGui::GetCursorScreenPos();
         const bool pressed = ImGui::InvisibleButton(text, box, ImGuiButtonFlags_EnableNav);
         noteFocus();
+        reportFocus("key", shown(text).c_str());
         const bool hovered = ImGui::IsItemHovered();
         ImDrawList *draw = ImGui::GetWindowDrawList();
         const uint32_t fill = accent ? (hovered ? p.accentHover : p.accent) : hovered ? IM_COL32(0x3a, 0x44, 0x58, 0xff) : p.border;
@@ -488,6 +558,11 @@ namespace bozo::app::ui
         }
         const bool pressed = ImGui::Button(label);
         noteFocus();
+        const std::string text = shown(label);
+        if (g_row.open)
+            reportFocus("button", text.c_str());
+        else
+            reportFocus("button", "", text.c_str());
         if (primary)
             ImGui::PopStyleColor(4);
         return pressed;
@@ -516,6 +591,9 @@ namespace bozo::app::ui
         beginRow(label, description);
         ImGui::SetNextItemWidth(rowWidth());
         const bool changed = ImGui::SliderInt("##slider", value, min, max, format, ImGuiSliderFlags_AlwaysClamp);
+        char text[64];
+        ImGui::DataTypeFormatString(text, IM_ARRAYSIZE(text), ImGuiDataType_S32, value, format ? format : "%d");
+        reportFocus("slider", text);
         endRow(ImGui::IsItemFocused());
         return changed;
     }
@@ -525,6 +603,9 @@ namespace bozo::app::ui
         beginRow(label, description);
         ImGui::SetNextItemWidth(rowWidth());
         const bool changed = ImGui::SliderFloat("##slider", value, min, max, format, ImGuiSliderFlags_AlwaysClamp);
+        char text[64];
+        ImGui::DataTypeFormatString(text, IM_ARRAYSIZE(text), ImGuiDataType_Float, value, format ? format : "%.3f");
+        reportFocus("slider", text);
         endRow(ImGui::IsItemFocused());
         return changed;
     }
