@@ -104,6 +104,10 @@ int main()
     observe::event("settings", "open");
     observe::focus(focus);
     check(focused.lines.size() == 5u && focused.lines.back() == foci.back(), "the focus not told again after the settings window opened");
+    // The focus left for a control that reports nothing, then came back: told again.
+    observe::focusLost();
+    observe::focus(focus);
+    check(focused.lines.size() == 6u && focused.lines.back() == foci.back(), "the focus not told again after it came back");
 
     std::vector<int> order;
     observe::addPadFilter(first, &order);
