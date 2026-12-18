@@ -706,6 +706,7 @@ namespace bozo::app
                     ImGui::Dummy(ImVec2(0.0f, (picture.y - ImGui::GetFrameHeight()) * 0.5f - ImGui::GetStyle().ItemSpacing.y));
                 if (ImGui::RadioButton(summary.c_str(), stateSlot() == slot))
                     setStateSlot(slot);
+                ui::reportFocus(stateSlot() == slot ? "selected" : "radio", "", summary.c_str());
                 if (ImGui::GetItemRectSize().x + ImGui::GetStyle().ItemSpacing.x <= buttons - groupX)
                     ImGui::SameLine(buttons - groupX);
                 if (ImGui::Button("Save"))
@@ -713,6 +714,7 @@ namespace bozo::app
                     setStateSlot(slot);
                     save(slot);
                 }
+                ui::reportFocus("button", "Save", summary.c_str());
                 ImGui::SameLine();
                 ImGui::BeginDisabled(summary.ends_with(": empty"));
                 if (ImGui::Button("Load"))
@@ -720,6 +722,7 @@ namespace bozo::app
                     setStateSlot(slot);
                     load(slot);
                 }
+                ui::reportFocus("button", "Load", summary.c_str());
                 ImGui::EndDisabled();
                 ImGui::EndGroup();
                 ImGui::PopID();
@@ -874,18 +877,20 @@ namespace bozo::app
 
         // ---- The sections' list ----
         bool askQuit = false;
+        ui::setSection("");
         ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
         ImGui::BeginChild("##sections", ImVec2(navWidth, size.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
         {
             ImDrawList *draw = ImGui::GetWindowDrawList();
             std::string intoSection;
-            const auto item = [&](const char *name, bool selected, uint32_t colour)
+            const auto item = [&](const char *name, const char *part, bool selected, uint32_t colour)
             {
                 const ImVec2 at = ImGui::GetCursorScreenPos();
                 const ImVec2 box(navWidth - 20.0f * u, ImGui::GetFrameHeight() + 8.0f * u);
                 // EnableNav: ImGui leaves an InvisibleButton out of the keyboard's and the gamepad's moves (1.92); without it
                 // a controller moved neither through the sections nor into one (only LB / RB changed it).
                 const bool pressed = ImGui::InvisibleButton(name, box, ImGuiButtonFlags_EnableNav);
+                ui::reportFocus(part, "", name);
                 if (selected && focusSection) // (SetKeyboardFocusHere did not leave the section's settings)
                 {
                     ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
@@ -920,7 +925,7 @@ namespace bozo::app
             for (const std::string &name : sections)
             {
                 ImGui::SetCursorPosX(10.0f * u);
-                if (item(name.c_str(), name == section, p.dim))
+                if (item(name.c_str(), "section", name == section, p.dim))
                     select(name);
             }
             if (std::find(sections.begin(), sections.end(), intoSection) != sections.end())
@@ -929,7 +934,7 @@ namespace bozo::app
                 focusBody = true;
             }
             ImGui::SetCursorPos(ImVec2(10.0f * u, size.y - ImGui::GetFrameHeight() - 26.0f * u));
-            if (item("Quit game", false, IM_COL32(0xe0, 0x7a, 0x6e, 0xff)))
+            if (item("Quit game", "button", false, IM_COL32(0xe0, 0x7a, 0x6e, 0xff)))
                 askQuit = true;
         }
         ImGui::EndChild();
@@ -938,6 +943,7 @@ namespace bozo::app
         const float footerHeight = ImGui::GetFrameHeight() + 26.0f * u;
         const float contentX = navWidth + 24.0f * u;
         const float contentWidth = size.x - contentX - 16.0f * u;
+        ui::setSection(section.c_str());
         ImGui::SetCursorPos(ImVec2(contentX, 20.0f * u));
         ImGui::BeginGroup();
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.35f);
@@ -958,7 +964,7 @@ namespace bozo::app
             const float close = ImGui::GetFrameHeight() + 22.0f * u;
             ImGui::SetCursorScreenPos(ImVec2(origin.x + size.x - close - width, origin.y + 22.0f * u));
             int player = controlsPlayer;
-            if (ui::choice("##player", &player, kPlayers, input::kPlayers, width))
+            if (ui::choice("Player##player", &player, kPlayers, input::kPlayers, width))
             {
                 controlsPlayer = player;
                 bindingAction = -1;
@@ -973,6 +979,7 @@ namespace bozo::app
             const ImVec2 at = ImGui::GetCursorScreenPos();
             if (ImGui::InvisibleButton("##close", ImVec2(side, side), ImGuiButtonFlags_EnableNav))
                 settings = false;
+            ui::reportFocus("button", "", "Close");
             ImGui::SetItemTooltip("Close (F2)");
             const bool hovered = ImGui::IsItemHovered();
             if (hovered)
@@ -1053,11 +1060,13 @@ namespace bozo::app
             hint("F2", "Close", limit);
         ImGui::NewLine();
         ImGui::SetCursorScreenPos(ImVec2(footer.x, footer.y + (footerHeight - ImGui::GetFrameHeight()) * 0.5f));
+        ui::setSection(section.c_str());
         if (section == "Video")
             drawVideoFooter();
         else if (section == "Controls")
             drawControlsFooter();
 
+        ui::setSection("");
         if (askQuit)
             ImGui::OpenPopup("Quit the game?");
         ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f, viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
@@ -1083,6 +1092,7 @@ namespace bozo::app
                 SDL_PushEvent(&quit);
                 ImGui::CloseCurrentPopup();
             }
+            ui::reportFocus("button", "", "Quit");
             ImGui::PopStyleColor(2);
             ImGui::EndPopup();
         }
@@ -1532,6 +1542,7 @@ namespace bozo::app
                 }
                 ImGui::PopID();
                 const bool selected = controlsKeyboard == (i == 1);
+                ui::reportFocus(selected ? "selected" : "choice", names[i]);
                 const bool hovered = ImGui::IsItemHovered();
                 if (selected || hovered)
                     draw->AddRectFilled(min, max, selected ? (hovered ? p.accentHover : p.accent) : p.cardHover, 8.0f * u);
@@ -1569,6 +1580,7 @@ namespace bozo::app
                     std::lock_guard<std::mutex> lock(mutex);
                     ImGui::SliderInt("##rumble", &profile.rumble, 0, 100, profile.rumble ? "%d%%" : "Off", ImGuiSliderFlags_AlwaysClamp);
                     focused = ImGui::IsItemFocused();
+                    ui::reportFocus("slider", profile.rumble ? (std::to_string(profile.rumble) + "%").c_str() : "Off");
                 }
                 ImGui::SameLine();
                 if (ui::button("Test"))

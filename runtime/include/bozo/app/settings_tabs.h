@@ -72,6 +72,14 @@ namespace bozo::app::ui
     // A row of buttons at the right of the line: the primary one filled with the accent colour.
     bool button(const char *label, bool primary = false);
 
+    // ---- The focus, for bozo/app/observe.h's focus listeners (a screen reader's) ----
+    // The section drawn from here on, the heading cleared (the panel sets it).
+    void setSection(const char *name);
+    // The last item's focus reported while it has the keyboard's or the gamepad's focus, with the section, the heading
+    // and the open row's label and description; `label` instead of the row's, or with no row open. The look's widgets
+    // report their own: a tab's own ImGui widget calls it after drawing.
+    void reportFocus(const char *part, const char *value, const char *label = nullptr);
+
     // The look's colours (packed ImU32 / IM_COL32, alpha in the high byte) and its ImGui style (the panel sets it up).
     struct Palette
     {
