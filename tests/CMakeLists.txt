@@ -75,6 +75,26 @@ if(MINGW)
   target_link_options(bozo-runtime-tests PRIVATE -static)
 endif()
 add_test(NAME runtime COMMAND bozo-runtime-tests)
+
+# Shared decomp signatures (runtime/decomp/bind.cpp): masking, references and binding on hand-made MIPS code. With
+# -DBOZO_TEST_ELF=<a game's executable>, also its known library functions (TMB's), and every function hashed by both
+# bind.cpp and tools/decomp_sig.py (the same hashes).
+add_executable(bozo-decomp-sig-tests decomp/decomp_sig_tests.cpp)
+target_link_libraries(bozo-decomp-sig-tests PRIVATE bozo_decomp)
+if(MINGW)
+  target_link_options(bozo-decomp-sig-tests PRIVATE -static)
+endif()
+add_test(NAME decomp_sig COMMAND bozo-decomp-sig-tests)
+if(BOZO_TEST_ELF)
+  add_test(NAME decomp_sig_elf COMMAND bozo-decomp-sig-tests ${BOZO_TEST_ELF})
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME decomp_sig_python
+      COMMAND ${CMAKE_COMMAND} -DPYTHON=${Python3_EXECUTABLE} -DTOOL=${PROJECT_SOURCE_DIR}/tools/decomp_sig.py
+              -DTEST=$<TARGET_FILE:bozo-decomp-sig-tests> -DELF=${BOZO_TEST_ELF} -DOUT=${CMAKE_CURRENT_BINARY_DIR}
+              -P ${CMAKE_CURRENT_SOURCE_DIR}/decomp/compare_sig.cmake)
+  endif()
+endif()
 add_executable(bozo-vu0-simd-tests runtime/vu0_simd_tests.cpp)
 target_link_libraries(bozo-vu0-simd-tests PRIVATE bozo_runtime_core)
 if(MINGW)

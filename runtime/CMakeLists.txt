@@ -12,6 +12,14 @@ add_library(bozo_runtime_core STATIC
 target_link_libraries(bozo_runtime_core PUBLIC bozo_runtime_headers)
 target_compile_options(bozo_runtime_core PRIVATE -Wall -Wextra)
 
+# Shared decomp routines (bozo/decomp/, docs/specs/shared-decomp.md): masked signatures, the reference decoder and the
+# binder a port's decomp core uses. Header-only beyond bind.cpp; the routines themselves (decomp/lib/) will be an
+# OBJECT library, so that their static registrations are linked in.
+add_library(bozo_decomp STATIC
+  decomp/bind.cpp)
+target_link_libraries(bozo_decomp PUBLIC bozo_runtime_headers)
+target_compile_options(bozo_decomp PRIVATE -Wall -Wextra)
+
 # The native sound mixer and libsd at its API (bozo/audio/, docs/specs/libraries.md section 15.14). The interpolation
 # computes in single precision, never fused (the samples must stay the reference's).
 add_library(bozo_audio STATIC
