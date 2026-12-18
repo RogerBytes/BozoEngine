@@ -53,6 +53,7 @@ LUTRIS_DATA = [  # (where Lutris keeps its games, runners and runtime; through F
 SETTINGS = {
     'PS2X_DETERMINISTIC': '1',      # nothing the game sees follows the PC's clock
     'PS2X_LOCKSTEP': '1',           # each capture named by its picture's own frame (15/12: a frame off now and then)
+    'PS2X_LOCKSTEP_HOLD': '1',      # (18/12, E16, test 831: 0 of 14 captures off, 6 before) the next frame waits for the present of the one before
     'PS2X_NO_DIALOGS': '1',         # no message box waits for a click
     'PS2X_PAUSE_IN_BACKGROUND': '0',
     'PS2X_RENDER_SCALE': '1',
