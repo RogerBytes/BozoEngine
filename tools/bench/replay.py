@@ -847,17 +847,17 @@ def apart_words(a, b):
 TOLERATED = {}  # kind -> {'words': n, 'frames': set(), 'examples': [...]}: what the comparison left out, in the report
 
 
-def _words_apart(a, b, chunk=64):
+def _words_apart(a, b):
     """(18/12, C5: same_but_float_bits 79 s of a fight, its loop over every word) the offsets of the words apart, the
-    same as range(0, min(len(a), len(b)) - 3, 4) with the equal words skipped: equal runs of CHUNK bytes passed whole."""
-    end = min(len(a), len(b)) - 3
-    for c in range(0, max(end, 0), chunk):
-        stop = min(c + chunk, end)
-        if c + chunk <= end and a[c:c + chunk] == b[c:c + chunk]:
-            continue
-        for i in range(c, stop, 4):
-            if a[i:i + 4] != b[i:i + 4]:
-                yield i
+    same as range(0, min(len(a), len(b)) - 3, 4) with the equal words skipped: the whole block compared at once
+    (numpy), no size of slice to choose; the words apart alone go on to the rules."""
+    import numpy as np
+    n = max(min(len(a), len(b)) // 4, 0)
+    if not n:
+        return []
+    u = np.frombuffer(a, '<u4', n)
+    v = np.frombuffer(b, '<u4', n)
+    return (np.flatnonzero(u != v) * 4).tolist()
 
 
 def same_but_float_bits(a, b, tally=None, base=0, frame=None):
