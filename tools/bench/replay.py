@@ -2208,6 +2208,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             transition = True
             if transition:
                 phase_seen['at'] = port_frame
+                # (18/12, tests 782-784: at the first fight's end, 3704, the victory camera another shot from 3705, the
+                # random state apart there (0x4b5c10, *(0x579de0)+0xa8), given only at presses) the port's random state
+                # given at a phase change too, before PCSX2 plays the next frame
+                if random_frames and port_frame in random_frames:
+                    give_random(random_frames[port_frame], f'phase change after the port\'s frame {port_frame}')
             # The match's clock started again (16/12, test 579: 53 to 1 at 1378, both sides' phase word the same, the
             # six intro flags of 1295 and 1327 apart 3 frames later): a phase change too, for the words given after it
             clock_values = counters[1] if counters else {}
