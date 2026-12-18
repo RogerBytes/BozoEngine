@@ -2542,7 +2542,22 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     c = max(seen, key=seen.get) if seen else 0
                     if d > 4:  # no read kept yet (a stub of a checkpoint without it), or a load: as before
                         d = c
-                    padtab['anchor'] = (r_last + (d - c), at)
+                    fresh = (r_last + (d - c), at)
+                    old_anchor = padtab.get('anchor')
+                    keep = getattr(args, 'pad_anchor_keep', None)
+                    # --pad-anchor-keep N (18/12, tests 772/774: after a resume, the anchor taken again at the fight's
+                    # end, 3706, one read early, the post-fight press two frames early; from the boot, the old anchor's
+                    # reckoning and the new one the same): when the old anchor's read for `at` is within N reads of the
+                    # new one (no load, no run on its own between), the old anchor kept
+                    if keep is not None and old_anchor is not None:
+                        predicted = old_anchor[0] + (at - old_anchor[1])
+                        if abs(predicted - fresh[0]) <= keep:
+                            if padtab.get('kept_said', 0) < 20:
+                                padtab['kept_said'] = padtab.get('kept_said', 0) + 1
+                                lines.append(f'padtable: at the port\'s frame {at}, the anchor kept (its read '
+                                             f'{predicted + 1}, a new one {fresh[0] + 1}: {predicted - fresh[0]:+d})')
+                            fresh = old_anchor
+                    padtab['anchor'] = fresh
                     padtab['anchor_wait'] = wait_mark
                     if padtab.get('anchors_said', 0) < 20:
                         padtab['anchors_said'] = padtab.get('anchors_said', 0) + 1
@@ -2836,11 +2851,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
         _vals = ('--trace', '--trace-fn', '--why-word', '--freerun', '--dumps', '--state-dumps', '--resume-at', '--until',
-                 '--float-drift')
+                 '--float-drift', '--pad-anchor-keep')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3688,6 +3703,9 @@ def main():
     parser.add_argument('--trace', metavar='ADDR@FRAME',
                         help="the trace of a difference: who wrote ADDR (hex) in the port's frame FRAME, what it read "
                              "then, which of those words were already apart (needs --dumps FRAME)")
+    parser.add_argument('--pad-anchor-keep', type=int, default=None, metavar='N',
+                        help="--pad-key read: at a phase change, the old anchor kept when its read for the frame is within "
+                             "N reads of a new one (no load between); a test option")
     parser.add_argument('--float-drift', type=float, default=None, metavar='REL',
                         help="floats of one sign at most REL apart (relative, e.g. 0.01) left out of the comparison as "
                              "drift, counted in the report: the differences left are the game's logic")
