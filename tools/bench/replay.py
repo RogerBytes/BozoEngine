@@ -1287,7 +1287,7 @@ def state_lines(game):
         return []
 
 
-def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=()):
+def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=(), accept=None):
     """port_replay_run, a pass kept (runs/<game>/port_cache.json) while the port's program, the recording and the
     pass's options are the same: the port gives the same pass each time (its memory the same to the byte), its
     pictures but now and then another frame's (all passes then kept as they were made). --no-cache: made again."""
@@ -1311,8 +1311,9 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
         cache = {}
     hit = cache.get(key)
     # a pass whose memories the replay used and removed (run 2's, to spare the disk) is made again
-    if hit and os.path.isdir(hit['run']) and all(os.path.isfile(os.path.join(hit['run'], 'ram', f'ram_{f}.bin'))
-                                                 for f in set(ram)):
+    # (18/12, C5) or kept with what the replay drew from those memories (accept: run 2's derived.pkl.gz)
+    if hit and os.path.isdir(hit['run']) and (all(os.path.isfile(os.path.join(hit['run'], 'ram', f'ram_{f}.bin'))
+                                                  for f in set(ram)) or (accept is not None and accept(hit['run']))):
         print(f'  (the port\'s pass kept: {hit["run"]})', flush=True)
         return hit['run'], [tuple(x) for x in hit['screens']]
     run, screens = port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames)
@@ -4004,7 +4005,29 @@ def main():
         start = args.match if args.match > 0 else anchors[-1][0]
         match_moments = sorted({f for f in sync if f >= start} | {f - 1 for f in shots if f - 1 >= start})
     match_ram = {g for m in match_moments for g in range(m - 1 - MATCH_SPAN, m + MATCH_SPAN)}
+    # (18/12, C5: run 2 made again at every replay, ~37 s, its memories removed to spare the disk) what the replay
+    # draws from run 2's memories (the draws, the menus' cursors, the counters, the random state at the presses, the
+    # menus' data) kept beside it (derived.pkl.gz): the next replay with the same pass, the same replay.py and the same
+    # options takes them from there, the port not run again. The same values to the byte: computed from the same
+    # memories by the same code. Not with the options that read run 2's memories themselves.
+    import gzip
+    import hashlib
+    import pickle
+    derived_key = hashlib.sha1(open(os.path.abspath(__file__), 'rb').read() + repr((
+        bool(getattr(args, 'no_menu_check', False)), bool(args.follow_all), getattr(args, '_data_region', None),
+        state_lines(game))).encode()).hexdigest()
+    derived_ok = not (args.dump_frames or args.resync_frames or args.match is not None or args.state_dumps
+                      or getattr(args, 'no_cache', False))
+
+    def derived_load(run):
+        try:
+            with gzip.open(os.path.join(run, 'derived.pkl.gz'), 'rb') as fh:
+                data = pickle.load(fh)
+            return data if data.get('key') == derived_key else None
+        except (OSError, EOFError, pickle.UnpicklingError, AttributeError):
+            return None
     run2, screens2 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-2',
+                                 accept=(lambda run: derived_load(run) is not None) if derived_ok else None,
                                  ram=sorted({g for f in sync for g in (f - 3, f - 2, f - 1)} | cursor_frames
                                             | {anchors[k][0] for k in anchor_random}
                                             | {f for fs in draw_frames.values() for f in fs} | match_ram
@@ -4014,6 +4037,10 @@ def main():
                                      [(pad_word, 4)] if pad_word is not None else []) + (
                                      [(padread[1], padread[2])] if padread else []),
                                  watch_frames=[] if args.follow_all else [(f - 1, f + FOLLOW_AFTER) for f in sync])
+    derived = derived_load(run2) if derived_ok else None
+    derived_new = {'key': derived_key}
+    if derived is not None:
+        print('  (what the replay drew from run 2\'s memories kept: derived.pkl.gz)', flush=True)
     match_words = {}  # moment -> (offsets, {port frame: its values})
     base_ram = ({g for f in sync for g in (f - 3, f - 2, f - 1)} | cursor_frames
                 | {anchors[k][0] for k in anchor_random} | {f for fs in draw_frames.values() for f in fs})
@@ -4052,7 +4079,8 @@ def main():
         if random_state else {}
     lines.append(f'random state at every frame\'s end in the port\'s run 2: {len(random_frames)} frames')
     random_draw = {}
-    for k, frames in draw_frames.items():
+    mark = len(lines)
+    for k, frames in ({} if derived is not None else draw_frames).items():
         previous = None
         for f in frames:
             path = os.path.join(run2, 'ram', f'ram_{f}.bin')
@@ -4071,13 +4099,23 @@ def main():
                 except OSError:
                     pass
             previous = (path, values)
+    if derived is not None:
+        random_draw = derived['random_draw']
+        lines.extend(derived['lines_draw'])
+    derived_new['random_draw'], derived_new['lines_draw'] = random_draw, lines[mark:]
     try:
         layout = ps2_disc.game_memory(game.get('pcsx2', {}).get('iso', ''))
         static_end = layout['end']
         data_start = min((a for n, a, _ in layout['sections'] if n == '.data'), default=layout['start'])
     except (OSError, ValueError):
         static_end, data_start = None, 0x100000
-    cursors = find_cursors(run2, by_screen, lines, static_end, data_start)
+    mark = len(lines)
+    if derived is not None:
+        cursors = derived['cursors']
+        lines.extend(derived['lines_cursors'])
+    else:
+        cursors = find_cursors(run2, by_screen, lines, static_end, data_start)
+    derived_new['cursors'], derived_new['lines_cursors'] = cursors, lines[mark:]
     if static_end:
         args._data_region = (data_start, static_end)  # the analysis at a stop: the game's data
     # The memory kept where no cursor was told apart (looked at by hand), removed elsewhere.
@@ -4093,8 +4131,9 @@ def main():
     # The game's counters just before each press given the random state (3 frames in a row in the port): PCSX2 put
     # on the frame whose counters are the port's, not on a picture close enough (13/12: in a match, a picture "close
     # and no longer getting closer" was 1 or 2 frames off, the poses already apart).
-    clocks = {}
-    for f in sync:
+    clocks = dict(derived['clocks']) if derived is not None else {}
+    derived_new['clocks'] = clocks
+    for f in ([] if derived is not None else sync):
         paths = [os.path.join(run2, 'ram', f'ram_{g}.bin') for g in (f - 3, f - 2, f - 1)]
         if all(os.path.isfile(p) for p in paths):
             found = find_clocks(paths)
@@ -4245,8 +4284,10 @@ def main():
         lines.append(f'A0, the menus frame by frame: {len(menu_words)} word(s) watched in the port at '
                      f'{len(args._menu_frames)} frames')
     d_lo, d_hi = getattr(args, '_data_region', None) or DATA_REGION
+    if random_state and derived is not None:
+        random_at, menu_refs, random_anchor = derived['random_at'], derived['menu_refs'], derived['random_anchor']
     if random_state:
-        for f in sync:
+        for f in ([] if derived is not None else sync):
             path = os.path.join(run2, 'ram', f'ram_{f - 1}.bin')
             if os.path.isfile(path) and f < first_match and not getattr(args, 'no_menu_check', False):
                 with open(path, 'rb') as fh:
@@ -4256,7 +4297,7 @@ def main():
                 random_at[f] = state_parts(path, random_state)
                 if not args.state_dumps:
                     os.remove(path)
-        for k in anchor_random:  # at the first frame of the screens reached by a press
+        for k in ([] if derived is not None else anchor_random):  # at the first frame of the screens reached by a press
             path = os.path.join(run2, 'ram', f'ram_{anchors[k][0]}.bin')
             if os.path.isfile(path):
                 random_anchor[k] = state_parts(path, random_state)
@@ -4267,6 +4308,13 @@ def main():
                     os.remove(path)
         lines.append('random state ' + ', '.join(describe_part(p) for p in random_state) +
                      f': given to PCSX2 at {len(random_at)} presses')
+    derived_new.update(random_at=random_at, menu_refs=menu_refs, random_anchor=random_anchor)
+    if derived_ok and derived is None:
+        try:
+            with gzip.open(os.path.join(run2, 'derived.pkl.gz'), 'wb', compresslevel=3) as fh:
+                pickle.dump(derived_new, fh)
+        except OSError as e:
+            lines.append(f'(run 2\'s derived data not kept: {e})')
     else:
         lines.append('random state not known (discover.py): PCSX2 draws its own')
     print(lines[-1], flush=True)
