@@ -2,7 +2,7 @@
 // Shared decomp routines (docs/specs/shared-decomp.md): the registry of hand-written library routines, each carrying
 // the masked signature of the original function it was written from, and the binder that finds them in a game.
 //
-//   SHARED_ROUTINE(memcpy_newlib, SHARED_SIG(0xe6760d24b80dff8dull, 0xb0), leaf, v0)
+//   SHARED_ROUTINE(memcpy_newlib, SHARED_SIG(0xe6760d24b80dff8dull, 0xb0), leaf, v0, "")
 //   {
 //       call.copy(call.arg(0), call.arg(1), call.arg(2));
 //       call.ret(call.arg(0));
@@ -10,7 +10,9 @@
 //
 // The body sees `call` (bozo::decomp::Call). `name` is an identifier (its string is the routine's name in reports);
 // two routines in one file need two names (one per library version: memcpy_2110, memcpy_3000). Its labels are offsets
-// from the entry (SHARED_RESUMES), as is everything else: the game's addresses come from the binding.
+// from the entry (SHARED_RESUMES), as is everything else: the game's addresses come from the binding. The last
+// argument is the kinds of the references the body was written for, one letter each in their order (refKinds: g
+// global, h hi, p gp, c callee, t tail, l label): a function whose scan gives others never binds to it.
 #pragma once
 
 #include "bozo/decomp/call.h"
@@ -64,6 +66,8 @@ namespace bozo::decomp
         uint32_t nativeSiteCount = 0;
         // It waits for a frame (SHARED_WAITS): the port's check runs it unchecked, as its own such routines.
         bool waits = false;
+        // The kinds of the references the body was written for (refKinds), or null: not checked.
+        const char *refKinds = nullptr;
     };
 
     // Every routine of the engine's library, in no particular order (each SHARED_ROUTINE adds itself before main()).
@@ -127,6 +131,10 @@ namespace bozo::decomp
     // The signature of bare words (entry at 0, no image beyond them): the tests' and the tool's --words.
     Scan scanWords(const uint32_t *words, size_t count);
 
+    // A scan's reference kinds as SHARED_ROUTINE's last argument spells them: g global, h hi, p gp, c callee, t tail,
+    // l label, one letter per reference in their order.
+    std::string refKinds(const std::vector<Reference> &refs);
+
     // A function the port's lifter or ELF knows: a candidate for binding.
     struct Candidate
     {
@@ -176,11 +184,11 @@ namespace bozo::decomp
 #define BOZO_SHARED_CAT2(a, b) a##b
 #define BOZO_SHARED_CAT(a, b) BOZO_SHARED_CAT2(a, b)
 #define SHARED_SIG(hash, length) (::bozo::decomp::Signature{hash, length})
-#define SHARED_ROUTINE(name, signature, kind, result)                                                                  \
+#define SHARED_ROUTINE(name, signature, kind, result, refKinds)                                                        \
     static void BOZO_SHARED_CAT(shared_routine_, name)(const ::bozo::decomp::Call &call);                             \
     static ::bozo::decomp::SharedRoutine BOZO_SHARED_CAT(shared_entry_, name){                                         \
         #name, signature, ::bozo::decomp::Kind::kind, ::bozo::decomp::Result::result,                                   \
-        &BOZO_SHARED_CAT(shared_routine_, name)};                                                                      \
+        &BOZO_SHARED_CAT(shared_routine_, name), nullptr, nullptr, 0, nullptr, 0, false, refKinds};                   \
     static ::bozo::decomp::AddShared BOZO_SHARED_CAT(shared_add_, name){BOZO_SHARED_CAT(shared_entry_, name)};         \
     static void BOZO_SHARED_CAT(shared_routine_, name)([[maybe_unused]] const ::bozo::decomp::Call &call)
 

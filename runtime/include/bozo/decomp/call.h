@@ -118,6 +118,9 @@ namespace bozo::decomp
         RefKind kind;
         uint32_t offset; // the instruction's offset from the function's entry
         uint32_t value;
+        // global: the value its lui holds (imm << 16); hi: the value; else 0. A routine sets the lui's register with
+        // Call::hi and completes the address with Call::lo, as the original's two instructions do.
+        uint32_t hi = 0;
         TailForm form = TailForm::direct; // a `tail` reference's form in this port (direct for every other kind)
     };
     // A jump table found in the function (its words are part of the signature, rebased to the entry).
@@ -208,6 +211,17 @@ namespace bozo::decomp
                 std::abort(); // the routine asks for a reference its signature does not have
             return binding->refs[n].value;
         }
+        // Reference n's %hi (its lui's value: imm << 16) and %lo (value - %hi: the addiu's sign-extended immediate, the
+        // ori's or the load's), for a routine that keeps the original's two instructions (lui at; lw v0, %lo(x)(at)).
+        // Reference n must be a global or a hi.
+        uint32_t hi(uint32_t n) const
+        {
+            if (n >= binding->refs.size() ||
+                (binding->refs[n].kind != RefKind::global && binding->refs[n].kind != RefKind::hi))
+                std::abort();
+            return binding->refs[n].hi;
+        }
+        uint32_t lo(uint32_t n) const { return ref(n) - hi(n); }
         // Reference n, which must be a jal's or a tail call's target: the routine it calls.
         uint32_t callee(uint32_t n) const
         {

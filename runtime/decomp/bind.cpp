@@ -472,7 +472,7 @@ namespace bozo::decomp
                     case Event::lo:
                         masked[r.i] = w & 0xFFFF0000u;
                         usedLui.insert(r.x);
-                        refs.push_back({r.i, {RefKind::global, off, loValue(r.i, r.x)}});
+                        refs.push_back({r.i, {RefKind::global, off, loValue(r.i, r.x), (words[r.x] & 0xFFFF) << 16}});
                         break;
                     case Event::gp:
                         masked[r.i] = w & 0xFFFF0000u;
@@ -495,7 +495,8 @@ namespace bozo::decomp
                 }
                 for (const Rec &r : events)
                     if (r.kind == Event::lui && !usedLui.count(r.i))
-                        refs.push_back({r.i, {RefKind::hi, 4u * static_cast<uint32_t>(r.i), (words[r.i] & 0xFFFF) << 16}});
+                        refs.push_back({r.i, {RefKind::hi, 4u * static_cast<uint32_t>(r.i), (words[r.i] & 0xFFFF) << 16,
+                                         (words[r.i] & 0xFFFF) << 16}});
                 std::stable_sort(refs.begin(), refs.end(), [](const Ordered &a, const Ordered &b) { return a.i < b.i; });
 
                 uint64_t h = kFnvOffset;
@@ -519,6 +520,14 @@ namespace bozo::decomp
     }
 
     SharedRoutine *sharedRoutines() { return g_shared; }
+
+    std::string refKinds(const std::vector<Reference> &refs)
+    {
+        std::string out;
+        for (const Reference &r : refs)
+            out += "ghpctl"[static_cast<int>(r.kind)];
+        return out;
+    }
 
     AddShared::AddShared(SharedRoutine &routine)
     {
@@ -637,6 +646,11 @@ namespace bozo::decomp
             if (!s.complete)
             {
                 note("0x%08x %s: a jump table not found%s", c.address, r->name);
+                continue;
+            }
+            if (r->refKinds && refKinds(s.refs) != r->refKinds)
+            {
+                note("0x%08x %s: its references are not the routine's (%s)", c.address, r->name, refKinds(s.refs).c_str());
                 continue;
             }
             Binding b;

@@ -50,12 +50,24 @@ namespace bozo::decomp::testing
         uint32_t read32(uint32_t address) const { return load<uint32_t>(ram.get(), address); }
     };
 
-    // A port that records what the routine asks of it and never stops the thread (each call returns at once).
+    // A port that records what the routine asks of it and never stops the thread (each call returns at once), but at
+    // its kMaxCheckpoints-th checkpoint (a wait that random state never ends): there the thread leaves, the same in
+    // every run.
     class RecordingPort : public Port
     {
     public:
+        static constexpr uint32_t kMaxCheckpoints = 1u << 16;
         std::vector<Event> events;
-        bool checkpoint(const Call &, uint32_t, uint32_t pc) override { return log(Event::checkpoint, pc); }
+        uint32_t checkpoints = 0;
+        bool checkpoint(const Call &call, uint32_t, uint32_t pc) override
+        {
+            log(Event::checkpoint, pc);
+            if (++checkpoints < kMaxCheckpoints)
+                return false;
+            call.ctx->leaving = 1;
+            call.ctx->pc = pc;
+            return true;
+        }
         bool callGuest(const Call &, uint32_t, uint32_t callee, uint32_t) override { return log(Event::callGuest, callee); }
         bool tailCall(const Call &, uint32_t callee, TailForm form) override
         {
