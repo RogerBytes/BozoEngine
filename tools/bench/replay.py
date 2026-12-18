@@ -1554,7 +1554,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                  f'frame advance (at {before}; then {after}): waiting on its memory card or a load')
                 if after == before:
                     raise Stuck(f'PCSX2\'s frame counter stood still {STUCK_SECONDS} s running (at {after})')
-            time.sleep(0.05)
+            if getattr(args, 'advance_wait_pause', False):
+                # --advance-wait-pause (18/12, C5, test 793: 0.05 s fixed after each advance, 194 s of a 908 s fight;
+                # 761: none at all, the frame's logic not run yet): PCSX2 paused again after the advanced frame means
+                # the frame is done; waited for (at most 0.05 s), the fixed wait kept as a floor of none
+                limit = time.monotonic() + 0.05
+                while time.monotonic() < limit and pine.status() != 1:
+                    time.sleep(0.002)
+            else:
+                time.sleep(0.05)
             note_scene()
             now_frame = pine.read32(frame_word)
             if pad_word is not None:
@@ -2906,7 +2914,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3764,6 +3772,9 @@ def main():
     parser.add_argument('--trace', metavar='ADDR@FRAME',
                         help="the trace of a difference: who wrote ADDR (hex) in the port's frame FRAME, what it read "
                              "then, which of those words were already apart (needs --dumps FRAME)")
+    parser.add_argument('--advance-wait-pause', action='store_true',
+                        help="after a frame advance, wait until PCSX2 is paused again (the frame done) instead of a fixed "
+                             "0.05 s; a test option")
     parser.add_argument('--pad-anchor-keep', type=int, default=None, metavar='N',
                         help="--pad-key read: at a phase change, the old anchor kept when its read for the frame is within "
                              "N reads of a new one (no load between); a test option")
