@@ -3134,7 +3134,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         # state at the phase change of 2588): the fast mode stopped before the port's next phase change,
                         # the detailed mode going on from there
                         handover = getattr(args, 'fast_handover', False)
-                        phases_next = sorted(p for p in (getattr(args, '_phase_ram', None) or {}) if p > f)
+                        # (18/12, 877: the clock's reset at 2184, a round's start, inside a fast run, PCSX2 9 frames
+                        # off) the match clock's jumps back counted as phase changes too
+                        vals_c = counters[1] if counters else {}
+                        jumps_c = [g for g in vals_c if (g - 1) in vals_c and vals_c[g] < vals_c[g - 1]]
+                        phases_next = sorted(set(p for p in (getattr(args, '_phase_ram', None) or {}) if p > f)
+                                             | set(g for g in jumps_c if g > f))
                         handed = None
                         while at_port < end_port:
                             if handover:
@@ -3269,15 +3274,24 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     # --fast-return (18/12, C6): back to the fast mode once the match's clock runs again after a phase
                     # change, the next one far enough away; from the last frame the detailed mode played
                     c_now, c_before = counters[1].get(port_frame), counters[1].get(port_frame - 10)
-                    phases = sorted(getattr(args, '_phase_ram', None) or {})
+                    vals_c = counters[1]
+                    phases = sorted(set(getattr(args, '_phase_ram', None) or {})
+                                    | set(g for g in vals_c if (g - 1) in vals_c and vals_c[g] < vals_c[g - 1]))
                     p_prev = max((p for p in phases if p <= port_frame), default=None)
                     p_next = min((p for p in phases if p > port_frame), default=None)
                     far = p_next is None or p_next - port_frame > int(args.fast) + 40
                     settled = p_prev is None or port_frame - p_prev >= 20
                     if c_now and c_before is not None and c_now != c_before and far and settled:
-                        lines.append(f'FAST: back to the fast mode from the port\'s frame {order[n - 1]}')
+                        # (18/12, 877: PCSX2's clock 77 at the return, the port's 68 at order[n - 1]: the detailed
+                        # mode had played on to the next moment) the start taken by PCSX2's clock
+                        ca = counters[0][0]
+                        clock_p = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & 0xFFFF
+                        cands = [g for g in range(order[n - 1] - 6, port_frame + 41) if vals_c.get(g) == clock_p]
+                        start_g = min(cands, key=lambda g: abs(g - order[n - 1])) if cands else order[n - 1]
+                        lines.append(f'FAST: back to the fast mode from the port\'s frame {start_g} (PCSX2\'s clock '
+                                     f'{clock_p}; the detailed mode\'s last moment {order[n - 1]})')
                         print(lines[-1], flush=True)
-                        handed = fast_fn(order[n - 1])
+                        handed = fast_fn(start_g)
                         fast_skip = handed if handed is not None else 10 ** 9
                         if port_frame <= fast_skip:
                             continue
