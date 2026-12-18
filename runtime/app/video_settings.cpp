@@ -172,7 +172,9 @@ namespace bozo::app::video
                 else if (name == "pause_in_background")
                     parseSwitch(value, settings.pauseInBackground);
                 else if (name == "widescreen")
-                    parseWidescreen(value, settings.widescreen, settings.widescreen16x10);
+                    parseWidescreen(value, settings.widescreen, settings.widescreen16x10, settings.widescreenUltrawide);
+                else if (name == "widescreen_hud")
+                    settings.widescreenHud16x9 = value == "16:9";
                 else if (name == "fast_forward")
                     parseFastForward(value, settings.fastForward);
                 else if (name == "vsync")
@@ -503,7 +505,7 @@ namespace bozo::app::video
         if (const char *pause = std::getenv("PS2X_PAUSE_IN_BACKGROUND"); pause && *pause)
             parseSwitch(pause, settings.pauseInBackground);
         if (const char *wide = std::getenv("PS2X_WIDESCREEN"); wide && *wide)
-            parseWidescreen(wide, settings.widescreen, settings.widescreen16x10);
+            parseWidescreen(wide, settings.widescreen, settings.widescreen16x10, settings.widescreenUltrawide);
         if (const char *fast = std::getenv("PS2X_FAST_FORWARD"); fast && *fast)
             parseFastForward(fast, settings.fastForward);
         if (const char *vsync = std::getenv("PS2X_VSYNC"); vsync && *vsync)
@@ -652,11 +654,37 @@ namespace bozo::app::video
     }
     void offerWidescreen16x10(bool offered) { g_widescreen16x10Offered.store(offered, std::memory_order_relaxed); }
     bool widescreen16x10Offered() { return g_widescreen16x10Offered.load(std::memory_order_relaxed); }
+    namespace
+    {
+        std::atomic<bool> g_widescreenUltrawideOffered{false};
+        constexpr const char *kUltrawideNames[] = {"21:9", "32:9", "48:9"};
+        constexpr float kUltrawideAspects[] = {64.0f / 27.0f, 32.0f / 9.0f, 48.0f / 9.0f}; // (21:9: 2560 x 1080)
+    }
+    void offerWidescreenUltrawide(bool offered) { g_widescreenUltrawideOffered.store(offered, std::memory_order_relaxed); }
+    bool widescreenUltrawideOffered() { return g_widescreenUltrawideOffered.load(std::memory_order_relaxed); }
+    const char *ultrawideName(int ultrawide) { return ultrawide >= 1 && ultrawide <= 3 ? kUltrawideNames[ultrawide - 1] : nullptr; }
+    float ultrawideAspect(int ultrawide) { return ultrawide >= 1 && ultrawide <= 3 ? kUltrawideAspects[ultrawide - 1] : 0.0f; }
     float widescreenAspect(const Settings &settings)
     {
         if (!settings.widescreen)
             return 0.0f;
+        if (const float ultra = ultrawideAspect(settings.widescreenUltrawide); ultra > 0.0f && widescreenUltrawideOffered())
+            return ultra;
         return settings.widescreen16x10 && widescreen16x10Offered() ? 16.0f / 10.0f : 16.0f / 9.0f;
+    }
+    bool parseWidescreen(std::string_view text, bool &on, bool &sixteenTen, int &ultrawide)
+    {
+        for (int u = 1; u <= 3; ++u)
+            if (text == ultrawideName(u))
+            {
+                on = true, ultrawide = u;
+                return true;
+            }
+        if (!parseWidescreen(text, on, sixteenTen))
+            return false;
+        if (on)
+            ultrawide = 0;
+        return true;
     }
     bool parseWidescreen(std::string_view text, bool &on, bool &sixteenTen)
     {
@@ -742,7 +770,9 @@ namespace bozo::app::video
                 "# this one is minimised) or off (it runs on; PS2X_PAUSE_IN_BACKGROUND). fast_forward: the game's speed while\n"
                 "# fast forward is held (input.ini fast_forward; ` by default): 2x .. 10x or unlimited (as fast as the PC goes; PS2X_FAST_FORWARD).\n"
                 "# widescreen: on (a 16:9 picture where the game can show more at the sides; PS2X_WIDESCREEN), 16:10 (that\n"
-                "# shape, where the port offers it: a 1920x1200 screen filled) or off.\n"
+                "# shape, where the port offers it: a 1920x1200 screen filled), 21:9, 32:9, 48:9 (ultrawide, where the port\n"
+                "# offers them) or off. widescreen_hud: edges (the HUD at the screen's edges) or 16:9 (within a 16:9 area in\n"
+                "# the middle, in the ultrawide shapes).\n"
                 "# vsync: on waits for the monitor. Off may reduce latency but can cause tearing (PS2X_VSYNC).\n"
                 "# Defaults to off in a detected Wayland session and on elsewhere. Applies at the game's frame rate.\n"
                 "\n[video]\n"
@@ -758,7 +788,11 @@ namespace bozo::app::video
              << "sharp_pixels = " << (s.sharpPixels ? "on" : "off") << "\n"
              << "pause_in_background = " << (s.pauseInBackground ? "on" : "off") << "\n"
              << "fast_forward = " << fastForwardName(s.fastForward) << "\n"
-             << "widescreen = " << (!s.widescreen ? "off" : s.widescreen16x10 ? "16:10" : "on") << "\n";
+             << "widescreen = "
+             << (!s.widescreen ? "off" : ultrawideName(s.widescreenUltrawide) ? ultrawideName(s.widescreenUltrawide) : s.widescreen16x10 ? "16:10" : "on")
+             << "\n";
+        if (s.widescreenHud16x9)
+            file << "widescreen_hud = 16:9\n";
         if (s.vsync != defaultVsync()) // written only when it differs from the system's default (unset: that default)
             file << "vsync = " << (s.vsync ? "on" : "off") << "\n";
         if (!s.texturePack.empty())
