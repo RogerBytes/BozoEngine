@@ -1318,10 +1318,19 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
         print(f'  (the port\'s pass kept: {hit["run"]})', flush=True)
         return hit['run'], [tuple(x) for x in hit['screens']]
     run, screens = port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames)
-    cache[key] = {'run': run, 'screens': [list(x) for x in screens]}
-    with open(cache_path, 'w') as fh:
-        json.dump(cache, fh)
+    with PORT_CACHE_LOCK:  # (18/12: two passes made at once) read again, so neither pass's entry is lost
+        try:
+            cache = json.load(open(cache_path))
+        except (OSError, ValueError):
+            cache = {}
+        cache[key] = {'run': run, 'screens': [list(x) for x in screens]}
+        with open(cache_path, 'w') as fh:
+            json.dump(cache, fh)
     return run, screens
+
+
+import threading
+PORT_CACHE_LOCK = threading.Lock()
 
 
 def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=()):
@@ -4194,6 +4203,17 @@ def main():
         first = min(anchors[k][0] for k in match_screens)
         a, size = match_clock
         print('the port, run 3 (the match\'s clock) ...', flush=True)
+        # (18/12, C5) the sync test's pass made beside run 3, at the same time (two runs of the port in the same prefix,
+        # each its own folder): ~37 s less whenever the passes are not kept
+        run3b_job = None
+        if not getattr(args, 'no_sync_test', False) and check_blocks:
+            import concurrent.futures
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+            run3b_job = pool.submit(port_replay, args, game, script_path, end, shots, f'replay-{args.name}-3b',
+                                    watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words]
+                                    + outside_timers + observe_watch,
+                                    watch_frames=[(first - 4, end)])
+            pool.shutdown(wait=False)
         run3, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3',
                               watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words] + outside_timers
                               + observe_watch,
@@ -4210,11 +4230,8 @@ def main():
                      + f': the clock 0x{a:x} watched at {len(clock_values)} frames')
         # Sync test (GGPO's, 16/12): the port's match twice, the same blocks frame by frame, before PCSX2 is blamed
         if not getattr(args, 'no_sync_test', False) and check_blocks:
-            print('the port, run 3 again (sync test) ...', flush=True)
-            run3b, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3b',
-                                   watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words] + outside_timers
-                                   + observe_watch,
-                                   watch_frames=[(first - 4, end)])
+            print('the port, run 3 again (sync test, made beside run 3) ...', flush=True)
+            run3b, _ = run3b_job.result()
             again = ranges_by_frame(run3b)
             first_apart = None
             for f in sorted(check_values):
