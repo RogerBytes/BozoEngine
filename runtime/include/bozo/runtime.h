@@ -68,6 +68,25 @@ namespace bozo
         {
             return resolver_ ? resolver_(resolverUser_, flatOffset, size) : nullptr;
         }
+        // `size` bytes from a flat offset, where they live, in order: fn(bytes, count) once per run (one run without a
+        // resolver; with one, a host page of the flat block at a time, since a port's native runs are whole host
+        // pages). For what reads or writes all of memory (the records' and netplay's hashes, save states) without
+        // bringing a port's data back.
+        template <typename F>
+        void visit(uint32_t flatOffset, uint32_t size, F &&fn)
+        {
+            if (!resolver_)
+                return void(fn(flat_.get() + flatOffset, size));
+            while (size)
+            {
+                uint8_t *const p = flat_.get() + flatOffset;
+                const uint32_t page = 0x1000u - static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p) & 0xFFFu);
+                const uint32_t n = page < size ? page : size;
+                uint8_t *const native = resolve(flatOffset, n);
+                fn(native ? native : p, n);
+                flatOffset += n, size -= n;
+            }
+        }
 
     private:
         std::unique_ptr<uint8_t[]> flat_;

@@ -879,12 +879,14 @@ namespace bozo::host
         lastFrameCycle_ = d_->now();
         if (writing_)
         {
-            uint8_t *flat = d_->runtime().memory.flat();
+            GuestMemory &memory = d_->runtime().memory;
             reference::FrameRecord fr;
             fr.frame = static_cast<uint32_t>(frame);
             fr.thread = d_->kernel().running();
-            fr.ram = hash::xxh64(flat, kConsoleRamSize, 0); // the console's RAM, as the reference's records take it
-            fr.scratchpad = hash::xxh64(flat + kFlatScratchpadOffset, 0x4000, 0);
+            hash::Xxh64 ram(0); // the console's RAM, as the reference's records take it
+            memory.visit(0, kConsoleRamSize, [&](const uint8_t *p, uint32_t n) { ram.update(p, n); });
+            fr.ram = ram.digest();
+            fr.scratchpad = hash::xxh64(memory.flat() + kFlatScratchpadOffset, 0x4000, 0);
             std::vector<int32_t> order;
             d_->kernel().runOrder(order);
             fr.threads = reference::threadsHash(order);
@@ -1170,7 +1172,9 @@ namespace bozo::host
     {
         // EE RAM (32 MB, or the port's: kRamSize) then the scratchpad, one run in the flat space.
         static_assert(kFlatScratchpadOffset == kRamSize);
-        return hash::xxh64(d_->runtime().memory.flat(), kRamSize + 0x4000u, 0);
+        hash::Xxh64 h(0);
+        d_->runtime().memory.visit(0, kRamSize + 0x4000u, [&](const uint8_t *p, uint32_t n) { h.update(p, n); });
+        return h.digest();
     }
 
     uint64_t FreeHost::hashSections(const std::vector<std::string> &names)
