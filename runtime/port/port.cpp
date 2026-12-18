@@ -71,6 +71,7 @@ namespace bozo::port
     bool realTime(Runtime *rt) { return rt->port && rt->port->realTime(); }
 
     uint64_t now(Runtime *rt) { return dispatcher(rt).now(); }
+    uint64_t clockDrift(Runtime *rt) { return dispatcher(rt).clockOffset(); }
 
     void accountCycles(Runtime *rt, R5900Context *ctx, uint64_t cycles)
     {

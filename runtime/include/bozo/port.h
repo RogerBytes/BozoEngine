@@ -129,6 +129,9 @@ namespace bozo::port
     // The EE clock (cycles), and charging it from inside an override (the events it passes are taken after it).
     uint64_t now(Runtime *rt);
     void accountCycles(Runtime *rt, R5900Context *ctx, uint64_t cycles);
+    // PS2X_CLOCK_DRIFT (the bench): the cycles added to what the game reads of the console's clocks; a port whose own
+    // overrides answer the game's clock reads (SC3's lines, its frame clock) adds it to theirs. 0 without it.
+    uint64_t clockDrift(Runtime *rt);
     constexpr uint64_t kEeClockHz = 294912000ull;
     // The vblanks started so far.
     uint64_t vblankCount(Runtime *rt);
