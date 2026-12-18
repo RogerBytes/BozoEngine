@@ -159,7 +159,7 @@ namespace bozo::ee
         // PS2X_CLOCK_DRIFT (the bench, tools/bench): cycles added to what the game reads of the console's clocks (the
         // timers' counts, COP0 Count), nothing else; 0 without it.
         uint64_t clockOffset() const { return clockOffset_; }
-        void addClockOffset(uint64_t cycles) { clockOffset_ += cycles; }
+        void addClockOffset(int64_t cycles) { clockOffset_ += static_cast<uint64_t>(cycles); }  // negative: behind
         uint32_t timerPending() const { return timerPending_; }
         void setTimerPending(uint32_t cycles) { timerPending_ = cycles; }
         uint64_t checkpointsSince() const; // checkpoints since the last out-call ended

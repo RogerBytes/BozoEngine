@@ -1122,13 +1122,14 @@ namespace bozo::host
         // Count): its time measured runs ahead, its logic's own clock (vblanks, alarms) unchanged. A difference with
         // PCSX2 whose words the port changes under it is the game's clock's doing (the bench's clock check). Nothing
         // without it.
-        static const std::pair<uint64_t, uint64_t> clockDrift = [] {
-            std::pair<uint64_t, uint64_t> out{0, 0};
+        // (cycles signed: a negative drift, the clock read running behind; still growing, a frame being ~5.9 M cycles)
+        static const std::pair<uint64_t, int64_t> clockDrift = [] {
+            std::pair<uint64_t, int64_t> out{0, 0};
             if (const char *e = std::getenv("PS2X_CLOCK_DRIFT"))
             {
                 char *end = nullptr;
                 out.first = std::strtoull(e, &end, 10);
-                out.second = end && *end == ':' ? std::strtoull(end + 1, nullptr, 10) : 0;
+                out.second = end && *end == ':' ? std::strtoll(end + 1, nullptr, 10) : 0;
             }
             return out;
         }();
