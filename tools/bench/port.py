@@ -704,7 +704,7 @@ def main():
         if args.show:
             print('\n'.join(command))
             raise SystemExit(0)
-        os.makedirs(os.path.join(run, 'user'))
+        os.makedirs(os.path.join(run, 'user'), exist_ok=True)
         if shots:
             os.makedirs(os.path.join(run, 'shots'))
         if ram:
