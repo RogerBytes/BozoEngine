@@ -3134,12 +3134,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         # state at the phase change of 2588): the fast mode stopped before the port's next phase change,
                         # the detailed mode going on from there
                         handover = getattr(args, 'fast_handover', False)
-                        # (18/12, 877: the clock's reset at 2184, a round's start, inside a fast run, PCSX2 9 frames
-                        # off) the match clock's jumps back counted as phase changes too
-                        vals_c = counters[1] if counters else {}
-                        jumps_c = [g for g in vals_c if (g - 1) in vals_c and vals_c[g] < vals_c[g - 1]]
-                        phases_next = sorted(set(p for p in (getattr(args, '_phase_ram', None) or {}) if p > f)
-                                             | set(g for g in jumps_c if g > f))
+                        # (18/12, 879: the clock's jumps back taken as phase changes cut good fast runs, the clock
+                        # wrapping within a round) the phase changes only
+                        phases_next = sorted(p for p in (getattr(args, '_phase_ram', None) or {}) if p > f)
                         handed = None
                         while at_port < end_port:
                             if handover:
@@ -3258,6 +3255,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     fast_fn = fast_run
                     handed = fast_run(f)
                     if handed is not None:
+                        # (18/12, 879: the detailed mode after a handover 9000 against 0700 on the clock, PCSX2 placed
+                        # by the checkpoint's spacing) the spacing taken again where the fast mode left PCSX2
+                        gate_ref = (locate(anchors, handed)[0], handed, frame_now())
                         resume_n = next((i for i, g in enumerate(order) if g > handed), len(order))
                         fast_skip = handed
                     else:
@@ -3275,8 +3275,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     # change, the next one far enough away; from the last frame the detailed mode played
                     c_now, c_before = counters[1].get(port_frame), counters[1].get(port_frame - 10)
                     vals_c = counters[1]
-                    phases = sorted(set(getattr(args, '_phase_ram', None) or {})
-                                    | set(g for g in vals_c if (g - 1) in vals_c and vals_c[g] < vals_c[g - 1]))
+                    phases = sorted(getattr(args, '_phase_ram', None) or {})
                     p_prev = max((p for p in phases if p <= port_frame), default=None)
                     p_next = min((p for p in phases if p > port_frame), default=None)
                     far = p_next is None or p_next - port_frame > int(args.fast) + 40
@@ -3293,6 +3292,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         print(lines[-1], flush=True)
                         handed = fast_fn(start_g)
                         fast_skip = handed if handed is not None else 10 ** 9
+                        if handed is not None:
+                            gate_ref = (locate(anchors, handed)[0], handed, frame_now())
                         if port_frame <= fast_skip:
                             continue
                 if getattr(args, 'until', 0) and port_frame > args.until:
