@@ -3129,12 +3129,24 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     t_fast = time.monotonic()
                     at_port = f
                     while at_port < end_port:
+                        pad_note = 'no padtable'
                         if getattr(args, '_padtable', None):
+                            before_w = len(padtab.get('entries', {}))
+                            pad_note = ''
                             for g in range(at_port, at_port + step + 4, 3):
                                 try:
                                     padtable_update(g)
-                                except Exception:
+                                except Exception as e:
+                                    pad_note = f'padtable_update({g}) failed: {e!r}'[:200]
                                     break
+                            pad_note = pad_note or (f'pads on {padtab.get("on")}, entries {before_w} -> '
+                                                    f'{len(padtab.get("entries", {}))}')
+                        if checks_done < 6:  # (18/12, 853) the first pauses described
+                            vals = counters[1] if counters else {}
+                            ca = counters[0][0] if counters and counters[0] else None
+                            clock_now = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & 0xFFFF if ca is not None else None
+                            lines.append(f'FAST: pause {checks_done}: the port\'s frame {at_port}, PCSX2\'s clock '
+                                         f'{clock_now}, the port\'s {vals.get(at_port)}; {pad_note}')
                         target = pine.read32(frame_word) + step
                         resume()
                         limit = time.monotonic() + 30
