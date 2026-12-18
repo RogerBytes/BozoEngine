@@ -71,10 +71,24 @@ table. The kinds:
 
 - `call.ref(n)`: reference n's value (for example newlib's `_impure_ptr`, the ctype table);
 - `call.callee(n)`: reference n, which must be a `callee` or a `tail`: the routine it calls;
+- `call.tailForm(n)`: a `tail` reference's form in this port (section 4), and `call.tailCallRef(n)`, the tail call
+  made in that form;
 - the routine's own labels and resume points as offsets from its entry: `call.at(offset)` (and `call.fromOffset()`,
   where it was resumed).
 
 No symbol table is needed, so stripped games and static functions work (DC ships no symbols for most statics).
+
+**Every masked field is read through the table, constants included.** A routine never writes a masked field's value
+as a literal: not an address, not a callee, and not a constant the scan masked with them (SyncDCache's `hi`
+0x00010000 and its `global` 0xffffffc0 are `call.ref(n)`, never typed in). A literal is right in the game the routine
+was written from and silently wrong in the next game whose signature matches (another SDK build with the same code
+and other constants, or another address). The same holds for what the routine leaves in the temporaries (the `lui`'s
+register holds `%hi` of the reference, computed from `call.ref(n)`). The engine's test helper
+`tests/decomp/shared_check.h` (`checkFollowsTable`) runs a routine under two reference tables of one signature and
+checks that its effects follow the table: an oracle per table, and, reference by reference, that taking only that
+reference's value from the other table changes the routine's effects (one that changes nothing was not read: a
+literal stands in for it). Every routine of the library is run through it with two tables (two games', or a game's
+and one with every reference moved).
 
 ## 4. Binding
 
@@ -99,8 +113,23 @@ The options:
   (`SHARED_NATIVE(name, offsets...)`) and calls `call.native(offset)` there, as the lifted code calls
   `bozo_native_instruction`; `call.native` is false (the routine does the original instruction) where the port
   patches nothing;
-- two library routines with one signature are a mistake: neither binds;
-- `notes`: why each matching candidate did not bind.
+- **tail-call forms**: the generated code makes a tail call one of two ways: a direct call of the target's generated
+  function then a return, or `bozo_tail_call(rdram, ctx, rt, target)` (the lifter's form for a jump to an override or
+  external: the dispatcher runs it with `rt->tailCall` set, which the target can see). The bytes cannot tell them
+  apart. `tailCallSites` holds the port's `bozo_tail_call` sites, as (at, target), `at` being the `j`'s own address or
+  the entry of the function holding it (as the port parses them from its generated sources: DC's `sceResetttyinit`
+  at 0x114790 tail-calls 0x1159e8 through `bozo_tail_call`, and about 45 more in DC's libraries). Each bound `tail`
+  reference that matches one is recorded as `TailForm::dispatcher` in the `Binding`, every other as
+  `TailForm::direct`; the routine makes it with `call.tailCallRef(n)`, which passes the form to
+  `Port::tailCall(call, callee, form)`. A site inside a bound function that matches none of its tail references is
+  noted;
+- **one routine, many names**: the registry is keyed by signature, and one routine binds at every candidate whose
+  signature matches, each binding with its own references (several functions of one game share one body: DC's
+  close/ioctl/lseek, open/stat/unlink, `_read_r`/`_write_r`/`_lseek_r`, InvalidDCache/SyncDCache, the 8-byte stubs);
+- two different routines registering one signature are a mistake in the library: `sharedRegistryErrors()` reports
+  them (a port calls it at startup and fails on any; the engine's test checks the library), and the binder binds
+  neither;
+- `notes`: why each matching candidate did not bind, and the tail-call sites that matched nothing.
 
 `TMB_DECOMP_SHARED=0` (and the DC/VP2S equivalents) turns sharing off for a check.
 
@@ -113,10 +142,17 @@ the FPU and VU0 arithmetic (`bozo/decomp/ps2float.h`), plus `ref`/`callee`/`at(o
 the hooks the engine cannot behind one interface, `bozo::decomp::Port`, so a shared routine runs inside any port's
 decomp unchanged:
 
-- `checkpoint(call, cycles, pc)`, `callGuest(call, cycles, callee, site)`, `tailCall(call, callee)`,
-  `jumpGuest(call, callee)`, `jump(call, target)` (a `jr` through a register: `bozo_jump`), `native(call, pc)`
+- `checkpoint(call, cycles, pc)`, `callGuest(call, cycles, callee, site)`, `tailCall(call, callee, form)` (the form
+  from the binding: a direct call of the callee's generated function, or `bozo_tail_call`), `jumpGuest(call,
+  callee)`, `jump(call, target)` (a `jr` through a register: `bozo_jump`), `native(call, pc)`
   (`bozo_native_instruction`), `wrote(address, size)`;
-- a port that keeps guest RAM natively sets `bozo::decomp::g_nativeAt` (its blocks' homes), which `at()` asks first.
+- **the native-address hook**, `bozo::decomp::g_nativeAt`: DC's and TMB's decomps move blocks of game state out of the
+  32 MB into native storage (DC's moved records, TMB's moved blocks; VP2S's native records), and those blocks are
+  redirected through this hook. The port sets it once at startup to a function that, given a RAM address (its
+  uncached and kernel mirrors already folded) and a size, returns the native home of those bytes while the block is
+  moved, else null. Every guest view a shared routine uses (`at`, `load`/`store`, `lq`/`sq`, `Ptr`, `Call::read`,
+  `write`, `copy`, `fill`, the frames' saves) goes through `at()`, which asks the hook first, so a shared routine
+  never knows which blocks a port moved. A port that moves nothing leaves it null.
 
 **Resumes.** The labels a routine runs on from after a stop inside it (each call's return address that can stop, each
 loop head whose back edge has a checkpoint) are entry offsets in shared form (`SHARED_RESUMES(name, offsets...)`).
@@ -136,7 +172,8 @@ before a guest call).
 Exactness rules, learned the hard way:
 
 - **tail calls** are made as the generated code makes them: the frame popped, then an uncharged direct call (no
-  checkpoint, no 8 cycles). A normal call charges cycles the original does not, and can return with `sp` a frame low
+  checkpoint, no 8 cycles), in the form the generated code uses at that site (`call.tailCallRef(n)`: direct, or
+  `bozo_tail_call`). A normal call charges cycles the original does not, and can return with `sp` a frame low
   (DC found 21 such sites, only by calling the routines directly);
 - leave VU0 registers (vf/vi/ACC/Q) exactly as the original does: a whole-register store elsewhere can carry a
   leftover `w` into RAM (DC's MulMatrix);
@@ -162,7 +199,9 @@ Exactness rules, learned the hard way:
 ## 7. Verification
 
 - the engine's tests (`tests/decomp/decomp_sig_tests.cpp`, ctest `decomp_sig`): masking, references, jump tables and
-  the binder's rules on hand-made MIPS sequences, with `decomp_sig.py`'s hashes; with `-DBOZO_TEST_ELF=<elf>`,
+  the binder's rules on hand-made MIPS sequences, with `decomp_sig.py`'s hashes (one routine bound at two functions,
+  tail-call forms by site, the registry's duplicate check, and `checkFollowsTable` passing a routine that reads every
+  field through the table and catching one with SyncDCache's constants typed in); with `-DBOZO_TEST_ELF=<elf>`,
   `decomp_sig_elf` (TMB's library functions' golden signatures, when it is TMB's US ELF) and `decomp_sig_python`
   (every function symbol hashed by `bind.cpp` and `decomp_sig.py`: the same lines). DC's and VP2S's golden lists come
   with step 2;

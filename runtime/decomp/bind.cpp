@@ -560,6 +560,25 @@ namespace bozo::decomp
         return scanFunction(image, 0, static_cast<uint32_t>(4 * count));
     }
 
+    std::vector<std::string> sharedRegistryErrors(const SharedRoutine *routines)
+    {
+        const SharedRoutine *list = routines ? routines : sharedRoutines();
+        std::vector<std::string> errors;
+        std::map<std::pair<uint64_t, uint32_t>, const SharedRoutine *> bySig;
+        for (const SharedRoutine *r = list; r; r = r->next)
+        {
+            const auto key = std::make_pair(r->signature.hash, r->signature.length);
+            auto [it, fresh] = bySig.emplace(key, r);
+            if (fresh || it->second == r)
+                continue;
+            char line[256];
+            std::snprintf(line, sizeof line, "%s and %s register one signature (%016llx, 0x%x)", it->second->name, r->name,
+                          static_cast<unsigned long long>(r->signature.hash), r->signature.length);
+            errors.push_back(line);
+        }
+        return errors;
+    }
+
     std::vector<Binding> bindShared(const Image &image, const std::vector<Candidate> &candidates,
                                     const BindOptions &options)
     {
@@ -571,16 +590,23 @@ namespace bozo::decomp
             std::snprintf(line, sizeof line, fmt, address, name, more);
             options.notes->push_back(line);
         };
-        // The routines by signature; two with one signature are a mistake in the library: neither binds.
+        // The registry, keyed by signature: one routine binds at every candidate with its signature (one body under
+        // many names). Two different routines registering one signature are a mistake in the library
+        // (sharedRegistryErrors): neither binds.
         std::map<std::pair<uint64_t, uint32_t>, const SharedRoutine *> bySig;
         std::set<std::pair<uint64_t, uint32_t>> twice;
         for (const SharedRoutine *r = list; r; r = r->next)
         {
             const auto key = std::make_pair(r->signature.hash, r->signature.length);
-            if (bySig.count(key))
+            auto [it, fresh] = bySig.emplace(key, r);
+            if (!fresh && it->second != r)
                 twice.insert(key);
-            bySig[key] = r;
         }
+        // The port's bozo_tail_call sites, by (j address or function entry, target).
+        std::set<std::pair<uint32_t, uint32_t>> tailSites;
+        for (const TailCallSite &t : options.tailCallSites)
+            tailSites.insert({t.at, t.target});
+        std::set<std::pair<uint32_t, uint32_t>> tailSitesUsed;
         const std::set<uint32_t> skip(options.skip.begin(), options.skip.end());
         const std::set<uint32_t> patched(options.patched.begin(), options.patched.end());
 
@@ -635,7 +661,34 @@ namespace bozo::decomp
             }
             b.refs = std::move(s.refs);
             b.tables = std::move(s.tables);
+            for (Reference &ref : b.refs)
+            {
+                if (ref.kind != RefKind::tail)
+                    continue;
+                for (const uint32_t where : {c.address + ref.offset, c.address})
+                    if (tailSites.count({where, ref.value}))
+                    {
+                        ref.form = TailForm::dispatcher;
+                        tailSitesUsed.insert({where, ref.value});
+                    }
+            }
             out.push_back(std::move(b));
+        }
+        // A bozo_tail_call site inside a bound function that none of its tail references took: the port's list and
+        // the scan disagree (a j the scan reads as a label, a site's address off by one instruction).
+        for (const auto &site : tailSites)
+        {
+            if (tailSitesUsed.count(site))
+                continue;
+            for (const Binding &b : out)
+                if (site.first >= b.address && site.first < b.address + b.size)
+                {
+                    char more[64];
+                    std::snprintf(more, sizeof more, " (site 0x%08x -> 0x%08x)", site.first, site.second);
+                    note("0x%08x %s: a bozo_tail_call site matches none of its tail references%s", b.address,
+                         b.routine->name, more);
+                    break;
+                }
         }
         std::sort(out.begin(), out.end(), [](const Binding &a, const Binding &b) { return a.address < b.address; });
         return out;

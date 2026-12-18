@@ -22,8 +22,12 @@
 namespace bozo::decomp
 {
     // ---- Guest memory ---------------------------------------------------------------------------------------------
-    // A port that keeps blocks of guest RAM natively (DC's records, TMB's blocks) sets this: the native home of `size`
-    // bytes at a RAM address while they are there, else null. Null hook: everything is in guest RAM.
+    // The native-address hook. A port that moves blocks of guest RAM out of the 32 MB into native storage (DC's moved
+    // records, TMB's moved blocks, VP2S's native records) sets this once at startup: given a RAM address (mirrors
+    // already folded) and a size, it returns the native home of those bytes while the block is moved, else null.
+    // Every guest view a shared routine uses (at, load/store, lq/sq, Ptr, Call::read/write/copy/fill, open/close)
+    // goes through at(), which asks this hook first: a moved block is redirected here, and a shared routine never
+    // needs to know which blocks a port moved. Null hook: everything is in guest RAM.
     using NativeAt = uint8_t *(*)(uint32_t address, uint32_t size);
     inline NativeAt g_nativeAt = nullptr;
 
@@ -102,11 +106,19 @@ namespace bozo::decomp
         tail,   // a j's target outside the function (a tail call)
         label,  // a j's target inside the function
     };
+    // How the port's generated code makes a tail call (a `tail` reference): the bytes cannot tell, the port's lifter
+    // decided (BindOptions::tailCallSites).
+    enum class TailForm : uint8_t
+    {
+        direct,     // a direct call of the target's generated function, then return
+        dispatcher, // bozo_tail_call(rdram, ctx, rt, target): through the dispatcher, with rt->tailCall set
+    };
     struct Reference
     {
         RefKind kind;
         uint32_t offset; // the instruction's offset from the function's entry
         uint32_t value;
+        TailForm form = TailForm::direct; // a `tail` reference's form in this port (direct for every other kind)
     };
     // A jump table found in the function (its words are part of the signature, rebased to the entry).
     struct JumpTable
@@ -145,8 +157,9 @@ namespace bozo::decomp
         // checkpoint, then the callee on the thread's context (or the check's copy). True: the thread left.
         virtual bool callGuest(const Call &call, uint32_t cycles, uint32_t callee, uint32_t site) = 0;
         // A tail call as the generated code makes one (the frame already popped; j callee): no checkpoint, no cycles;
-        // the callee returns to ra. True: the thread left.
-        virtual bool tailCall(const Call &call, uint32_t callee) = 0;
+        // the callee returns to ra. `form` is how this port's generated code makes it at this site: a direct call of
+        // the callee's generated function, or bozo_tail_call (the dispatcher, rt->tailCall set). True: the thread left.
+        virtual bool tailCall(const Call &call, uint32_t callee, TailForm form) = 0;
         // A jump to guest code that does not come back (a fall-through into the next function, a j the generated
         // code makes a dispatch): the callee returns to this routine's caller; the port sets call.jumped. True: the
         // thread left in it.
@@ -202,6 +215,13 @@ namespace bozo::decomp
                 (binding->refs[n].kind != RefKind::callee && binding->refs[n].kind != RefKind::tail))
                 std::abort();
             return binding->refs[n].value;
+        }
+        // Reference n's tail-call form in this port (n must be a `tail`): direct or bozo_tail_call.
+        TailForm tailForm(uint32_t n) const
+        {
+            if (n >= binding->refs.size() || binding->refs[n].kind != RefKind::tail)
+                std::abort();
+            return binding->refs[n].form;
         }
 
         // ---- Arguments and results ----
@@ -330,7 +350,9 @@ namespace bozo::decomp
             return checkpoint(cycles, callee);
         }
         bool callGuest(uint32_t cycles, uint32_t callee, uint32_t site) const { return port->callGuest(*this, cycles, callee, site); }
-        bool tailCall(uint32_t callee) const { return port->tailCall(*this, callee); }
+        // The tail call of reference n (a `tail`), in the form this port's generated code makes it at that site.
+        bool tailCallRef(uint32_t n) const { return port->tailCall(*this, callee(n), tailForm(n)); }
+        bool tailCall(uint32_t callee, TailForm form) const { return port->tailCall(*this, callee, form); }
         bool jumpGuest(uint32_t callee) const { return port->jumpGuest(*this, callee); }
         bool jump(uint32_t target) const { return port->jump(*this, target); }
         // A site of the original the port may patch (declared with SHARED_NATIVE): true when the port did the native

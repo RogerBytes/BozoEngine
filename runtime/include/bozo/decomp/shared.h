@@ -133,6 +133,15 @@ namespace bozo::decomp
         uint32_t address;
         uint32_t size;
     };
+    // A tail call the port's lifter emitted as bozo_tail_call (rather than a direct call of the target's generated
+    // function): `at` is the j's own address or the entry of the function holding it, `target` the j's target (as
+    // the port finds them in its generated sources: `bozo_tail_call(rdram, ctx, rt, 0x1159e8u)` in the function at
+    // 0x114790).
+    struct TailCallSite
+    {
+        uint32_t at;
+        uint32_t target;
+    };
     struct BindOptions
     {
         // The port's own routines (TMB_ROUTINE, DC_ROUTINE) and the addresses it replaces or overrides (TMB_REPLACED,
@@ -142,16 +151,26 @@ namespace bozo::decomp
         // native.patches) and supplies through Port::native. A routine with such a site binds only if it declares it
         // (SHARED_NATIVE).
         std::vector<uint32_t> patched;
+        // The port's bozo_tail_call sites. A bound function's `tail` reference that matches one gets
+        // TailForm::dispatcher; every other one is direct.
+        std::vector<TailCallSite> tailCallSites;
         // The routines to bind from; null: the engine's whole library (sharedRoutines()).
         const SharedRoutine *routines = nullptr;
         // Why candidates whose signature matched did not bind (a skip, an undeclared patch, an unresolved table, two
-        // routines with one signature), one line each, if given.
+        // routines registering one signature), and tail-call sites that matched no tail reference of a bound
+        // function, one line each, if given.
         std::vector<std::string> *notes = nullptr;
     };
     // The shared routines that bind in this image: each candidate whose signature matches a routine's exactly, with
-    // its references and tables decoded from the image. Sorted by address.
+    // its references and tables decoded from the image. One routine binds at every candidate with its signature (one
+    // body under many names: close/ioctl/lseek, InvalidDCache/SyncDCache), each binding with its own references.
+    // Sorted by address.
     std::vector<Binding> bindShared(const Image &image, const std::vector<Candidate> &candidates,
                                     const BindOptions &options = {});
+    // The registry's mistakes, one line each (empty: none): two different routines registering one signature (the
+    // binder then binds neither). A port calls it at startup and fails on any; the engine's tests check the library.
+    // `routines`: null, the engine's whole library.
+    std::vector<std::string> sharedRegistryErrors(const SharedRoutine *routines = nullptr);
 }
 
 #define BOZO_SHARED_CAT2(a, b) a##b

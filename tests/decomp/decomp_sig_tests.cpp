@@ -7,6 +7,7 @@
 //   bozo-decomp-sig-tests <elf>            the cases, then the ELF's known library functions (TMB's US ELF, if it is)
 //   bozo-decomp-sig-tests --all <elf>      every function symbol as `decomp_sig.py <elf> --all` prints it
 #include "bozo/decomp/shared.h"
+#include "shared_check.h"
 
 #include <cinttypes>
 #include <cstdio>
@@ -50,6 +51,11 @@ namespace
     uint32_t slti(uint32_t rt, uint32_t rs, int32_t i) { return 0x0Au << 26 | rs << 21 | rt << 16 | imm(i); }
     uint32_t beq(uint32_t rs, uint32_t rt, int32_t o) { return 4u << 26 | rs << 21 | rt << 16 | imm(o); }
     uint32_t bne(uint32_t rs, uint32_t rt, int32_t o) { return 5u << 26 | rs << 21 | rt << 16 | imm(o); }
+    uint32_t ori(uint32_t rt, uint32_t rs, uint32_t i) { return 0x0Du << 26 | rs << 21 | rt << 16 | (i & 0xFFFF); }
+    uint32_t sw(uint32_t rt, int32_t o, uint32_t b) { return 0x2Bu << 26 | b << 21 | rt << 16 | imm(o); }
+    uint32_t and_(uint32_t rd, uint32_t rs, uint32_t rt) { return rs << 21 | rt << 16 | rd << 11 | 0x24; }
+    uint32_t or_(uint32_t rd, uint32_t rs, uint32_t rt) { return rs << 21 | rt << 16 | rd << 11 | 0x25; }
+    uint32_t j(uint32_t t) { return 2u << 26 | ((t >> 2) & 0x3FFFFFF); }
     uint32_t hi(uint32_t a) { return ((a + 0x8000) >> 16) & 0xFFFF; } // %hi: the rounded half (addiu sign-extends)
 
     // A: a frame, a lui in s0 used after a call, a %lo in a jal's delay slot, a lui in t0 dead after a call (its
@@ -72,6 +78,14 @@ namespace
         return {sltiu(V0, A0, 3), beq(V0, ZERO, 10), sll(V0, A0, 2), lui(AT, hi(r)), addu(AT, AT, V0),
                 lw(V0, static_cast<int32_t>(r), AT), jr(V0), 0, jr(RA), addiu(V0, ZERO, 1), jr(RA), addiu(V0, ZERO, 2),
                 jr(RA), addiu(V0, ZERO, 0)};
+    }
+
+    // D: SyncDCache's shape: a lui/ori constant (a `global`: 0xffffffc0), a bare lui constant (a `hi`: 0x00010000),
+    // a store to a global, then a tail call. Every one of them is masked: a reference.
+    std::vector<uint32_t> seqD(uint32_t constant, uint32_t high, uint32_t g, uint32_t tail)
+    {
+        return {lui(V0, constant >> 16), ori(V0, V0, constant), and_(A0, A0, V0), lui(V1, high >> 16), or_(A0, A0, V1),
+                lui(AT, hi(g)), sw(A0, static_cast<int32_t>(g), AT), j(tail), 0};
     }
 
     struct Placed
@@ -178,7 +192,116 @@ namespace
         static SharedRoutine twin{"twin", s1.signature, Kind::calls, Result::v0, nullptr, &routineC};
         o.routines = &twin;
         bound = bindShared(game, cands, o);
-        check(bound.size() == 1 && bound[0].address == 0x140000, "bind: two routines with one signature: neither");
+        check(bound.size() == 1 && bound[0].address == 0x140000, "bind: two routines registering one signature: neither");
+        const std::vector<std::string> errors = sharedRegistryErrors(&twin);
+        check(errors.size() == 1 && errors[0].find("twin") != std::string::npos &&
+                  errors[0].find("seqA") != std::string::npos,
+              "registry: two routines registering one signature are an error");
+        check(sharedRegistryErrors(&routineC).empty(), "registry: one routine per signature is fine");
+        check(sharedRegistryErrors().empty(), "registry: the engine's library has no two routines on one signature");
+
+        // One routine, many names: A twice in one game (two functions with one body, as close/ioctl/lseek), each
+        // bound with its own references.
+        const Placed a4 = place(0x300040, seqA(0x51FFF0, 0x5280A0, 0x123450));
+        Image twice = a1.image;
+        twice.segments = {a1.image.segments[0], a4.image.segments[0]};
+        BindOptions one;
+        one.routines = &routineA;
+        routineA.nativeSites = nullptr;
+        routineA.nativeSiteCount = 0;
+        bound = bindShared(twice, {{0x300040, 0x3c}, {0x100000, 0x3c}}, one);
+        check(bound.size() == 2 && bound[0].routine == &routineA && bound[1].routine == &routineA &&
+                  bound[0].address == 0x100000 && bound[1].address == 0x300040 && bound[0].refs[0].value == 0x200000 &&
+                  bound[1].refs[0].value == 0x123450 && bound[1].refs[1].value == 0x5280A0,
+              "bind: one routine at every function with its signature, each with its own references");
+    }
+
+    // ---- Tail-call forms, and every masked field read through the table ----------------------------------------
+    // D's body as it must be written: every masked field (the constants too) from the table. (Plain functions, not
+    // SHARED_ROUTINE: they stay out of the engine's registry.)
+    void seqDGood(const Call &call)
+    {
+        const uint32_t x = (call.arg(0) & call.ref(0)) | call.ref(1);
+        call.leave(V0, call.ref(0));
+        call.leave(V1, call.ref(1));
+        call.leave(AT, (call.ref(2) + 0x8000u) & 0xFFFF0000u);
+        call.leave(A0, x);
+        call.write<uint32_t>(call.ref(2), x);
+        call.tailCallRef(3);
+    }
+    // The same with SyncDCache's constants typed in: right in the game it was written from only.
+    void seqDLiteral(const Call &call)
+    {
+        const uint32_t x = (call.arg(0) & 0xFFFFFFC0u) | 0x00010000u;
+        call.leave(V0, 0xFFFFFFC0u);
+        call.leave(V1, 0x00010000u);
+        call.leave(AT, (call.ref(2) + 0x8000u) & 0xFFFF0000u);
+        call.leave(A0, x);
+        call.write<uint32_t>(call.ref(2), x);
+        call.tailCallRef(3);
+    }
+
+    void tablesAndTails()
+    {
+        // D in one game twice, with different constants, globals and tail targets.
+        const Placed d1 = place(0x100000, seqD(0xFFFFFFC0, 0x00010000, 0x4F1234, 0x200000));
+        const Placed d2 = place(0x300040, seqD(0xFFFEFF00, 0x00020000, 0x51FFF0, 0x123450));
+        const Scan e1 = scanAt(d1, 0x100000), e2 = scanAt(d2, 0x300040);
+        check(e1.ok && e1.complete && e1.signature == e2.signature && e1.signature.length == 0x24 &&
+                  e1.signature.hash == 0x62aa31ed1555afcbull,
+              "D: decomp_sig.py's hash, one signature for both");
+        check(e1.refs.size() == 4 && refIs(e1, 0, RefKind::global, 0x04, 0xFFFFFFC0) &&
+                  refIs(e1, 1, RefKind::hi, 0x0C, 0x00010000) && refIs(e1, 2, RefKind::global, 0x18, 0x4F1234) &&
+                  refIs(e1, 3, RefKind::tail, 0x1C, 0x200000),
+              "D: the constants are references (global 0xffffffc0, hi 0x00010000), the store's global, the tail");
+        check(refIs(e2, 0, RefKind::global, 0x04, 0xFFFEFF00) && refIs(e2, 1, RefKind::hi, 0x0C, 0x00020000),
+              "D: the other game's constants");
+
+        static SharedRoutine routineD{"seqD", e1.signature, Kind::calls, Result::none, &seqDGood};
+        Image game = d1.image;
+        game.segments = {d1.image.segments[0], d2.image.segments[0]};
+        const std::vector<Candidate> cands{{0x100000, 0x24}, {0x300040, 0x24}};
+        BindOptions o;
+        o.routines = &routineD;
+        std::vector<std::string> notes;
+        o.notes = &notes;
+
+        // Tail forms: by the function's entry, by the j's own address; a site matching no tail reference is noted.
+        std::vector<Binding> bound = bindShared(game, cands, o);
+        check(bound.size() == 2 && bound[0].refs[3].form == TailForm::direct && bound[1].refs[3].form == TailForm::direct,
+              "tail: direct unless the port says bozo_tail_call");
+        o.tailCallSites = {{0x100000, 0x200000}, {0x300040 + 0x1C, 0x123450}, {0x300044, 0x999999}};
+        bound = bindShared(game, cands, o);
+        check(bound.size() == 2 && bound[0].refs[3].form == TailForm::dispatcher &&
+                  bound[1].refs[3].form == TailForm::dispatcher,
+              "tail: bozo_tail_call sites, by function entry and by the j's address");
+        check(notes.size() == 1 && notes[0].find("0x00999999") != std::string::npos,
+              "tail: a site matching no tail reference is noted");
+        o.tailCallSites = {{0x100000, 0x200000}};
+        bound = bindShared(game, cands, o);
+        check(bound.size() == 2 && bound[0].refs[3].form == TailForm::dispatcher &&
+                  bound[1].refs[3].form == TailForm::direct,
+              "tail: the form is per site (one routine, two forms)");
+
+        // The routine under both tables: the good one follows them, the literal one does not.
+        using namespace bozo::decomp::testing;
+        const Setup setup = [](const Call &call) { call.ctx->r[A0].ud[0] = 0x12345678; };
+        const Expect expect = [](const Binding &b, const Effects &e) {
+            const uint32_t x = (0x12345678u & b.refs[0].value) | b.refs[1].value;
+            const std::vector<Event> tail{{Event::tailCall, b.refs[3].value, b.refs[3].form}};
+            return e.read32(b.refs[2].value) == x && e.events == tail && e.ctx->r[V0].uw[0] == b.refs[0].value &&
+                   e.ctx->r[V1].uw[0] == b.refs[1].value;
+        };
+        std::vector<std::string> problems = checkFollowsTable(routineD, bound[0], bound[1], setup, expect);
+        for (const std::string &p : problems)
+            std::fprintf(stderr, "  seqD_good: %s\n", p.c_str());
+        check(problems.empty(), "every masked field through the table: a routine that reads them all follows it");
+        routineD.body = &seqDLiteral;
+        problems = checkFollowsTable(routineD, bound[0], bound[1], setup, expect);
+        check(problems.size() == 3 && problems[0].find("second table") != std::string::npos &&
+                  problems[1].find("reference 0 ") != std::string::npos &&
+                  problems[2].find("reference 1 ") != std::string::npos,
+              "every masked field through the table: the constants typed in are caught (the oracle, refs 0 and 1)");
     }
 
     // ---- A game's ELF ---------------------------------------------------------------------------------------------
@@ -341,6 +464,7 @@ int main(int argc, char **argv)
     if (argc == 3 && std::strcmp(argv[1], "--all") == 0)
         return printAll(argv[2]);
     handMade();
+    tablesAndTails();
     if (argc == 2)
         knownElf(argv[1]);
     if (failures)
