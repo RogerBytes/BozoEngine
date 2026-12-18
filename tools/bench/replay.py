@@ -3128,7 +3128,21 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     checks_done, same_at, lagged, apart = 0, 0, {}, []
                     t_fast = time.monotonic()
                     at_port = f
+                    # --fast-handover (18/12, 869/871: the fast mode apart at 2580, the detailed mode gives the random
+                    # state at the phase change of 2588): the fast mode stopped before the port's next phase change,
+                    # the detailed mode going on from there
+                    handover = getattr(args, 'fast_handover', False)
+                    phases_next = sorted(p for p in (getattr(args, '_phase_ram', None) or {}) if p > f)
+                    handed = None
                     while at_port < end_port:
+                        if handover:
+                            p_next = next((p for p in phases_next if p > at_port), None)
+                            if p_next is not None and at_port + step + 12 >= p_next:
+                                handed = at_port
+                                lines.append(f'FAST: handed over to the detailed mode at the port\'s frame {at_port} '
+                                             f'(its phase change at {p_next})')
+                                print(lines[-1], flush=True)
+                                break
                         pad_note = 'no padtable'
                         if getattr(args, '_padtable', None):
                             before_w = len(padtab.get('entries', {}))
@@ -3232,7 +3246,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                  + (' at the port\'s frames ' + ', '.join(f'{a} ({n} words)' for a, n in apart[:40])
                                     if apart else ''))
                     print(lines[-1], flush=True)
-                    resume_n = len(order)  # the detailed comparison skipped
+                    if handed is not None:
+                        resume_n = next((i for i, g in enumerate(order) if g > handed), len(order))
+                    else:
+                        resume_n = len(order)  # the detailed comparison skipped
         try:
             shown = len(lines)
             for n, port_frame in enumerate(order):
@@ -3929,6 +3946,8 @@ def main():
     parser.add_argument('--padread', action='store_true', help="state.txt's padread line used even commented out")
     parser.add_argument('--padread-shift', type=int, default=0, metavar='N',
                         help="padread: the port's pad bytes of the frame N after the one PCSX2 plays (a test)")
+    parser.add_argument('--fast-handover', action='store_true',
+                        help='--fast: stopped before the port\'s next phase change, the detailed mode going on from there')
     parser.add_argument('--fast-settle', action='store_true',
                         help='--fast: one frame advance after each pause (a frame\'s end, not within one)')
     parser.add_argument('--fast-by-clock', action='store_true',
