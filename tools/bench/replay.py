@@ -847,6 +847,19 @@ def apart_words(a, b):
 TOLERATED = {}  # kind -> {'words': n, 'frames': set(), 'examples': [...]}: what the comparison left out, in the report
 
 
+def _words_apart(a, b, chunk=64):
+    """(18/12, C5: same_but_float_bits 79 s of a fight, its loop over every word) the offsets of the words apart, the
+    same as range(0, min(len(a), len(b)) - 3, 4) with the equal words skipped: equal runs of CHUNK bytes passed whole."""
+    end = min(len(a), len(b)) - 3
+    for c in range(0, max(end, 0), chunk):
+        stop = min(c + chunk, end)
+        if c + chunk <= end and a[c:c + chunk] == b[c:c + chunk]:
+            continue
+        for i in range(c, stop, 4):
+            if a[i:i + 4] != b[i:i + 4]:
+                yield i
+
+
 def same_but_float_bits(a, b, tally=None, base=0, frame=None):
     """The word addresses (offsets) where two blocks differ, a float's last bits left out: the same sign and exponent,
     the mantissas at most RESYNC_ULPS apart, or both a zero (14/12: PCSX2's float arithmetic is not the console's to
@@ -854,10 +867,8 @@ def same_but_float_bits(a, b, tally=None, base=0, frame=None):
     out = []
     if a == b:
         return out
-    for i in range(0, min(len(a), len(b)) - 3, 4):
+    for i in _words_apart(a, b):
         x, y = a[i:i + 4], b[i:i + 4]
-        if x == y:
-            continue
         u, v = int.from_bytes(x, 'little'), int.from_bytes(y, 'little')
         def left_out(kind):
             # (16/12, decided: nothing left out unseen) counted for the report when asked (the frame's own check)
