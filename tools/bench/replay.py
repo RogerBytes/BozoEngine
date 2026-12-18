@@ -312,6 +312,24 @@ def load_checks(path):
     return out
 
 
+OBSERVE_BLOCKS = []  # (address, bytes, name): compared at every frame, never given (state.txt "observe")
+OBSERVED = {}        # address -> {'first': (frame, offset, PCSX2's word, the port's), 'frames': n}
+
+
+def load_observes(path):
+    """[(address, bytes, name)] of blocks compared at every frame of a match but never given to PCSX2 (games/<game>/
+    state.txt: "observe <address> <bytes> [what]", 18/12: the camera, whose values given broke PCSX2's match in test
+    660): the first frame each differs (floats as in the checks) and how many frames, in the report."""
+    out = []
+    if os.path.isfile(path):
+        for line in open(path, encoding='utf-8'):
+            m = re.match(r'observe\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s*(\S*)', line)
+            if m:
+                a, n = int(m.group(1), 16), int(m.group(2), 16)
+                out.append((a & ~7, ((a & 7) + n + 7) // 8 * 8, m.group(3) or ''))
+    return out
+
+
 def load_timers(path):
     """[(address, bytes)] of counters the game moves by the time a frame took, not by its logic (games/<game>/state.txt:
     "timer <address> <bytes> [what]"): inside a check block, given from the port to PCSX2 at each compared frame
@@ -2130,6 +2148,19 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             out.append((address, words))
                 return out
 
+            # observed blocks (18/12): compared, never given
+            for o_address, o_size, _ in OBSERVE_BLOCKS:
+                theirs_o = checks[1].get(port_frame, {}).get(o_address)
+                if theirs_o is None:
+                    continue
+                mine_o = pine.read_block(o_address, o_size)
+                apart_o = same_but_float_bits(mine_o, theirs_o)
+                if apart_o:
+                    rec = OBSERVED.setdefault(o_address, {'frames': 0})
+                    rec['frames'] += 1
+                    if 'first' not in rec:
+                        i = apart_o[0]
+                        rec['first'] = (port_frame, i, mine_o[i:i + 4][::-1].hex(), theirs_o[i:i + 4][::-1].hex())
             differ = differing(port_frame)
             # the game's pad copy against the port's at this frame (15/12: a press reaching PCSX2's game a frame off
             # was seen only 160 frames later by the fighters): said when it differs, the run goes on
@@ -3566,6 +3597,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             if FLOATS_GIVEN['words']:
                 lines.append(f'AID (--give-floats): {FLOATS_GIVEN["words"]} float word(s) a few last bits apart written '
                              'from the port\'s')
+            for o_address, o_size, o_name in OBSERVE_BLOCKS:
+                rec = OBSERVED.get(o_address)
+                if rec:
+                    f0, i, u, v = rec['first']
+                    lines.append(f'OBSERVED (compared, never given) 0x{o_address:x} {o_name}: apart at {rec["frames"]} '
+                                 f'frame(s), first at {f0} (0x{o_address + i:x}: PCSX2 {u}, the port {v})')
+                else:
+                    lines.append(f'OBSERVED (compared, never given) 0x{o_address:x} {o_name}: the same at every frame')
             if kept['count']:
                 lines.append(f'DIFFERENCES: {kept["count"]} (the run went on with the port\'s values each time), at the '
                              f'port\'s frames ' + ', '.join(str(f) for f in kept['frames'][:60])
@@ -4004,6 +4043,8 @@ def main():
     match_screens = {k for k, fs in press_screens.items() if len(fs) > MATCH_PRESSES}
     match_clock = load_clock(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     check_blocks = load_checks(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    OBSERVE_BLOCKS[:] = load_observes(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    observe_watch = [(a, n) for a, n, _ in OBSERVE_BLOCKS]
     check_values = {}
     timer_blocks = load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     vblank_words = load_vblank(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
@@ -4021,11 +4062,12 @@ def main():
         a, size = match_clock
         print('the port, run 3 (the match\'s clock) ...', flush=True)
         run3, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3',
-                              watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words] + outside_timers,
+                              watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words] + outside_timers
+                              + observe_watch,
                               watch_frames=[(first - 4, end)])
         for f, found in ranges_by_frame(run3).items():
             if check_blocks:
-                check_values[f] = {b: found[b] for b, _ in check_blocks + outside_timers if b in found}
+                check_values[f] = {b: found[b] for b, _ in check_blocks + outside_timers + observe_watch if b in found}
             if vblank_words and all((w & ~7) in found for w in vblank_words):
                 vblank_values[f] = [int.from_bytes(found[w & ~7][w & 7:(w & 7) + 4], 'little') for w in vblank_words]
             if (a & ~3) in found:
@@ -4037,7 +4079,8 @@ def main():
         if not getattr(args, 'no_sync_test', False) and check_blocks:
             print('the port, run 3 again (sync test) ...', flush=True)
             run3b, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3b',
-                                   watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words] + outside_timers,
+                                   watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words] + outside_timers
+                                   + observe_watch,
                                    watch_frames=[(first - 4, end)])
             again = ranges_by_frame(run3b)
             first_apart = None
