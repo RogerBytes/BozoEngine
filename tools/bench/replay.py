@@ -2426,7 +2426,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 # same on both sides) the words apart that are the port's of a frame before or after: an event's
                 # timing one frame apart, told as such and counted
                 timing = ''
-                for step, said in ((-1, 'one frame ahead'), (1, 'one frame behind')):
+                # (18/12, 839: a flag down one frame early in PCSX2, the next two frames apart too, the port's own frames
+                # then 2 and 3 on) up to 3 frames either side
+                for step, said in ((-1, 'one frame ahead'), (1, 'one frame behind'), (-2, '2 frames ahead'),
+                                   (2, '2 frames behind'), (-3, '3 frames ahead'), (3, '3 frames behind')):
                     other = checks[1].get(port_frame + step, {})
                     if all(d_address in other and not same_but_float_bits(
                             mine[d_address][i:i + 4], other[d_address][i:i + 4])
@@ -3683,8 +3686,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                              f'port\'s frames ' + ', '.join(str(f) for f in kept['frames'][:60])
                              + (' ...' if len(kept['frames']) > 60 else ''))
                 if kept.get('timing'):
-                    lines.append(f'DIFFERENCES of timing (PCSX2 a frame ahead or behind, its values the port\'s of the '
-                                 f'next or last frame): {len(kept["timing"])}; the others: '
+                    lines.append(f'DIFFERENCES of timing (PCSX2 1 to 3 frames ahead or behind, its values the '
+                                 f'port\'s of such a frame): {len(kept["timing"])}; the others: '
                                  f'{kept["count"] - len(kept["timing"])}, at the port\'s frames '
                                  + ', '.join(str(f) for f in kept['frames'] if f not in kept['timing'][:]) [:600])
                 if kept.get('clock'):
