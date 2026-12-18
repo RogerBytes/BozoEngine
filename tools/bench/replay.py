@@ -2169,6 +2169,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         if lag and other_o is not None and not same_but_float_bits(mine_o, other_o):
                             rec['lags'][lag] = rec['lags'].get(lag, 0) + 1
                             break
+            # (18/12, tests 782-789 (787: only reached when a frame differed, moved here): at the first fight's end, 3704, the victory camera another shot from 3705, the
+            # random state apart there (0x4b5c10, *(0x579de0)+0xa8), given only at presses; 785: PCSX2's phase word not
+            # seen apart there) the port's random state given at each of the port's phase changes (run 5's frames) and
+            # the frame before, before PCSX2 plays the next frame
+            phase_ram = getattr(args, '_phase_ram', None) or {}
+            if port_frame in phase_ram or port_frame + 1 in phase_ram:
+                if random_frames and port_frame in random_frames:
+                    give_random(random_frames[port_frame], f'phase change at the port\'s frame {port_frame}')
+                elif phase_seen.setdefault('random_missing', 0) < 20:
+                    phase_seen['random_missing'] += 1
+                    lines.append(f'phase change at the port\'s frame {port_frame}: no random state of the port for it '
+                                 f'({len(random_frames or {})} frames followed)')
             differ = differing(port_frame)
             # the game's pad copy against the port's at this frame (15/12: a press reaching PCSX2's game a frame off
             # was seen only 160 frames later by the fighters): said when it differs, the run goes on
@@ -2206,18 +2218,6 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         have = b''.join(pine.read32(p_address + i).to_bytes(4, 'little') for i in range(0, p_size, 4))
                         if have != data[o:o + p_size]:
                             transition = True
-            # (18/12, tests 782-785: at the first fight's end, 3704, the victory camera another shot from 3705, the
-            # random state apart there (0x4b5c10, *(0x579de0)+0xa8), given only at presses; 785: PCSX2's phase word not
-            # seen apart there) the port's random state given at each of the port's phase changes (run 5's frames) and
-            # the frame before, before PCSX2 plays the next frame
-            phase_ram = getattr(args, '_phase_ram', None) or {}
-            if port_frame in phase_ram or port_frame + 1 in phase_ram:
-                if random_frames and port_frame in random_frames:
-                    give_random(random_frames[port_frame], f'phase change at the port\'s frame {port_frame}')
-                elif phase_seen.setdefault('random_missing', 0) < 20:
-                    phase_seen['random_missing'] += 1
-                    lines.append(f'phase change at the port\'s frame {port_frame}: no random state of the port for it '
-                                 f'({len(random_frames or {})} frames followed)')
             if transition:
                 phase_seen['at'] = port_frame
             # The match's clock started again (16/12, test 579: 53 to 1 at 1378, both sides' phase word the same, the
