@@ -54,8 +54,25 @@ namespace bozo
             return o < 0 ? nullptr : flat_.get() + o;
         }
 
+        // A port whose game data lives outside the flat block for a while (a decompilation's native state: a region
+        // of RAM moved into native arrays) says where `size` bytes at a flat offset live now, or nullptr (in the flat
+        // block). The libraries' guest accessors (libs::Guest: their reads, writes and strings) ask it first, so an
+        // engine service reaches the game's data where it is. None by default.
+        using Resolver = uint8_t *(*)(void *user, uint32_t flatOffset, uint32_t size);
+        void setResolver(Resolver resolver, void *user)
+        {
+            resolver_ = resolver;
+            resolverUser_ = user;
+        }
+        uint8_t *resolve(uint32_t flatOffset, uint32_t size) const
+        {
+            return resolver_ ? resolver_(resolverUser_, flatOffset, size) : nullptr;
+        }
+
     private:
         std::unique_ptr<uint8_t[]> flat_;
+        Resolver resolver_ = nullptr;
+        void *resolverUser_ = nullptr;
     };
 
     // ---- Functions -------------------------------------------------------------------------------------------------
