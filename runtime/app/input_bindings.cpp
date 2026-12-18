@@ -313,6 +313,33 @@ namespace bozo::app::input
                 }
         }
 
+        bool writeConfig()
+        {
+            std::ofstream file(configPath(), std::ios::trunc);
+            if (!file)
+                return false;
+            file << "# PS2 pad bindings (the Controls window, F2, writes this file). One line per PS2 button or stick\n"
+                    "# direction, any number of bindings separated by commas: key:<KEY>, pad:<BUTTON>, axis:<AXIS>+ or -,\n"
+                    "# mouse:<BUTTON>, wheel:UP / wheel:DOWN, mousemove:X+ / X- / Y+ / Y-. An empty line unbinds.\n";
+            for (int player = 0; player < kPlayers; ++player)
+            {
+                const Profile &profile = g_config.players[player];
+                file << "\n[player" << (player + 1) << "]\ngamepad = "
+                     << (profile.gamepad < 0 ? std::string("auto") : std::to_string(profile.gamepad)) << "\nrumble = "
+                     << profile.rumble << "\n";
+                for (int action = 0; action < ActionCount; ++action)
+                {
+                    file << kActionNames[action] << " =";
+                    for (size_t i = 0; i < profile.actions[action].size(); ++i)
+                        file << (i ? ", " : " ") << bindingName(profile.actions[action][i]);
+                    file << "\n";
+                }
+            }
+            file << "\n[mouse]\nsensitivity = " << g_config.mouse.sensitivity << "\ninvert_y = "
+                 << (g_config.mouse.invertY ? "true" : "false") << "\ncapture = " << (g_config.mouse.capture ? "true" : "false") << "\n";
+            return static_cast<bool>(file);
+        }
+
         void ensureLoaded()
         {
             if (!g_loaded)
@@ -414,29 +441,7 @@ namespace bozo::app::input
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         ensureLoaded();
-        std::ofstream file(configPath(), std::ios::trunc);
-        if (!file)
-            return false;
-        file << "# PS2 pad bindings (the Controls window, F2, writes this file). One line per PS2 button or stick\n"
-                "# direction, any number of bindings separated by commas: key:<KEY>, pad:<BUTTON>, axis:<AXIS>+ or -,\n"
-                "# mouse:<BUTTON>, wheel:UP / wheel:DOWN, mousemove:X+ / X- / Y+ / Y-. An empty line unbinds.\n";
-        for (int player = 0; player < kPlayers; ++player)
-        {
-            const Profile &profile = g_config.players[player];
-            file << "\n[player" << (player + 1) << "]\ngamepad = "
-                 << (profile.gamepad < 0 ? std::string("auto") : std::to_string(profile.gamepad)) << "\nrumble = "
-                 << profile.rumble << "\n";
-            for (int action = 0; action < ActionCount; ++action)
-            {
-                file << kActionNames[action] << " =";
-                for (size_t i = 0; i < profile.actions[action].size(); ++i)
-                    file << (i ? ", " : " ") << bindingName(profile.actions[action][i]);
-                file << "\n";
-            }
-        }
-        file << "\n[mouse]\nsensitivity = " << g_config.mouse.sensitivity << "\ninvert_y = "
-             << (g_config.mouse.invertY ? "true" : "false") << "\ncapture = " << (g_config.mouse.capture ? "true" : "false") << "\n";
-        return static_cast<bool>(file);
+        return writeConfig();
     }
 
     uint32_t windowActions(int player, const Devices &devices, SDL_Gamepad *gamepad)
