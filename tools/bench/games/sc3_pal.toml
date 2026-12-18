@@ -27,7 +27,7 @@ scene = 0x4F3808   # the screen it is on (sc3_addresses.txt: Scene)
 program = "sc3.exe"          # in the Lutris game's folder
 elf = "SCES_533.12"          # --elf, beside it
 disc = "disc.iso"            # --iso, beside it
-lutris_game = ""             # the game's slug in Lutris; empty: the game whose folder holds the program
+lutris_game = "soul-calibur-3"  # the game's slug in Lutris (18/12: named, the game's program may be a .bat elsewhere); empty: the game whose folder holds the program
 # The bench's own build, beside the player's in the same prefix (build.py installs there; the disc and the ELF linked
 # from the Lutris game's folder): the official version with the open pull requests and the bench's options.
 folder = "~/Games/soul-calibur-3/drive_c/Games/SC3 bench"
