@@ -31,7 +31,7 @@ namespace bozo::app::observe
     // The control with the keyboard's or the gamepad's focus. The strings are valid during the call only.
     struct Focus
     {
-        const char *section = "";     // the settings window's section (tab) name, "" outside one (its list, Close)
+        const char *section = "";     // the settings window's section (tab) name, "" outside one (the sections list)
         const char *heading = "";     // the last ui::heading above the control, "" if none
         const char *label = "";       // the row's label; a control alone: its own text
         const char *value = "";       // the control's value as shown ("On", "1920 x 1080", "75%", "Enter"); in a row, a button's text
