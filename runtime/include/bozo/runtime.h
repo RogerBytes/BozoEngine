@@ -48,10 +48,15 @@ namespace bozo
         // The flat offset of a guest address with `size` bytes of memory behind it, or -1 (I/O, nothing there).
         // RAM through KSEG0/KSEG1 and the EE's uncached views; the scratchpad; VU0 data memory.
         static int64_t flatOffset(uint32_t address, uint32_t size);
+        // Where those bytes live: the port's resolver's answer first (below), else the flat block.
         uint8_t *hostPointer(uint32_t address, uint32_t size)
         {
             const int64_t o = flatOffset(address, size);
-            return o < 0 ? nullptr : flat_.get() + o;
+            if (o < 0)
+                return nullptr;
+            if (uint8_t *p = resolve(static_cast<uint32_t>(o), size ? size : 1))
+                return p;
+            return flat_.get() + o;
         }
 
         // A port whose game data lives outside the flat block for a while (a decompilation's native state: a region
