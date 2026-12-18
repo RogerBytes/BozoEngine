@@ -1531,7 +1531,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     pr[4]['written'] += 1
                 pad_cur['f'] += 1
             before = pine.read32(frame_word)
-            control.tap('CIRCLE', 0.05)
+            control.tap('CIRCLE', getattr(args, 'advance_press', None) or 0.05)
             deadline = time.monotonic() + 3
             after = before
             while after == before and time.monotonic() < deadline:
@@ -2910,11 +2910,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
         _vals = ('--trace', '--trace-fn', '--why-word', '--freerun', '--dumps', '--state-dumps', '--resume-at', '--until',
-                 '--float-drift', '--pad-anchor-keep')
+                 '--float-drift', '--pad-anchor-keep', '--advance-press')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3775,6 +3775,8 @@ def main():
     parser.add_argument('--advance-wait-pause', action='store_true',
                         help="(the default since 18/12, kept for older commands) after a frame advance, wait until PCSX2 "
                              "is paused again (the frame done)")
+    parser.add_argument('--advance-press', type=float, default=None, metavar='S',
+                        help="seconds the frame advance's button is held (default 0.05); a test option")
     parser.add_argument('--advance-fixed-wait', action='store_true',
                         help="the old way: a fixed 0.05 s after each frame advance")
     parser.add_argument('--pad-anchor-keep', type=int, default=None, metavar='N',
