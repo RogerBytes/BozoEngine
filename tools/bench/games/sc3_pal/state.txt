@@ -106,7 +106,9 @@ timer 0x4d7e50 0xf8 fighter-2-counters
 # (18/12, tests 824-826: with the port's own clocks drifting, 0x46e980 and the first half of 0x473e00 move, 0x46e984
 # does not: it alternates 0 / 01010000 from frame to frame, the field's parity rather than the clock) compared, never
 # given: its lag shows whether PCSX2's alternation is a frame off the port's
-observe 0x46e980 0x8 frame-wait
+# (18/12, test 8276: the 8 bytes together matched at no clear lag, 0x46e980 a free counter apart on both sides) the
+# alternating word alone
+observe 0x46e984 0x4 field-parity
 # The game's frame counters (FrameNumber 0x473e08 and the ones after it, halves, quarters...): PCSX2's ~957 ahead of
 # the port's in the match, its loads longer (16/12, test 613: the first difference left at 3487, the CPU fighter's
 # input, the pad the same on both sides). Tried as timers (tests 615, 616): the bench lost its place (0x473e08 is its

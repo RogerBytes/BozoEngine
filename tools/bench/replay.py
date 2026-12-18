@@ -1558,7 +1558,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             deadline = time.monotonic() + 3
             after = before
             while after == before and time.monotonic() < deadline:
-                time.sleep(0.01)
+                time.sleep(0.002)  # (18/12, C5, 8275: 79 ms a frame until the counter moved, polled every 10 ms)
                 after = pine.read32(frame_word)
             t2 = time.monotonic()
             if after == before:
