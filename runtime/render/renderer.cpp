@@ -506,7 +506,9 @@ namespace bozo::render
                             frame->tracked.emplace(id, batch.first + 3u * i);
         }
         {
-            std::lock_guard<std::mutex> lock(m_mutex);
+            std::unique_lock<std::mutex> lock(m_mutex);
+            if (m_presentHold && m_publishes > m_presented)
+                m_presentedChanged.wait_for(lock, std::chrono::seconds(1), [&] { return !m_presentHold || m_presented >= m_publishes; });
             frame->serial = ++m_serial;
             frame->overlay = m_overlayPublished;
             // The publishing interval, followed at every rate: the window's clock is right as soon as interpolation
@@ -583,6 +585,24 @@ namespace bozo::render
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         return m_backdrop;
+    }
+
+    void Renderer::setPresentHold(bool on)
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_presentHold = on;
+        }
+        m_presentedChanged.notify_all();
+    }
+
+    void Renderer::markPresented(uint64_t publishes)
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_presented = std::max(m_presented, publishes);
+        }
+        m_presentedChanged.notify_all();
     }
 
     uint64_t Renderer::publishes() const

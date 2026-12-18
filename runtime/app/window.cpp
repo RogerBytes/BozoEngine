@@ -321,6 +321,10 @@ namespace bozo::app
                 presenter.start(window, reinterpret_cast<const char *>(g.GetString(render::gl::kRenderer)));
         }
         render::Renderer &renderer = render::Renderer::instance();
+        // PS2X_LOCKSTEP_HOLD=1 (the bench, E16): in lockstep, the game's next frame waits for the window's present of the
+        // one before (Renderer::setPresentHold): a capture of a frame is that frame's own picture, never the next one's.
+        const bool presentHold = lockstep && [] { const char *v = std::getenv("PS2X_LOCKSTEP_HOLD"); return v && *v == '1'; }();
+        renderer.setPresentHold(presentHold);
         if (videoSettings)
             video::applyAtStartup(window);
         else
@@ -892,6 +896,8 @@ namespace bozo::app
             ++ratesPresents;
             if (lockstep && options.onPresented) // (interpolating: reported too, so a holding host never stalls)
                 options.onPresented(seen);
+            if (lockstep)
+                renderer.markPresented(seen); // PS2X_LOCKSTEP_HOLD: the game's next frame may be published
 
             const uint64_t frames = game.framesEnded();
             profiler::frames(frames, profilesFolder()); // PS2X_PROFILE=<from>:<to>[:<file>]

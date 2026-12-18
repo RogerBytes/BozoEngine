@@ -495,6 +495,11 @@ namespace bozo::render
         // Waits up to timeout seconds for a frame (or a movie picture) published after the one counted in seen, and
         // counts it there: the window shows each game frame once, on the game's clock.
         bool waitForFrame(uint64_t &seen, double timeout);
+        // Lockstep with a hold (PS2X_LOCKSTEP_HOLD=1, the bench, E16): the game's next frame is not published before the
+        // window presented the one before (markPresented), so no picture is passed over and a capture of a frame is that
+        // frame's own. A second at most, then it goes on (a window that stopped presenting never stalls the game).
+        void setPresentHold(bool on);
+        void markPresented(uint64_t publishes);
         // The 3D's own resolution against the window rectangle's (0.25 to 4), drawn at that size then filtered to it.
         void setRenderScale(float scale) { m_renderScale.store(std::clamp(scale, 0.25f, 4.0f), std::memory_order_relaxed); }
         float renderScale() const { return m_renderScale.load(std::memory_order_relaxed); }
@@ -612,6 +617,9 @@ namespace bozo::render
         std::shared_ptr<const Frame> m_published, m_overlayPublished, m_backdrop;
         uint64_t m_publishes = 0, m_serial = 0;
         std::condition_variable m_publishedChanged;
+        bool m_presentHold = false;
+        uint64_t m_presented = 0;
+        std::condition_variable m_presentedChanged;
         FrameDraws m_draws;
         std::atomic<float> m_renderScale{1.0f};
         std::atomic<uint32_t> m_textureUpscale{1u};
