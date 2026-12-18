@@ -100,6 +100,10 @@ observe 0x46eec0 0x60 camera-object
 # the time a frame took, not by its logic. Given from the port to PCSX2 at each compared frame, not compared.
 timer 0x4ba6d0 0xf8 fighter-1-counters
 timer 0x4d7e50 0xf8 fighter-2-counters
+# (18/12, tests 792-794: 0x46e980 a counter moving by about 0x106 a frame on both sides from other values (PCSX2
+# 35d535d5, the port cea6cea6 at 3690), 0x46e984's third byte 1 in PCSX2 / 0 in the port; the victory camera of 3705
+# then started a frame later in PCSX2) given like the fighters' counters
+timer 0x46e980 0x8 camera-clock
 # The game's frame counters (FrameNumber 0x473e08 and the ones after it, halves, quarters...): PCSX2's ~957 ahead of
 # the port's in the match, its loads longer (16/12, test 613: the first difference left at 3487, the CPU fighter's
 # input, the pad the same on both sides). Tried as timers (tests 615, 616): the bench lost its place (0x473e08 is its
