@@ -53,6 +53,7 @@ DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-
                    ('--pcsx2-shot-later', '1'))
 PRUNE_HOURS = 2
 KEEP_RUNS = 40  # run folders kept at least (a test makes up to 9: the port's passes, PCSX2's, the analysis)
+KEEP_CP_KEYS = 4  # checkpoint folders (one per set of options) kept per record, the most recently used
 KEEP_RESULTS = 3  # a record's results kept: the newest and the 2 before (replay_<record>.<date>)
 PADTABLE_WINDOW = 3  # padtable: the frames each way whose entries are kept written
 # The table's size (16/12, test 601: the stub and table at 0x1d7fe00, thought free, overwritten by the game at the
@@ -347,7 +348,10 @@ def prune_runs(runs):
             if not os.path.isdir(os.path.join(cps, r)):
                 continue
             keys = sorted((os.path.join(cps, r, k) for k in os.listdir(os.path.join(cps, r))), key=os.path.getmtime)
-            kept.update(os.path.normpath(k) for k in keys[-1:])
+            # (18/12, tests 773/774: a run with another --pad-key made its own folder, the newest; the default's, then
+            # older than PRUNE_HOURS, deleted, the next test played from the boot) the KEEP_CP_KEYS newest kept, a
+            # folder made new again each time a run resumes from it
+            kept.update(os.path.normpath(k) for k in keys[-KEEP_CP_KEYS:])
             folders += keys
     # (17/12) the newest KEEP_RUNS run folders kept whatever their age, not only those younger than PRUNE_HOURS: a
     # test's folders are there until enough later tests have run (a pause, a night, no longer takes them)
@@ -2952,6 +2956,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 cp_last['k'], cp_last['frame'] = locate(anchors, f)[0], f
                 lines.append(f'resumed from the checkpoint at the port\'s frame {f} (PCSX2 frame {cp["frame"]})')
                 print(lines[-1], flush=True)
+                try:  # (18/12) a folder resumed from counts as new for prune_runs
+                    os.utime(cp_dir)
+                except OSError:
+                    pass
                 if getattr(args, 'freerun', 0):
                     # --freerun N (17/12, test 727: from the port's 1572 PCSX2's game read the pad twice a frame then
                     # not at all, its frame counter +2 then +0, paused and advanced frame by frame): PCSX2 let run on
