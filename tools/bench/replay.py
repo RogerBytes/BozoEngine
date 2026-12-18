@@ -3146,17 +3146,59 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         at_port = f + (fw - start_fw)
                         if at_port > end_port:
                             break
-                        st = memory_state(at_port)
                         checks_done += 1
-                        if st is None:
+                        # (18/12, 851: every check hundreds of words apart) the timer words (state.txt "timer": the
+                        # fighters' counters, PCSX2's ~957 ahead, the detailed mode gives them each frame) left out of
+                        # the comparison, then given for the frames after
+                        tmrs = checks[2] if len(checks) > 2 else []
+                        mine_f = {address: bytearray(pine.read_block(address, size)) for address, size in checks[0]}
+
+                        def apart_from(g):
+                            theirs = checks[1].get(g)
+                            if not theirs:
+                                return None
+                            n = 0
+                            for address, size in checks[0]:
+                                if address not in theirs:
+                                    continue
+                                a1, b1 = bytearray(mine_f[address]), bytearray(theirs[address])
+                                for t_address, t_size in tmrs:
+                                    lo = max(t_address, address)
+                                    hi = min(t_address + t_size, address + len(b1))
+                                    if lo < hi:
+                                        a1[lo - address:hi - address] = b1[lo - address:hi - address]
+                                n += len(same_but_float_bits(bytes(a1), bytes(b1)))
+                            return n
+                        n_differ = apart_from(at_port)
+                        if n_differ is None:
                             continue
-                        n_differ, g_same = st
+                        near_same = [g for g in sorted(range(at_port - 6, at_port + 7), key=lambda x: abs(x - at_port))
+                                     if apart_from(g) == 0]
+                        g_same = near_same[0] if near_same else None
+                        g_give = g_same if g_same is not None else at_port
+                        theirs_give = checks[1].get(g_give, {})
+                        for t_address, t_size in tmrs:
+                            for address, data in theirs_give.items():
+                                if address <= t_address and t_address + t_size <= address + len(data):
+                                    o = t_address - address
+                                    for i in range(0, t_size - 3, 4):
+                                        pine.write32(t_address + i, int.from_bytes(data[o + i:o + i + 4], 'little'))
+                                    break
                         if n_differ == 0:
                             same_at += 1
                         elif g_same is not None:
                             lagged[g_same - at_port] = lagged.get(g_same - at_port, 0) + 1
                         else:
                             apart.append((at_port, n_differ))
+                            if len(apart) <= 3:  # the words, for the first ones
+                                theirs = checks[1].get(at_port, {})
+                                sample = []
+                                for address, size in checks[0]:
+                                    if address in theirs:
+                                        for i in same_but_float_bits(bytes(mine_f[address]), theirs[address])[:6]:
+                                            sample.append(f'0x{address + i:x} {bytes(mine_f[address][i:i + 4])[::-1].hex()}/'
+                                                          f'{theirs[address][i:i + 4][::-1].hex()}')
+                                lines.append(f'FAST: apart at the port\'s frame {at_port}: ' + ' '.join(sample[:24]))
                     took = time.monotonic() - t_fast
                     lines.append(f'FAST (every {step} frames of PCSX2, from the port\'s frame {f} to {min(at_port, end_port)}, '
                                  f'{took:.0f} s): {checks_done} checks; the same: {same_at}; the same as the port\'s '
