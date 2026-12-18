@@ -690,7 +690,8 @@ namespace bozo::app
                     ImGui::Dummy(ImVec2(0.0f, (picture.y - ImGui::GetFrameHeight()) * 0.5f - ImGui::GetStyle().ItemSpacing.y));
                 if (ImGui::RadioButton(summary.c_str(), stateSlot() == slot))
                     setStateSlot(slot);
-                ImGui::SameLine(buttons - groupX);
+                if (ImGui::GetItemRectSize().x + ImGui::GetStyle().ItemSpacing.x <= buttons - groupX)
+                    ImGui::SameLine(buttons - groupX);
                 if (ImGui::Button("Save"))
                 {
                     setStateSlot(slot);
