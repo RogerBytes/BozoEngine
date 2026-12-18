@@ -345,7 +345,12 @@ namespace bozo::app::input
             if (!g_loaded)
             {
                 g_loaded = true;
+                const std::filesystem::path path = configPath();
+                std::error_code error;
+                const bool missing = !std::filesystem::exists(path, error) && !error;
                 load();
+                if (missing && path.has_parent_path() && writeConfig())
+                    std::fprintf(stderr, "[input] %s: the default bindings written\n", path.string().c_str());
             }
         }
 
