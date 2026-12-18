@@ -1598,7 +1598,7 @@ namespace bozo::app
             std::lock_guard<std::mutex> lock(mutex);
             ui::sliderRow("Sensitivity", "How far the mouse's speed pushes a stick it is bound to.", &config.mouse.sensitivity, 0.1f, 5.0f, "%.2f");
             ui::toggleRow("Invert Y", nullptr, &config.mouse.invertY);
-            ui::toggleRow("Capture the cursor while playing", "Hidden and held in the window; F2 gives it back.", &config.mouse.capture);
+            ui::toggleRow("Capture the cursor while playing", "Hidden and held in the window; F2 gives it back. Always while a binding uses the mouse's movement.", &config.mouse.capture);
         }
     }
 
