@@ -297,23 +297,31 @@ namespace bozo::app::ui
         ImGui::Dummy(ImVec2(g_row.width, std::max(0.0f, kGap * u - ImGui::GetStyle().ItemSpacing.y)));
     }
 
+    namespace
+    {
+        bool drawSwitch(const char *id, bool *value)
+        {
+            const float u = unit();
+            const Palette &p = palette();
+            const ImVec2 size(40.0f * u, 22.0f * u);
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const bool pressed = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
+            noteFocus();
+            if (pressed)
+                *value = !*value;
+            ImDrawList *draw = ImGui::GetWindowDrawList();
+            const bool hovered = ImGui::IsItemHovered();
+            const uint32_t track = *value ? (hovered ? p.accentHover : p.accent) : (hovered ? p.dim : p.border);
+            draw->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), track, size.y * 0.5f);
+            const float x = *value ? at.x + size.x - size.y * 0.5f : at.x + size.y * 0.5f;
+            draw->AddCircleFilled(ImVec2(x, at.y + size.y * 0.5f), size.y * 0.5f - 3.0f * u, *value ? IM_COL32_WHITE : p.text);
+            return pressed;
+        }
+    }
+
     bool toggle(const char *id, bool *value)
     {
-        const float u = unit();
-        const Palette &p = palette();
-        const ImVec2 size(40.0f * u, 22.0f * u);
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const bool pressed = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
-        noteFocus();
-        if (pressed)
-            *value = !*value;
-        ImDrawList *draw = ImGui::GetWindowDrawList();
-        const bool hovered = ImGui::IsItemHovered();
-        const uint32_t track = *value ? (hovered ? p.accentHover : p.accent) : (hovered ? p.dim : p.border);
-        draw->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), track, size.y * 0.5f);
-        const float x = *value ? at.x + size.x - size.y * 0.5f : at.x + size.y * 0.5f;
-        draw->AddCircleFilled(ImVec2(x, at.y + size.y * 0.5f), size.y * 0.5f - 3.0f * u, *value ? IM_COL32_WHITE : p.text);
-        return pressed;
+        return drawSwitch(id, value);
     }
 
     bool checkbox(const char *label, bool *value)
@@ -324,7 +332,7 @@ namespace bozo::app::ui
         const float lift = (ImGui::GetFrameHeight() - 22.0f * u) * 0.5f;
         const ImVec2 at = ImGui::GetCursorScreenPos();
         ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + lift));
-        bool changed = toggle("##switch", value);
+        bool changed = drawSwitch("##switch", value);
         const char *end = ImGui::FindRenderedTextEnd(label);
         if (end != label)
         {
