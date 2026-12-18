@@ -3125,7 +3125,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     step = max(1, min(int(args.fast), 40))  # (18/12, 866: entries written step + 16 ahead, the table's 64)
                     end_port = getattr(args, 'until', 0) or order[-1]
                     start_fw = pine.read32(frame_word)
-                    checks_done, same_at, lagged, apart = 0, 0, {}, []
+                    checks_done, same_at, fast_lag, apart = 0, 0, {}, []
                     t_fast = time.monotonic()
                     at_port = f
                     # --fast-handover (18/12, 869/871: the fast mode apart at 2580, the detailed mode gives the random
@@ -3225,7 +3225,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         if n_differ == 0:
                             same_at += 1
                         elif g_same is not None:
-                            lagged[g_same - at_port] = lagged.get(g_same - at_port, 0) + 1
+                            fast_lag[g_same - at_port] = fast_lag.get(g_same - at_port, 0) + 1
                         else:
                             apart.append((at_port, n_differ))
                             if len(apart) <= 3:  # the words, for the first ones
@@ -3241,7 +3241,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     lines.append(f'FAST (every {step} frames of PCSX2, from the port\'s frame {f} to {min(at_port, end_port)}, '
                                  f'{took:.0f} s): {checks_done} checks; the same: {same_at}; the same as the port\'s '
                                  f'frame a few away (lag: count): '
-                                 + (', '.join(f'{d:+d}: {n}' for d, n in sorted(lagged.items())) or 'none')
+                                 + (', '.join(f'{d:+d}: {n}' for d, n in sorted(fast_lag.items())) or 'none')
                                  + f'; apart: {len(apart)}'
                                  + (' at the port\'s frames ' + ', '.join(f'{a} ({n} words)' for a, n in apart[:40])
                                     if apart else ''))
