@@ -281,10 +281,10 @@ namespace bozo::libs
                 if (const port::StorePatch patch = port::storePatch();
                     patch && a.size <= 4 && patch(a.pc, a.address, static_cast<uint32_t>(a.value)))
                     return;
-                ioStore(l, a.address, a.size, a.value, l.now(g));
+                ioStore(l, a.address, a.size, a.value, l.now(g) + l.dispatcher()->clockOffset());
             }
             else
-                a.value = ioLoad(l, a.address, a.size, a.timerPending, l.now(g));
+                a.value = ioLoad(l, a.address, a.size, a.timerPending, l.now(g) + l.dispatcher()->clockOffset());
         }
     }
 

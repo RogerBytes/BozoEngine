@@ -156,6 +156,10 @@ namespace bozo::ee
         uint64_t now() const { return inGuest_ && currentFrame_ ? currentFrame_->ctx.cycles : cycle_; }
         bool inGuest() const { return inGuest_; }
         void setNow(R5900Context *ctx, uint64_t cycle);
+        // PS2X_CLOCK_DRIFT (the bench, tools/bench): cycles added to what the game reads of the console's clocks (the
+        // timers' counts, COP0 Count), nothing else; 0 without it.
+        uint64_t clockOffset() const { return clockOffset_; }
+        void addClockOffset(uint64_t cycles) { clockOffset_ += cycles; }
         uint32_t timerPending() const { return timerPending_; }
         void setTimerPending(uint32_t cycles) { timerPending_ = cycles; }
         uint64_t checkpointsSince() const; // checkpoints since the last out-call ended
@@ -294,6 +298,7 @@ namespace bozo::ee
         uint64_t framesCompleted_ = 0;
         uint64_t checkpoints_ = 0; // checkpoints passed (while guest code runs: its context's count)
         uint64_t sliceStart_ = 0;  // the running thread's time slice began here
+        uint64_t clockOffset_ = 0;
         uint32_t timerPending_ = 0;
         bool inGuest_ = false;
         Thread *current_ = nullptr;

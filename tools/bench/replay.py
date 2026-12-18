@@ -2407,6 +2407,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         timing = f' [timing: PCSX2 {said} of the port, its values the port\'s of frame {port_frame + step}]'
                         kept.setdefault('timing', []).append(port_frame)
                         break
+                # (18/12, the clock check) every word apart one the port changes when its clock alone drifts: the
+                # game's clock's doing (its time is the PC's in the port, the console's counted in PCSX2)
+                moved = (getattr(args, '_clock_words', None) or {}).get(port_frame)
+                if not timing and moved and all(i in moved.get(d_address, ()) for d_address, d_words in differ
+                                                for i in d_words):
+                    timing = ' [clock: the port changes these words when its clock alone drifts]'
+                    kept.setdefault('clock', []).append(port_frame)
                 lines.append(f'DIFFERENCE {kept["count"]} after the port\'s frame {port_frame}: {total} word(s) apart, '
                              f'block 0x{address:x}: {shown_words} -- the port\'s values given, the run goes on '
                              f'(PCSX2/the port: {values}){timing}')
@@ -2914,11 +2921,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
         _vals = ('--trace', '--trace-fn', '--why-word', '--freerun', '--dumps', '--state-dumps', '--resume-at', '--until',
-                 '--float-drift', '--pad-anchor-keep', '--advance-press')
+                 '--float-drift', '--pad-anchor-keep', '--advance-press', '--clock-drift')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3648,6 +3655,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                  f'next or last frame): {len(kept["timing"])}; the others: '
                                  f'{kept["count"] - len(kept["timing"])}, at the port\'s frames '
                                  + ', '.join(str(f) for f in kept['frames'] if f not in kept['timing'][:]) [:600])
+                if kept.get('clock'):
+                    lines.append(f'DIFFERENCES of the clock (words the port changes when its clock alone drifts): '
+                                 f'{len(kept["clock"])}, at the port\'s frames '
+                                 + ', '.join(str(f) for f in kept['clock'][:60]))
         if getattr(args, '_padread', None) and args._padread[4]['written']:
             lines.append(f'padread: the port\'s pad bytes written before {args._padread[4]["written"]} of PCSX2\'s frames')
         if menu_stats['frames']:
@@ -3802,6 +3813,13 @@ def main():
     parser.add_argument('--no-phasestate', action='store_true', help="state.txt's phasestate not given (a test)")
     parser.add_argument('--no-keep-going', dest='keep_going', action='store_false',
                         help='stop at the first difference (by default: noted, the port\'s values given, the run goes on)')
+    parser.add_argument('--clock-check', action='store_true',
+                        help="the port's match once more with its clock drifting (PS2X_CLOCK_DRIFT, the bench's engine "
+                             "build): a difference whose words the port changes under it alone is told as the game's "
+                             "clock's (counted apart, still listed)")
+    parser.add_argument('--clock-drift', type=int, default=589824, metavar='CYCLES',
+                        help='EE cycles the clock runs ahead at each frame for --clock-check (default 589824, a tenth '
+                             'of a frame)')
     parser.add_argument('--no-sync-test', action='store_true', help="without the port's second pass of the match (sync test)")
     parser.add_argument('--no-why', action='store_true', help="at a stop, without the port's pass finding who wrote the word")
     parser.add_argument('--full', action='store_true',
@@ -4135,6 +4153,42 @@ def main():
             lines.append('sync test: the port\'s two passes of the match '
                          + (f'apart from its frame {first_apart}: the port itself not deterministic there'
                             if first_apart is not None else f'the same at all {len(check_values)} frames'))
+        # Clock check (18/12, A1: the victory camera one frame apart, the game's wait for its frame timed on the
+        # console's clock, T3): the port's match once more, its clock read running ahead (PS2X_CLOCK_DRIFT), the same
+        # blocks watched; the words the port changes under that alone are the clock's. A difference with PCSX2 made of
+        # such words only is told as the clock's, for any game: the port's time is the PC's, PCSX2's the console's
+        # counted cycle by cycle, never the same numbers.
+        args._clock_words = {}
+        if getattr(args, 'clock_check', False) and check_blocks:
+            print('the port, run 3c (its clock drifting: the clock check) ...', flush=True)
+            saved_env = list(getattr(args, 'port_env', None) or [])
+            try:
+                args.port_env = saved_env + [f'PS2X_CLOCK_DRIFT={first - 4}:{args.clock_drift}']
+                run3c, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3c',
+                                       watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words]
+                                       + outside_timers + observe_watch,
+                                       watch_frames=[(first - 4, end)])
+            finally:
+                args.port_env = saved_env
+            drifted = ranges_by_frame(run3c)
+            first_moved = None
+            for f in sorted(check_values):
+                moved = {}
+                for b, data in check_values[f].items():
+                    other = drifted.get(f, {}).get(b)
+                    if other is None or other == data:
+                        continue
+                    words = {i for i in range(0, min(len(data), len(other)) - 3, 4) if data[i:i + 4] != other[i:i + 4]}
+                    if words:
+                        moved[b] = words
+                if moved:
+                    args._clock_words[f] = moved
+                    first_moved = f if first_moved is None else first_moved
+            lines.append(f'clock check (the port\'s clock {args.clock_drift} cycles ahead more at each frame from '
+                         f'{first - 4}): '
+                         + (f'its values moved at {len(args._clock_words)} frame(s), the first {first_moved}'
+                            if args._clock_words else 'its values the same at every frame: nothing of the match on '
+                                                      'the clock'))
         # The port's whole memory at each frame a phase word changes in the match (state.txt "phasestate"): what
         # PCSX2 is given when it reaches that phase later (check_state)
         args._phase_state = ([] if getattr(args, 'no_phasestate', False) else

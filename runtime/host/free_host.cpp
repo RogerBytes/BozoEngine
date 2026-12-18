@@ -11,6 +11,7 @@
 #include "elf.h"
 
 #include <chrono>
+#include <utility>
 #include <cstdio>
 #include <algorithm>
 #include <cmath>
@@ -1116,6 +1117,23 @@ namespace bozo::host
                          static_cast<unsigned long long>(libraries().rand.state));
             libraries().rand.state = k.state;
         }
+        // PS2X_CLOCK_DRIFT=<frame>:<cycles> (decimal; the bench, tools/bench): from the end of that frame on, that many
+        // EE cycles more at each frame's end in what the game reads of the console's clocks (the timers' counts, COP0
+        // Count): its time measured runs ahead, its logic's own clock (vblanks, alarms) unchanged. A difference with
+        // PCSX2 whose words the port changes under it is the game's clock's doing (the bench's clock check). Nothing
+        // without it.
+        static const std::pair<uint64_t, uint64_t> clockDrift = [] {
+            std::pair<uint64_t, uint64_t> out{0, 0};
+            if (const char *e = std::getenv("PS2X_CLOCK_DRIFT"))
+            {
+                char *end = nullptr;
+                out.first = std::strtoull(e, &end, 10);
+                out.second = end && *end == ':' ? std::strtoull(end + 1, nullptr, 10) : 0;
+            }
+            return out;
+        }();
+        if (clockDrift.second && stats_.frames >= clockDrift.first)
+            d_->addClockOffset(clockDrift.second);
         // PS2X_WATCH_RANGES=<address>:<bytes>[,...] (hexadecimal; the bench): these bytes of the game's memory at each
         // frame's end, read only, as one hexadecimal run per range ("[bench] frame N range 0xADDRESS <hex>"); with
         // PS2X_WATCH_FRAMES, on those frames only. Cheaper than PS2X_WATCH for a block (a random state of 2.7 KB).
