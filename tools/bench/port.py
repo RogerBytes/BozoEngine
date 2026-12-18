@@ -100,7 +100,11 @@ def find_game(slug, program):
             exe = config.get('game.exe', '')
             if slug and config.get('game_slug') != slug:
                 continue
-            if not slug and not os.path.isfile(os.path.join(os.path.dirname(exe), program)):
+            # (18/12: the player's game launched through a .bat, "cmd" as its program and "/C Record.bat" as its
+            # arguments, the bench found no game) the program's folder, else the game's working folder
+            work = config.get('game.working_dir', '')
+            folders = [os.path.dirname(exe), work, os.path.dirname(os.path.join(work, exe)) if work else '']
+            if not slug and not any(f and os.path.isfile(os.path.join(f, program)) for f in folders):
                 continue
             return data, flatpak, os.path.join(games, name), config
     raise SystemExit('no Lutris game found' + (f' named {slug}' if slug else f' whose folder holds {program}') +
