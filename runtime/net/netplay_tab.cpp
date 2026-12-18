@@ -83,6 +83,7 @@ namespace bozo::net
                 const std::string kept = net.name();
                 std::snprintf(f.name, sizeof f.name, "%s", kept.c_str());
             }
+            ui::reportFocus("text", f.name);
             ui::endRow(ImGui::IsItemFocused());
             ImGui::Spacing();
 
@@ -110,11 +111,12 @@ namespace bozo::net
                                  "(or the host's address and port, like 203.0.113.5:7777).");
                     ImGui::SetNextItemWidth(ui::rowWidth());
                     ImGui::InputText("##address", f.address, sizeof f.address);
+                    ui::reportFocus("text", f.address);
                     ui::endRow(ImGui::IsItemFocused());
                     const char *slots[] = {"Player 1", "Player 2", "Player 3", "Player 4"};
                     ui::choiceRow("Your player", "The controller slot you ask for.", &f.joinSlot, slots, 4);
                 }
-                if (ImGui::Button(f.mode == 0 ? "Host a session" : "Join the session"))
+                if (ui::button(f.mode == 0 ? "Host a session" : "Join the session"))
                 {
                     f.error.clear();
                     net.setName(f.name);
@@ -148,7 +150,7 @@ namespace bozo::net
                 {
                     ImGui::Text("Connecting to the host");
                     ImGui::TextDisabled("%s", st.invite.text.c_str());
-                    if (ImGui::Button("Cancel"))
+                    if (ui::button("Cancel"))
                         net.leave();
                     return;
                 }
@@ -159,7 +161,7 @@ namespace bozo::net
                     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
                     ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1.0f), "%s", st.inviteCode.c_str());
                     ImGui::PopFont();
-                    if (ImGui::Button("Copy the code"))
+                    if (ui::button("Copy the code"))
                         ImGui::SetClipboardText(st.inviteCode.c_str());
                     ImGui::TextDisabled("Give it to the other players (a message, a chat): they type it in Join. "
                                         "Nothing to set up on your router.");
@@ -219,11 +221,11 @@ namespace bozo::net
                 bool repair = st.autoRepair;
                 if (s.host && ui::toggleRow("Repair automatically", "Resend the game state when the two games drift apart.", &repair))
                     net.setAutoRepair(repair);
-                if (s.host && st.live && ImGui::Button("Resync now"))
+                if (s.host && st.live && ui::button("Resync now"))
                     net.resync();
                 if (s.host && st.live)
                     ImGui::SameLine();
-                if (ImGui::Button("Leave the session"))
+                if (ui::button("Leave the session"))
                     net.leave();
             }
             if (!st.message.empty() && !active)
