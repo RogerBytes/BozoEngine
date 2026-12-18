@@ -13,6 +13,12 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#ifdef _WIN32
+#include <process.h>
+#define getpid _getpid
+#else
+#include <unistd.h>
+#endif
 
 namespace
 {
@@ -29,7 +35,7 @@ int main(int argc, char **argv)
 {
     namespace fs = std::filesystem;
     const bool existing = argc > 1 && std::strcmp(argv[1], "existing") == 0;
-    const fs::path dir = fs::temp_directory_path() / (std::string("bozo-input-defaults-") + (existing ? "existing" : "missing"));
+    const fs::path dir = fs::temp_directory_path() / (std::string("bozo-input-defaults-") + (existing ? "existing-" : "missing-") + std::to_string(getpid()));
     fs::remove_all(dir);
     fs::create_directories(dir);
     const fs::path path = dir / "input.ini";
