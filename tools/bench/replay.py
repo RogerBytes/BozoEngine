@@ -4000,6 +4000,10 @@ def main():
             if (option[-1] if option[0] == '--pcsx2-set' else option[0]) not in sys.argv:
                 sys.argv += list(option)
     args = parser.parse_args()
+    if getattr(args, 'fast', 0):
+        # (18/12, 867/868: 16 of 18 checks the same, 2 a frame off, the poke at 1600 found at 1619) the fast mode's
+        # settings by default: the port's frame by the match's clock, one frame advance after each pause
+        args.fast_by_clock = args.fast_settle = True
     global FLOAT_DRIFT
     FLOAT_DRIFT = args.float_drift
     PADREAD_FORCE[0] = bool(getattr(args, 'padread', False))
