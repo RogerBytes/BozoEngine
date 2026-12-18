@@ -9,6 +9,7 @@
 #include "bozo/app/video_settings.h"
 
 #include "bozo/app/app.h"
+#include "bozo/app/observe.h"
 #include "bozo/app/recomp_launcher.h"
 #include "bozo/app/settings_tabs.h"
 #include "bozo/render/renderer.h"
@@ -716,7 +717,8 @@ namespace bozo::app::video
     void apply()
     {
         sanitize(g_edited);
-        if (g_edited.mode != g_current.mode || g_edited.width != g_current.width || g_edited.height != g_current.height)
+        const bool modeChanged = g_edited.mode != g_current.mode;
+        if (modeChanged || g_edited.width != g_current.width || g_edited.height != g_current.height)
             applyWindow(g_current, g_edited);
         render::Renderer::instance().setRenderScale(g_edited.renderScale);
         render::Renderer::instance().setFrameRate(g_edited.frameRate);
@@ -730,6 +732,8 @@ namespace bozo::app::video
             applyTextureMemory(g_edited.textureMemory);
         g_current = g_edited;
         publish();
+        if (modeChanged)
+            observe::event("window", modeName(g_current.mode));
         const auto [w, h] = windowSize();
         std::fprintf(stderr, "[video] applied %dx%d %s, render scale %.2f, frame rate %s, texture upscale %s%s%s (window %dx%d)\n",
                      g_current.width, g_current.height, modeName(g_current.mode), g_current.renderScale,

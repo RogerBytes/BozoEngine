@@ -3,9 +3,9 @@
 //
 // What a mod (a screen reader's, say) follows without patching the engine: the engine's own actions as they happen,
 // the settings window's focused control, and the pads before the game reads them. Register from the port's install
-// (any thread, before or after the window opens); listeners are called on the thread that reports, the window's.
-// With nothing registered, a report costs an atomic load. In bozo_observe (no SDL3, no ImGui): a headless program
-// links it too.
+// (any thread, before or after the window opens); listeners are called on the thread that reports, the window's (a
+// notice: whichever thread called notify). With nothing registered, a report costs an atomic load. In bozo_observe
+// (no SDL3, no ImGui): a headless program links it too.
 #pragma once
 
 #include "bozo/libs/pad.h"
@@ -15,6 +15,14 @@
 namespace bozo::app::observe
 {
     // An event: its kind and its text, both valid during the call only.
+    // - "notice": each notify() line ("Slot 3: empty").
+    // - "settings": the settings window "open" / "closed" (F2, the Guide button, its close button).
+    // - "overlay": the frame rate counter (F3) "on" / "off".
+    // - "window": the window's new mode, "fullscreen", "borderless" or "windowed" (F11, Alt+Enter, the Video tab).
+    // - "speed": the game's speed while fast forward is held ("3x", "250%", "unlimited"), "normal" when let go.
+    // - "pause": the Pause key "on" / "off". "frame-advance": a frame advanced while paused (F10), "".
+    // - "capture": F8's sequence "started", then "done: <folder>". "screenshot": F12's file, its path.
+    // - "burst": F9's capture burst "on" / "off".
     using EventListener = void (*)(const char *kind, const char *text, void *user);
     void addEventListener(EventListener listener, void *user);
     // Reports one (the engine, or a port's own).

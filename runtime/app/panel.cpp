@@ -16,6 +16,7 @@
 #include "bozo/app/input_bindings.h"
 #include "bozo/audio/meter.h"
 #include "bozo/app/live_debug.h"
+#include "bozo/app/observe.h"
 #include "bozo/app/settings_tabs.h"
 #include "bozo/app/video_settings.h"
 #include "bozo/app/window.h"
@@ -326,6 +327,7 @@ namespace bozo::app
         bool settings = false; // F2
         bool focusSettings = false; // just opened: the settings window takes the focus (gamepad navigation)
         bool overlay = false;  // F3
+        bool settingsSaid = false; // the settings window's state last reported (observe::event "settings")
         std::string openTab;   // PS2X_SETTINGS_OPEN's tab, selected once
         std::string iniPath;   // imgui.ini (ImGui keeps the pointer)
         std::string section;   // the settings window's section shown ("Video", "Controls", a port's tab)
@@ -348,6 +350,14 @@ namespace bozo::app
         int meterOut = 0, meterIn = 0; // the Debug tab's mixer level: the peaks of the last second (audio/meter.h)
         std::chrono::steady_clock::time_point meterSince{};
         void drawOverlay();
+        void saySettings()
+        {
+            if (settings != settingsSaid)
+            {
+                settingsSaid = settings;
+                observe::event("settings", settings ? "open" : "closed");
+            }
+        }
     };
 
     Panel::Panel() : impl_(new Impl) {}
@@ -418,6 +428,7 @@ namespace bozo::app
             if (event.key.scancode == SDL_SCANCODE_F3)
             {
                 m.overlay = !m.overlay;
+                observe::event("overlay", m.overlay ? "on" : "off");
                 return;
             }
         }
@@ -493,8 +504,10 @@ namespace bozo::app
         ImGui::NewFrame();
         drawLabels();
         drawWaiting();
+        m.saySettings();
         if (m.settings)
             m.drawSettings();
+        m.saySettings();
         if (m.overlay)
             m.drawOverlay();
         drawNotice();
@@ -563,9 +576,12 @@ namespace bozo::app
 
     void notify(const std::string &text)
     {
-        std::lock_guard lock(s_noticeMutex);
-        s_notice = text;
-        s_noticeAt = std::chrono::steady_clock::now();
+        {
+            std::lock_guard lock(s_noticeMutex);
+            s_notice = text;
+            s_noticeAt = std::chrono::steady_clock::now();
+        }
+        observe::event("notice", text);
     }
 
     std::string stateSlotPath(int slot)
