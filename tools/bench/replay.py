@@ -3122,7 +3122,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     # float's last bits left out). The pads: the table entries of the next N frames written at each
                     # pause (padtable_update, the match's clock as key). Nothing given (random state, timers): a check
                     # apart is told, the detailed mode tells why. N under 57 (the table's 64 entries).
-                    step = max(1, min(int(args.fast), 56))
+                    step = max(1, min(int(args.fast), 40))  # (18/12, 866: entries written step + 16 ahead, the table's 64)
                     end_port = getattr(args, 'until', 0) or order[-1]
                     start_fw = pine.read32(frame_word)
                     checks_done, same_at, lagged, apart = 0, 0, {}, []
@@ -3133,7 +3133,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         if getattr(args, '_padtable', None):
                             before_w = len(padtab.get('entries', {}))
                             pad_note = ''
-                            for g in range(at_port, at_port + step + 4, 3):
+                            for g in range(at_port, at_port + step + 16, 3):  # (18/12, 866: the pause ~7 late, its frames' pads stale)
                                 try:
                                     padtable_update(g)
                                 except Exception as e:
