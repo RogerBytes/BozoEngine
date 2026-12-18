@@ -1576,12 +1576,14 @@ namespace bozo::app
                 const float test = ImGui::CalcTextSize("Test").x + ImGui::GetStyle().FramePadding.x * 2.0f;
                 ImGui::SetNextItemWidth(ui::rowWidth() - test - ImGui::GetStyle().ItemSpacing.x);
                 bool focused;
+                std::string shown;
                 {
                     std::lock_guard<std::mutex> lock(mutex);
                     ImGui::SliderInt("##rumble", &profile.rumble, 0, 100, profile.rumble ? "%d%%" : "Off", ImGuiSliderFlags_AlwaysClamp);
                     focused = ImGui::IsItemFocused();
-                    ui::reportFocus("slider", profile.rumble ? (std::to_string(profile.rumble) + "%").c_str() : "Off");
+                    shown = profile.rumble ? std::to_string(profile.rumble) + "%" : "Off";
                 }
+                ui::reportFocus("slider", shown.c_str());
                 ImGui::SameLine();
                 if (ui::button("Test"))
                     input::testRumble(controlsPlayer);
