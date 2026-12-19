@@ -2728,8 +2728,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     port_mem = fh.read()
                 given = pointers = 0
                 for s_address, s_size in args._phase_state:
-                    if port_frame - ph > 1 and s_size > 0x10000:
-                        continue  # (the fighters' whole block of an earlier frame of the port not put over PCSX2's)
+                    if port_frame - ph > 1:
+                        continue  # (955: the port's memory of 1294 given at 1301, the camera 7 frames back) below
                     have = pine.read_block(s_address, s_size)
                     want = port_mem[s_address:s_address + s_size]
                     for i in range(0, min(len(have), len(want)) - 3, 4):
@@ -2741,6 +2741,22 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                 continue
                             pine.write32(s_address + i, v)
                             given += 1
+                if port_frame - ph > 1:
+                    # (19/12, 955) the port's own values of this very frame, the observed blocks (the camera's) the
+                    # run holds for it, given instead of its memory at its phase change a few frames back
+                    for o_address, o_size, o_name in OBSERVE_BLOCKS:
+                        want = checks[1].get(port_frame, {}).get(o_address)
+                        if want is None or 'camera' not in o_name:
+                            continue
+                        have = pine.read_block(o_address, o_size)
+                        for i in range(0, min(len(have), len(want)) - 3, 4):
+                            if have[i:i + 4] != want[i:i + 4]:
+                                v = int.from_bytes(want[i:i + 4], 'little')
+                                if 0x100000 <= v < 0x2000000 and not v & 3:
+                                    pointers += 1
+                                    continue
+                                pine.write32(o_address + i, v)
+                                given += 1
                 phase_seen['given_at'] = port_frame_given
                 lines.append(f'after the port\'s frame {port_frame}: the port\'s phase change ({port_frame_given}), PCSX2 there first: the '
                              f'game\'s state of the phase\'s start given from the port: {given} word(s), {pointers} '
