@@ -52,8 +52,9 @@ DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-
                    ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',),
                    ('--pcsx2-shot-later', '1'))
 PRUNE_HOURS = 2
-KEEP_RUNS = 40  # run folders kept at least (a test makes up to 9: the port's passes, PCSX2's, the analysis)
-KEEP_CP_KEYS = 4  # checkpoint folders (one per set of options) kept per record, the most recently used
+RAM_MINUTES = 30  # (19/12) the memories of PCSX2's runs and of the traces' passes, kept that long
+KEEP_RUNS = 20  # (19/12: 40, the disk full: the trace runs hold 30 memories of 32 MB each) run folders kept at least (a test makes up to 9: the port's passes, PCSX2's, the analysis)
+KEEP_CP_KEYS = 2  # (19/12: 4, the disk full) checkpoint folders (one per set of options) kept per record, the most recently used
 KEEP_RESULTS = 3  # a record's results kept: the newest and the 2 before (replay_<record>.<date>)
 PADTABLE_WINDOW = 3  # padtable: the frames each way whose entries are kept written
 # The table's size (16/12, test 601: the stub and table at 0x1d7fe00, thought free, overwritten by the game at the
@@ -381,6 +382,26 @@ def prune_runs(runs):
             continue
         shutil.rmtree(path, ignore_errors=True)
         gone += 1
+    # (19/12, Harry: the disk full) the memories of PCSX2's runs and of the traces' passes (32 MB a frame, up to 60 a
+    # run) not kept past RAM_MINUTES: nothing reads them after their test; the port's cached passes keep theirs
+    ram_limit = time.time() - RAM_MINUTES * 60
+    for f in os.listdir(runs):
+        path = os.path.join(runs, f)
+        ram = os.path.join(path, 'ram')
+        if (os.path.isdir(ram) and ('-pcsx2-' in f or '-cause-' in f) and os.path.normpath(path) not in
+                {os.path.normpath(v.get('run', '')) for v in cache.values()} and os.path.getmtime(path) < ram_limit):
+            shutil.rmtree(ram, ignore_errors=True)
+            gone += 1
+    # the checkpoints of the old layout, files straight in a record's folder (before one folder per key, 15/12)
+    if os.path.isdir(cps):
+        for r in os.listdir(cps):
+            rp = os.path.join(cps, r)
+            if os.path.isdir(rp):
+                for f in os.listdir(rp):
+                    fp = os.path.join(rp, f)
+                    if os.path.isfile(fp) and f.endswith(('.p2s', '.ram', '.pickle')):
+                        os.remove(fp)
+                        gone += 1
     # the cache's entries whose pass is gone
     alive = {k: v for k, v in cache.items() if os.path.isdir(v.get('run', ''))}
     if len(alive) != len(cache):
