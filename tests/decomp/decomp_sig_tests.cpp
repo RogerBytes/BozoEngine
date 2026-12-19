@@ -8,6 +8,7 @@
 //   bozo-decomp-sig-tests --all <elf>      every function symbol as `decomp_sig.py <elf> --all` prints it
 #include "bozo/decomp/shared.h"
 #include "shared_check.h"
+#include "engine_stubs.h"
 
 #include <cinttypes>
 #include <cstdio>
@@ -214,6 +215,27 @@ namespace
                   bound[0].address == 0x100000 && bound[1].address == 0x300040 && bound[0].refs[0].value == 0x200000 &&
                   bound[1].refs[0].value == 0x123450 && bound[1].refs[1].value == 0x5280A0,
               "bind: one routine at every function with its signature, each with its own references");
+
+        // A game with no gp (built -G0, as VP2S: r28 an ordinary register): A's `lw v1, 8(gp)` is no global there, so
+        // A never binds, with the image's gp 0 or with noGp; C (no gp reference) still does.
+        Image noGp = game;
+        noGp.gp = 0;
+        BindOptions g;
+        g.routines = &routineC;
+        std::vector<std::string> gpNotes;
+        g.notes = &gpNotes;
+        bound = bindShared(noGp, cands, g);
+        check(bound.size() == 1 && bound[0].address == 0x140000 && gpNotes.size() == 1 &&
+                  gpNotes[0].find("no gp") != std::string::npos,
+              "bind: gp 0: a function with gp references does not bind, with a note");
+        gpNotes.clear();
+        g.noGp = true;
+        bound = bindShared(game, cands, g);
+        check(bound.size() == 1 && bound[0].address == 0x140000 && gpNotes.size() == 1,
+              "bind: noGp: a function with gp references does not bind, with a note");
+        g.noGp = false;
+        bound = bindShared(game, cands, g);
+        check(bound.size() == 2, "bind: with a gp, both bind");
     }
 
     // ---- Tail-call forms, and every masked field read through the table ----------------------------------------

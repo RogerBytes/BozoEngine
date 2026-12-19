@@ -648,6 +648,20 @@ namespace bozo::decomp
                 note("0x%08x %s: a jump table not found%s", c.address, r->name);
                 continue;
             }
+            // A game with no gp (built -G0, as VP2S: no gp set up, r28 an ordinary register): a load or addiu from
+            // r28 is not a global, and masking it would bind a routine that reads another address.
+            if (image.gp == 0 || options.noGp)
+            {
+                bool gpRef = false;
+                for (const Reference &ref : s.refs)
+                    gpRef = gpRef || ref.kind == RefKind::gp;
+                if (gpRef)
+                {
+                    note("0x%08x %s: gp-relative references in a game with no gp (r28 an ordinary register)%s",
+                         c.address, r->name);
+                    continue;
+                }
+            }
             if (r->refKinds && refKinds(s.refs) != r->refKinds)
             {
                 note("0x%08x %s: its references are not the routine's (%s)", c.address, r->name, refKinds(s.refs).c_str());

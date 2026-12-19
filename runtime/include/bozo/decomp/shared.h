@@ -101,7 +101,8 @@ namespace bozo::decomp
 
     // ---- Signatures and binding (runtime/decomp/bind.cpp) ---------------------------------------------------------
     // The game's original image (never a patched one): its loaded segments, and its gp (the _gp symbol, or what its
-    // entry code loads; 0 when unknown, then gp references hold the bare offset).
+    // entry code loads; 0 when none or unknown: a scan then gives gp references the bare offset, and bindShared binds no
+    // function that has one).
     struct Segment
     {
         uint32_t address;
@@ -111,6 +112,7 @@ namespace bozo::decomp
     struct Image
     {
         std::vector<Segment> segments;
+        // 0: none (a -G0 game such as VP2S, or unknown): then no function with gp references binds (BindOptions::noGp).
         uint32_t gp = 0;
         // The word at an address, if a segment holds all 4 bytes.
         bool word(uint32_t address, uint32_t &out) const;
@@ -162,6 +164,9 @@ namespace bozo::decomp
         // The port's bozo_tail_call sites. A bound function's `tail` reference that matches one gets
         // TailForm::dispatcher; every other one is direct.
         std::vector<TailCallSite> tailCallSites;
+        // The game has no gp (built -G0, as VP2S: r28 is an ordinary register there). With this, or with the image's
+        // gp 0 (unknown), a candidate whose references include a gp one never binds (a note says so).
+        bool noGp = false;
         // The routines to bind from; null: the engine's whole library (sharedRoutines()).
         const SharedRoutine *routines = nullptr;
         // Why candidates whose signature matched did not bind (a skip, an undeclared patch, an unresolved table, two

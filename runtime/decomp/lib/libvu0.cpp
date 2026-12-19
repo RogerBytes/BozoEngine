@@ -61,7 +61,7 @@ namespace bozo::decomp::lib
     // From DC 0x121588 sceVu0ApplyMatrix.
     SHARED_ROUTINE(sceVu0ApplyMatrix, SHARED_SIG(0x607f6053890641e8ull, 0x2c), leaf, none, "")
     {
-        *call.quad(0) = apply(*decomp::Ptr<Mat4>{call.ram, call.arg(1) & ~15u}, *call.quad(2));
+        *call.quad(0) = apply(call.mem<Mat4>(call.arg(1) & ~15u), *call.quad(2));
     }
 
     // void sceVu0CopyMatrix(sceVu0FMATRIX to, sceVu0FMATRIX from), through a2, a3, t0, t1 (left holding the rows).
@@ -75,9 +75,9 @@ namespace bozo::decomp::lib
     // From DC 0x1235d0 MulMatrix__FPA4_fPA4_fPA4_f.
     SHARED_ROUTINE(MulMatrix__FPA4_fPA4_fPA4_f, SHARED_SIG(0x33a54af0bb5eb314ull, 0x78), leaf, none, "")
     {
-        const Mat4 a = *decomp::Ptr<Mat4>{call.ram, call.arg(1) & ~15u}, b = *decomp::Ptr<Mat4>{call.ram, call.arg(2) & ~15u};
+        const Mat4 a = call.mem<Mat4>(call.arg(1) & ~15u), b = call.mem<Mat4>(call.arg(2) & ~15u);
         const Mat4 out = multiply(a, b);
-        *decomp::Ptr<Mat4>{call.ram, call.arg(0) & ~15u} = out;
+        call.mem<Mat4>(call.arg(0) & ~15u) = out;
         // The original works in VU0 registers and leaves them: a's rows in vf1-vf4, b's in vf5-vf8, the product's in
         // vf20-vf23. A later routine stores vf22 whole after a partial write (trance_normal's normal takes its w): the
         // product's third row's w reaches the collision polygons (the gallery25 scenario's ten words at 0x3C + 0x50 i).
@@ -95,17 +95,17 @@ namespace bozo::decomp::lib
     // From DC 0x13b3e0 StretchBind2__FPfPfPf.
     SHARED_ROUTINE(StretchBind2__FPfPfPf, SHARED_SIG(0xd801845e516a190cull, 0x64), leaf, none, "")
     {
-        Vec4 &a = *call.quad(0), &b = *call.quad(1);
+        const uint32_t qa = call.quad(0).address(), qb = call.quad(1).address();
         const Vec4 k = *call.quad(2);
-        const Vec4 d = sub(a, b);
+        const Vec4 d = sub(*call.quad(0), *call.quad(1));
         // |d|^2 in VU0's accumulator: x*x, then + y*y, then + z*z.
         const float length2 = vu::madd(vu::madd(vu::mul(d.x, d.x), vu::add(0.0f, d.y), d.y), vu::add(0.0f, d.z), d.z);
         const float s = vu::rsqrt(k.x, length2);
         for (int i = 0; i < 3; ++i)
         {
             const float stretch = vu::msub(vu::add(d[i], 0.0f), d[i], s);
-            a[i] = vu::msub(vu::add(a[i], 0.0f), stretch, k.y);
-            b[i] = vu::madd(vu::add(b[i], 0.0f), stretch, k.z);
+            call.write<float>(qa + 4 * i, vu::msub(vu::add(call.read<float>(qa + 4 * i), 0.0f), stretch, k.y));
+            call.write<float>(qb + 4 * i, vu::madd(vu::add(call.read<float>(qb + 4 * i), 0.0f), stretch, k.z));
         }
     }
 
@@ -113,9 +113,9 @@ namespace bozo::decomp::lib
     {
         uint64_t sx(uint32_t v) { return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(v))); }
         int64_t sd(uint64_t v) { return static_cast<int64_t>(v); }
-        uint32_t &word(const Call &call, uint32_t a) { return *Ptr<uint32_t>{call.ram, a}; }
-        uint64_t &dword(const Call &call, uint32_t a) { return *Ptr<uint64_t>{call.ram, a}; }
-        Mat4 &matrix(const Call &call, int arg) { return *Ptr<Mat4>{call.ram, call.arg(arg) & ~15u}; }
+        Mem<uint32_t> word(const Call &call, uint32_t a) { return call.mem<uint32_t>(a); }
+        Mem<uint64_t> dword(const Call &call, uint32_t a) { return call.mem<uint64_t>(a); }
+        Mem<Mat4> matrix(const Call &call, int arg) { return call.mem<Mat4>(call.arg(arg) & ~15u); }
 
         // libvu0's 4x4 transposition through the MMI (pextlw, pextuw, pcpyld, pcpyud on a0's rows in t0-t3, the
         // interleaved halves in t4-t7): what it leaves in t0-t7, given the four rows it read.
@@ -159,7 +159,7 @@ namespace bozo::decomp::lib
     SHARED_ROUTINE(sceVu0InversMatrix, SHARED_SIG(0xd5df57267c7801b7ull, 0x6c), leaf, none, "") { inverseMatrix(call, call.arg(0), call.arg(1)); }
     void inverseMatrix(const Call &call, uint32_t outAddress, uint32_t mAddress)
     {
-        Mat4 m = *Ptr<Mat4>{call.ram, mAddress & ~15u};
+        Mat4 m = call.mem<Mat4>(mAddress & ~15u);
         const Vec4 t = m.row[3];
         m.row[3] = {0.0f, 0.0f, 0.0f, t.w};
         const Mat4 r = transposeLeaving(call, m, false);
@@ -167,8 +167,7 @@ namespace bozo::decomp::lib
         for (int i = 0; i < 3; ++i)
             last[i] = vu::sub(0.0f, vu::madd(vu::madd(vu::mul(r.row[0][i], t.x), r.row[1][i], t.y), r.row[2][i], t.z));
         last.w = t.w;
-        Mat4 &out = *Ptr<Mat4>{call.ram, outAddress & ~15u};
-        out.row[0] = r.row[0], out.row[1] = r.row[1], out.row[2] = r.row[2], out.row[3] = last;
+        call.mem<Mat4>(outAddress & ~15u) = Mat4{{r.row[0], r.row[1], r.row[2], last}};
     }
 
     // void sceVu0TransMatrix(sceVu0FMATRIX out, sceVu0FMATRIX m, float *t): m moved by t (x, y, z), through t0-t2
@@ -178,9 +177,8 @@ namespace bozo::decomp::lib
     {
         const Mat4 m = matrix(call, 1);
         const Vec4 t = *call.quad(2);
-        Mat4 &out = matrix(call, 0);
-        out.row[0] = m.row[0], out.row[1] = m.row[1], out.row[2] = m.row[2];
-        out.row[3] = {vu::add(m.row[3].x, t.x), vu::add(m.row[3].y, t.y), vu::add(m.row[3].z, t.z), m.row[3].w};
+        matrix(call, 0) = Mat4{{m.row[0], m.row[1], m.row[2],
+                                {vu::add(m.row[3].x, t.x), vu::add(m.row[3].y, t.y), vu::add(m.row[3].z, t.z), m.row[3].w}}};
         for (int i = 0; i < 3; ++i)
             call.leaveQuad(7 + i, &m.row[i]);
     }
@@ -205,7 +203,7 @@ namespace bozo::decomp::lib
             for (int i = 0; i < 4; ++i)
                 call.leaveVf(10 + i, &m.row[i]);
             call.leave(7, call.arg(3) - 1);
-            p = *Ptr<Vec4>{call.ram, call.arg(2) & ~15u};
+            p = call.mem<Vec4>(call.arg(2) & ~15u);
             call.leaveVf(16, &p);
         }
         for (;;)
@@ -214,8 +212,8 @@ namespace bozo::decomp::lib
             call.leaveVf(17, &q);
             const uint32_t left = call.arg(3) - 1, out = call.arg(0) + 16, in = call.arg(2) + 16;
             call.leave(7, left), call.leave(4, out), call.leave(6, in);
-            *Ptr<Vec4>{call.ram, (out - 16) & ~15u} = q;
-            p = *Ptr<Vec4>{call.ram, in & ~15u};
+            call.mem<Vec4>((out - 16) & ~15u) = q;
+            p = call.mem<Vec4>(in & ~15u);
             call.leaveVf(16, &p);
             if (static_cast<int32_t>(left) < 0)
                 break;
@@ -229,10 +227,9 @@ namespace bozo::decomp::lib
     // From DC 0x1220c8 sceVu0CopyVectorXYZ. Matches TMB 0x1daf88 mathfCopyVector__FP8_fvectorT0.
     SHARED_ROUTINE(sceVu0CopyVectorXYZ, SHARED_SIG(0x6ba7363327ae79b8ull, 0x1c), leaf, none, "")
     {
-        const float *from = reinterpret_cast<const float *>(at(call.ram, call.arg(1), 12));
-        float *to = reinterpret_cast<float *>(at(call.ram, call.arg(0), 12));
-        const float x = from[0], y = from[1], z = from[2];
-        to[0] = x, to[1] = y, to[2] = z;
+        const uint32_t from = call.arg(1), to = call.arg(0);
+        const float x = call.read<float>(from), y = call.read<float>(from + 4), z = call.read<float>(from + 8);
+        call.write<float>(to, x), call.write<float>(to + 4, y), call.write<float>(to + 8, z);
         call.leaveF(0, z), call.leaveF(1, y);
     }
 
@@ -262,7 +259,7 @@ namespace bozo::decomp::lib
     // From DC 0x12a300 pre_trance_normal__FPA4_f.
     SHARED_ROUTINE(pre_trance_normal__FPA4_f, SHARED_SIG(0xad24bf61e2031d3cull, 0x18), leaf, none, "")
     {
-        const Mat4 &m = matrix(call, 0);
+        const Mat4 m = matrix(call, 0);
         for (int i = 0; i < 4; ++i)
             call.leaveVf(10 + i, &m.row[i]);
     }
@@ -347,7 +344,7 @@ namespace bozo::decomp::lib
         auto &r = call.ctx->r;
         auto d = [&](int to, uint64_t v) { r[to].ud[0] = v; };
         auto sx = [](uint32_t v) { return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(v))); };
-        auto at64 = [&](uint32_t o) -> uint64_t & { return *Ptr<uint64_t>{call.ram, call.sp() + o}; };
+        auto at64 = [&](uint32_t o) { return call.mem<uint64_t>(call.sp() + o); };
         auto sp = [&] { return r[29].ud[0]; };
         switch (call.fromOffset())
         {
@@ -454,11 +451,11 @@ namespace bozo::decomp::lib
             Mat4 m;
             for (int i = 0; i < 4; ++i)
                 std::memcpy(&m.row[i], &vf[6 + i], 16);
-            Vec4 p = *Ptr<Vec4>{call.ram, r[5].uw[0] & ~15u};
+            Vec4 p = call.mem<Vec4>(r[5].uw[0] & ~15u);
             call.leaveVf(4, &p);
             const Vec4 q = apply(m, p);
             call.leaveVf(5, &q);
-            *Ptr<Vec4>{call.ram, r[4].uw[0] & ~15u} = q;
+            call.mem<Vec4>(r[4].uw[0] & ~15u) = q;
         }
         r[7].ud[0] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(r[7].uw[0] - 1)));
         r[5].ud[0] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(r[5].uw[0] + 16)));
@@ -656,10 +653,10 @@ namespace bozo::decomp::lib
     {
         auto &vf = call.ctx->vu0_vf;
         auto &r = call.ctx->r;
-        lq(call.ram, r[5].uw[0], &vf[15]);
-        lq(call.ram, r[6].uw[0], &vf[16]);
+        call.readQuad(r[5].uw[0], &vf[15]);
+        call.readQuad(r[6].uw[0], &vf[16]);
         bozo::vu0::max(vf[18], vf[15], vf[16], 15);
-        sq(call.ram, r[4].uw[0], &vf[18]);
+        call.writeQuad(r[4].uw[0], &vf[18]);
         return;
     }
 
@@ -669,12 +666,12 @@ namespace bozo::decomp::lib
     {
         auto &vf = call.ctx->vu0_vf;
         auto &r = call.ctx->r;
-        lq(call.ram, r[5].uw[0], &vf[15]);
-        lq(call.ram, r[6].uw[0], &vf[16]);
-        lq(call.ram, r[7].uw[0], &vf[17]);
+        call.readQuad(r[5].uw[0], &vf[15]);
+        call.readQuad(r[6].uw[0], &vf[16]);
+        call.readQuad(r[7].uw[0], &vf[17]);
         bozo::vu0::max(vf[18], vf[15], vf[16], 15);
         bozo::vu0::max(vf[19], vf[18], vf[17], 15);
-        sq(call.ram, r[4].uw[0], &vf[19]);
+        call.writeQuad(r[4].uw[0], &vf[19]);
         return;
     }
 
@@ -684,10 +681,10 @@ namespace bozo::decomp::lib
     {
         auto &vf = call.ctx->vu0_vf;
         auto &r = call.ctx->r;
-        lq(call.ram, r[5].uw[0], &vf[15]);
-        lq(call.ram, r[6].uw[0], &vf[16]);
+        call.readQuad(r[5].uw[0], &vf[15]);
+        call.readQuad(r[6].uw[0], &vf[16]);
         bozo::vu0::mini(vf[18], vf[15], vf[16], 15);
-        sq(call.ram, r[4].uw[0], &vf[18]);
+        call.writeQuad(r[4].uw[0], &vf[18]);
         return;
     }
 
@@ -698,14 +695,14 @@ namespace bozo::decomp::lib
         auto &vf = call.ctx->vu0_vf;
         auto &acc = call.ctx->vu0_acc;
         auto &r = call.ctx->r;
-        lq(call.ram, r[5].uw[0], &vf[15]);
-        lq(call.ram, r[6].uw[0], &vf[16]);
-        lq(call.ram, r[7].uw[0], &vf[17]);
+        call.readQuad(r[5].uw[0], &vf[15]);
+        call.readQuad(r[6].uw[0], &vf[16]);
+        call.readQuad(r[7].uw[0], &vf[17]);
         bozo::vu0::sub(call.ctx, vf[10], vf[16], vf[15], 15);
         bozo::vu0::sub(call.ctx, vf[11], vf[17], vf[15], 15);
         bozo::vu0::opmula(call.ctx, acc, vf[10], vf[11]);
         bozo::vu0::opmsub(call.ctx, vf[12], acc, vf[11], vf[10]);
-        sq(call.ram, r[4].uw[0], &vf[12]);
+        call.writeQuad(r[4].uw[0], &vf[12]);
         return;
     }
 

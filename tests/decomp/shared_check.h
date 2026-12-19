@@ -20,6 +20,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -77,6 +78,9 @@ namespace bozo::decomp::testing
         bool jumpGuest(const Call &, uint32_t callee) override { return log(Event::jumpGuest, callee); }
         bool jump(const Call &, uint32_t target) override { return log(Event::jump, target); }
         bool native(const Call &, uint32_t pc) override { return log(Event::native, pc); }
+        // The ranges the routine reported written (Port::wrote), in order.
+        std::vector<std::pair<uint32_t, uint32_t>> writes;
+        void wrote(uint32_t address, uint32_t size) override { writes.push_back({address, size}); }
 
     private:
         bool log(Event::Kind k, uint32_t target)
@@ -111,6 +115,77 @@ namespace bozo::decomp::testing
         call.flushWrites();
         e.events = std::move(port.events);
         return e;
+    }
+
+    // A guest address's byte in the flat memory (RAM, its mirrors folded, then the scratchpad), as at() finds it with
+    // no native hook; -1: neither (a wild address).
+    inline int64_t flatOffset(uint32_t address)
+    {
+        uint32_t a = address;
+        if (a >= 0x20000000u && a < 0x40000000u)
+            a &= 0x0FFFFFFFu;
+        else if (a >= 0x80000000u && a < 0xC0000000u)
+            a &= 0x1FFFFFFFu;
+        if (a < bozo::kRamSize)
+            return a;
+        if (a - bozo::kScratchpadAt < bozo::kScratchpadSize)
+            return bozo::kScratchpadInFlat + (a - bozo::kScratchpadAt);
+        return -1;
+    }
+
+    // What a run wrote against what it reported (spec section 5: every store reported through Port::wrote, batched
+    // per routine call, before it returns).
+    struct WriteCheck
+    {
+        size_t changed = 0;     // bytes of the flat memory the run changed
+        size_t missed = 0;      // of those, bytes no reported range covers (must be 0)
+        size_t reported = 0;    // bytes of the flat memory the reported ranges cover
+        size_t unchanged = 0;   // of those, bytes the run left as they were (a store of the value already there)
+        uint32_t firstMissed = 0; // the first missed byte's flat offset
+    };
+    inline WriteCheck checkWrites(const SharedRoutine &routine, const Binding &binding, const Setup &setup)
+    {
+        const size_t flat = bozo::kRamSize + bozo::kScratchpadSize;
+        std::unique_ptr<uint8_t, void (*)(void *)> ram{static_cast<uint8_t *>(std::calloc(1, flat)), std::free};
+        auto ctx = std::make_unique<R5900Context>();
+        RecordingPort port;
+        Call call;
+        call.ram = ram.get();
+        call.ctx = ctx.get();
+        call.rt = nullptr;
+        call.port = &port;
+        call.binding = &binding;
+        ctx->r[29].ud[0] = 0x01F00000;
+        if (setup)
+            setup(call);
+        port.writes.clear();
+        std::vector<uint8_t> before(ram.get(), ram.get() + flat);
+        routine.body(call);
+        call.flushWrites();
+        std::vector<uint8_t> covered(flat, 0);
+        for (const auto &[address, size] : port.writes)
+            for (uint32_t i = 0; i < size; ++i)
+            {
+                const int64_t o = flatOffset(address + i);
+                if (o >= 0)
+                    covered[static_cast<size_t>(o)] = 1;
+            }
+        WriteCheck w;
+        const uint8_t *after = ram.get();
+        for (size_t i = 0; i < flat; ++i)
+        {
+            const bool changed = before[i] != after[i];
+            w.changed += changed;
+            if (changed && !covered[i])
+            {
+                if (!w.missed)
+                    w.firstMissed = static_cast<uint32_t>(i);
+                ++w.missed;
+            }
+            if (covered[i])
+                ++w.reported, w.unchanged += !changed;
+        }
+        return w;
     }
 
     inline bool sameEffects(const Effects &a, const Effects &b)

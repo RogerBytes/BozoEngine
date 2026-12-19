@@ -63,7 +63,7 @@ table. The kinds:
   per use: two loads of one global are two references; the `lui` itself is not numbered);
 - `hi`: a `lui` that no `%lo` use completes (a float constant, a 64 KB-aligned address): its immediate << 16;
 - `gp`: a load, store or `addiu` from `$gp`: gp + offset (gp: the ELF's `_gp`, or what its entry code loads; 0 when
-  unknown, the bare offset);
+  unknown, the bare offset; a game with no gp never binds a function that has one: section 4);
 - `callee`: a `jal`'s target; `tail`: a `j`'s target outside the function (a tail call); `label`: a `j`'s target
   inside it.
 
@@ -132,6 +132,9 @@ The options:
 - two different routines registering one signature are a mistake in the library: `sharedRegistryErrors()` reports
   them (a port calls it at startup and fails on any; the engine's test checks the library), and the binder binds
   neither;
+- **no gp**: a game built `-G0` (VP2S) sets up no gp, and r28 is an ordinary register there: a load or `addiu` from it
+  is not a global, and masking it would bind a routine that reads another address. With `noGp`, or the image's gp 0
+  (none or unknown), a candidate whose references include a `gp` one never binds (a note says so);
 - `notes`: why each matching candidate did not bind, and the tail-call sites that matched nothing.
 
 `TMB_DECOMP_SHARED=0` (and the DC/VP2S equivalents) turns sharing off for a check.
@@ -168,9 +171,22 @@ the check policy stays the port's.
 **Writes into guest RAM.** A port that moves game state out of RAM (VP2S's native records) must hear of every range a
 shared routine writes (memcpy, memset, a disc read into a buffer): `Call` reports each store range through the port's
 `wrote(address, size)` hook, batched per routine call, before the routine returns. Ports that need nothing leave it
-empty. `call.write`, `writeQuad`, `copy` and `fill` report their ranges; a routine writing through a view (`Ptr`,
-`quad`) reports the range itself (`call.wrote`). The port's core calls `call.flushWrites()` after the body (and
-before a guest call).
+empty. A routine reaches guest memory only through `Call`, and every store `Call` makes is reported as it is made:
+`call.mem<T>(address)` (the value in place: read on conversion, written and reported on assignment, compound
+assignment or increment; the libraries' `word`/`half`/`byte`/`dword` helpers return it), `write`, `writeQuad`, `copy`,
+`fill`, `*call.quad(i)` / `*call.ptr<T>(i)` (a `Mem` too: `->` only reads), the unaligned stores (`swl`/`swr`/`sdl`/
+`sdr`: the aligned word or doubleword) and the frames' saves (`open`, `open64`). The library's sources never name
+`call.ram`, `call.rt`, a `Ptr`, `sq` or `at()` (`decomp_lib` checks it). `Call` reports the batch before any guest
+call, tail call, jump, syscall, break or `ei`/`di` (the callee may read what was written), and the port's core calls
+`call.flushWrites()` after the body.
+
+**The engine's entry points.** The original's `syscall`, `break`, `mfc0`/`mtc0`, `ei`/`di`, the `lw`/`sw` of a hardware
+register (INTC_STAT) and `cfc2`/`ctc2` of VU0's control registers are made through `Call` (`syscall`, `breakpoint`,
+`cop0Read`, `cop0Write`, `setInterrupts`, `ioRead32`, `ioWrite32`, `vu0ControlRead`, `vu0ControlWrite`), which asks the
+port's hooks of the same names. Their defaults call the engine exactly as the generated code does (`bozo_syscall`,
+`bozo_break`, `bozo_cop0_read`/`write`, `bozo_set_interrupts`, `bozo::load`/`store` through the memory map,
+`bozo::vu0::readControl`/`writeControl`); a port overrides one to observe or redirect it. The routine sets `ctx->pc`
+first where the generated code does.
 
 Exactness rules, learned the hard way:
 
@@ -209,14 +225,17 @@ Exactness rules, learned the hard way:
 
 - the engine's tests (`tests/decomp/decomp_sig_tests.cpp`, ctest `decomp_sig`): masking, references, jump tables and
   the binder's rules on hand-made MIPS sequences, with `decomp_sig.py`'s hashes (one routine bound at two functions,
-  tail-call forms by site, the registry's duplicate check, and `checkFollowsTable` passing a routine that reads every
+  tail-call forms by site, the no-gp rule, the registry's duplicate check, and `checkFollowsTable` passing a routine
+  that reads every
   field through the table and catching one with SyncDCache's constants typed in); with `-DBOZO_TEST_ELF=<elf>`,
   `decomp_sig_elf` (TMB's library functions' golden signatures, when it is TMB's US ELF) and `decomp_sig_python`
   (every function symbol hashed by `bind.cpp` and `decomp_sig.py`: the same lines);
 - the library's test (`tests/decomp/decomp_lib_tests.cpp`, ctest `decomp_lib`: the registry has no mistakes and every
-  routine its `refKinds`); with `-DBOZO_TEST_ELF_DC=<DC's SCUS_971.11>`, `decomp_lib_dc`: every routine binds in DC's
+  routine its `refKinds`; the sources reach memory and the engine only through `Call`; samples (memmove, memclr,
+  `_sprintf_r`, the VU0 matrix and vector routines) run on poisoned memory report exactly the bytes they change); with `-DBOZO_TEST_ELF_DC=<DC's SCUS_971.11>`, `decomp_lib_dc`: every routine binds in DC's
   ELF (with DC's `bozo_tail_call` sites, its start-up code as candidates) with the kinds its body was written for, the
-  count that binds in TMB's (`BOZO_TEST_ELF`), and every routine through `checkFollowsTable` under DC's table and
+  count that binds in TMB's (`BOZO_TEST_ELF`), every routine over 8 random states under DC's table with each byte it
+  changes in a range it reported (`Port::wrote`), and every routine through `checkFollowsTable` under DC's table and
   TMB's (where it binds there) or DC's with every reference moved, over 32 random states: a reference that no state
   shows read must be read through the table in the routine's source (`call.ref(n)`, `hi`, `lo`, `callee`,
   `tailCallRef`), the static half of the rule for paths random states do not reach;

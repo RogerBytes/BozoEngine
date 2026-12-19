@@ -82,15 +82,15 @@ namespace bozo::decomp::lib
     // sceVu0CopyVector(to, from): 16 bytes, through a2 (left holding them).
     inline void copyVector(const decomp::Call &call, uint32_t to, uint32_t from)
     {
-        const Vec4 v = *decomp::Ptr<Vec4>{call.ram, from & ~15u};
-        *decomp::Ptr<Vec4>{call.ram, to & ~15u} = v;
+        const Vec4 v = call.mem<Vec4>(from & ~15u);
+        call.mem<Vec4>(to & ~15u) = v;
         call.leaveQuad(6, &v);
     }
     // sceVu0CopyMatrix's work: through a2, a3, t0, t1, left holding the rows.
     inline void copyMatrix(const decomp::Call &call, uint32_t to, uint32_t from)
     {
-        const Mat4 m = *decomp::Ptr<Mat4>{call.ram, from & ~15u};
-        *decomp::Ptr<Mat4>{call.ram, to & ~15u} = m;
+        const Mat4 m = call.mem<Mat4>(from & ~15u);
+        call.mem<Mat4>(to & ~15u) = m;
         for (int i = 0; i < 4; ++i)
             call.leaveQuad(6 + i, &m.row[i]);
     }

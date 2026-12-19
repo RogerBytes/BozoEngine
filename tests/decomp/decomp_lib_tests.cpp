@@ -25,6 +25,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <set>
@@ -34,27 +36,7 @@
 using namespace bozo::decomp;
 using namespace bozo::decomp::testing;
 
-// The engine's entry points a routine calls directly (kernel calls, COP0, interrupts, I/O registers): the test
-// links no runtime, so they are answered here, the same in every run.
-namespace
-{
-    uint32_t g_answers = 0;
-    uint8_t g_wild[0x10000];
-}
-void bozo_syscall(uint8_t *, R5900Context *ctx, Runtime *, uint32_t code)
-{
-    ctx->r[2].ud[0] = (code + ctx->r[3].uw[0] + ++g_answers) % 3;
-}
-uint32_t bozo_cop0_read(R5900Context *, Runtime *, uint32_t reg) { return reg * 0x1001u; }
-void bozo_set_interrupts(uint8_t *, R5900Context *, Runtime *, bool) {}
-void bozo_break(uint8_t *, R5900Context *, Runtime *, uint32_t) {}
-uint8_t *bozo_memory_slow(uint8_t *, Runtime *, uint32_t address, uint32_t, bool) { return g_wild + (address & 0xFFF0u); }
-uint64_t bozo_io_read(R5900Context *, Runtime *, uint32_t address, uint32_t) { return address * 3u; }
-void bozo_io_write(R5900Context *, Runtime *, uint32_t, uint32_t, uint64_t) {}
-void bozo_io_write128(R5900Context *, Runtime *, uint32_t, const uint64_t *) {}
-void bozo_io_read128(R5900Context *, Runtime *, uint32_t address, uint64_t *out) { out[0] = out[1] = address; }
-uint32_t bozo_vu0_control_read(R5900Context *, Runtime *, uint32_t reg) { return reg * 0x101u; }
-void bozo_vu0_control_write(R5900Context *, Runtime *, uint32_t, uint32_t) {}
+#include "engine_stubs.h"
 
 namespace
 {
@@ -323,6 +305,157 @@ namespace
     }
 }
 
+namespace
+{
+    // ---- Writes: every store reported (spec section 5) ----
+    // The library's sources reach guest memory and the engine only through Call: no raw view, no `ram` or `rt`, no
+    // direct engine call (a store made around Call would not be reported; an engine call around Port could not be
+    // observed or redirected by a port).
+    void sourcesUseCall()
+    {
+#ifdef BOZO_DECOMP_LIB_DIR
+        const char *forbidden[] = {"call.ram", "call.rt", "Ptr<", "decomp::at(", "bozo::load<", "bozo::store<",
+                                   "bozo_syscall", "bozo_break", "bozo_cop0", "bozo_set_interrupts", "bozo_io_",
+                                   "bozo_memory_slow", "bozo::vu0::readControl", "bozo::vu0::writeControl", "bozo::lwl", "bozo::lwr", "bozo::ldl",
+                                   "bozo::ldr", "bozo::swl", "bozo::swr", "bozo::sdl", "bozo::sdr", " lq(", " sq("};
+        for (const char *file : {"clib.cpp", "sdk_2110.cpp", "cxxrt_cw.cpp", "libvu0.cpp", "vector.h"})
+        {
+            std::ifstream f(std::string(BOZO_DECOMP_LIB_DIR) + "/" + file, std::ios::binary);
+            check(static_cast<bool>(f), file);
+            std::string line;
+            for (int n = 1; std::getline(f, line); ++n)
+                for (const char *token : forbidden)
+                    if (line.find(token) != std::string::npos)
+                    {
+                        char what[200];
+                        std::snprintf(what, sizeof what, "%s:%d: %s outside Call", file, n, token);
+                        check(false, what);
+                    }
+        }
+#endif
+    }
+
+    const SharedRoutine *routineNamed(const char *name)
+    {
+        for (const SharedRoutine *r = sharedRoutines(); r; r = r->next)
+            if (std::strcmp(r->name, name) == 0)
+                return r;
+        return nullptr;
+    }
+    // A binding made up from the routine's reference kinds (no ELF): globals in RAM, callees elsewhere.
+    Binding madeUp(const SharedRoutine &r)
+    {
+        Binding b;
+        b.address = 0x100000;
+        b.size = r.signature.length;
+        b.routine = &r;
+        const std::string kinds = r.refKinds ? r.refKinds : "";
+        for (size_t n = 0; n < kinds.size(); ++n)
+        {
+            Reference ref{RefKind::global, static_cast<uint32_t>(4 * n), 0};
+            switch (kinds[n])
+            {
+            case 'g': ref.value = 0x380000 + 0x40 * static_cast<uint32_t>(n), ref.hi = (ref.value + 0x8000u) & 0xFFFF0000u; break;
+            case 'h': ref.kind = RefKind::hi, ref.value = ref.hi = 0x3F800000; break;
+            case 'p': ref.kind = RefKind::gp, ref.value = 0x390000 + 4 * static_cast<uint32_t>(n); break;
+            case 'c': ref.kind = RefKind::callee, ref.value = 0x180000 + 0x40 * static_cast<uint32_t>(n); break;
+            case 't': ref.kind = RefKind::tail, ref.value = 0x180000 + 0x40 * static_cast<uint32_t>(n); break;
+            default: ref.kind = RefKind::label, ref.value = b.address + ref.offset; break;
+            }
+            b.refs.push_back(ref);
+        }
+        return b;
+    }
+    // A state in which every store changes the byte it writes: RAM and the stack 0xA5, every register's bytes small
+    // (none 0xA5), then the routine's arguments and data.
+    Setup poisoned(std::function<void(const Call &)> more)
+    {
+        return [more](const Call &call) {
+            std::memset(call.ram + kFillLo, 0xA5, kFillHi - kFillLo);
+            std::memset(call.ram + 0x1EFF000, 0xA5, 0x2000);
+            for (int i = 1; i < 32; ++i)
+                call.ctx->r[i].ud[0] = call.ctx->r[i].ud[1] = 0x0101010101010101ull * static_cast<uint64_t>(i);
+            for (int i = 0; i < 32; ++i)
+                call.ctx->fu[i] = 0x3F800000u + (static_cast<uint32_t>(i) << 16);
+            call.ctx->r[29].ud[0] = 0x1F00000;
+            call.ctx->r[31].ud[0] = 0x123450;
+            more(call);
+        };
+    }
+    void args(const Call &call, std::initializer_list<uint32_t> a)
+    {
+        int i = 0;
+        for (uint32_t v : a)
+            call.ctx->r[(i < 4 ? 4 : 8) + (i & 3)].ud[0] = v, ++i;
+    }
+    void bytes(const Call &call, uint32_t at, uint32_t n)
+    {
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            const uint8_t v = static_cast<uint8_t>(i * 7 + 1);
+            call.ram[at + i] = v == 0xA5 ? 0x5A : v;
+        }
+    }
+    void floats(const Call &call, uint32_t at, uint32_t n, float first)
+    {
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            const float f = first + static_cast<float>(i);
+            std::memcpy(call.ram + at + 4 * i, &f, 4);
+        }
+    }
+
+    // Samples whose every store changes a byte: the reported ranges must be exactly the bytes that changed.
+    void writesExact()
+    {
+        struct Sample
+        {
+            const char *routine, *what;
+            std::function<void(const Call &)> state;
+            // 0: every store changes its bytes, so the reported bytes are exactly the changed ones. Else the reported
+            // byte count (a float nudged keeps its sign and exponent bytes: those are stored unchanged).
+            size_t reported = 0;
+        };
+        const std::vector<Sample> samples = {
+            {"memmove", "memmove, apart", [](const Call &c) { bytes(c, 0x200000, 77), args(c, {0x300003, 0x200000, 77}); }},
+            {"memmove", "memmove, overlapping upward", [](const Call &c) { bytes(c, 0x200000, 96), args(c, {0x200010, 0x200000, 80}); }},
+            {"memmove", "memmove, overlapping downward", [](const Call &c) { bytes(c, 0x200000, 96), args(c, {0x1FFFF5, 0x200000, 64}); }},
+            {"memclr", "memclr", [](const Call &c) { args(c, {0x300001, 33}); }},
+            {"_sprintf_r", "_sprintf_r (its FILE on the stack, the string's end)",
+             [](const Call &c) { args(c, {0x200000, 0x300000, 0x200100, 0x11, 0x22, 0x33, 0x44, 0x55}); }},
+            {"sceVu0CopyMatrix", "sceVu0CopyMatrix", [](const Call &c) { floats(c, 0x200000, 16, 1.0f), args(c, {0x300000, 0x200000}); }},
+            {"MulMatrix__FPA4_fPA4_fPA4_f", "MulMatrix",
+             [](const Call &c) { floats(c, 0x200000, 32, 1.0f), args(c, {0x300000, 0x200000, 0x200040}); }},
+            {"sceVu0InversMatrix", "sceVu0InversMatrix", [](const Call &c) { floats(c, 0x200000, 16, 2.0f), args(c, {0x300000, 0x200000}); }},
+            {"sceVu0CopyVectorXYZ", "sceVu0CopyVectorXYZ", [](const Call &c) { floats(c, 0x200000, 3, 3.0f), args(c, {0x300004, 0x200000}); }},
+            {"StretchBind2__FPfPfPf", "StretchBind2",
+             [](const Call &c) {
+                 floats(c, 0x300000, 8, 1.0f);
+                 const float k[4] = {0.5f, 0.25f, 0.125f, 0.0f};
+                 std::memcpy(c.ram + 0x200000, k, 16);
+                 args(c, {0x300000, 0x300010, 0x200000});
+             },
+             24}, // x, y, z of a and of b
+        };
+        for (const Sample &s : samples)
+        {
+            const SharedRoutine *r = routineNamed(s.routine);
+            if (!r)
+            {
+                check(false, (std::string(s.routine) + ": not in the library").c_str());
+                continue;
+            }
+            const WriteCheck w = checkWrites(*r, madeUp(*r), poisoned(s.state));
+            char line[256];
+            std::snprintf(line, sizeof line, "writes: %s: %zu bytes changed, %zu reported (%zu missed, %zu reported unchanged)",
+                          s.what, w.changed, w.reported, w.missed, w.unchanged);
+            check(w.changed > 0 && w.missed == 0 && (s.reported ? w.reported == s.reported : w.unchanged == 0), line);
+            if (std::getenv("BOZO_DECOMP_LIB_VERBOSE"))
+                std::printf("  %s\n", line);
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -333,6 +466,8 @@ int main(int argc, char **argv)
     for (const SharedRoutine *r = sharedRoutines(); r; r = r->next, ++routines)
         check(r->refKinds != nullptr, r->name);
     std::printf("%zu shared routines\n", routines);
+    sourcesUseCall();
+    writesExact();
     if (argc < 2)
         return failures ? 1 : 0;
 
@@ -460,6 +595,28 @@ int main(int argc, char **argv)
     std::printf("%zu routines (%zu references) through checkFollowsTable, %d states each: %zu references no state "
                 "reached, each read through the table in its body\n",
                 checked, refsChecked, states, refsInSource);
+
+    // Every routine's stores reported: over random states, under DC's table, each byte the run changed lies in a
+    // range the routine reported (Port::wrote).
+    const int writeStates = std::getenv("BOZO_DECOMP_LIB_WRITE_STATES") ? std::atoi(std::getenv("BOZO_DECOMP_LIB_WRITE_STATES")) : 8;
+    size_t changedTotal = 0, reportedTotal = 0, unchangedTotal = 0, runs = 0;
+    for (const auto &[routine, one] : dcBinding)
+        for (int s = 0; s < writeStates; ++s)
+        {
+            const WriteCheck w = checkWrites(*routine, *one, randomState(0x3E17E000ull + s));
+            ++runs;
+            changedTotal += w.changed, reportedTotal += w.reported, unchangedTotal += w.unchanged;
+            if (w.missed)
+            {
+                char line[200];
+                std::snprintf(line, sizeof line, "%s (state %d): %zu changed bytes not reported (the first at 0x%x)",
+                              routine->name, s, w.missed, w.firstMissed);
+                check(false, line);
+            }
+        }
+    std::printf("writes: %zu runs (%zu routines, %d states each): %zu bytes changed, all reported; %zu bytes reported, "
+                "%zu of them stores of the value already there\n",
+                runs, dcBinding.size(), writeStates, changedTotal, reportedTotal, unchangedTotal);
     if (failures)
         std::printf("%d failures\n", failures);
     return failures ? 1 : 0;

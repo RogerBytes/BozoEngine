@@ -26,11 +26,11 @@ namespace bozo::decomp::lib
     namespace
     {
         int64_t sd(uint64_t v) { return static_cast<int64_t>(v); }
-        uint32_t &word(const Call &call, uint32_t a) { return *Ptr<uint32_t>{call.ram, a}; }
-        uint16_t &half(const Call &call, uint32_t a) { return *Ptr<uint16_t>{call.ram, a}; }
+        Mem<uint32_t> word(const Call &call, uint32_t a) { return call.mem<uint32_t>(a); }
+        Mem<uint16_t> half(const Call &call, uint32_t a) { return call.mem<uint16_t>(a); }
         uint64_t sx(uint32_t v) { return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(v))); }
-        uint8_t &byte(const Call &call, uint32_t a) { return *Ptr<uint8_t>{call.ram, a}; }
-        uint64_t &dword(const Call &call, uint32_t a) { return *Ptr<uint64_t>{call.ram, a}; }
+        Mem<uint8_t> byte(const Call &call, uint32_t a) { return call.mem<uint8_t>(a); }
+        Mem<uint64_t> dword(const Call &call, uint32_t a) { return call.mem<uint64_t>(a); }
     }
 
     // int strcasecmp(const char *, const char *): the names compared, each letter lowered first (the ctype table at
@@ -149,7 +149,7 @@ namespace bozo::decomp::lib
             if (c)
                 goto L_00b0;
         }
-        lq(call.ram, r[16].uw[0], &r[2]);
+        call.readQuad(r[16].uw[0], &r[2]);
         r[7] = bozo::mmi::pcpyld(r[3], r[3]);
         r[8] = bozo::mmi::pcpyld(r[4], r[4]);
         r[3] = bozo::mmi::psubb(r[2], r[7]);
@@ -166,7 +166,7 @@ namespace bozo::decomp::lib
         }
         r[6].ud[0] = sx(r[4].uw[0] + 0x10);
     L_0084:
-        lq(call.ram, r[6].uw[0], &r[2]);
+        call.readQuad(r[6].uw[0], &r[2]);
         r[3] = bozo::mmi::pnor({}, r[2]);
         r[2] = bozo::mmi::psubb(r[2], r[7]);
         r[2] = bozo::mmi::pand(r[2], r[3]);
@@ -273,9 +273,9 @@ namespace bozo::decomp::lib
             if (c)
                 goto L_00e8;
         }
-        lq(call.ram, r[4].uw[0], &r[3]);
+        call.readQuad(r[4].uw[0], &r[3]);
         r[10] = bozo::mmi::pcpyld(r[9], r[9]);
-        lq(call.ram, r[5].uw[0], &r[2]);
+        call.readQuad(r[5].uw[0], &r[2]);
         r[8].ud[0] = sx(call.hi(1));
         r[8].ud[0] = r[8].ud[0] | call.lo(1);
         r[8].ud[0] = r[8].ud[0] << 16;
@@ -301,7 +301,7 @@ namespace bozo::decomp::lib
                 return;
             goto L_0008;
         }
-        lq(call.ram, r[7].uw[0], &r[2]);
+        call.readQuad(r[7].uw[0], &r[2]);
         r[3] = bozo::mmi::pnor({}, r[2]);
         r[2] = bozo::mmi::psubb(r[2], r[10]);
         r[2] = bozo::mmi::pand(r[2], r[3]);
@@ -319,14 +319,14 @@ namespace bozo::decomp::lib
             }
         }
         r[2].ud[0] = r[6].ud[0] < 0x10 ? 1 : 0;
-        lq(call.ram, r[7].uw[0], &r[3]);
+        call.readQuad(r[7].uw[0], &r[3]);
         {
             const bool c = r[2].ud[0] != 0;
             r[8].ud[0] = sx(r[8].uw[0] + 0x10);
             if (c)
                 goto L_0160;
         }
-        lq(call.ram, r[8].uw[0], &r[2]);
+        call.readQuad(r[8].uw[0], &r[2]);
         r[3] = bozo::mmi::psubw(r[3], r[2]);
         r[2] = bozo::mmi::pcpyud(r[3], r[4]);
         r[2].ud[0] = r[2].ud[0] | r[3].ud[0];
@@ -492,7 +492,7 @@ namespace bozo::decomp::lib
         r[7].ud[0] = r[7].ud[0] | call.lo(0);
         r[7].ud[0] = r[7].ud[0] << 16;
         r[7].ud[0] = r[7].ud[0] | call.lo(0);
-        lq(call.ram, r[5].uw[0], &r[3]);
+        call.readQuad(r[5].uw[0], &r[3]);
         r[9] = bozo::mmi::pcpyld(r[7], r[7]);
         r[3] = bozo::mmi::pnor({}, r[3]);
         r[7].ud[0] = sx(call.hi(1));
@@ -513,18 +513,18 @@ namespace bozo::decomp::lib
             if (c)
                 goto L_0164;
         }
-        lq(call.ram, r[5].uw[0], &r[3]);
+        call.readQuad(r[5].uw[0], &r[3]);
         r[6].ud[0] = sx(r[6].uw[0] - 0x10);
         r[5].ud[0] = sx(r[5].uw[0] + 0x10);
         r[2].ud[0] = r[6].ud[0] < 0x10 ? 1 : 0;
-        sq(call.ram, r[7].uw[0], &r[3]);
+        call.writeQuad(r[7].uw[0], &r[3]);
         {
             const bool c = r[2].ud[0] != 0;
             r[7].ud[0] = sx(r[7].uw[0] + 0x10);
             if (c)
                 goto L_0164;
         }
-        lq(call.ram, r[5].uw[0], &r[2]);
+        call.readQuad(r[5].uw[0], &r[2]);
         r[3] = bozo::mmi::pnor({}, r[2]);
         r[2] = bozo::mmi::psubb(r[2], r[9]);
         r[2] = bozo::mmi::pand(r[2], r[3]);
@@ -533,7 +533,7 @@ namespace bozo::decomp::lib
         r[2].ud[0] = r[2].ud[0] | r[3].ud[0];
         if (r[2].ud[0] == 0)
         {
-            lq(call.ram, r[5].uw[0], &r[3]);
+            call.readQuad(r[5].uw[0], &r[3]);
             goto L_0130;
         }
         r[4].ud[0] = r[7].ud[0] + 0;
@@ -991,7 +991,7 @@ namespace bozo::decomp::lib
         if (r[2].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x70);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0074;
         }
     L_0074:
@@ -4161,7 +4161,7 @@ namespace bozo::decomp::lib
         if (r[2].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x48);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_004c;
         }
     L_004c:
@@ -9920,14 +9920,14 @@ namespace bozo::decomp::lib
                 return;
             goto L_0014;
         }
-        r[2].ud[0] = bozo::ldl(call.ram, call.ctx, call.rt, (r[9].uw[0] + 0x7), r[2].ud[0]);
-        r[2].ud[0] = bozo::ldr(call.ram, call.ctx, call.rt, r[9].uw[0], r[2].ud[0]);
-        r[3].ud[0] = bozo::ldl(call.ram, call.ctx, call.rt, (r[9].uw[0] + 0xf), r[3].ud[0]);
-        r[3].ud[0] = bozo::ldr(call.ram, call.ctx, call.rt, (r[9].uw[0] + 0x8), r[3].ud[0]);
-        bozo::sdl(call.ram, call.ctx, call.rt, (r[6].uw[0] + 0x7), r[2].ud[0]);
-        bozo::sdr(call.ram, call.ctx, call.rt, r[6].uw[0], r[2].ud[0]);
-        bozo::sdl(call.ram, call.ctx, call.rt, (r[6].uw[0] + 0xf), r[3].ud[0]);
-        bozo::sdr(call.ram, call.ctx, call.rt, (r[6].uw[0] + 0x8), r[3].ud[0]);
+        r[2].ud[0] = call.ldl((r[9].uw[0] + 0x7), r[2].ud[0]);
+        r[2].ud[0] = call.ldr(r[9].uw[0], r[2].ud[0]);
+        r[3].ud[0] = call.ldl((r[9].uw[0] + 0xf), r[3].ud[0]);
+        r[3].ud[0] = call.ldr((r[9].uw[0] + 0x8), r[3].ud[0]);
+        call.sdl((r[6].uw[0] + 0x7), r[2].ud[0]);
+        call.sdr(r[6].uw[0], r[2].ud[0]);
+        call.sdl((r[6].uw[0] + 0xf), r[3].ud[0]);
+        call.sdr((r[6].uw[0] + 0x8), r[3].ud[0]);
         r[3].ud[0] = sx(word(call, r[9].uw[0] + 0x4));
         r[2].ud[0] = r[6].ud[0] + 0;
         r[4].ud[0] = sx(word(call, r[5].uw[0] + 0x4));
@@ -12034,8 +12034,8 @@ namespace bozo::decomp::lib
             word(call, r[17].uw[0] + 0x4) = 0;
             goto L_009c;
         }
-        r[2].ud[0] = bozo::lwl(call.ram, call.ctx, call.rt, (r[16].uw[0] + 0x3), r[2].ud[0]);
-        r[2].ud[0] = bozo::lwr(call.ram, call.ctx, call.rt, r[16].uw[0], r[2].ud[0]);
+        r[2].ud[0] = call.lwl((r[16].uw[0] + 0x3), r[2].ud[0]);
+        r[2].ud[0] = call.lwr(r[16].uw[0], r[2].ud[0]);
         r[16].ud[0] = sx(r[18].uw[0] + 0x5);
         word(call, r[17].uw[0] + 0x4) = r[2].uw[0];
     L_009c:
@@ -12186,8 +12186,8 @@ namespace bozo::decomp::lib
         call.jumpGuest(r[4].uw[0]); // not a case of the table: the generated code dispatches it
         return;
     L_009c:
-        r[2].ud[0] = bozo::lwl(call.ram, call.ctx, call.rt, (r[16].uw[0] + 0x3), r[2].ud[0]);
-        r[2].ud[0] = bozo::lwr(call.ram, call.ctx, call.rt, r[16].uw[0], r[2].ud[0]);
+        r[2].ud[0] = call.lwl((r[16].uw[0] + 0x3), r[2].ud[0]);
+        r[2].ud[0] = call.lwr(r[16].uw[0], r[2].ud[0]);
         r[16].ud[0] = sx(r[16].uw[0] + 0x4);
         word(call, r[7].uw[0]) = r[2].uw[0];
         goto L_037c;
@@ -12209,8 +12209,8 @@ namespace bozo::decomp::lib
         word(call, r[7].uw[0]) = r[3].uw[0];
         goto L_037c;
     L_00e8:
-        r[3].ud[0] = bozo::lwl(call.ram, call.ctx, call.rt, (r[16].uw[0] + 0x3), r[3].ud[0]);
-        r[3].ud[0] = bozo::lwr(call.ram, call.ctx, call.rt, r[16].uw[0], r[3].ud[0]);
+        r[3].ud[0] = call.lwl((r[16].uw[0] + 0x3), r[3].ud[0]);
+        r[3].ud[0] = call.lwr(r[16].uw[0], r[3].ud[0]);
         r[2].ud[0] = sx(word(call, r[7].uw[0]));
         r[16].ud[0] = sx(r[16].uw[0] + 0x4);
     L_00f8:
@@ -13102,9 +13102,9 @@ namespace bozo::decomp::lib
     L_0150:
         r[2] = bozo::mmi::por({}, {});
         r[9].ud[0] = 0xe;
-        sq(call.ram, (r[18].uw[0] + 0x50), &r[2]);
+        call.writeQuad((r[18].uw[0] + 0x50), &r[2]);
         r[5].ud[0] = sx(0xffff8000);
-        sq(call.ram, (r[18].uw[0] + 0x140), &r[2]);
+        call.writeQuad((r[18].uw[0] + 0x140), &r[2]);
         r[3].ud[0] = 8;
         r[4].ud[0] = dword(call, r[18].uw[0] + 0x50);
         r[2].ud[0] = 8;
@@ -16817,13 +16817,13 @@ namespace bozo::decomp::lib
         }
         r[4].ud[0] = sx(word(call, call.sp() + 0x9c));
         r[5].ud[0] = r[29].ud[0] + 0;
-        sq(call.ram, (call.sp() + 0xc0), &r[6]);
+        call.writeQuad((call.sp() + 0xc0), &r[6]);
         if (call.callGuest(8, call.callee(18), call.at(0x74c))) // __sprint
             return;
     L_074c:
         {
             const bool c = r[2].ud[0] != 0;
-            lq(call.ram, (call.sp() + 0xc0), &r[6]);
+            call.readQuad((call.sp() + 0xc0), &r[6]);
             if (c)
                 goto L_0b84;
         }
@@ -17206,13 +17206,13 @@ namespace bozo::decomp::lib
         }
         r[4].ud[0] = sx(word(call, call.sp() + 0x9c));
         r[5].ud[0] = r[29].ud[0] + 0;
-        sq(call.ram, (call.sp() + 0xc0), &r[6]);
+        call.writeQuad((call.sp() + 0xc0), &r[6]);
         if (call.callGuest(8, call.callee(30), call.at(0xabc))) // __sprint
             return;
     L_0abc:
         {
             const bool c = r[2].ud[0] != 0;
-            lq(call.ram, (call.sp() + 0xc0), &r[6]);
+            call.readQuad((call.sp() + 0xc0), &r[6]);
             if (c)
                 goto L_0b84;
         }
@@ -18528,13 +18528,13 @@ namespace bozo::decomp::lib
         }
         r[4].ud[0] = sx(word(call, call.sp() + 0x1e8));
         r[5].ud[0] = sx(call.sp() + 0x10);
-        sq(call.ram, (call.sp() + 0x220), &r[6]);
+        call.writeQuad((call.sp() + 0x220), &r[6]);
         if (call.callGuest(8, call.callee(27), call.at(0x984))) // __sprint
             return;
     L_0984:
         {
             const bool c = r[2].ud[0] != 0;
-            lq(call.ram, (call.sp() + 0x220), &r[6]);
+            call.readQuad((call.sp() + 0x220), &r[6]);
             if (c)
                 goto L_14d0;
         }
@@ -19682,13 +19682,13 @@ namespace bozo::decomp::lib
         }
         r[4].ud[0] = sx(word(call, call.sp() + 0x1e8));
         r[5].ud[0] = sx(call.sp() + 0x10);
-        sq(call.ram, (call.sp() + 0x220), &r[6]);
+        call.writeQuad((call.sp() + 0x220), &r[6]);
         if (call.callGuest(8, call.callee(72), call.at(0x1404))) // __sprint
             return;
     L_1404:
         {
             const bool c = r[2].ud[0] != 0;
-            lq(call.ram, (call.sp() + 0x220), &r[6]);
+            call.readQuad((call.sp() + 0x220), &r[6]);
             if (c)
                 goto L_14d0;
         }
@@ -20805,7 +20805,7 @@ namespace bozo::decomp::lib
         if (r[8].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x190);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0194;
         }
     L_0194:
@@ -20865,7 +20865,7 @@ namespace bozo::decomp::lib
         if (r[7].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x240);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0244;
         }
     L_0244:
@@ -20904,7 +20904,7 @@ namespace bozo::decomp::lib
         if (r[7].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x2a0);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_02a4;
         }
     L_02a4:
@@ -20945,7 +20945,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x300);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0304;
         }
     L_0304:
@@ -20983,7 +20983,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x358);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_035c;
         }
     L_035c:
@@ -21111,7 +21111,7 @@ namespace bozo::decomp::lib
         if (r[6].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x4b0);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_04b4;
         }
     L_04b4:
@@ -21151,7 +21151,7 @@ namespace bozo::decomp::lib
         if (r[6].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x510);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0514;
         }
     L_0514:
@@ -21344,7 +21344,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0xb0);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_00b4;
         }
     L_00b4:
@@ -21384,7 +21384,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x110);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0114;
         }
     L_0114:
@@ -21435,7 +21435,7 @@ namespace bozo::decomp::lib
         if (r[9].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x184);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0188;
         }
     L_0188:
@@ -21496,7 +21496,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x23c);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0240;
         }
     L_0240:
@@ -21537,7 +21537,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x2a0);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_02a4;
         }
     L_02a4:
@@ -21590,7 +21590,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x324);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0328;
         }
     L_0328:
@@ -21630,7 +21630,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x380);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0384;
         }
     L_0384:
@@ -21745,7 +21745,7 @@ namespace bozo::decomp::lib
         if (r[6].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x4b0);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_04b4;
         }
     L_04b4:
@@ -21785,7 +21785,7 @@ namespace bozo::decomp::lib
         if (r[6].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x510);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0514;
         }
     L_0514:
@@ -21944,7 +21944,7 @@ namespace bozo::decomp::lib
         if (r[8].ud[0] == 0)
         {
             call.ctx->pc = call.at(0xc8);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_00cc;
         }
     L_00cc:
@@ -22004,7 +22004,7 @@ namespace bozo::decomp::lib
         if (r[7].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x178);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_017c;
         }
     L_017c:
@@ -22043,7 +22043,7 @@ namespace bozo::decomp::lib
         if (r[7].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x1d8);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_01dc;
         }
     L_01dc:
@@ -22084,7 +22084,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x238);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_023c;
         }
     L_023c:
@@ -22122,7 +22122,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x290);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0294;
         }
     L_0294:
@@ -22250,7 +22250,7 @@ namespace bozo::decomp::lib
         if (r[6].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x3e8);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_03ec;
         }
     L_03ec:
@@ -22290,7 +22290,7 @@ namespace bozo::decomp::lib
         if (r[6].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x448);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_044c;
         }
     L_044c:
@@ -22795,7 +22795,7 @@ namespace bozo::decomp::lib
         if (r[7].ud[0] == r[9].ud[0])
         {
             call.ctx->pc = call.at(0x4c);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0050;
         }
     L_0050:
@@ -22809,7 +22809,7 @@ namespace bozo::decomp::lib
         if (r[7].ud[0] == r[9].ud[0])
         {
             call.ctx->pc = call.at(0x70);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0074;
         }
     L_0074:
@@ -25499,7 +25499,7 @@ namespace bozo::decomp::lib
         if (r[10].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x74);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0078;
         }
     L_0078:
@@ -30661,7 +30661,7 @@ namespace bozo::decomp::lib
         default: break;
         }
     L_0000:
-        sq(call.ram, r[2].uw[0], &r[0]); // the zero register
+        call.writeQuad(r[2].uw[0], &r[0]); // the zero register
         r[1].ud[0] = r[2].ud[0] < r[3].ud[0] ? 1 : 0;
         {
             const bool c = r[1].ud[0] != 0;
@@ -30685,14 +30685,14 @@ namespace bozo::decomp::lib
         r[8].ud[0] = call.at(0xa0);
         r[28].ud[0] = r[4].ud[0] | 0;
         r[3].ud[0] = 0x3c;
-        call.ctx->pc = call.at(0x48); bozo_syscall(call.ram, call.ctx, call.rt, 0x0);
+        call.ctx->pc = call.at(0x48); call.syscall(0x0);
         r[29].ud[0] = r[2].ud[0] | 0;
         r[4].ud[0] = sx(call.hi(5));
         r[5].ud[0] = 0;
         r[4].ud[0] = sx(call.ref(5));
         r[5].ud[0] = sx(call.ref(6));
         r[3].ud[0] = 0x3d;
-        call.ctx->pc = call.at(0x64); bozo_syscall(call.ram, call.ctx, call.rt, 0x0);
+        call.ctx->pc = call.at(0x64); call.syscall(0x0);
         if (call.callGuest(8, call.callee(7), call.at(0x70))) // InitThread
             return;
     L_0070:
@@ -30700,7 +30700,7 @@ namespace bozo::decomp::lib
         if (call.callGuest(8, call.callee(8), call.at(0x78))) // FlushCache
             return;
     L_0078:
-        call.ctx->pc = call.at(0x78); bozo_set_interrupts(call.ram, call.ctx, call.rt, true);
+        call.ctx->pc = call.at(0x78); call.setInterrupts(true);
         r[2].ud[0] = sx(call.hi(9));
         r[2].ud[0] = sx(call.ref(9));
         r[4].ud[0] = sx(word(call, r[2].uw[0]));
@@ -30721,7 +30721,7 @@ namespace bozo::decomp::lib
     {
         auto &r = call.ctx->r;
         r[3].ud[0] = 0x23;
-        call.ctx->pc = call.at(0x4); bozo_syscall(call.ram, call.ctx, call.rt, 0x0);
+        call.ctx->pc = call.at(0x4); call.syscall(0x0);
         call.jumpGuest(call.at(0x8)); // Exit does not return: the generated code falls through into the next function
     }
 
@@ -31435,7 +31435,7 @@ namespace bozo::decomp::lib
         r[4].ud[0] = r[2].ud[0] + 0;
         r[8] = bozo::mmi::pcpyld(r[3], r[3]);
     L_0060:
-        lq(call.ram, r[7].uw[0], &r[2]);
+        call.readQuad(r[7].uw[0], &r[2]);
         r[2] = bozo::mmi::pxor(r[2], r[9]);
         r[10] = bozo::mmi::pcpyld(r[4], r[4]);
         r[3] = bozo::mmi::pnor({}, r[2]);
@@ -31519,9 +31519,9 @@ namespace bozo::decomp::lib
         if (r[2].ud[0] != 0)
             goto L_004c;
     L_0018:
-        lq(call.ram, r[4].uw[0], &r[3]);
+        call.readQuad(r[4].uw[0], &r[3]);
         r[7].ud[0] = r[6].ud[0] < 0x20 ? 1 : 0;
-        lq(call.ram, r[5].uw[0], &r[2]);
+        call.readQuad(r[5].uw[0], &r[2]);
         r[4].ud[0] = sx(r[4].uw[0] + 0x10);
         r[8] = bozo::mmi::pxor(r[2], r[3]);
         r[2].ud[0] = sx(r[5].uw[0] + 0x10);
@@ -31651,15 +31651,15 @@ namespace bozo::decomp::lib
         }
         r[7].ud[0] = r[3].ud[0] + 0;
     L_0078:
-        lq(call.ram, r[5].uw[0], &r[3]);
+        call.readQuad(r[5].uw[0], &r[3]);
         r[6].ud[0] = sx(r[6].uw[0] - 0x20);
         r[5].ud[0] = sx(r[5].uw[0] + 0x10);
         r[4].ud[0] = r[6].ud[0] < 0x20 ? 1 : 0;
-        sq(call.ram, r[7].uw[0], &r[3]);
+        call.writeQuad(r[7].uw[0], &r[3]);
         r[7].ud[0] = sx(r[7].uw[0] + 0x10);
-        lq(call.ram, r[5].uw[0], &r[2]);
+        call.readQuad(r[5].uw[0], &r[2]);
         r[5].ud[0] = sx(r[5].uw[0] + 0x10);
-        sq(call.ram, r[7].uw[0], &r[2]);
+        call.writeQuad(r[7].uw[0], &r[2]);
         {
             const bool c = r[4].ud[0] == 0;
             r[7].ud[0] = sx(r[7].uw[0] + 0x10);
@@ -31893,7 +31893,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x180);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0184;
         }
     L_0184:
@@ -31933,7 +31933,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x1e0);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_01e4;
         }
     L_01e4:
@@ -31984,7 +31984,7 @@ namespace bozo::decomp::lib
         if (r[8].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x254);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0258;
         }
     L_0258:
@@ -32045,7 +32045,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x30c);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0310;
         }
     L_0310:
@@ -32086,7 +32086,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x370);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0374;
         }
     L_0374:
@@ -32139,7 +32139,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x3f4);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_03f8;
         }
     L_03f8:
@@ -32179,7 +32179,7 @@ namespace bozo::decomp::lib
         if (r[5].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x450);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_0454;
         }
     L_0454:
@@ -32293,7 +32293,7 @@ namespace bozo::decomp::lib
         if (r[6].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x578);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_057c;
         }
     L_057c:
@@ -32333,7 +32333,7 @@ namespace bozo::decomp::lib
         if (r[6].ud[0] == 0)
         {
             call.ctx->pc = call.at(0x5d8);
-            bozo_break(call.ram, call.ctx, call.rt, 0x7);
+            call.breakpoint(0x7);
             goto L_05dc;
         }
     L_05dc:

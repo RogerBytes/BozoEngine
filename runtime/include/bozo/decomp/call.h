@@ -12,11 +12,14 @@
 #include "bozo/context.h"
 #include "bozo/decomp/ps2float.h"
 #include "bozo/ops_mem.h"
+#include "bozo/ops_vu0.h"
+#include "bozo/runtime_api.h"
 
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <type_traits>
 #include <vector>
 
 namespace bozo::decomp
@@ -181,7 +184,27 @@ namespace bozo::decomp
             (void)address;
             (void)size;
         }
+
+        // The engine's own entry points the original's code reaches directly (a syscall, break, COP0, ei/di, a
+        // hardware register through the memory map, VU0's control registers): a routine makes them through Call (its
+        // syscall, breakpoint, cop0Read, ...), which asks these. A port overrides one to observe or redirect it; each
+        // default calls the engine exactly as the generated code does (the routine has set ctx->pc where the
+        // original sets it, as before).
+        virtual void syscall(const Call &call, uint32_t code);                     // bozo_syscall (number in v1)
+        virtual void breakpoint(const Call &call, uint32_t code);                  // bozo_break
+        virtual uint32_t cop0Read(const Call &call, uint32_t reg);                 // mfc0: bozo_cop0_read
+        virtual void cop0Write(const Call &call, uint32_t reg, uint32_t value);    // mtc0: bozo_cop0_write
+        virtual void setInterrupts(const Call &call, bool enabled);                // ei / di: bozo_set_interrupts
+        virtual uint32_t ioRead32(const Call &call, uint32_t address);             // lw of a hardware register
+        virtual void ioWrite32(const Call &call, uint32_t address, uint32_t value); // sw to one (INTC_STAT)
+        virtual uint32_t vu0ControlRead(const Call &call, uint32_t reg);           // cfc2: bozo::vu0::readControl
+        virtual void vu0ControlWrite(const Call &call, uint32_t reg, uint32_t value); // ctc2: writeControl
     };
+
+    template <typename T>
+    class Mem;
+    template <typename T>
+    class MemPtr;
 
     // ---- Call ----------------------------------------------------------------------------------------------------
     // The calling convention (the EE ABI as GCC and CodeWarrior use it), as a routine sees it: integer and pointer
@@ -244,11 +267,20 @@ namespace bozo::decomp
         uint64_t arg64(int i) const { return ctx->r[(i < 4 ? 4 : 8) + (i & 3)].ud[0]; }
         float farg(int i) const { return ctx->f[12 + i]; }
         uint32_t fargBits(int i) const { return ctx->fu[12 + i]; }
+        // A guest pointer argument: `*` reaches the value as `mem` does (a store through it reported), `->` reads.
         template <typename T>
-        Ptr<T> ptr(int i) const { return Ptr<T>{ram, arg(i)}; }
+        MemPtr<T> ptr(int i) const;
         // A 128-bit vector at an argument's address, as lq/sq reach it: the address's low 4 bits are ignored.
-        Ptr<Vec4> quad(int i) const { return Ptr<Vec4>{ram, arg(i) & ~15u}; }
+        MemPtr<Vec4> quad(int i) const;
 
+        // ---- Guest memory: every store reported ----
+        // A routine reaches guest RAM only through these (never through `ram`, a Ptr or sq): each store is reported to
+        // the port (`wrote`) as it is made, so none is missed (spec section 5).
+        //
+        // The value of type T at a guest address, in place: read when converted to T, written (and reported) when
+        // assigned, compound-assigned or incremented. `call.mem<uint32_t>(a) += 1` is the original's lw, addiu, sw.
+        template <typename T>
+        Mem<T> mem(uint32_t address) const;
         // A value at a guest address: read, written (the write reported to the port, as `wrote`).
         template <typename T>
         T read(uint32_t address) const { return load<T>(ram, address); }
@@ -266,6 +298,32 @@ namespace bozo::decomp
         }
         // Bytes copied or filled in guest RAM (memcpy, memset), reported. A routine writing through a view (Ptr,
         // quad) reports the range itself with `wrote`.
+        // The unaligned loads and stores (lwl/lwr/ldl/ldr, swl/swr/sdl/sdr), through the engine's memory map as the
+        // generated code makes them; a store reports the aligned word or doubleword it rewrites.
+        uint64_t lwl(uint32_t address, uint64_t old) const { return bozo::lwl(ram, ctx, rt, address, old); }
+        uint64_t lwr(uint32_t address, uint64_t old) const { return bozo::lwr(ram, ctx, rt, address, old); }
+        uint64_t ldl(uint32_t address, uint64_t old) const { return bozo::ldl(ram, ctx, rt, address, old); }
+        uint64_t ldr(uint32_t address, uint64_t old) const { return bozo::ldr(ram, ctx, rt, address, old); }
+        void swl(uint32_t address, uint64_t value) const
+        {
+            bozo::swl(ram, ctx, rt, address, value);
+            wrote(address & ~3u, 4);
+        }
+        void swr(uint32_t address, uint64_t value) const
+        {
+            bozo::swr(ram, ctx, rt, address, value);
+            wrote(address & ~3u, 4);
+        }
+        void sdl(uint32_t address, uint64_t value) const
+        {
+            bozo::sdl(ram, ctx, rt, address, value);
+            wrote(address & ~7u, 8);
+        }
+        void sdr(uint32_t address, uint64_t value) const
+        {
+            bozo::sdr(ram, ctx, rt, address, value);
+            wrote(address & ~7u, 8);
+        }
         void copy(uint32_t to, uint32_t from, uint32_t size) const
         {
             for (uint32_t i = 0; i < size; ++i) // byte by byte: the regions may overlap, or cross a native block
@@ -321,7 +379,10 @@ namespace bozo::decomp
             const uint32_t sp = this->sp() - size;
             ctx->r[29].ud[0] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(sp)));
             for (const Save &s : saves)
+            {
                 std::memcpy(bozo::decomp::at(ram, sp + s.offset, 16), &ctx->r[s.reg], 16);
+                wrote(sp + s.offset, 16);
+            }
         }
         void close(uint32_t size, std::initializer_list<Save> saves) const
         {
@@ -336,7 +397,10 @@ namespace bozo::decomp
             const uint32_t sp = this->sp() - size;
             ctx->r[29].ud[0] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(sp)));
             for (const Save &s : saves)
+            {
                 std::memcpy(bozo::decomp::at(ram, sp + s.offset, 8), &ctx->r[s.reg].ud[0], 8);
+                wrote(sp + s.offset, 8);
+            }
         }
         void close64(uint32_t size, std::initializer_list<Save> saves) const
         {
@@ -363,12 +427,29 @@ namespace bozo::decomp
             ctx->r[31].ud[0] = site;
             return checkpoint(cycles, callee);
         }
-        bool callGuest(uint32_t cycles, uint32_t callee, uint32_t site) const { return port->callGuest(*this, cycles, callee, site); }
+        // Guest code run from here (a call, a tail call, a jump) sees the routine's writes reported first.
+        bool callGuest(uint32_t cycles, uint32_t callee, uint32_t site) const
+        {
+            flushWrites();
+            return port->callGuest(*this, cycles, callee, site);
+        }
         // The tail call of reference n (a `tail`), in the form this port's generated code makes it at that site.
-        bool tailCallRef(uint32_t n) const { return port->tailCall(*this, callee(n), tailForm(n)); }
-        bool tailCall(uint32_t callee, TailForm form) const { return port->tailCall(*this, callee, form); }
-        bool jumpGuest(uint32_t callee) const { return port->jumpGuest(*this, callee); }
-        bool jump(uint32_t target) const { return port->jump(*this, target); }
+        bool tailCallRef(uint32_t n) const { return tailCall(callee(n), tailForm(n)); }
+        bool tailCall(uint32_t callee, TailForm form) const
+        {
+            flushWrites();
+            return port->tailCall(*this, callee, form);
+        }
+        bool jumpGuest(uint32_t callee) const
+        {
+            flushWrites();
+            return port->jumpGuest(*this, callee);
+        }
+        bool jump(uint32_t target) const
+        {
+            flushWrites();
+            return port->jump(*this, target);
+        }
         // A site of the original the port may patch (declared with SHARED_NATIVE): true when the port did the native
         // operation; false, the routine does the original instruction (no patch there in this port).
         bool native(uint32_t offset) const
@@ -378,6 +459,32 @@ namespace bozo::decomp
                     return port->native(*this, at(offset));
             return false;
         }
+        // ---- The engine's entry points (the port's hooks: Port::syscall, ...) ----
+        // The original's syscall, break, mfc0/mtc0, ei/di, a hardware register's lw/sw and cfc2/ctc2 of VU0's control
+        // registers, made where it makes them (the routine sets ctx->pc first where the generated code does). A
+        // syscall or break may read the routine's writes (a buffer it passes): they are reported first.
+        void syscall(uint32_t code) const
+        {
+            flushWrites();
+            port->syscall(*this, code);
+        }
+        void breakpoint(uint32_t code) const
+        {
+            flushWrites();
+            port->breakpoint(*this, code);
+        }
+        uint32_t cop0Read(uint32_t reg) const { return port->cop0Read(*this, reg); }
+        void cop0Write(uint32_t reg, uint32_t value) const { port->cop0Write(*this, reg, value); }
+        void setInterrupts(bool enabled) const
+        {
+            flushWrites();
+            port->setInterrupts(*this, enabled);
+        }
+        uint32_t ioRead32(uint32_t address) const { return port->ioRead32(*this, address); }
+        void ioWrite32(uint32_t address, uint32_t value) const { port->ioWrite32(*this, address, value); }
+        uint32_t vu0ControlRead(uint32_t reg) const { return port->vu0ControlRead(*this, reg); }
+        void vu0ControlWrite(uint32_t reg, uint32_t value) const { port->vu0ControlWrite(*this, reg, value); }
+
         // A return to `pc` that is not ra's value now: the thread goes on there.
         void returnTo(uint32_t pc) const
         {
@@ -426,4 +533,129 @@ namespace bozo::decomp
         mutable Range writes[kWriteBatch]{};
         mutable uint32_t writeCount = 0;
     };
+
+    // A value of type T in guest RAM (Call::mem): read on conversion, written through Call::write (reported) on
+    // assignment. Assigning one Mem to another copies the value, as a load then a store.
+    template <typename T>
+    class Mem
+    {
+    public:
+        Mem(const Call &call, uint32_t address) : call_(&call), address_(address) {}
+        Mem(const Mem &) = default;
+        operator T() const { return call_->read<T>(address_); }
+        T get() const { return call_->read<T>(address_); }
+        uint32_t address() const { return address_; }
+        const Mem &operator=(const T &v) const
+        {
+            call_->write<T>(address_, v);
+            return *this;
+        }
+        const Mem &operator=(const Mem &o) const { return *this = o.get(); }
+        Mem &operator=(const Mem &o)
+        {
+            call_->write<T>(address_, o.get());
+            return *this;
+        }
+#define BOZO_DECOMP_MEM_OP(op)                                                                                         \
+    template <typename U>                                                                                              \
+        requires std::is_integral_v<T>                                                                                 \
+    const Mem &operator op##=(const U &v) const                                                                        \
+    {                                                                                                                  \
+        return *this = static_cast<T>(get() op v);                                                                     \
+    }
+        BOZO_DECOMP_MEM_OP(+)
+        BOZO_DECOMP_MEM_OP(-)
+        BOZO_DECOMP_MEM_OP(*)
+        BOZO_DECOMP_MEM_OP(|)
+        BOZO_DECOMP_MEM_OP(&)
+        BOZO_DECOMP_MEM_OP(^)
+        BOZO_DECOMP_MEM_OP(<<)
+        BOZO_DECOMP_MEM_OP(>>)
+#undef BOZO_DECOMP_MEM_OP
+        const Mem &operator++() const
+            requires std::is_integral_v<T>
+        {
+            return *this = static_cast<T>(get() + 1);
+        }
+        const Mem &operator--() const
+            requires std::is_integral_v<T>
+        {
+            return *this = static_cast<T>(get() - 1);
+        }
+        T operator++(int) const
+            requires std::is_integral_v<T>
+        {
+            const T v = get();
+            *this = static_cast<T>(v + 1);
+            return v;
+        }
+        T operator--(int) const
+            requires std::is_integral_v<T>
+        {
+            const T v = get();
+            *this = static_cast<T>(v - 1);
+            return v;
+        }
+
+    private:
+        const Call *call_;
+        uint32_t address_;
+    };
+
+    // A guest pointer through Call (ptr, quad): `*` is the value as Mem (stores reported), `->` reads a field.
+    template <typename T>
+    class MemPtr
+    {
+    public:
+        MemPtr(const Call &call, uint32_t address) : call_(&call), address_(address) {}
+        Mem<T> operator*() const { return Mem<T>(*call_, address_); }
+        const T *operator->() const { return reinterpret_cast<const T *>(at(call_->ram, address_, sizeof(T))); }
+        uint32_t address() const { return address_; }
+        explicit operator bool() const { return address_ != 0; }
+
+    private:
+        const Call *call_;
+        uint32_t address_;
+    };
+
+    template <typename T>
+    inline Mem<T> Call::mem(uint32_t address) const
+    {
+        return Mem<T>(*this, address);
+    }
+    template <typename T>
+    inline MemPtr<T> Call::ptr(int i) const
+    {
+        return MemPtr<T>(*this, arg(i));
+    }
+    inline MemPtr<Vec4> Call::quad(int i) const { return MemPtr<Vec4>(*this, arg(i) & ~15u); }
+
+    // The Port hooks' defaults: the engine, called as the generated code calls it.
+    inline void Port::syscall(const Call &call, uint32_t code) { bozo_syscall(call.ram, call.ctx, call.rt, code); }
+    inline void Port::breakpoint(const Call &call, uint32_t code) { bozo_break(call.ram, call.ctx, call.rt, code); }
+    inline uint32_t Port::cop0Read(const Call &call, uint32_t reg) { return bozo_cop0_read(call.ctx, call.rt, reg); }
+    inline void Port::cop0Write(const Call &call, uint32_t reg, uint32_t value)
+    {
+        bozo_cop0_write(call.ctx, call.rt, reg, value);
+    }
+    inline void Port::setInterrupts(const Call &call, bool enabled)
+    {
+        bozo_set_interrupts(call.ram, call.ctx, call.rt, enabled);
+    }
+    inline uint32_t Port::ioRead32(const Call &call, uint32_t address)
+    {
+        return bozo::load<uint32_t>(call.ram, call.ctx, call.rt, address);
+    }
+    inline void Port::ioWrite32(const Call &call, uint32_t address, uint32_t value)
+    {
+        bozo::store<uint32_t>(call.ram, call.ctx, call.rt, address, value);
+    }
+    inline uint32_t Port::vu0ControlRead(const Call &call, uint32_t reg)
+    {
+        return bozo::vu0::readControl(call.ctx, call.rt, reg);
+    }
+    inline void Port::vu0ControlWrite(const Call &call, uint32_t reg, uint32_t value)
+    {
+        bozo::vu0::writeControl(call.ctx, call.rt, reg, value);
+    }
 }

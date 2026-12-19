@@ -21,9 +21,9 @@ namespace bozo::decomp::lib
     {
         uint64_t sx(uint32_t v) { return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(v))); }
         int64_t sd(uint64_t v) { return static_cast<int64_t>(v); }
-        uint32_t &word(const Call &call, uint32_t a) { return *Ptr<uint32_t>{call.ram, a}; }
-        uint64_t &dword(const Call &call, uint32_t a) { return *Ptr<uint64_t>{call.ram, a}; }
-        uint8_t &byte(const Call &call, uint32_t a) { return *Ptr<uint8_t>{call.ram, a}; }
+        Mem<uint32_t> word(const Call &call, uint32_t a) { return call.mem<uint32_t>(a); }
+        Mem<uint64_t> dword(const Call &call, uint32_t a) { return call.mem<uint64_t>(a); }
+        Mem<uint8_t> byte(const Call &call, uint32_t a) { return call.mem<uint8_t>(a); }
     }
 
     // __dl(void *): it calls free, __unexpected.
@@ -732,7 +732,7 @@ namespace bozo::decomp::lib
         }
         call.open(0x30, saves);
         r[17] = r[5];
-        sq(call.ram, call.sp(), &r[16]);
+        call.writeQuad(call.sp(), &r[16]);
         r[1].ud[0] = r[4].ud[0] < r[17].ud[0] ? 1 : 0;
         {
             const bool c = r[1].ud[0] == 0;
@@ -754,7 +754,7 @@ namespace bozo::decomp::lib
             goto L_0020;
         }
     L_0040:
-        lq(call.ram, call.sp(), &r[16]);
+        call.readQuad(call.sp(), &r[16]);
         goto out;
     out:
         call.close(0x30, saves);
