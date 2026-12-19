@@ -95,9 +95,10 @@ if(BOZO_TEST_ELF)
               -P ${CMAKE_CURRENT_SOURCE_DIR}/decomp/compare_sig.cmake)
   endif()
 endif()
-# The shared decomp library (runtime/decomp/lib/): its registry; with -DBOZO_TEST_ELF_DC=<DC's SCUS_971.11>, every
-# routine bound in DC's ELF with its reference kinds, the count bound in BOZO_TEST_ELF (TMB's), and every routine run
-# through checkFollowsTable (decomp/shared_check.h).
+# The shared decomp library (runtime/decomp/lib/): its registry; with -DBOZO_TEST_ELF=<TMB's SCUS_971.01>, every
+# routine written from TMB bound in TMB's ELF with its reference kinds and run through checkFollowsTable
+# (decomp/shared_check.h); with -DBOZO_TEST_ELF_DC=<DC's SCUS_971.11>, the same for the routines written from DC, and
+# the count bound in BOZO_TEST_ELF (TMB's).
 add_executable(bozo-decomp-lib-tests decomp/decomp_lib_tests.cpp $<TARGET_OBJECTS:bozo_decomp_lib>)
 target_link_libraries(bozo-decomp-lib-tests PRIVATE bozo_decomp)
 target_compile_options(bozo-decomp-lib-tests PRIVATE -fno-strict-aliasing)
@@ -106,6 +107,10 @@ if(MINGW)
   target_link_options(bozo-decomp-lib-tests PRIVATE -static)
 endif()
 add_test(NAME decomp_lib COMMAND bozo-decomp-lib-tests)
+if(BOZO_TEST_ELF)
+  add_test(NAME decomp_lib_tmb COMMAND bozo-decomp-lib-tests --tmb ${BOZO_TEST_ELF})
+  set_tests_properties(decomp_lib_tmb PROPERTIES TIMEOUT 3600)
+endif()
 if(BOZO_TEST_ELF_DC)
   add_test(NAME decomp_lib_dc COMMAND bozo-decomp-lib-tests ${BOZO_TEST_ELF_DC} ${BOZO_TEST_ELF})
   set_tests_properties(decomp_lib_dc PROPERTIES TIMEOUT 3600)

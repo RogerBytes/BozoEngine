@@ -1,6 +1,6 @@
 # Spec: shared library decomps (`bozo::decomp`)
 
-Status: steps 1 and 2 implemented, 2026-12-18. Owners: the TMB, DC (Dark Cloud, SDK 2.1.x) and VP2S (Silmeria USA, SDK 3.0.x) decomps.
+Status: steps 1 and 2 implemented, 2026-12-18; step 3 (TMB's remaining library functions), 2026-12-19. Owners: the TMB, DC (Dark Cloud, SDK 2.1.x) and VP2S (Silmeria USA, SDK 3.0.x) decomps.
 
 ## 1. Why
 
@@ -183,7 +183,13 @@ call, tail call, jump, syscall, break or `ei`/`di` (the callee may read what was
 **The engine's entry points.** The original's `syscall`, `break`, `mfc0`/`mtc0`, `ei`/`di`, the `lw`/`sw` of a hardware
 register (INTC_STAT) and `cfc2`/`ctc2` of VU0's control registers are made through `Call` (`syscall`, `breakpoint`,
 `cop0Read`, `cop0Write`, `setInterrupts`, `ioRead32`, `ioWrite32`, `vu0ControlRead`, `vu0ControlWrite`), which asks the
-port's hooks of the same names. Their defaults call the engine exactly as the generated code does (`bozo_syscall`,
+port's hooks of the same names. A device register of any width (libmpeg's and libipu's IPU_CMD, IPU_CTRL, IPU_TOP and
+FIFOs, the DMAC's channels: `lb`...`ld`, `sb`...`sd`, `lq`/`sq`) goes through `ioRead`/`ioWrite`/`ioRead128`/
+`ioWrite128` (a write reports the batch first: it may start a transfer that reads it); the routines written from TMB's
+generated code reach memory through `runtime/decomp/lib/access.h`, which decides by the address at run time, as the
+generated code does (RAM and the scratchpad through `read`/`write`, anything else through those hooks). The generated
+code's way out of an inlined self-recursion while a native override runs guest code (`ctx->outcall`: STL's `_M_erase`)
+is `leaveThread(pc)` (`bozo_leave`). Their defaults call the engine exactly as the generated code does (`bozo_syscall`,
 `bozo_break`, `bozo_cop0_read`/`write`, `bozo_set_interrupts`, `bozo::load`/`store` through the memory map,
 `bozo::vu0::readControl`/`writeControl`); a port overrides one to observe or redirect it. The routine sets `ctx->pc`
 first where the generated code does.
@@ -216,7 +222,12 @@ Exactness rules, learned the hard way:
   `sdk_2110.cpp` (Sony's SDK 2.1.x libraries), `cxxrt_cw.cpp` (the CodeWarrior C++ runtime), `libvu0.cpp` (libvu0
   and the vector helpers DC links with it, `vector.h`); to be split per library and version as other SDKs come in.
   Each routine's comment names the DC function it was written from and the TMB and VP2S functions it matches
-  (`docs/shared-decomp-matches.md`)
+  (`docs/shared-decomp-matches.md`). Step 3 adds the routines written from TMB's code, one file per library:
+  `sdk_libmpeg.cpp` (libmpeg 2100: mpeg.c, mpc.c, csc.c), `sdk_libipu.cpp`, `sdk_liblgdev.cpp` (Logitech's wheel
+  client), `sdk_libcdvd.cpp` and `sdk_libpad.cpp` (2130), `sdk_libkernel.cpp` (crt0, glue.c, thread.c),
+  `cxxrt_gcc.cpp` (GCC 2.9x's exception.cc, tinfo.cc, tinfo2.cc, new1.cc, new2.cc), `stl_gcc.cpp` (stl_alloc.h and
+  TMB's map instantiations), `libgcc2.cpp`, `newlib.cpp` (powf, rint, `_vfprintf_r`), with `access.h`; a name DC's
+  files already use is suffixed with the version (`sceCdPause_2130`, `exit_gcc`)
 - `tools/decomp_sig.py <elf> [<symbol|address[:size]>...]`: prints signatures and references; `--all`, every function
   symbol's; with `--match <file>` (lines `<hash> <length> <name>`), which signatures bind in that ELF; `--words`, a
   bare word sequence.
@@ -232,7 +243,10 @@ Exactness rules, learned the hard way:
   (every function symbol hashed by `bind.cpp` and `decomp_sig.py`: the same lines);
 - the library's test (`tests/decomp/decomp_lib_tests.cpp`, ctest `decomp_lib`: the registry has no mistakes and every
   routine its `refKinds`; the sources reach memory and the engine only through `Call`; samples (memmove, memclr,
-  `_sprintf_r`, the VU0 matrix and vector routines) run on poisoned memory report exactly the bytes they change); with `-DBOZO_TEST_ELF_DC=<DC's SCUS_971.11>`, `decomp_lib_dc`: every routine binds in DC's
+  `_sprintf_r`, the VU0 matrix and vector routines) run on poisoned memory report exactly the bytes they change); with `-DBOZO_TEST_ELF=<TMB's SCUS_971.01>`, `decomp_lib_tmb`: every routine written from TMB binds in TMB's ELF at
+  the function it was written from (its kinds), TMB's binding count, every one of them through `checkFollowsTable`
+  under TMB's table and TMB's with every reference moved, and its stores reported; with
+  `-DBOZO_TEST_ELF_DC=<DC's SCUS_971.11>`, `decomp_lib_dc`: every routine written from DC binds in DC's
   ELF (with DC's `bozo_tail_call` sites, its start-up code as candidates) with the kinds its body was written for, the
   count that binds in TMB's (`BOZO_TEST_ELF`), every routine over 8 random states under DC's table with each byte it
   changes in a range it reported (`Port::wrote`), and every routine through `checkFollowsTable` under DC's table and
@@ -251,5 +265,6 @@ Exactness rules, learned the hard way:
 1. The API, the signature/reference code and the binder, with tests (this PR).
 2. Seed the library from DC's hand-written copies (clib, syslib, cxxrt, vector), addresses turned into references
    (done: 492 routines, `docs/shared-decomp-matches.md`).
-3. Bind them in TMB: report which match TMB's ELF; hand-write the rest TMB needs (TMB's SDK is later than DC's 2.1.x).
+3. Bind them in TMB: report which match TMB's ELF; hand-write the rest TMB needs (TMB's SDK is later than DC's 2.1.x)
+   (done: 173 routines for TMB's 199 remaining library functions, `docs/shared-decomp-matches.md`, "Step 3").
 4. Each decomp moves its own copies of matched routines out of its tree, port by port, when its owner says so.

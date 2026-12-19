@@ -4,12 +4,16 @@
 //
 //   bozo-decomp-lib-tests                              the registry (no two routines with one signature, each with
 //                                                      its reference kinds)
-//   bozo-decomp-lib-tests <DC elf> [<TMB elf>]         also: every routine binds in DC's ELF (SCUS_971.11), at the
-//                                                      function it was written from, with the kinds of references its
-//                                                      body was written for; how many bind in TMB's (SCUS_971.01); and
-//                                                      every routine's effects follow its reference table, under DC's
-//                                                      table and TMB's (where it binds there) or DC's with every
-//                                                      reference moved
+//   bozo-decomp-lib-tests <DC elf> [<TMB elf>]         also: every routine written from DC binds in DC's ELF
+//                                                      (SCUS_971.11), at the function it was written from, with the
+//                                                      kinds of references its body was written for; how many bind in
+//                                                      TMB's (SCUS_971.01); and every routine's effects follow its
+//                                                      reference table, under DC's table and TMB's (where it binds
+//                                                      there) or DC's with every reference moved
+//   bozo-decomp-lib-tests --tmb <TMB elf>              the routines written from TMB (step 3: sdk_libmpeg.cpp, ...) the
+//                                                      same way: each binds in TMB's ELF with its kinds, its effects
+//                                                      follow its table (TMB's, and TMB's with every reference moved),
+//                                                      its stores are reported
 //
 // The oracle (the routine is the original) is each port's differential check against its generated code; here only
 // that the routine reads each reference from the table: run under DC's table, then with one reference's value taken
@@ -136,17 +140,30 @@ namespace
         {0x114794, 0x1159e8}, // sceResetttyinit
     };
     // How many of TMB's functions (SCUS_971.01's symbols) the library binds.
-    constexpr size_t kTmbBindings = 432;
+    constexpr size_t kTmbBindings = 667; // 432 of the routines written from DC, 235 of those written from TMB
 
     // DC's start-up code has no function symbol (its lifter knows it): ENTRYPOINT, crt0's body, _exit, _root.
     const std::vector<Candidate> kDcStartup = {{0x100008, 0x10}, {0x100018, 0x98}, {0x1000b0, 0x8}, {0x1000b8, 0x8}};
+
+    // The library's sources, by the game their routines were written from: DC's (step 2) and TMB's (step 3).
+    const std::vector<const char *> kDcSources = {"clib.cpp", "sdk_2110.cpp", "cxxrt_cw.cpp", "libvu0.cpp"};
+    const std::vector<const char *> kTmbSources = {"sdk_libmpeg.cpp", "sdk_libipu.cpp", "sdk_liblgdev.cpp",
+                                                   "sdk_libcdvd.cpp", "sdk_libpad.cpp", "sdk_libkernel.cpp",
+                                                   "cxxrt_gcc.cpp", "stl_gcc.cpp", "libgcc2.cpp", "newlib.cpp"};
+    // Each routine's game of origin ("DC", "TMB"), from the file that holds it (bodies() fills it).
+    std::map<std::string, std::string> g_origin;
 
     // The library's sources (BOZO_DECOMP_LIB_DIR): each routine's body, for the references no random state reaches.
     std::map<std::string, std::string> bodies()
     {
         std::map<std::string, std::string> out;
 #ifdef BOZO_DECOMP_LIB_DIR
-        for (const char *file : {"clib.cpp", "sdk_2110.cpp", "cxxrt_cw.cpp", "libvu0.cpp"})
+        std::vector<std::pair<const char *, const char *>> files;
+        for (const char *f : kDcSources)
+            files.push_back({f, "DC"});
+        for (const char *f : kTmbSources)
+            files.push_back({f, "TMB"});
+        for (const auto &[file, game] : files)
         {
             std::ifstream f(std::string(BOZO_DECOMP_LIB_DIR) + "/" + file, std::ios::binary);
             const std::string text((std::istreambuf_iterator<char>(f)), {});
@@ -155,8 +172,9 @@ namespace
             {
                 const size_t next = text.find(mark, at + 1);
                 const size_t comma = text.find(',', at);
-                out[text.substr(at + mark.size(), comma - at - mark.size())] =
-                    text.substr(at, (next == std::string::npos ? text.size() : next) - at);
+                const std::string name = text.substr(at + mark.size(), comma - at - mark.size());
+                out[name] = text.substr(at, (next == std::string::npos ? text.size() : next) - at);
+                g_origin[name] = game;
                 at = next;
             }
         }
@@ -318,7 +336,11 @@ namespace
                                    "bozo_syscall", "bozo_break", "bozo_cop0", "bozo_set_interrupts", "bozo_io_",
                                    "bozo_memory_slow", "bozo::vu0::readControl", "bozo::vu0::writeControl", "bozo::lwl", "bozo::lwr", "bozo::ldl",
                                    "bozo::ldr", "bozo::swl", "bozo::swr", "bozo::sdl", "bozo::sdr", " lq(", " sq("};
-        for (const char *file : {"clib.cpp", "sdk_2110.cpp", "cxxrt_cw.cpp", "libvu0.cpp", "vector.h"})
+        std::vector<const char *> files = kDcSources;
+        files.insert(files.end(), kTmbSources.begin(), kTmbSources.end());
+        files.push_back("vector.h");
+        files.push_back("access.h");
+        for (const char *file : files)
         {
             std::ifstream f(std::string(BOZO_DECOMP_LIB_DIR) + "/" + file, std::ios::binary);
             check(static_cast<bool>(f), file);
@@ -456,6 +478,206 @@ namespace
     }
 }
 
+namespace
+{
+    using Bound = std::map<const SharedRoutine *, const Binding *>;
+
+    // Every routine's effects follow its table: under `bound` (the game it was written from), and the other game's
+    // table where it binds there too (`others`), else its own with every reference moved.
+    void followTables(const Bound &bound, const Bound &others, const char *game,
+                      const std::map<std::string, std::string> &source)
+    {
+        const int states = std::getenv("BOZO_DECOMP_LIB_STATES") ? std::atoi(std::getenv("BOZO_DECOMP_LIB_STATES")) : 32;
+        size_t checked = 0, refsChecked = 0, refsInSource = 0;
+        for (const auto &[routine, one] : bound)
+        {
+            const auto started = std::chrono::steady_clock::now();
+            const auto t = others.find(routine);
+            const Binding two = t != others.end() ? *t->second : moved(*one);
+            // A reference is read if some state's run changes with it.
+            std::set<size_t> unread;
+            for (size_t n = 0; n < one->refs.size(); ++n)
+                if (one->refs[n].kind != RefKind::label)
+                    unread.insert(n);
+            for (int s = 0; s < states && !unread.empty(); ++s)
+            {
+                std::set<size_t> still;
+                for (const std::string &p : checkFollowsTable(*routine, *one, only(*one, two, unread), randomState(0x5EED0000ull + s), nullptr))
+                {
+                    size_t n;
+                    if (std::sscanf(p.c_str(), "reference %zu", &n) == 1)
+                        still.insert(n);
+                    else
+                        check(false, (std::string(routine->name) + ": " + p).c_str());
+                }
+                // Equal values in the two tables are not compared: those stay to the moved table's run.
+                for (size_t n : unread)
+                    if (one->refs[n].value == two.refs[n].value && one->refs[n].form == two.refs[n].form)
+                        still.insert(n);
+                std::set<size_t> next;
+                for (size_t n : unread)
+                    if (still.count(n))
+                        next.insert(n);
+                unread = next;
+            }
+            if (!unread.empty() && t != others.end())
+            {
+                // The other game's table gives some references the same values: those against the moved table.
+                const Binding m = moved(*one);
+                for (int s = 0; s < states && !unread.empty(); ++s)
+                {
+                    std::set<size_t> still;
+                    for (const std::string &p : checkFollowsTable(*routine, *one, only(*one, m, unread), randomState(0x5EED0000ull + s), nullptr))
+                    {
+                        size_t n;
+                        if (std::sscanf(p.c_str(), "reference %zu", &n) == 1)
+                            still.insert(n);
+                    }
+                    std::set<size_t> next;
+                    for (size_t n : unread)
+                        if (still.count(n))
+                            next.insert(n);
+                    unread = next;
+                }
+            }
+            for (size_t n : unread)
+            {
+                // No state reached it: the body must read it through the table on the path the states did not take.
+                const auto b = source.find(routine->name);
+                if (b != source.end() && readsInSource(b->second, n))
+                {
+                    ++refsInSource;
+                    continue;
+                }
+                char line[200];
+                std::snprintf(line, sizeof line, "%s: reference %zu (+0x%x) changes nothing in %d states%s", routine->name,
+                              n, one->refs[n].offset, states, source.empty() ? " (no sources to read)" : ", nor is it read");
+                check(false, line);
+            }
+            ++checked;
+            refsChecked += one->refs.size();
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+            if (std::getenv("BOZO_DECOMP_LIB_VERBOSE"))
+                std::printf("  %s: %zu references, %.1f s\n", routine->name, one->refs.size(), seconds);
+        }
+        std::printf("%s: %zu routines (%zu references) through checkFollowsTable, %d states each: %zu references no "
+                    "state reached, each read through the table in its body\n",
+                    game, checked, refsChecked, states, refsInSource);
+    }
+
+    // Every routine's stores reported: over random states, under the game's table, each byte the run changed lies in
+    // a range the routine reported (Port::wrote).
+    void writesReported(const Bound &bound, const char *game)
+    {
+        const int writeStates = std::getenv("BOZO_DECOMP_LIB_WRITE_STATES") ? std::atoi(std::getenv("BOZO_DECOMP_LIB_WRITE_STATES")) : 8;
+        size_t changedTotal = 0, reportedTotal = 0, unchangedTotal = 0, runs = 0;
+        for (const auto &[routine, one] : bound)
+            for (int s = 0; s < writeStates; ++s)
+            {
+                const WriteCheck w = checkWrites(*routine, *one, randomState(0x3E17E000ull + s));
+                ++runs;
+                changedTotal += w.changed, reportedTotal += w.reported, unchangedTotal += w.unchanged;
+                if (w.missed)
+                {
+                    char line[200];
+                    std::snprintf(line, sizeof line, "%s (state %d): %zu changed bytes not reported (the first at 0x%x)",
+                                  routine->name, s, w.missed, w.firstMissed);
+                    check(false, line);
+                }
+            }
+        std::printf("%s writes: %zu runs (%zu routines, %d states each): %zu bytes changed, all reported; %zu bytes reported, "
+                    "%zu of them stores of the value already there\n",
+                    game, runs, bound.size(), writeStates, changedTotal, reportedTotal, unchangedTotal);
+    }
+
+    // Where each routine was written from (its comment's "From DC 0x..." or "From TMB 0x..."), from the sources.
+    std::map<std::string, uint32_t> writtenFrom()
+    {
+        std::map<std::string, uint32_t> out;
+#ifdef BOZO_DECOMP_LIB_DIR
+        std::vector<const char *> files = kDcSources;
+        files.insert(files.end(), kTmbSources.begin(), kTmbSources.end());
+        for (const char *file : files)
+        {
+            std::ifstream f(std::string(BOZO_DECOMP_LIB_DIR) + "/" + file, std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(f)), {});
+            const std::string mark = "SHARED_ROUTINE(";
+            for (size_t at = text.find(mark), last = 0; at != std::string::npos; last = at, at = text.find(mark, at + 1))
+            {
+                const size_t from = text.rfind("// From ", at);
+                const size_t comma = text.find(',', at);
+                if (from == std::string::npos || from < last)
+                    continue;
+                const size_t hex = text.find("0x", from);
+                if (hex != std::string::npos && hex < at)
+                    out[text.substr(at + mark.size(), comma - at - mark.size())] =
+                        static_cast<uint32_t>(std::strtoul(text.c_str() + hex, nullptr, 16));
+            }
+        }
+#endif
+        return out;
+    }
+
+    // The routines written from TMB (step 3): each binds in TMB's ELF at the function it was written from (with the
+    // kinds of references its body was written for: the binder binds no other), its effects follow its table, its
+    // stores are reported.
+    int tmbOnly(const char *path)
+    {
+        Elf tmb;
+        if (!loadElf(path, tmb))
+        {
+            std::fprintf(stderr, "cannot read %s\n", path);
+            return 2;
+        }
+        const std::map<std::string, std::string> source = bodies();
+        const std::map<std::string, uint32_t> from = writtenFrom();
+        std::vector<std::string> notes;
+        BindOptions o;
+        o.notes = &notes;
+        const std::vector<Binding> inTmb = bindShared(tmb.image, candidates(tmb), o);
+        for (const std::string &n : notes)
+            std::printf("TMB note: %s\n", n.c_str());
+        Bound tmbBinding, all;
+        std::set<std::pair<const SharedRoutine *, uint32_t>> at;
+        for (const Binding &b : inTmb)
+        {
+            at.insert({b.routine, b.address});
+            const auto o2 = g_origin.find(b.routine->name);
+            if (o2 != g_origin.end() && o2->second == "TMB")
+                tmbBinding.emplace(b.routine, &b);
+        }
+        size_t written = 0;
+        for (const SharedRoutine *r = sharedRoutines(); r; r = r->next)
+        {
+            const auto o2 = g_origin.find(r->name);
+            if (o2 == g_origin.end() || o2->second != "TMB")
+                continue;
+            ++written;
+            char line[200];
+            const auto f = from.find(r->name);
+            if (f == from.end())
+                std::snprintf(line, sizeof line, "%s: no \"From TMB 0x...\" in its comment", r->name), check(false, line);
+            else if (!at.count({r, f->second}))
+                std::snprintf(line, sizeof line, "%s does not bind at TMB 0x%x, the function it was written from", r->name,
+                              f->second),
+                    check(false, line);
+        }
+        std::printf("TMB: %zu bindings in all; %zu of the %zu routines written from TMB bind (%zu bindings of them)\n",
+                    inTmb.size(), tmbBinding.size(), written,
+                    static_cast<size_t>(std::count_if(inTmb.begin(), inTmb.end(), [](const Binding &b) {
+                        const auto o2 = g_origin.find(b.routine->name);
+                        return o2 != g_origin.end() && o2->second == "TMB";
+                    })));
+        check(inTmb.size() == kTmbBindings, "TMB's bindings: not the expected count");
+        g_nativeAt = wildAt;
+        followTables(tmbBinding, Bound{}, "TMB", source);
+        writesReported(tmbBinding, "TMB");
+        if (failures)
+            std::printf("%d failures\n", failures);
+        return failures ? 1 : 0;
+    }
+}
+
 int main(int argc, char **argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -470,8 +692,11 @@ int main(int argc, char **argv)
     writesExact();
     if (argc < 2)
         return failures ? 1 : 0;
+    if (std::strcmp(argv[1], "--tmb") == 0)
+        return argc > 2 ? tmbOnly(argv[2]) : 2;
 
-    // Every routine binds in DC's ELF, with the reference kinds its body was written for.
+    // Every routine written from DC binds in DC's ELF, with the reference kinds its body was written for.
+    bodies();
     Elf dc;
     if (!loadElf(argv[1], dc))
     {
@@ -491,7 +716,7 @@ int main(int argc, char **argv)
     for (const Binding &b : inDc)
         dcBinding.emplace(b.routine, &b);
     for (const SharedRoutine *r = sharedRoutines(); r; r = r->next)
-        if (!dcBinding.count(r))
+        if (!dcBinding.count(r) && g_origin[r->name] != "TMB")
         {
             char line[160];
             std::snprintf(line, sizeof line, "%s binds nowhere in DC's ELF", r->name);
@@ -516,107 +741,10 @@ int main(int argc, char **argv)
         check(inTmb.size() == kTmbBindings, "TMB's bindings: not the expected count");
     }
 
-    // Every routine's effects follow its table.
-    const int states = std::getenv("BOZO_DECOMP_LIB_STATES") ? std::atoi(std::getenv("BOZO_DECOMP_LIB_STATES")) : 32;
+    // Every routine's effects follow its table, and its stores are reported.
     g_nativeAt = wildAt;
-    const std::map<std::string, std::string> source = bodies();
-    size_t checked = 0, refsChecked = 0, refsInSource = 0;
-    for (const auto &[routine, one] : dcBinding)
-    {
-        const auto started = std::chrono::steady_clock::now();
-        const auto t = tmbBinding.find(routine);
-        const Binding two = t != tmbBinding.end() ? *t->second : moved(*one);
-        // A reference is read if some state's run changes with it.
-        std::set<size_t> unread;
-        for (size_t n = 0; n < one->refs.size(); ++n)
-            if (one->refs[n].kind != RefKind::label)
-                unread.insert(n);
-        for (int s = 0; s < states && !unread.empty(); ++s)
-        {
-            std::set<size_t> still;
-            for (const std::string &p : checkFollowsTable(*routine, *one, only(*one, two, unread), randomState(0x5EED0000ull + s), nullptr))
-            {
-                size_t n;
-                if (std::sscanf(p.c_str(), "reference %zu", &n) == 1)
-                    still.insert(n);
-                else
-                    check(false, (std::string(routine->name) + ": " + p).c_str());
-            }
-            // Equal values in the two tables are not compared: those stay to the moved table's run.
-            for (size_t n : unread)
-                if (one->refs[n].value == two.refs[n].value && one->refs[n].form == two.refs[n].form)
-                    still.insert(n);
-            std::set<size_t> next;
-            for (size_t n : unread)
-                if (still.count(n))
-                    next.insert(n);
-            unread = next;
-        }
-        if (!unread.empty() && t != tmbBinding.end())
-        {
-            // TMB's table gives some references DC's values: those against the moved table.
-            const Binding m = moved(*one);
-            for (int s = 0; s < states && !unread.empty(); ++s)
-            {
-                std::set<size_t> still;
-                for (const std::string &p : checkFollowsTable(*routine, *one, only(*one, m, unread), randomState(0x5EED0000ull + s), nullptr))
-                {
-                    size_t n;
-                    if (std::sscanf(p.c_str(), "reference %zu", &n) == 1)
-                        still.insert(n);
-                }
-                std::set<size_t> next;
-                for (size_t n : unread)
-                    if (still.count(n))
-                        next.insert(n);
-                unread = next;
-            }
-        }
-        for (size_t n : unread)
-        {
-            // No state reached it: the body must read it through the table on the path the states did not take.
-            const auto b = source.find(routine->name);
-            if (b != source.end() && readsInSource(b->second, n))
-            {
-                ++refsInSource;
-                continue;
-            }
-            char line[200];
-            std::snprintf(line, sizeof line, "%s: reference %zu (+0x%x) changes nothing in %d states%s", routine->name,
-                          n, one->refs[n].offset, states, source.empty() ? " (no sources to read)" : ", nor is it read");
-            check(false, line);
-        }
-        ++checked;
-        refsChecked += one->refs.size();
-        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-        if (std::getenv("BOZO_DECOMP_LIB_VERBOSE"))
-            std::printf("  %s: %zu references, %.1f s\n", routine->name, one->refs.size(), seconds);
-    }
-    std::printf("%zu routines (%zu references) through checkFollowsTable, %d states each: %zu references no state "
-                "reached, each read through the table in its body\n",
-                checked, refsChecked, states, refsInSource);
-
-    // Every routine's stores reported: over random states, under DC's table, each byte the run changed lies in a
-    // range the routine reported (Port::wrote).
-    const int writeStates = std::getenv("BOZO_DECOMP_LIB_WRITE_STATES") ? std::atoi(std::getenv("BOZO_DECOMP_LIB_WRITE_STATES")) : 8;
-    size_t changedTotal = 0, reportedTotal = 0, unchangedTotal = 0, runs = 0;
-    for (const auto &[routine, one] : dcBinding)
-        for (int s = 0; s < writeStates; ++s)
-        {
-            const WriteCheck w = checkWrites(*routine, *one, randomState(0x3E17E000ull + s));
-            ++runs;
-            changedTotal += w.changed, reportedTotal += w.reported, unchangedTotal += w.unchanged;
-            if (w.missed)
-            {
-                char line[200];
-                std::snprintf(line, sizeof line, "%s (state %d): %zu changed bytes not reported (the first at 0x%x)",
-                              routine->name, s, w.missed, w.firstMissed);
-                check(false, line);
-            }
-        }
-    std::printf("writes: %zu runs (%zu routines, %d states each): %zu bytes changed, all reported; %zu bytes reported, "
-                "%zu of them stores of the value already there\n",
-                runs, dcBinding.size(), writeStates, changedTotal, reportedTotal, unchangedTotal);
+    followTables(dcBinding, tmbBinding, "DC", bodies());
+    writesReported(dcBinding, "DC");
     if (failures)
         std::printf("%d failures\n", failures);
     return failures ? 1 : 0;

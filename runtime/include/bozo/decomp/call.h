@@ -199,6 +199,15 @@ namespace bozo::decomp
         virtual void ioWrite32(const Call &call, uint32_t address, uint32_t value); // sw to one (INTC_STAT)
         virtual uint32_t vu0ControlRead(const Call &call, uint32_t reg);           // cfc2: bozo::vu0::readControl
         virtual void vu0ControlWrite(const Call &call, uint32_t reg, uint32_t value); // ctc2: writeControl
+        // Any other access to an address that is not RAM or the scratchpad (a device register: the IPU's, the
+        // DMAC's), of 1, 2, 4 or 8 bytes, or a quadword (lq/sq): through the memory map, as the generated code makes it.
+        virtual uint64_t ioRead(const Call &call, uint32_t address, uint32_t size);
+        virtual void ioWrite(const Call &call, uint32_t address, uint32_t size, uint64_t value);
+        virtual void ioRead128(const Call &call, uint32_t address, void *out);
+        virtual void ioWrite128(const Call &call, uint32_t address, const void *in);
+        // The generated code's way out of an inlined recursion while a native override runs guest code on the context
+        // (ctx->outcall): bozo_leave at pc.
+        virtual void leaveThread(const Call &call, uint32_t pc);
     };
 
     template <typename T>
@@ -484,6 +493,26 @@ namespace bozo::decomp
         void ioWrite32(uint32_t address, uint32_t value) const { port->ioWrite32(*this, address, value); }
         uint32_t vu0ControlRead(uint32_t reg) const { return port->vu0ControlRead(*this, reg); }
         void vu0ControlWrite(uint32_t reg, uint32_t value) const { port->vu0ControlWrite(*this, reg, value); }
+        // A device register of any width (lb...ld, sb...sd, lq/sq): a write may start a transfer that reads what the
+        // routine wrote (a DMA kick), so those are reported first.
+        uint64_t ioRead(uint32_t address, uint32_t size) const { return port->ioRead(*this, address, size); }
+        void ioWrite(uint32_t address, uint32_t size, uint64_t value) const
+        {
+            flushWrites();
+            port->ioWrite(*this, address, size, value);
+        }
+        void ioRead128(uint32_t address, void *out) const { port->ioRead128(*this, address, out); }
+        void ioWrite128(uint32_t address, const void *in) const
+        {
+            flushWrites();
+            port->ioWrite128(*this, address, in);
+        }
+        // bozo_leave at pc (an inlined recursion's call returning while ctx->outcall is set).
+        void leaveThread(uint32_t pc) const
+        {
+            flushWrites();
+            port->leaveThread(*this, pc);
+        }
 
         // A return to `pc` that is not ra's value now: the thread goes on there.
         void returnTo(uint32_t pc) const
@@ -658,4 +687,33 @@ namespace bozo::decomp
     {
         bozo::vu0::writeControl(call.ctx, call.rt, reg, value);
     }
+    inline uint64_t Port::ioRead(const Call &call, uint32_t address, uint32_t size)
+    {
+        switch (size)
+        {
+        case 1: return bozo::load<uint8_t>(call.ram, call.ctx, call.rt, address);
+        case 2: return bozo::load<uint16_t>(call.ram, call.ctx, call.rt, address);
+        case 4: return bozo::load<uint32_t>(call.ram, call.ctx, call.rt, address);
+        default: return bozo::load<uint64_t>(call.ram, call.ctx, call.rt, address);
+        }
+    }
+    inline void Port::ioWrite(const Call &call, uint32_t address, uint32_t size, uint64_t value)
+    {
+        switch (size)
+        {
+        case 1: bozo::store<uint8_t>(call.ram, call.ctx, call.rt, address, static_cast<uint8_t>(value)); break;
+        case 2: bozo::store<uint16_t>(call.ram, call.ctx, call.rt, address, static_cast<uint16_t>(value)); break;
+        case 4: bozo::store<uint32_t>(call.ram, call.ctx, call.rt, address, static_cast<uint32_t>(value)); break;
+        default: bozo::store<uint64_t>(call.ram, call.ctx, call.rt, address, value); break;
+        }
+    }
+    inline void Port::ioRead128(const Call &call, uint32_t address, void *out)
+    {
+        bozo::load128(call.ram, call.ctx, call.rt, address, out);
+    }
+    inline void Port::ioWrite128(const Call &call, uint32_t address, const void *in)
+    {
+        bozo::store128(call.ram, call.ctx, call.rt, address, in);
+    }
+    inline void Port::leaveThread(const Call &call, uint32_t pc) { bozo_leave(call.ram, call.ctx, call.rt, pc); }
 }
