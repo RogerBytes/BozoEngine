@@ -827,6 +827,7 @@ def trace_reads(args, game, script_path, lines, pcsx2_run, port_run):
         args.port_env = saved
 
 
+MOVED_SPAN = 0x10000  # --cause: an input looked for this far in PCSX2's memory, laid out elsewhere (19/12)
 CAUSE_READS = 1500  # --cause: the loads before the write taken as its inputs (19/12)
 STACK_FROM = 0x1F00000  # the game's stacks (SC3: sp near 0x1ff....), left out of the traces
 
@@ -878,6 +879,27 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             return None
         return bool(same_but_float_bits(p[a:a + 4], q[a:a + 4]))
 
+    def moved_to(p, q, a):
+        """Where in PCSX2's memory (within MOVED_SPAN of a) the port's 3 words at a are found, a float's last bits
+        apart allowed; None if not, or if they are mostly zeros."""
+        import numpy as np
+        if a < 4 or a + 8 > len(q):
+            return None
+        mine = np.frombuffer(q[a:a + 12], dtype='<u4')
+        if np.count_nonzero(mine) < 2:
+            return None
+        lo_s, hi_s = max(0, (a - MOVED_SPAN) & ~3), min(len(p) - 12, (a + MOVED_SPAN) & ~3)
+        area = np.frombuffer(p[lo_s:hi_s + 12], dtype='<u4').astype(np.int64)
+        want = mine.astype(np.int64)
+        tol = 64  # a float's last bits (the same sign and exponent: the low mantissa bits)
+        m = None
+        for k in range(3):
+            hit = np.abs(area[k:len(area) - 2 + k] - want[k]) <= tol
+            m = hit if m is None else (m & hit)
+        found = np.flatnonzero(m)
+        found = [lo_s + 4 * int(i) for i in found if lo_s + 4 * int(i) != a]
+        return min(found, key=lambda x: abs(x - a)) if found else None
+
     def first_apart(a, upto):
         """The first frame of the window whose start has the word apart (it went apart in the frame before), None if
         never apart up to upto; lo if already apart at the window's start."""
@@ -894,6 +916,13 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
     try:
         for level in range(args.cause_depth):
             seen.add(addr)
+            pf, qf = mems(frame)
+            if pf is not None and level == 0:
+                mv = moved_to(pf, qf, addr) or moved_to(pf, qf, addr - 4) or moved_to(pf, qf, addr - 8)
+                if mv is not None and not same_but_float_bits(pf[addr:addr + 4], qf[addr:addr + 4]) == []:
+                    lines.append(f'CAUSE {level}: the port\'s words at 0x{addr:x} found in PCSX2 near 0x{mv:x}: the same '
+                                 f'values laid out elsewhere (the heap), maybe not a difference of the game\'s logic; '
+                                 f'followed anyway')
             f0 = first_apart(addr, frame)
             if f0 is None:
                 lines.append(f'CAUSE {level}: 0x{addr:x} not apart in the window (a float\'s last bits only, or the '
@@ -1013,12 +1042,22 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                                 reads.setdefault(a0 + k, int(m.group(3 + k // 4), 16))
                     lines.append(f'CAUSE {level}: the value came from the call before the label (0x{fn - 8:x}: jal '
                                  f'0x{callee:x}); that function\'s reads (0x{callee:x}-0x{end_c + 4:x}) taken too')
-            inputs = []
+            inputs, moved = [], []
             for a in sorted(reads):
                 if a >= STACK_FROM or a in timer_words or a == addr or p0 is None or a + 4 > len(p0):
                     continue
                 if apart(wf, a):
+                    # (19/12, 917: the camera's array at 0x8e2d18, zeros in PCSX2, the port's values found 0xfc further
+                    # on in PCSX2's memory: the same objects laid out elsewhere, the heap's doing, not a difference) the
+                    # port's 3 words there looked for near it in PCSX2 (a float's last bits apart allowed)
+                    where_m = moved_to(p0, q0, a)
+                    if where_m is not None:
+                        moved.append((a, where_m))
+                        continue
                     inputs.append((first_apart(a, wf) or wf, a, word(p0, a), word(q0, a)))
+            if moved:
+                lines.append(f'CAUSE {level}: {len(moved)} input(s) only laid out elsewhere in PCSX2 (the same values '
+                             f'nearby), left out: ' + ' '.join(f'0x{a:x}->0x{b:x}' for a, b in moved[:8]))
             lines.append(f'CAUSE {level}: 0x{addr:x} went apart during the port\'s frame {wf}, written by function '
                          f'0x{fn:x} (called from 0x{caller}), {len(writes)} write(s) then ({before}); the function read '
                          f'{len(reads)} word(s) then, {len(inputs)} already apart before the frame'
