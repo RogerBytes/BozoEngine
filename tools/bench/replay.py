@@ -3315,7 +3315,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -3849,8 +3849,24 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     run_to(target - MARGIN)
                 pause()
                 now = frame_now()
+                # (19/12, 932/942: an advance played two frames, 4602 for 4601; PCSX2 then a field further, the
+                # camera's double buffer on the other field, the CPU's AI after it) the state before the last advances
+                # saved; PCSX2 past the press: that state loaded again and the advances made again
+                undo = now if (now < target and not getattr(args, 'no_undo_overshoot', False) and save_state()) else None
                 while now < target:
                     now = advance()
+                tries = 0
+                while now > target and undo is not None and tries < 3:
+                    tries += 1
+                    lines.append(f'PCSX2 played past the frame of a press ({now} for {target}, port frame {port_frame}): '
+                                 f'back to its state at {undo}, the advances made again ({tries})')
+                    print(lines[-1], flush=True)
+                    if not load_state(undo):
+                        lines.append(f'press at the port\'s frame {port_frame}: the state at {undo} not loaded again')
+                        break
+                    now = frame_now()
+                    while now < target:
+                        now = advance()
                 if now > target:
                     lines.append(f'PCSX2 went past the frame of a press: {now} for {target} (port frame {port_frame})')
                     if (SKIP_PAST_PRESSES and lined and getattr(args, 'press_until_taken', False)
@@ -4420,6 +4436,8 @@ def main():
                         help="PCSX2 started from the last checkpoint at or before the port's frame F (made by an earlier "
                              "run with the same program and options), not from the boot")
     parser.add_argument('--no-checkpoints', action='store_true', help='no checkpoint written')
+    parser.add_argument('--no-undo-overshoot', action='store_true',
+                        help="PCSX2 past a press's frame (an advance that played two frames) left so, not taken back")
     parser.add_argument('--auto-resume', action='store_true',
                         help='C1 bis: from the last checkpoint before the last run\'s first divergence; a whole run '
                              f'from the boot once in {FULL_EVERY}')
