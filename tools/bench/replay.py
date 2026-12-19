@@ -917,6 +917,28 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                     a0, size = int(m.group(1), 16) & 0x1FFFFFF, int(m.group(2))
                     for k in range(0, min(max(size, 4), 16), 4):
                         reads.setdefault(a0 + k, int(m.group(3 + k // 4), 16))
+            # (19/12, 912: 0x46eed0 written at the label 0x135b08, the return of a call, from a register: no read
+            # there) the word before the label a jal: the called function's reads taken (its body up to its first
+            # "jr ra", read from the game's code in PCSX2's memory), told as such
+            callee = None
+            if p0 is not None and fn >= 8 and not any(apart(wf, a) for a in reads if a < STACK_FROM):
+                jw = word(p0, fn - 8)
+                if jw >> 26 == 3:
+                    callee = (jw & 0x3FFFFFF) << 2
+                    end_c = callee
+                    while end_c < callee + 0x4000 and word(p0, end_c) != 0x03E00008:
+                        end_c += 4
+                    args.port_env = saved + [f'PS2X_READ_WATCH_FN={callee:x}-{end_c + 4:x}:{wf}-{wf}']
+                    run_c, _ = port_replay_run(args, game, script_path, wf + 1, [], f'replay-{args.name}-cause-c{level}')
+                    for l in open(os.path.join(run_c, 'port.log'), encoding='utf-8', errors='replace'):
+                        m = re.search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
+                                      r'([0-9a-f]+) frame', l)
+                        if m:
+                            a0, size = int(m.group(1), 16) & 0x1FFFFFF, int(m.group(2))
+                            for k in range(0, min(max(size, 4), 16), 4):
+                                reads.setdefault(a0 + k, int(m.group(3 + k // 4), 16))
+                    lines.append(f'CAUSE {level}: the value came from the call before the label (0x{fn - 8:x}: jal '
+                                 f'0x{callee:x}); that function\'s reads (0x{callee:x}-0x{end_c + 4:x}) taken too')
             inputs = []
             for a in sorted(reads):
                 if a >= STACK_FROM or a in timer_words or a == addr or p0 is None or a + 4 > len(p0):
@@ -930,7 +952,8 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             for f_in, a, x, y in sorted(inputs)[:12]:
                 lines.append(f'    0x{a:x}: PCSX2 {x:08x} / the port {y:08x} (apart since the port\'s frame {f_in})')
             if not inputs:
-                lines.append(f'CAUSE: the start found: function 0x{fn:x} wrote another value at the port\'s frame {wf} '
+                where = f'0x{callee:x} (called before 0x{fn:x})' if callee is not None else f'0x{fn:x}'
+                lines.append(f'CAUSE: the start found: function {where} wrote another value at the port\'s frame {wf} '
                              f'from the same inputs it read (a computation that differs, or a word read by a function it '
                              f'called: --trace-fn {fn:x}-<end>@{wf}); the place to look')
                 break
