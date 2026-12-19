@@ -3230,6 +3230,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             g_same = near_same[0] if near_same else None
                             g_give = g_same if g_same is not None else at_port
                             theirs_give = checks[1].get(g_give, {})
+                            if getattr(args, 'fast_give', False) and random_frames and random_frames.get(g_give):
+                                # (19/12, 892: partie4's fast checks apart from 1822, the computer's input object
+                                # 0x526694 first: its AI's draws from a random state the detailed mode gives at every
+                                # frame, the fast mode never) the port's random state of that frame given at each pause
+                                give_random(random_frames[g_give], None)
                             for t_address, t_size in tmrs:
                                 for address, data in theirs_give.items():
                                     if address <= t_address and t_address + t_size <= address + len(data):
