@@ -153,6 +153,9 @@ check 0x50e938 0x10 intro-step-3
 # many frames apart): from fighter 1's block to fighter 2's end (0x4b7a64 .. 0x4d926c seen apart), not the pad's
 # struct (0x473310) nor the phase words (0x4f2ee8).
 phasestate 0x4b5000 0x3d000 fighters
+# (19/12, test 951: the camera's intro 3 frames ahead in PCSX2, its phase changed there first, 1292 for 1294; the
+# CPU's AI reads the camera, partie4's fast mode apart at 1824 from it) the camera's blocks too
+phasestate 0x46e980 0xf80 camera
 # The padtable keyed by the game's frame counter (FrameNumber, every frame) instead of the match's clock (16/12, test
 # 580: the clock held at 0 from 1509 to 1514, six frames' pads on one entry, the fighters' inputs apart at 1515).
 # padtick 0x473e08 frame-number   (tests 581-583: 1337 at best, behind the clock's 1515)

@@ -2677,6 +2677,32 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if not differ:
                         give_timers(port_frame)
                         return waited
+            # (19/12, 951: the intro's phase changed in PCSX2 at 1292, in the port at 1294: PCSX2 ahead, nothing given;
+            # its camera's intro then 3 frames ahead of the port's, the CPU's AI reading it in partie4) the port's
+            # state of the phase's start given too when PCSX2 got there first, at the port's own phase change
+            phase_ram = getattr(args, '_phase_ram', {})
+            if (port_frame in phase_ram and getattr(args, '_phase_state', None) and phase_seen.get('at') is not None
+                    and 0 <= port_frame - phase_seen['at'] <= PHASE_GRACE
+                    and phase_seen.get('given_at') != port_frame and phase_seen.get('waited_at') != port_frame):
+                with open(phase_ram[port_frame], 'rb') as fh:
+                    port_mem = fh.read()
+                given = pointers = 0
+                for s_address, s_size in args._phase_state:
+                    have = pine.read_block(s_address, s_size)
+                    want = port_mem[s_address:s_address + s_size]
+                    for i in range(0, min(len(have), len(want)) - 3, 4):
+                        if have[i:i + 4] != want[i:i + 4]:
+                            u = int.from_bytes(have[i:i + 4], 'little')
+                            v = int.from_bytes(want[i:i + 4], 'little')
+                            if (0x100000 <= v < 0x2000000 and not v & 3) and (u == 0 or (0x100000 <= u < 0x2000000 and not u & 3)):
+                                pointers += 1
+                                continue
+                            pine.write32(s_address + i, v)
+                            given += 1
+                phase_seen['given_at'] = port_frame
+                lines.append(f'after the port\'s frame {port_frame}: the port\'s phase change, PCSX2 there first: the '
+                             f'game\'s state of the phase\'s start given from the port: {given} word(s), {pointers} '
+                             f'pointer(s) left as PCSX2 has them')
             # Shortly after PCSX2 was played on to a phase (16/12, test 575: 7 frames at 1324, then at 1333 its fighters'
             # counters 7 behind the port's, the timers started otherwise): the timers left out, a single earlier
             # frame of the port the same (several: the fighters standing still, test 532, nothing taken)
