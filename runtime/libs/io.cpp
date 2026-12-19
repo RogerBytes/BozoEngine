@@ -1,5 +1,6 @@
 // The hardware registers TMB still touches (libraries.md section 11). Every address answered here was settled on the
 // call logs' io-load and io-store records (their values, and the interrupts raised inside them).
+#include <cstdlib>
 #include "bozo/libs/io.h"
 
 #include "bozo/ee/dispatcher.h"
@@ -148,7 +149,14 @@ namespace bozo::libs
         {
             // CSR: FIELD (bit 13) is the vblank count's parity (read inside TMB's vblankHandler override, boot #729700
             // on: gp - 0x36d4 alternates 1, 0, ... from an odd count). Nothing else of it is observed.
-            v = static_cast<uint64_t>(l.dispatcher()->kernel().vblankCount() & 1u) << 13;
+            // Bench option (PS2X_FIELD_INVERT=1; off without it): the other parity. The game's own frame toggle is
+            // kept in step with FIELD only where it resyncs (SC3 0x12cf60), its double-buffered camera written on the
+            // other field than the console's when the vblanks counted since boot differ by one (loads timed otherwise).
+            static const uint64_t invert = [] {
+                const char *e = std::getenv("PS2X_FIELD_INVERT");
+                return static_cast<uint64_t>(e && *e == '1');
+            }();
+            v = (static_cast<uint64_t>(l.dispatcher()->kernel().vblankCount() & 1u) ^ invert) << 13;
         }
         else if (const int ch = channelOf(a, reg); ch >= 0)
         {
