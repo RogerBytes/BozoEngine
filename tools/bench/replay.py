@@ -3431,9 +3431,6 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 return
             # (19/12, 932: after the save at 4600, the next advance played two frames, 4602 for 4601: the camera's
             # double buffer then on the other field) the state just saved loaded again: nothing pending after it
-            control.tap('SQUARE', 0.05)
-            time.sleep(1.5)
-            state['paused'] = True
             f_after = frame_now()
             if f_after != f_before:
                 # (19/12, 932/942: the checkpoint at 3647 written with PCSX2 at 4600, PCSX2 at 4602 after it, past the
@@ -3456,6 +3453,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                              'lined_pcsx2': getattr(args, '_lined_pcsx2', None), 'vars': cp_state(),
                              'pad_anchor': padtab.get('anchor')}, fh)
             cp_last['k'], cp_last['frame'] = k, port_frame
+            cp_last['pcsx2'] = f_before  # (19/12, 974) the state just saved, loaded again if PCSX2 then plays past a press
             cp_written.append(port_frame)
             lines.append(f'checkpoint at the port\'s frame {port_frame} (PCSX2 frame {frame_now()}): {cp_dir}')
 
@@ -3946,6 +3944,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     run_to(target - MARGIN)
                 pause()
                 now = frame_now()
+                # (19/12, 974: after a checkpoint's save PCSX2 was already past the next press when it got there, 5729
+                # for 5728, the undo below never armed) the state the checkpoint saved loaded again, if before the press
+                cpf = cp_last.get('pcsx2')
+                if now > target and cpf is not None and cpf <= target and not getattr(args, 'no_undo_overshoot', False):
+                    lines.append(f'PCSX2 past the frame of a press ({now} for {target}, port frame {port_frame}) after '
+                                 f'the checkpoint: its state at {cpf} loaded again')
+                    print(lines[-1], flush=True)
+                    if load_state(cpf):
+                        now = frame_now()
+                        while now < target:
+                            now = advance()
+                    cp_last['pcsx2'] = None
                 # (19/12, 932/942: an advance played two frames, 4602 for 4601; PCSX2 then a field further, the
                 # camera's double buffer on the other field, the CPU's AI after it) the state before the last advances
                 # saved; PCSX2 past the press: that state loaded again and the advances made again
