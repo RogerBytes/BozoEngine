@@ -52,6 +52,7 @@ DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-
                    ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',),
                    ('--pcsx2-shot-later', '1'))
 PRUNE_HOURS = 2
+PHASE_NEAR_BEFORE, PHASE_NEAR_AFTER = 5, 60  # (19/12, A2) the report's differences near a phase change
 CACHE_KEEP = 24  # (19/12) the port's passes the cache keeps: a test makes up to 6 per record
 RAM_MINUTES = 30  # (19/12) the memories of PCSX2's runs and of the traces' passes, kept that long
 KEEP_RUNS = 20  # (19/12: 40, the disk full: the trace runs hold 30 memories of 32 MB each) run folders kept at least (a test makes up to 9: the port's passes, PCSX2's, the analysis)
@@ -4424,6 +4425,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                  f'port\'s of such a frame): {len(kept["timing"])}; the others: '
                                  f'{kept["count"] - len(kept["timing"])}, at the port\'s frames '
                                  + ', '.join(str(f) for f in kept['frames'] if f not in kept['timing'][:]) [:600])
+                # (19/12, A2: 969/970, the round's end reached a frame apart, its sounds timed in real time in PCSX2,
+                # every word after it then apart until the next phase; not in the trace runs, PCSX2 slower there) the
+                # differences from PHASE_NEAR_BEFORE frames before a phase change of the port's match to
+                # PHASE_NEAR_AFTER after it, told apart from the others
+                phases = sorted(getattr(args, '_phase_ram', {}) or [])
+                near = [f for f in kept['frames']
+                        if any(-PHASE_NEAR_BEFORE <= f - g <= PHASE_NEAR_AFTER for g in phases)]
+                if phases and near:
+                    rest = [f for f in kept['frames'] if f not in near]
+                    lines.append(f'DIFFERENCES near a phase change of the match (its moment, by sounds and reads, '
+                                 f'another in PCSX2): {len(near)}; the others: {len(rest)}'
+                                 + (', at the port\'s frames ' + ', '.join(str(f) for f in rest[:60]) if rest else ''))
                 if kept.get('clock'):
                     lines.append(f'DIFFERENCES of the clock (words the port changes when its clock alone drifts): '
                                  f'{len(kept["clock"])}, at the port\'s frames '
