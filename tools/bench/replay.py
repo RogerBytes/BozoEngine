@@ -1053,8 +1053,15 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                                                  r'from 0x([0-9a-f]+)\) frame (\d+)', l) for l in log)
                            if m and int(m.group(5)) == wf]
                 pv1 = word(p1, addr) if p1 is not None else None
+                def near(a, b):
+                    # (19/12, 0-cause-auto-46ec50: the port's value a frame later a float's last bits off PCSX2's)
+                    if a == b:
+                        return True
+                    fa, fb = struct.unpack('<f', a.to_bytes(4, 'little'))[0], struct.unpack('<f', b.to_bytes(4, 'little'))[0]
+                    return (fa == fa and fb == fb and abs(fa) < 1e30 and abs(fb) < 1e30
+                            and abs(fa - fb) <= max(1e-3, 0.01 * max(abs(fa), abs(fb))))
                 late = [int(m.group(6)) - wf for m in nxt if pv1 is not None
-                        and (int(m.group(3), 16) & 0xFFFFFFFF) == pv1]
+                        and near(int(m.group(3), 16) & 0xFFFFFFFF, pv1)]
                 lines.append(f'CAUSE {level}: 0x{addr:x} went apart during the port\'s frame {wf}, written by no function '
                              f'of the game in the port then ({before}); the port\'s last writes before: {desc(prev)}; '
                              f'after: {desc(nxt)}'
