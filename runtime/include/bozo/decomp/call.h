@@ -307,32 +307,88 @@ namespace bozo::decomp
         }
         // Bytes copied or filled in guest RAM (memcpy, memset), reported. A routine writing through a view (Ptr,
         // quad) reports the range itself with `wrote`.
-        // The unaligned loads and stores (lwl/lwr/ldl/ldr, swl/swr/sdl/sdr), through the engine's memory map as the
-        // generated code makes them; a store reports the aligned word or doubleword it rewrites.
-        uint64_t lwl(uint32_t address, uint64_t old) const { return bozo::lwl(ram, ctx, rt, address, old); }
-        uint64_t lwr(uint32_t address, uint64_t old) const { return bozo::lwr(ram, ctx, rt, address, old); }
-        uint64_t ldl(uint32_t address, uint64_t old) const { return bozo::ldl(ram, ctx, rt, address, old); }
-        uint64_t ldr(uint32_t address, uint64_t old) const { return bozo::ldr(ram, ctx, rt, address, old); }
+        // The unaligned loads and stores (lwl/lwr/ldl/ldr, swl/swr/sdl/sdr). The aligned word (or doubleword) they
+        // merge into is reached as every other access is: a native block's home through g_nativeAt while the port
+        // moved it, else through the engine's memory map as the generated code reaches it (RAM, its mirrors, a
+        // device); a store reports the aligned word or doubleword it rewrites.
+        uint64_t lwl(uint32_t address, uint64_t old) const
+        {
+            if (uint8_t *p = nativeWord(address & ~3u, 4))
+                return bozo::unaligned::lwl(word<uint32_t>(p), address & 3u, old);
+            return bozo::lwl(ram, ctx, rt, address, old);
+        }
+        uint64_t lwr(uint32_t address, uint64_t old) const
+        {
+            if (uint8_t *p = nativeWord(address & ~3u, 4))
+                return bozo::unaligned::lwr(word<uint32_t>(p), address & 3u, old);
+            return bozo::lwr(ram, ctx, rt, address, old);
+        }
+        uint64_t ldl(uint32_t address, uint64_t old) const
+        {
+            if (uint8_t *p = nativeWord(address & ~7u, 8))
+                return bozo::unaligned::ldl(word<uint64_t>(p), address & 7u, old);
+            return bozo::ldl(ram, ctx, rt, address, old);
+        }
+        uint64_t ldr(uint32_t address, uint64_t old) const
+        {
+            if (uint8_t *p = nativeWord(address & ~7u, 8))
+                return bozo::unaligned::ldr(word<uint64_t>(p), address & 7u, old);
+            return bozo::ldr(ram, ctx, rt, address, old);
+        }
         void swl(uint32_t address, uint64_t value) const
         {
-            bozo::swl(ram, ctx, rt, address, value);
+            if (uint8_t *p = nativeWord(address & ~3u, 4))
+                setWord<uint32_t>(p, bozo::unaligned::swl(word<uint32_t>(p), address & 3u, value));
+            else
+                bozo::swl(ram, ctx, rt, address, value);
             wrote(address & ~3u, 4);
         }
         void swr(uint32_t address, uint64_t value) const
         {
-            bozo::swr(ram, ctx, rt, address, value);
+            if (uint8_t *p = nativeWord(address & ~3u, 4))
+                setWord<uint32_t>(p, bozo::unaligned::swr(word<uint32_t>(p), address & 3u, value));
+            else
+                bozo::swr(ram, ctx, rt, address, value);
             wrote(address & ~3u, 4);
         }
         void sdl(uint32_t address, uint64_t value) const
         {
-            bozo::sdl(ram, ctx, rt, address, value);
+            if (uint8_t *p = nativeWord(address & ~7u, 8))
+                setWord<uint64_t>(p, bozo::unaligned::sdl(word<uint64_t>(p), address & 7u, value));
+            else
+                bozo::sdl(ram, ctx, rt, address, value);
             wrote(address & ~7u, 8);
         }
         void sdr(uint32_t address, uint64_t value) const
         {
-            bozo::sdr(ram, ctx, rt, address, value);
+            if (uint8_t *p = nativeWord(address & ~7u, 8))
+                setWord<uint64_t>(p, bozo::unaligned::sdr(word<uint64_t>(p), address & 7u, value));
+            else
+                bozo::sdr(ram, ctx, rt, address, value);
             wrote(address & ~7u, 8);
         }
+        // The native home of an aligned word an unaligned access merges into, if the port moved it (mirrors folded as
+        // at() folds them); null otherwise.
+        static uint8_t *nativeWord(uint32_t aligned, uint32_t size)
+        {
+            if (!g_nativeAt)
+                return nullptr;
+            uint32_t a = aligned;
+            if (a >= 0x20000000u && a < 0x40000000u)
+                a &= 0x0FFFFFFFu;
+            else if (a >= 0x80000000u && a < 0xC0000000u)
+                a &= 0x1FFFFFFFu;
+            return g_nativeAt(a, size);
+        }
+        template <typename W>
+        static W word(const uint8_t *p)
+        {
+            W v;
+            std::memcpy(&v, p, sizeof(W));
+            return v;
+        }
+        template <typename W>
+        static void setWord(uint8_t *p, W v) { std::memcpy(p, &v, sizeof(W)); }
         void copy(uint32_t to, uint32_t from, uint32_t size) const
         {
             for (uint32_t i = 0; i < size; ++i) // byte by byte: the regions may overlap, or cross a native block

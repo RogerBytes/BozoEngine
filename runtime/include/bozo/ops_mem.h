@@ -146,76 +146,97 @@ namespace bozo
     // k = the address's offset in its aligned word (or doubleword). The "left" forms move the most significant bytes
     // of the register, the "right" forms the least significant ones.
 
-    // lwl: returns the new 64-bit register value (the merged word, sign-extended).
+    // The merges, apart from the memory they read and write (decomp/call.h runs them on a native block's word too).
+    // mem: the aligned word (doubleword) the access falls in; k: the address's offset in it.
+    namespace unaligned
+    {
+        // lwl: the new 64-bit register value (the merged word, sign-extended).
+        inline uint64_t lwl(uint32_t mem, uint32_t k, uint64_t old)
+        {
+            const uint32_t shift = 24u - 8u * k;
+            const uint32_t keep = 0x00FFFFFFu >> (8u * k); // the register's bytes not replaced
+            const uint32_t merged = (mem << shift) | (static_cast<uint32_t>(old) & keep);
+            return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(merged)));
+        }
+        // lwr: when the whole word is loaded (k = 0) the result is sign-extended; otherwise the register's upper 32
+        // bits are kept (r5900.md, open question Q4).
+        inline uint64_t lwr(uint32_t mem, uint32_t k, uint64_t old)
+        {
+            if (k == 0)
+                return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(mem)));
+            const uint32_t keep = ~(0xFFFFFFFFu >> (8u * k));
+            const uint32_t merged = (mem >> (8u * k)) | (static_cast<uint32_t>(old) & keep);
+            return (old & 0xFFFFFFFF00000000ull) | merged;
+        }
+        // swl / swr: the word to store back.
+        inline uint32_t swl(uint32_t mem, uint32_t k, uint64_t value)
+        {
+            const uint32_t keep = k == 3u ? 0u : (0xFFFFFF00u << (8u * k));
+            return (static_cast<uint32_t>(value) >> (24u - 8u * k)) | (mem & keep);
+        }
+        inline uint32_t swr(uint32_t mem, uint32_t k, uint64_t value)
+        {
+            const uint32_t keep = k == 0u ? 0u : (0xFFFFFFFFu >> (32u - 8u * k));
+            return (static_cast<uint32_t>(value) << (8u * k)) | (mem & keep);
+        }
+        inline uint64_t ldl(uint64_t mem, uint32_t k, uint64_t old)
+        {
+            const uint64_t keep = 0x00FFFFFFFFFFFFFFull >> (8u * k);
+            return (mem << (56u - 8u * k)) | (old & keep);
+        }
+        inline uint64_t ldr(uint64_t mem, uint32_t k, uint64_t old)
+        {
+            if (k == 0)
+                return mem;
+            const uint64_t keep = ~(~0ull >> (8u * k));
+            return (mem >> (8u * k)) | (old & keep);
+        }
+        inline uint64_t sdl(uint64_t mem, uint32_t k, uint64_t value)
+        {
+            const uint64_t keep = k == 7u ? 0ull : (0xFFFFFFFFFFFFFF00ull << (8u * k));
+            return (value >> (56u - 8u * k)) | (mem & keep);
+        }
+        inline uint64_t sdr(uint64_t mem, uint32_t k, uint64_t value)
+        {
+            const uint64_t keep = k == 0u ? 0ull : (~0ull >> (64u - 8u * k));
+            return (value << (8u * k)) | (mem & keep);
+        }
+    }
+
     inline uint64_t lwl(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, uint64_t old)
     {
-        const uint32_t k = addr & 3u;
-        const uint32_t mem = load<uint32_t>(rdram, ctx, rt, addr & ~3u);
-        const uint32_t shift = 24u - 8u * k;
-        const uint32_t keep = 0x00FFFFFFu >> (8u * k); // the register's bytes not replaced
-        const uint32_t merged = (mem << shift) | (static_cast<uint32_t>(old) & keep);
-        return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(merged)));
+        return unaligned::lwl(load<uint32_t>(rdram, ctx, rt, addr & ~3u), addr & 3u, old);
     }
-    // lwr: when the whole word is loaded (k = 0) the result is sign-extended; otherwise the register's upper 32 bits
-    // are kept (r5900.md, open question Q4).
     inline uint64_t lwr(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, uint64_t old)
     {
-        const uint32_t k = addr & 3u;
-        const uint32_t mem = load<uint32_t>(rdram, ctx, rt, addr & ~3u);
-        if (k == 0)
-            return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(mem)));
-        const uint32_t keep = ~(0xFFFFFFFFu >> (8u * k));
-        const uint32_t merged = (mem >> (8u * k)) | (static_cast<uint32_t>(old) & keep);
-        return (old & 0xFFFFFFFF00000000ull) | merged;
+        return unaligned::lwr(load<uint32_t>(rdram, ctx, rt, addr & ~3u), addr & 3u, old);
     }
     inline void swl(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, uint64_t value)
     {
-        const uint32_t k = addr & 3u;
         const uint32_t a = addr & ~3u;
-        const uint32_t mem = load<uint32_t>(rdram, ctx, rt, a);
-        const uint32_t v = static_cast<uint32_t>(value);
-        const uint32_t keep = k == 3u ? 0u : (0xFFFFFF00u << (8u * k));
-        store<uint32_t>(rdram, ctx, rt, a, (v >> (24u - 8u * k)) | (mem & keep));
+        store<uint32_t>(rdram, ctx, rt, a, unaligned::swl(load<uint32_t>(rdram, ctx, rt, a), addr & 3u, value));
     }
     inline void swr(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, uint64_t value)
     {
-        const uint32_t k = addr & 3u;
         const uint32_t a = addr & ~3u;
-        const uint32_t mem = load<uint32_t>(rdram, ctx, rt, a);
-        const uint32_t v = static_cast<uint32_t>(value);
-        const uint32_t keep = k == 0u ? 0u : (0xFFFFFFFFu >> (32u - 8u * k));
-        store<uint32_t>(rdram, ctx, rt, a, (v << (8u * k)) | (mem & keep));
+        store<uint32_t>(rdram, ctx, rt, a, unaligned::swr(load<uint32_t>(rdram, ctx, rt, a), addr & 3u, value));
     }
     inline uint64_t ldl(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, uint64_t old)
     {
-        const uint32_t k = addr & 7u;
-        const uint64_t mem = load<uint64_t>(rdram, ctx, rt, addr & ~7u);
-        const uint64_t keep = 0x00FFFFFFFFFFFFFFull >> (8u * k);
-        return (mem << (56u - 8u * k)) | (old & keep);
+        return unaligned::ldl(load<uint64_t>(rdram, ctx, rt, addr & ~7u), addr & 7u, old);
     }
     inline uint64_t ldr(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, uint64_t old)
     {
-        const uint32_t k = addr & 7u;
-        const uint64_t mem = load<uint64_t>(rdram, ctx, rt, addr & ~7u);
-        if (k == 0)
-            return mem;
-        const uint64_t keep = ~(~0ull >> (8u * k));
-        return (mem >> (8u * k)) | (old & keep);
+        return unaligned::ldr(load<uint64_t>(rdram, ctx, rt, addr & ~7u), addr & 7u, old);
     }
     inline void sdl(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, uint64_t value)
     {
-        const uint32_t k = addr & 7u;
         const uint32_t a = addr & ~7u;
-        const uint64_t mem = load<uint64_t>(rdram, ctx, rt, a);
-        const uint64_t keep = k == 7u ? 0ull : (0xFFFFFFFFFFFFFF00ull << (8u * k));
-        store<uint64_t>(rdram, ctx, rt, a, (value >> (56u - 8u * k)) | (mem & keep));
+        store<uint64_t>(rdram, ctx, rt, a, unaligned::sdl(load<uint64_t>(rdram, ctx, rt, a), addr & 7u, value));
     }
     inline void sdr(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, uint64_t value)
     {
-        const uint32_t k = addr & 7u;
         const uint32_t a = addr & ~7u;
-        const uint64_t mem = load<uint64_t>(rdram, ctx, rt, a);
-        const uint64_t keep = k == 0u ? 0ull : (~0ull >> (64u - 8u * k));
-        store<uint64_t>(rdram, ctx, rt, a, (value << (8u * k)) | (mem & keep));
+        store<uint64_t>(rdram, ctx, rt, a, unaligned::sdr(load<uint64_t>(rdram, ctx, rt, a), addr & 7u, value));
     }
 }
