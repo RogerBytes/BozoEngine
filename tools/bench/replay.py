@@ -830,6 +830,124 @@ def trace_reads(args, game, script_path, lines, pcsx2_run, port_run):
 STACK_FROM = 0x1F00000  # the game's stacks (SC3: sp near 0x1ff....), left out of the traces
 
 
+def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
+    """--cause ADDR@FRAME (19/12, A1: the automatic tracing of a difference's cause, for any game): from a word apart at
+    the port's frame FRAME, back to where the difference began. PCSX2's whole memory and the port's at every frame of a
+    window before FRAME (--cause-window, the --dumps of each frame) tell when a word first went apart; the port's
+    write watch tells which function wrote it then (and its caller); its read watch, the words that function read in
+    that frame; those already apart before it are the next step back. The one apart the earliest is followed, up to
+    --cause-depth steps. It stops at a function whose inputs were all the same (it computed another value from the same
+    words: the place to look), at a word written by no function (a DMA, the IOP, a load) or at the window's start
+    (older than the window). A float's last bits, the timers (state.txt) and the stacks are left out."""
+    a_s, _, f_s = args.cause.partition('@')
+    addr, frame = int(a_s, 16), int(f_s)
+    lo = frame - args.cause_window
+    mem_p, mem_q = {}, {}
+
+    def mems(f):
+        if f not in mem_p:
+            try:
+                mem_p[f] = open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{f}.bin'), 'rb').read()
+                mem_q[f] = open(os.path.join(port_run, 'ram', f'ram_{f - 1}.bin'), 'rb').read()
+            except OSError:
+                mem_p[f] = mem_q[f] = None
+        return mem_p[f], mem_q[f]
+
+    timer_words = {t + i for t, n in timers for i in range(0, n, 4)}
+    word = lambda m, a: int.from_bytes(m[a:a + 4], 'little')
+
+    def apart(f, a):
+        p, q = mems(f)
+        if p is None or a + 4 > len(p):
+            return None
+        return bool(same_but_float_bits(p[a:a + 4], q[a:a + 4]))
+
+    def first_apart(a, upto):
+        """The first frame of the window whose start has the word apart (it went apart in the frame before), None if
+        never apart up to upto; lo if already apart at the window's start."""
+        for f in range(lo, upto + 1):
+            r = apart(f, a)
+            if r:
+                return f
+        return None
+
+    lines.append(f'CAUSE: from 0x{addr:x} apart at the port\'s frame {frame}, back through the window {lo}-{frame} '
+                 f'(PCSX2\'s memory and the port\'s at each frame), {args.cause_depth} step(s) at most:')
+    saved = list(getattr(args, 'port_env', None) or [])
+    seen = set()
+    try:
+        for level in range(args.cause_depth):
+            seen.add(addr)
+            f0 = first_apart(addr, frame)
+            if f0 is None:
+                lines.append(f'CAUSE {level}: 0x{addr:x} not apart in the window (a float\'s last bits only, or the '
+                             f'dumps missing): stopped')
+                break
+            if f0 == lo:
+                p, q = mems(lo)
+                lines.append(f'CAUSE {level}: 0x{addr:x} already apart at the window\'s start ({lo}: PCSX2 '
+                             f'{word(p, addr):08x}, the port {word(q, addr):08x}): older than the window, to trace again '
+                             f'with --cause 0x{addr:x}@{lo} from an earlier checkpoint')
+                break
+            wf = f0 - 1
+            p0, q0 = mems(wf)
+            p1, q1 = mems(f0)
+            args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4']
+            run_w, _ = port_replay_run(args, game, script_path, wf + 1, [], f'replay-{args.name}-cause-w{level}')
+            log = open(os.path.join(run_w, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
+            writes = [m for m in (re.search(r'write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function '
+                                            r'0x([0-9a-f]+) from 0x([0-9a-f]+) frame (\d+)', l) for l in log)
+                      if m and int(m.group(6)) == wf]
+            before = (f'before the frame PCSX2 {word(p0, addr):08x}, the port {word(q0, addr):08x}; after it PCSX2 '
+                      f'{word(p1, addr):08x}, the port {word(q1, addr):08x}' if p0 is not None and p1 is not None
+                      else '')
+            if not writes:
+                lines.append(f'CAUSE {level}: 0x{addr:x} went apart during the port\'s frame {wf}, written by no function '
+                             f'of the game in the port then ({before}): a DMA, the IOP or a load wrote it in one of '
+                             f'the two, or PCSX2 alone wrote it: stopped')
+                break
+            fn, caller = int(writes[-1].group(4), 16), writes[-1].group(5)
+            args.port_env = saved + [f'PS2X_READ_WATCH_FN={fn:x}:{wf}-{wf}']
+            run_r, _ = port_replay_run(args, game, script_path, wf + 1, [], f'replay-{args.name}-cause-r{level}')
+            reads = {}
+            for l in open(os.path.join(run_r, 'port.log'), encoding='utf-8', errors='replace'):
+                m = re.search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
+                              r'frame', l)
+                if m:
+                    a0, size = int(m.group(1), 16) & 0x1FFFFFF, int(m.group(2))
+                    for k in range(0, min(max(size, 4), 16), 4):
+                        reads.setdefault(a0 + k, int(m.group(3 + k // 4), 16))
+            inputs = []
+            for a in sorted(reads):
+                if a >= STACK_FROM or a in timer_words or a == addr or p0 is None or a + 4 > len(p0):
+                    continue
+                if apart(wf, a):
+                    inputs.append((first_apart(a, wf) or wf, a, word(p0, a), word(q0, a)))
+            lines.append(f'CAUSE {level}: 0x{addr:x} went apart during the port\'s frame {wf}, written by function '
+                         f'0x{fn:x} (called from 0x{caller}), {len(writes)} write(s) then ({before}); the function read '
+                         f'{len(reads)} word(s) then, {len(inputs)} already apart before the frame'
+                         + (':' if inputs else ''))
+            for f_in, a, x, y in sorted(inputs)[:12]:
+                lines.append(f'    0x{a:x}: PCSX2 {x:08x} / the port {y:08x} (apart since the port\'s frame {f_in})')
+            if not inputs:
+                lines.append(f'CAUSE: the start found: function 0x{fn:x} wrote another value at the port\'s frame {wf} '
+                             f'from the same inputs it read (a computation that differs, or a word read by a function it '
+                             f'called: --trace-fn {fn:x}-<end>@{wf}); the place to look')
+                break
+            nxt = [(f_in, a) for f_in, a, _, _ in sorted(inputs) if a not in seen]
+            if not nxt:
+                lines.append('CAUSE: the inputs already followed (a loop): stopped')
+                break
+            addr = nxt[0][1]
+        else:
+            lines.append(f'CAUSE: {args.cause_depth} steps done, the start not reached (--cause-depth for more)')
+    except (SystemExit, OSError) as e:
+        lines.append(f'CAUSE: stopped ({str(e)[:160]})')
+    finally:
+        args.port_env = saved
+    print('\n'.join(l for l in lines if l.startswith(('CAUSE', '    0x'))), flush=True)
+
+
 def apart_words(a, b):
     """same_but_float_bits for megabytes (numpy): the offsets of the words apart, a float's last bits, zeros and pointers
     on both sides left out."""
@@ -2952,12 +3070,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             _argv = _kept
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
-        _vals = ('--trace', '--trace-fn', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
+        _vals = ('--trace', '--trace-fn', '--cause', '--cause-window', '--cause-depth', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
                  '--float-drift', '--pad-anchor-keep', '--advance-press', '--clock-drift')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -4078,6 +4196,13 @@ def main():
                         help="checkpoints shared whatever --port-env (runs that only change the port, from one savestate)")
     parser.add_argument('--shot-paused', action='store_true',
                         help="PCSX2's screenshots asked once the frame is played, PCSX2 paused (its picture standing still)")
+    parser.add_argument('--cause', metavar='ADDR@FRAME',
+                        help="the automatic tracing of a difference's cause: from the word ADDR (hex) apart at the port's "
+                             "frame FRAME, back from writer to the inputs it read already apart, to where it began")
+    parser.add_argument('--cause-window', type=int, default=30, metavar='N',
+                        help='--cause: the frames before FRAME dumped on both sides (default 30)')
+    parser.add_argument('--cause-depth', type=int, default=6, metavar='N',
+                        help='--cause: the steps back at most (default 6)')
     parser.add_argument('--trace-fn', metavar='FN@FRAME',
                         help="the words function FN (hex, or all) read in the port's frame FRAME that were already "
                              "apart before it, by function (needs --dumps FRAME)")
@@ -4159,6 +4284,12 @@ def main():
         retime.retime(args, bench_game.load(args.game))
         return
     args.dump_frames = [int(x) for x in args.dumps.split(',')] if args.dumps else []
+    if args.cause:
+        # --cause ADDR@FRAME: the window's frames dumped on both sides, the run up to FRAME
+        c_frame = int(args.cause.partition('@')[2])
+        args.dump_frames = sorted(set(args.dump_frames) | set(range(c_frame - args.cause_window, c_frame + 1)))
+        if not args.until or args.until < c_frame + 1:
+            args.until = c_frame + 1
     args.resync_frames, args.resync_dir = [], ''
     game = bench_game.load(args.game)
     prune_runs(game['runs'])
@@ -4665,6 +4796,8 @@ def main():
         trace_difference(args, game, script_path, lines, run_p, run2)
     if getattr(args, 'trace_fn', None):
         trace_reads(args, game, script_path, lines, run_p, run2)
+    if getattr(args, 'cause', None):
+        trace_cause(args, game, script_path, lines, run_p, run2, timer_blocks)
     if pad_word is not None and pad_trace:
         # The pad as the game saw it, both sides: its changes in order, and the frames between them (the same gaps:
         # each press reached the game at the same spacing; another gap: where the presses' timing went apart).
