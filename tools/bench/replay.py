@@ -907,6 +907,14 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                              f'the two, or PCSX2 alone wrote it: stopped')
                 break
             fn, caller = int(writes[-1].group(4), 16), writes[-1].group(5)
+            last_v = int(writes[-1].group(3), 16) & 0xFFFFFFFF
+            if q1 is not None and word(q1, addr) != last_v:
+                # (19/12, 914: the control's poke at 1400, after the game's own write of the frame) the port's word at
+                # the frame's end not the last value a function wrote: changed after, by no function of the game
+                lines.append(f'CAUSE {level}: 0x{addr:x} went apart during the port\'s frame {wf}: the game\'s last write '
+                             f'(0x{fn:x}) left {last_v:08x}, the frame ended with {word(q1, addr):08x} in the port: '
+                             f'changed after it by no function of the game (a poke, a DMA, the IOP) ({before}): stopped')
+                break
             args.port_env = saved + [f'PS2X_READ_WATCH_FN={fn:x}:{wf}-{wf}']
             run_r, _ = port_replay_run(args, game, script_path, wf + 1, [], f'replay-{args.name}-cause-r{level}')
             reads = {}
