@@ -919,10 +919,11 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             pf, qf = mems(frame)
             if pf is not None and level == 0:
                 mv = moved_to(pf, qf, addr) or moved_to(pf, qf, addr - 4) or moved_to(pf, qf, addr - 8)
-                if mv is not None and not same_but_float_bits(pf[addr:addr + 4], qf[addr:addr + 4]) == []:
+                if mv is not None and same_but_float_bits(pf[addr:addr + 4], qf[addr:addr + 4]):
+                    # (19/12, 920 then 0-cause-auto 3690..3602: the heap's array followed back a window after another)
                     lines.append(f'CAUSE {level}: the port\'s words at 0x{addr:x} found in PCSX2 near 0x{mv:x}: the same '
-                                 f'values laid out elsewhere (the heap), maybe not a difference of the game\'s logic; '
-                                 f'followed anyway')
+                                 f'values laid out elsewhere (the heap), not a difference of the game\'s logic: stopped')
+                    break
             f0 = first_apart(addr, frame)
             if f0 is None:
                 lines.append(f'CAUSE {level}: 0x{addr:x} not apart in the window (a float\'s last bits only, or the '
@@ -933,7 +934,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 lines.append(f'CAUSE {level}: 0x{addr:x} already apart at the window\'s start ({lo}: PCSX2 '
                              f'{word(p, addr):08x}, the port {word(q, addr):08x}): older than the window, to trace again '
                              f'with --cause 0x{addr:x}@{lo} from an earlier checkpoint')
-                left = args.cause_depth - level
+                left = args.cause_depth - level - 1  # (19/12: a window more is a step, the chain ends)
                 if not getattr(args, 'cause_no_auto', False) and left > 0 and lo - args.cause_window > 0:
                     # (19/12, Harry: the tracing goes on by itself) the next window asked at once: the same command, the
                     # word and its frame, the resume point before the new window, the steps left; queued first
@@ -1055,6 +1056,21 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                         moved.append((a, where_m))
                         continue
                     inputs.append((first_apart(a, wf) or wf, a, word(p0, a), word(q0, a)))
+            if len(moved) >= 3:
+                # (19/12, 920: the array 0x100 further on in PCSX2, its words that matched alone found that way, the
+                # others, zeros or neighbours, still apart) the offset most found, tried on every input left
+                from collections import Counter
+                d_off, n_off = Counter(b - a for a, b in moved).most_common(1)[0]
+                if n_off >= 3:
+                    kept_in = []
+                    for item in inputs:
+                        a = item[1]
+                        if (0 <= a + d_off < len(p0) - 4
+                                and not same_but_float_bits(p0[a + d_off:a + d_off + 4], q0[a:a + 4])):
+                            moved.append((a, a + d_off))
+                        else:
+                            kept_in.append(item)
+                    inputs = kept_in
             if moved:
                 lines.append(f'CAUSE {level}: {len(moved)} input(s) only laid out elsewhere in PCSX2 (the same values '
                              f'nearby), left out: ' + ' '.join(f'0x{a:x}->0x{b:x}' for a, b in moved[:8]))
