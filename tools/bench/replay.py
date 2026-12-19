@@ -3241,6 +3241,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                                 sample.append(f'0x{address + i:x} {bytes(mine_f[address][i:i + 4])[::-1].hex()}/'
                                                               f'{theirs[address][i:i + 4][::-1].hex()}')
                                     lines.append(f'FAST: apart at the port\'s frame {at_port}: ' + ' '.join(sample[:24]))
+                                if getattr(args, 'fast_give', False):
+                                    # --fast-give (19/12, 885/886: after a real difference every later check apart, the
+                                    # detailed mode giving the port's values there, the fast mode not): the port's check
+                                    # blocks of that frame written into PCSX2, the run goes on from the same state
+                                    theirs = checks[1].get(at_port, {})
+                                    for address, size in checks[0]:
+                                        data = theirs.get(address)
+                                        if data is None:
+                                            continue
+                                        for i in same_but_float_bits(bytes(mine_f[address]), data):
+                                            pine.write32(address + i, int.from_bytes(data[i:i + 4], 'little'))
                         took = time.monotonic() - t_fast
                         lines.append(f'FAST (every {step} frames of PCSX2, from the port\'s frame {f} to {min(at_port, end_port)}, '
                                      f'{took:.0f} s): {checks_done} checks; the same: {same_at}; the same as the port\'s '
@@ -3994,6 +4005,8 @@ def main():
                         help="padread: the port's pad bytes of the frame N after the one PCSX2 plays (a test)")
     parser.add_argument('--fast-return', action='store_true',
                         help='--fast-handover: back to the fast mode after a phase change, once the match\'s clock runs')
+    parser.add_argument('--fast-give', action='store_true',
+                        help='--fast: at a check apart, the port\'s words of that frame given to PCSX2 (as the detailed mode)')
     parser.add_argument('--fast-handover', action='store_true',
                         help='--fast: stopped before the port\'s next phase change, the detailed mode going on from there')
     parser.add_argument('--fast-settle', action='store_true',
