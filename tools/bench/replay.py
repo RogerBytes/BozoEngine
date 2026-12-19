@@ -3241,6 +3241,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                             if checks_done <= 40 else None, where_r)
                                 if where_r:
                                     lines.append(f'FAST: random words at {g_give} (PCSX2/the port): ' + ' '.join(where_r))
+                                if getattr(args, 'fast_random_probe', False) and checks_done <= 12 and random_frames.get(g_give + 1):
+                                    # (19/12, 897/898: the random state apart at every pause) one frame played from
+                                    # the port's state: still the port's after it, or apart already (a draw that differs
+                                    # within one frame)
+                                    advance()
+                                    where_p = []
+                                    give_random(random_frames[g_give + 1], None, where_p)
+                                    lines.append(f'FAST: one frame after {g_give}: random words apart {len(where_p)}'
+                                                 + (': ' + ' '.join(where_p) if where_p else ''))
                             for t_address, t_size in tmrs:
                                 for address, data in theirs_give.items():
                                     if address <= t_address and t_address + t_size <= address + len(data):
@@ -4029,6 +4038,8 @@ def main():
                         help='--fast-handover: back to the fast mode after a phase change, once the match\'s clock runs')
     parser.add_argument('--fast-give', action='store_true',
                         help='--fast: at a check apart, the port\'s words of that frame given to PCSX2 (as the detailed mode)')
+    parser.add_argument('--fast-random-probe', action='store_true',
+                        help='--fast-give: one frame played after each pause, the random state compared (a diagnosis)')
     parser.add_argument('--fast-handover', action='store_true',
                         help='--fast: stopped before the port\'s next phase change, the detailed mode going on from there')
     parser.add_argument('--fast-settle', action='store_true',
