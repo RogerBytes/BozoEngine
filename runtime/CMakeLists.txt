@@ -13,12 +13,21 @@ target_link_libraries(bozo_runtime_core PUBLIC bozo_runtime_headers)
 target_compile_options(bozo_runtime_core PRIVATE -Wall -Wextra)
 
 # Shared decomp routines (bozo/decomp/, docs/specs/shared-decomp.md): masked signatures, the reference decoder and the
-# binder a port's decomp core uses. Header-only beyond bind.cpp; the routines themselves (decomp/lib/) will be an
-# OBJECT library, so that their static registrations are linked in.
+# binder a port's decomp core uses. Header-only beyond bind.cpp; the routines themselves (decomp/lib/) are an OBJECT
+# library, so that their static registrations are linked in (a static library would drop them).
 add_library(bozo_decomp STATIC
   decomp/bind.cpp)
 target_link_libraries(bozo_decomp PUBLIC bozo_runtime_headers)
 target_compile_options(bozo_decomp PRIVATE -Wall -Wextra)
+
+add_library(bozo_decomp_lib OBJECT
+  decomp/lib/clib.cpp
+  decomp/lib/sdk_2110.cpp
+  decomp/lib/cxxrt_cw.cpp
+  decomp/lib/libvu0.cpp)
+target_link_libraries(bozo_decomp_lib PUBLIC bozo_decomp)
+target_compile_options(bozo_decomp_lib PRIVATE -Wall -Wextra -Wno-unused-label -Wno-unused-variable
+  -Wno-unused-function -ffp-contract=off -fno-strict-aliasing)
 
 # The native sound mixer and libsd at its API (bozo/audio/, docs/specs/libraries.md section 15.14). The interpolation
 # computes in single precision, never fused (the samples must stay the reference's).
@@ -30,7 +39,7 @@ add_library(bozo_audio STATIC
   audio/wav.cpp)
 target_include_directories(bozo_audio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(bozo_audio PUBLIC bozo_runtime_core) # save states' archive (audio_state.cpp)
-target_compile_options(bozo_audio PRIVATE -Wall -Wextra -ffp-contract=off)
+target_compile_options(bozo_audio PRIVATE -Wall -Wextra -ffp-contract=off -fno-strict-aliasing)
 
 # The native libraries (bozo/libs/, docs/specs/libraries.md): the game's library calls answered natively.
 add_library(bozo_libs STATIC

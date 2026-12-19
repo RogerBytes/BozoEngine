@@ -2,7 +2,7 @@
 // Shared decomp routines (docs/specs/shared-decomp.md): the registry of hand-written library routines, each carrying
 // the masked signature of the original function it was written from, and the binder that finds them in a game.
 //
-//   SHARED_ROUTINE(memcpy_newlib, SHARED_SIG(0xe6760d24b80dff8dull, 0xb0), leaf, v0)
+//   SHARED_ROUTINE(memcpy_newlib, SHARED_SIG(0xe6760d24b80dff8dull, 0xb0), leaf, v0, "")
 //   {
 //       call.copy(call.arg(0), call.arg(1), call.arg(2));
 //       call.ret(call.arg(0));
@@ -10,7 +10,9 @@
 //
 // The body sees `call` (bozo::decomp::Call). `name` is an identifier (its string is the routine's name in reports);
 // two routines in one file need two names (one per library version: memcpy_2110, memcpy_3000). Its labels are offsets
-// from the entry (SHARED_RESUMES), as is everything else: the game's addresses come from the binding.
+// from the entry (SHARED_RESUMES), as is everything else: the game's addresses come from the binding. The last
+// argument is the kinds of the references the body was written for, one letter each in their order (refKinds: g
+// global, h hi, p gp, c callee, t tail, l label): a function whose scan gives others never binds to it.
 #pragma once
 
 #include "bozo/decomp/call.h"
@@ -64,6 +66,8 @@ namespace bozo::decomp
         uint32_t nativeSiteCount = 0;
         // It waits for a frame (SHARED_WAITS): the port's check runs it unchecked, as its own such routines.
         bool waits = false;
+        // The kinds of the references the body was written for (refKinds), or null: not checked.
+        const char *refKinds = nullptr;
     };
 
     // Every routine of the engine's library, in no particular order (each SHARED_ROUTINE adds itself before main()).
@@ -97,7 +101,8 @@ namespace bozo::decomp
 
     // ---- Signatures and binding (runtime/decomp/bind.cpp) ---------------------------------------------------------
     // The game's original image (never a patched one): its loaded segments, and its gp (the _gp symbol, or what its
-    // entry code loads; 0 when unknown, then gp references hold the bare offset).
+    // entry code loads; 0 when none or unknown: a scan then gives gp references the bare offset, and bindShared binds no
+    // function that has one).
     struct Segment
     {
         uint32_t address;
@@ -107,6 +112,7 @@ namespace bozo::decomp
     struct Image
     {
         std::vector<Segment> segments;
+        // 0: none (a -G0 game such as VP2S, or unknown): then no function with gp references binds (BindOptions::noGp).
         uint32_t gp = 0;
         // The word at an address, if a segment holds all 4 bytes.
         bool word(uint32_t address, uint32_t &out) const;
@@ -126,6 +132,10 @@ namespace bozo::decomp
     Scan scanFunction(const Image &image, uint32_t address, uint32_t size);
     // The signature of bare words (entry at 0, no image beyond them): the tests' and the tool's --words.
     Scan scanWords(const uint32_t *words, size_t count);
+
+    // A scan's reference kinds as SHARED_ROUTINE's last argument spells them: g global, h hi, p gp, c callee, t tail,
+    // l label, one letter per reference in their order.
+    std::string refKinds(const std::vector<Reference> &refs);
 
     // A function the port's lifter or ELF knows: a candidate for binding.
     struct Candidate
@@ -154,6 +164,9 @@ namespace bozo::decomp
         // The port's bozo_tail_call sites. A bound function's `tail` reference that matches one gets
         // TailForm::dispatcher; every other one is direct.
         std::vector<TailCallSite> tailCallSites;
+        // The game has no gp (built -G0, as VP2S: r28 is an ordinary register there). With this, or with the image's
+        // gp 0 (unknown), a candidate whose references include a gp one never binds (a note says so).
+        bool noGp = false;
         // The routines to bind from; null: the engine's whole library (sharedRoutines()).
         const SharedRoutine *routines = nullptr;
         // Why candidates whose signature matched did not bind (a skip, an undeclared patch, an unresolved table, two
@@ -176,11 +189,11 @@ namespace bozo::decomp
 #define BOZO_SHARED_CAT2(a, b) a##b
 #define BOZO_SHARED_CAT(a, b) BOZO_SHARED_CAT2(a, b)
 #define SHARED_SIG(hash, length) (::bozo::decomp::Signature{hash, length})
-#define SHARED_ROUTINE(name, signature, kind, result)                                                                  \
+#define SHARED_ROUTINE(name, signature, kind, result, refKinds)                                                        \
     static void BOZO_SHARED_CAT(shared_routine_, name)(const ::bozo::decomp::Call &call);                             \
     static ::bozo::decomp::SharedRoutine BOZO_SHARED_CAT(shared_entry_, name){                                         \
         #name, signature, ::bozo::decomp::Kind::kind, ::bozo::decomp::Result::result,                                   \
-        &BOZO_SHARED_CAT(shared_routine_, name)};                                                                      \
+        &BOZO_SHARED_CAT(shared_routine_, name), nullptr, nullptr, 0, nullptr, 0, false, refKinds};                   \
     static ::bozo::decomp::AddShared BOZO_SHARED_CAT(shared_add_, name){BOZO_SHARED_CAT(shared_entry_, name)};         \
     static void BOZO_SHARED_CAT(shared_routine_, name)([[maybe_unused]] const ::bozo::decomp::Call &call)
 

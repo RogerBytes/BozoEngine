@@ -1,6 +1,6 @@
 # Spec: shared library decomps (`bozo::decomp`)
 
-Status: step 1 implemented, 2026-12-18. Owners: the TMB, DC (Dark Cloud, SDK 2.1.x) and VP2S (Silmeria USA, SDK 3.0.x) decomps.
+Status: steps 1 and 2 implemented, 2026-12-18. Owners: the TMB, DC (Dark Cloud, SDK 2.1.x) and VP2S (Silmeria USA, SDK 3.0.x) decomps.
 
 ## 1. Why
 
@@ -63,13 +63,16 @@ table. The kinds:
   per use: two loads of one global are two references; the `lui` itself is not numbered);
 - `hi`: a `lui` that no `%lo` use completes (a float constant, a 64 KB-aligned address): its immediate << 16;
 - `gp`: a load, store or `addiu` from `$gp`: gp + offset (gp: the ELF's `_gp`, or what its entry code loads; 0 when
-  unknown, the bare offset);
+  unknown, the bare offset; a game with no gp never binds a function that has one: section 4);
 - `callee`: a `jal`'s target; `tail`: a `j`'s target outside the function (a tail call); `label`: a `j`'s target
   inside it.
 
 `tools/decomp_sig.py <elf> <function>` prints the numbered list. The routine body never names an address; it asks:
 
 - `call.ref(n)`: reference n's value (for example newlib's `_impure_ptr`, the ctype table);
+- `call.hi(n)` and `call.lo(n)`: a `global`'s `%hi` (the value its `lui` holds, imm << 16: `Reference::hi`) and `%lo`
+  (value - `%hi`), for a routine that keeps the original's two instructions and what they leave in the `lui`'s
+  register (`lui s0, %hi(x)` ... `lw v0, %lo(x)(s0)`); a `hi`'s `call.hi(n)` is its value;
 - `call.callee(n)`: reference n, which must be a `callee` or a `tail`: the routine it calls;
 - `call.tailForm(n)`: a `tail` reference's form in this port (section 4), and `call.tailCallRef(n)`, the tail call
   made in that form;
@@ -129,6 +132,9 @@ The options:
 - two different routines registering one signature are a mistake in the library: `sharedRegistryErrors()` reports
   them (a port calls it at startup and fails on any; the engine's test checks the library), and the binder binds
   neither;
+- **no gp**: a game built `-G0` (VP2S) sets up no gp, and r28 is an ordinary register there: a load or `addiu` from it
+  is not a global, and masking it would bind a routine that reads another address. With `noGp`, or the image's gp 0
+  (none or unknown), a candidate whose references include a `gp` one never binds (a note says so);
 - `notes`: why each matching candidate did not bind, and the tail-call sites that matched nothing.
 
 `TMB_DECOMP_SHARED=0` (and the DC/VP2S equivalents) turns sharing off for a check.
@@ -165,9 +171,22 @@ the check policy stays the port's.
 **Writes into guest RAM.** A port that moves game state out of RAM (VP2S's native records) must hear of every range a
 shared routine writes (memcpy, memset, a disc read into a buffer): `Call` reports each store range through the port's
 `wrote(address, size)` hook, batched per routine call, before the routine returns. Ports that need nothing leave it
-empty. `call.write`, `writeQuad`, `copy` and `fill` report their ranges; a routine writing through a view (`Ptr`,
-`quad`) reports the range itself (`call.wrote`). The port's core calls `call.flushWrites()` after the body (and
-before a guest call).
+empty. A routine reaches guest memory only through `Call`, and every store `Call` makes is reported as it is made:
+`call.mem<T>(address)` (the value in place: read on conversion, written and reported on assignment, compound
+assignment or increment; the libraries' `word`/`half`/`byte`/`dword` helpers return it), `write`, `writeQuad`, `copy`,
+`fill`, `*call.quad(i)` / `*call.ptr<T>(i)` (a `Mem` too: `->` only reads), the unaligned stores (`swl`/`swr`/`sdl`/
+`sdr`: the aligned word or doubleword) and the frames' saves (`open`, `open64`). The library's sources never name
+`call.ram`, `call.rt`, a `Ptr`, `sq` or `at()` (`decomp_lib` checks it). `Call` reports the batch before any guest
+call, tail call, jump, syscall, break or `ei`/`di` (the callee may read what was written), and the port's core calls
+`call.flushWrites()` after the body.
+
+**The engine's entry points.** The original's `syscall`, `break`, `mfc0`/`mtc0`, `ei`/`di`, the `lw`/`sw` of a hardware
+register (INTC_STAT) and `cfc2`/`ctc2` of VU0's control registers are made through `Call` (`syscall`, `breakpoint`,
+`cop0Read`, `cop0Write`, `setInterrupts`, `ioRead32`, `ioWrite32`, `vu0ControlRead`, `vu0ControlWrite`), which asks the
+port's hooks of the same names. Their defaults call the engine exactly as the generated code does (`bozo_syscall`,
+`bozo_break`, `bozo_cop0_read`/`write`, `bozo_set_interrupts`, `bozo::load`/`store` through the memory map,
+`bozo::vu0::readControl`/`writeControl`); a port overrides one to observe or redirect it. The routine sets `ctx->pc`
+first where the generated code does.
 
 Exactness rules, learned the hard way:
 
@@ -186,12 +205,18 @@ Exactness rules, learned the hard way:
 ## 6. Layout
 
 - `runtime/include/bozo/decomp/call.h` (`Call`, `Port`, `Binding`), `ps2float.h`, `shared.h` (the registry,
-  `SHARED_ROUTINE(name, SHARED_SIG(hash, length), kind, result)`, `SHARED_RESUMES`, `SHARED_NATIVE`, `SHARED_WAITS`;
-  `scanFunction`, `bindShared`)
+  `SHARED_ROUTINE(name, SHARED_SIG(hash, length), kind, result, refKinds)`, `SHARED_RESUMES`, `SHARED_NATIVE`,
+  `SHARED_WAITS`; `scanFunction`, `bindShared`). `refKinds` spells the kinds of the references the body was written
+  for, one letter each in order (`g` global, `h` hi, `p` gp, `c` callee, `t` tail, `l` label: `refKinds(scan.refs)`);
+  a candidate whose scan gives other kinds never binds to it (a note says so))
 - `runtime/decomp/bind.cpp` (signatures, the reference decoder, `bindShared`): CMake target `bozo_decomp`
-- `runtime/decomp/lib/<library>.cpp`: the routines, one file per library and version (`newlib_libc.cpp`,
-  `libgcc2.cpp`, `fpbit.cpp`, `sdk_libkernel_2110.cpp`...), in an OBJECT library so that their static registrations
-  are linked in (a static library would drop them)
+- `runtime/decomp/lib/<library>.cpp`: the routines, in an OBJECT library (CMake target `bozo_decomp_lib`) so that
+  their static registrations are linked in (a static library would drop them). Seeded from DC (step 2) in DC's four
+  groups: `clib.cpp` (newlib, libm, libgcc's soft float and 64-bit division, the CodeWarrior exception runtime, crt0),
+  `sdk_2110.cpp` (Sony's SDK 2.1.x libraries), `cxxrt_cw.cpp` (the CodeWarrior C++ runtime), `libvu0.cpp` (libvu0
+  and the vector helpers DC links with it, `vector.h`); to be split per library and version as other SDKs come in.
+  Each routine's comment names the DC function it was written from and the TMB and VP2S functions it matches
+  (`docs/shared-decomp-matches.md`)
 - `tools/decomp_sig.py <elf> [<symbol|address[:size]>...]`: prints signatures and references; `--all`, every function
   symbol's; with `--match <file>` (lines `<hash> <length> <name>`), which signatures bind in that ELF; `--words`, a
   bare word sequence.
@@ -200,11 +225,23 @@ Exactness rules, learned the hard way:
 
 - the engine's tests (`tests/decomp/decomp_sig_tests.cpp`, ctest `decomp_sig`): masking, references, jump tables and
   the binder's rules on hand-made MIPS sequences, with `decomp_sig.py`'s hashes (one routine bound at two functions,
-  tail-call forms by site, the registry's duplicate check, and `checkFollowsTable` passing a routine that reads every
+  tail-call forms by site, the no-gp rule, the registry's duplicate check, and `checkFollowsTable` passing a routine
+  that reads every
   field through the table and catching one with SyncDCache's constants typed in); with `-DBOZO_TEST_ELF=<elf>`,
   `decomp_sig_elf` (TMB's library functions' golden signatures, when it is TMB's US ELF) and `decomp_sig_python`
-  (every function symbol hashed by `bind.cpp` and `decomp_sig.py`: the same lines). DC's and VP2S's golden lists come
-  with step 2;
+  (every function symbol hashed by `bind.cpp` and `decomp_sig.py`: the same lines);
+- the library's test (`tests/decomp/decomp_lib_tests.cpp`, ctest `decomp_lib`: the registry has no mistakes and every
+  routine its `refKinds`; the sources reach memory and the engine only through `Call`; samples (memmove, memclr,
+  `_sprintf_r`, the VU0 matrix and vector routines) run on poisoned memory report exactly the bytes they change); with `-DBOZO_TEST_ELF_DC=<DC's SCUS_971.11>`, `decomp_lib_dc`: every routine binds in DC's
+  ELF (with DC's `bozo_tail_call` sites, its start-up code as candidates) with the kinds its body was written for, the
+  count that binds in TMB's (`BOZO_TEST_ELF`), every routine over 8 random states under DC's table with each byte it
+  changes in a range it reported (`Port::wrote`), and every routine through `checkFollowsTable` under DC's table and
+  TMB's (where it binds there) or DC's with every reference moved, over 32 random states: a reference that no state
+  shows read must be read through the table in the routine's source (`call.ref(n)`, `hi`, `lo`, `callee`,
+  `tailCallRef`), the static half of the rule for paths random states do not reach;
+- the oracle per game is the port's differential check against its generated code. Step 2 ran every routine that
+  binds in TMB against TMB's lifted original of the function it binds (`tools/tmb_decomp_lift.py` on TMB's generated
+  code, the TMB harness's random states, forced stops and resumes);
 - each port: its decomp check (on/off/check) with sharing on must give the same hashes as before; a shared routine
   is checked against the generated original like any routine;
 - coverage: routines no game reaches are checked by direct calls (DC's warp `call`; a harness of random states).
@@ -212,6 +249,7 @@ Exactness rules, learned the hard way:
 ## 8. Plan
 
 1. The API, the signature/reference code and the binder, with tests (this PR).
-2. Seed the library from DC's hand-written copies (clib, syslib, cxxrt, vector), addresses turned into references.
+2. Seed the library from DC's hand-written copies (clib, syslib, cxxrt, vector), addresses turned into references
+   (done: 492 routines, `docs/shared-decomp-matches.md`).
 3. Bind them in TMB: report which match TMB's ELF; hand-write the rest TMB needs (TMB's SDK is later than DC's 2.1.x).
 4. Each decomp moves its own copies of matched routines out of its tree, port by port, when its owner says so.
