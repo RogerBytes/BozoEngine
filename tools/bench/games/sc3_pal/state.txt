@@ -90,8 +90,11 @@ check 0x4d98c0 0x90 fighter-2-position
 # at 1292 (151 words), the run stopped at 17 differences. To compare without giving, not as a check.
 # (18/12, test 778: 0x23f590 tells a fighter's side from the camera, *(0x51c330) +0x10/+0x18, the post-fight pose at
 # 3773 apart through it) compared, never given:
-observe 0x46ea50 0x40 camera
-observe 0x46ec10 0x40 camera-copy
+# (19/12, tests 951-960: the camera's intro started 2 frames apart (the two sides' reads and sounds timed otherwise),
+# its matrices then out of phase for the whole match in partie4 (960: 508 frames of 800), the CPU's AI reading them in
+# the fast mode (1824); a matrix only, no pointer) given from the port at each compared frame, like the counters
+timer 0x46ea50 0x40 camera
+timer 0x46ec10 0x40 camera-copy
 # (18/12, test 779: the two copies above swapped between the sides; the object *(0x51c330) points to, 0x46eec0, its
 # +0x10/+0x18 read by 0x23f590: 0.408/0.866 in PCSX2, 0.374/0.918 in the port at 3921)
 observe 0x46eec0 0x60 camera-object
