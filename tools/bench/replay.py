@@ -3380,6 +3380,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             if getattr(args, 'resume_at', None) is None and auto['since_full'] < FULL_EVERY - 1 \
                     and not getattr(args, 'full', False):
                 args.resume_at = (auto['diverged'] - 1) if auto['diverged'] else 10 ** 9
+                if getattr(args, 'until', None):
+                    # (19/12, 944: --until 2100 resumed at 8843, nothing compared) a resume before --until's frame
+                    args.resume_at = min(args.resume_at, max(0, int(args.until) - 200))
                 lines.append(f'--auto-resume: from the last checkpoint before the port\'s frame {args.resume_at + 1} '
                              f'(run {auto["since_full"] + 2} of {FULL_EVERY} since a whole one)')
             elif getattr(args, 'resume_at', None) is None:
