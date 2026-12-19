@@ -3328,6 +3328,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                                       for i in apart[:24]) if apart else ''))
                     print(lines[-1], flush=True)
                 resume_n, gate_ref = cp['n'], cp['gate_ref']
+                # (19/12, 922: --cause's window frames 3690-3705 never dumped: the checkpoint's n an index in its own
+                # run's list of moments, this run's list longer by the dumps) the index found again by the frame
+                if not (0 <= resume_n < len(order) and order[resume_n] == int(f)):
+                    resume_n = next((i for i, g in enumerate(order) if g >= int(f)), len(order))
                 follow_until, last_down, skip_checked = cp['follow_until'], cp['last_down'], cp['skip_checked']
                 args._lined = cp['lined']
                 args._lined_pcsx2 = cp.get('lined_pcsx2')
