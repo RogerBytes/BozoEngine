@@ -3246,10 +3246,32 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                     # the port's state: still the port's after it, or apart already (a draw that differs
                                     # within one frame)
                                     advance()
+                                    pre_w = {pa: pine.read32(pa) for pa in (0x4b5c40, 0x4b5c30, 0x5fa4c4)}
                                     where_p = []
                                     give_random(random_frames[g_give + 1], None, where_p)
+                                    for pa, pv in pre_w.items():
+                                        pine.write32(pa, pv)  # read back below, then given again
+
                                     lines.append(f'FAST: one frame after {g_give}: random words apart {len(where_p)}'
                                                  + (': ' + ' '.join(where_p) if where_p else ''))
+                                    # (19/12, 900: PCSX2's 0x4b5c40 at one pause the port's at the next) where in the
+                                    # port's frames PCSX2's generator words are found
+                                    def word_in(parts, addr):
+                                        for part, data in parts:
+                                            base_a = part['address'] + (pine.read32(part['pointer'])
+                                                                        if part['pointer'] is not None else 0)
+                                            if base_a <= addr < base_a + len(data):
+                                                o = addr - base_a
+                                                return data[o:o + 4]
+                                        return None
+                                    for probe_a in (0x4b5c40, 0x4b5c30, 0x5fa4c4):
+                                        mine_w = pine.read32(probe_a).to_bytes(4, 'little')
+                                        found_h = [h for h in range(g_give - 120, g_give + 121)
+                                                   if random_frames.get(h) and word_in(random_frames[h], probe_a) == mine_w]
+                                        lines.append(f'FAST: PCSX2\'s 0x{probe_a:x} ({mine_w[::-1].hex()}) after the '
+                                                     f'port\'s frame {g_give}+1 found at the port\'s frames '
+                                                     + (' '.join(str(h) for h in found_h[:8]) or 'none'))
+                                    give_random(random_frames[g_give + 1], None)
                             for t_address, t_size in tmrs:
                                 for address, data in theirs_give.items():
                                     if address <= t_address and t_address + t_size <= address + len(data):
