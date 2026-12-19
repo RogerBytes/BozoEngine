@@ -3253,7 +3253,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         return handed
 
                     fast_fn = fast_run
-                    handed = fast_run(f)
+                    vals_s = counters[1] if counters else {}
+                    if (getattr(args, 'fast_return', False) and
+                            not (vals_s.get(f) and vals_s.get(f - 10) is not None and vals_s[f] != vals_s[f - 10])):
+                        # (19/12, 870: a checkpoint before the fight, the match's clock not running, the fast mode's
+                        # frames by the clock wrong) the detailed mode from there, the fast mode once the clock runs
+                        handed = f
+                        lines.append(f'FAST: the match\'s clock not running at the port\'s frame {f}: the detailed '
+                                     f'mode first')
+                        print(lines[-1], flush=True)
+                    else:
+                        handed = fast_run(f)
                     if handed is not None:
                         resume_n = next((i for i, g in enumerate(order) if g > handed), len(order))
                         fast_skip = handed
