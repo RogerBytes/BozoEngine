@@ -1784,7 +1784,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             resynced['moments'] += 1
             resynced['words'] += written
 
-        def give_random(parts, label):
+        def give_random(parts, label, where=None):
             """The port's random state written into PCSX2 (only the words that differ)."""
             given = 0
             for part, data in parts:
@@ -1797,6 +1797,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if had[i:i + 4] != data[i:i + 4]:
                         pine.write32(address + i, int.from_bytes(data[i:i + 4], 'little'))
                         given += 1
+                        if where is not None and len(where) < 12:
+                            where.append(f'0x{address + i:x} {had[i:i + 4][::-1].hex()}/{data[i:i + 4][::-1].hex()}')
             if given and label:
                 lines.append(f'{label}: random state given ({given} words differed)')
 
@@ -3234,8 +3236,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                 # (19/12, 892: partie4's fast checks apart from 1822, the computer's input object
                                 # 0x526694 first: its AI's draws from a random state the detailed mode gives at every
                                 # frame, the fast mode never) the port's random state of that frame given at each pause
+                                where_r = [] if checks_done <= 12 else None
                                 give_random(random_frames[g_give], f'FAST: at the port\'s frame {g_give}'
-                                            if checks_done <= 40 else None)
+                                            if checks_done <= 40 else None, where_r)
+                                if where_r:
+                                    lines.append(f'FAST: random words at {g_give} (PCSX2/the port): ' + ' '.join(where_r))
                             for t_address, t_size in tmrs:
                                 for address, data in theirs_give.items():
                                     if address <= t_address and t_address + t_size <= address + len(data):
