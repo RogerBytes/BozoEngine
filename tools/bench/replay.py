@@ -1019,7 +1019,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             # each of them (PS2X_CAUSE): the writer and what it read, its callees included
             first_watch.pop(addr, None)
             args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4', f'PS2X_CAUSE={wf}']
-            run_w, _ = port_replay_run(args, game, script_path, wf + 1, [], f'replay-{args.name}-cause-w{level}')
+            run_w, _ = port_replay_run(args, game, script_path, wf + 4, [], f'replay-{args.name}-cause-w{level}')
             log = open(os.path.join(run_w, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
             cause_reads, block = None, []
             for l in log:
@@ -1041,9 +1041,24 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                       f'{word(p1, addr):08x}, the port {word(q1, addr):08x}' if p0 is not None and p1 is not None
                       else '')
             if not writes:
+                # (19/12, 932: the camera written by PCSX2 at 3647, not by the port) the port's writes around it: a word
+                # the port writes a frame later (or earlier) with PCSX2's value is a phase shift, not a computation
+                allw = [m for m in (re.search(r'write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function '
+                                              r'0x([0-9a-f]+) from 0x([0-9a-f]+) frame (\d+)', l) for l in log) if m]
+                prev = [m for m in allw if int(m.group(6)) < wf][-3:]
+                nxt = [m for m in allw if wf < int(m.group(6)) <= wf + 3][:3]
+                desc = lambda ms: ', '.join(f'{int(m.group(6))}: {int(m.group(3), 16) & 0xFFFFFFFF:08x} by 0x{m.group(4)}'
+                                            for m in ms) or 'none'
+                pv1 = word(p1, addr) if p1 is not None else None
+                late = [int(m.group(6)) - wf for m in nxt if pv1 is not None
+                        and (int(m.group(3), 16) & 0xFFFFFFFF) == pv1]
                 lines.append(f'CAUSE {level}: 0x{addr:x} went apart during the port\'s frame {wf}, written by no function '
-                             f'of the game in the port then ({before}): a DMA, the IOP or a load wrote it in one of '
-                             f'the two, or PCSX2 alone wrote it: stopped')
+                             f'of the game in the port then ({before}); the port\'s last writes before: {desc(prev)}; '
+                             f'after: {desc(nxt)}'
+                             + (f': PCSX2\'s value written by the port {late[0]} frame(s) LATER, the same computation '
+                                f'out of phase (a frame skipped or run twice on a side: the frame\'s timing, not a '
+                                f'value): stopped' if late else
+                                ': a DMA, the IOP or a load wrote it in one of the two, or PCSX2 alone wrote it: stopped'))
                 break
             fn, caller = int(writes[-1].group(4), 16), writes[-1].group(5)
             last_v = int(writes[-1].group(3), 16) & 0xFFFFFFFF
