@@ -961,6 +961,12 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             # pointer, left out as "the heap laid out otherwise", may point to ANOTHER object) a pointer apart when the
             # port's object's twin is not the one PCSX2's points to
             return twin(f, qv) != pv
+        ptr = lambda v: 0x100000 <= v < 0x2000000 and not v & 3
+        if a >= static_end and ptr(pv) != ptr(qv) and (pv and qv):
+            # (19/12, 952: 0x8e2e00 a pointer in PCSX2, a float in the port, the chain then on it to the window's
+            # start and beyond) in the heap, a pointer facing a value of another kind: not the same object on both
+            # sides (no twin found), not a difference to follow
+            return None
         return bool(same_but_float_bits(p[b:b + 4], q[a:a + 4]))
 
     def moved_to(p, q, a):
