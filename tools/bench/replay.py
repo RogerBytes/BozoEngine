@@ -827,6 +827,7 @@ def trace_reads(args, game, script_path, lines, pcsx2_run, port_run):
         args.port_env = saved
 
 
+CAUSE_READS = 1500  # --cause: the loads before the write taken as its inputs (19/12)
 STACK_FROM = 0x1F00000  # the game's stacks (SC3: sp near 0x1ff....), left out of the traces
 
 
@@ -933,12 +934,25 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             wf = f0 - 1
             p0, q0 = mems(wf)
             p1, q1 = mems(f0)
-            if addr in first_watch:
-                log = first_watch.pop(addr)
-            else:
-                args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4']
-                run_w, _ = port_replay_run(args, game, script_path, wf + 1, [], f'replay-{args.name}-cause-w{level}')
-                log = open(os.path.join(run_w, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
+            # (19/12, faster: one pass of the port a step) the writes watched and, on that frame, every load before
+            # each of them (PS2X_CAUSE): the writer and what it read, its callees included
+            first_watch.pop(addr, None)
+            args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4', f'PS2X_CAUSE={wf}']
+            run_w, _ = port_replay_run(args, game, script_path, wf + 1, [], f'replay-{args.name}-cause-w{level}')
+            log = open(os.path.join(run_w, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
+            cause_reads, block = None, []
+            for l in log:
+                m = re.search(r'cause read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
+                              r'([0-9a-f]+) by', l)
+                if m:
+                    block.append(m)
+                    continue
+                mw = re.search(r'write 0x[0-9a-f]+ size \d+ value 0x[0-9a-f]+ by function 0x[0-9a-f]+ from 0x[0-9a-f]+ '
+                               r'frame (\d+)', l)
+                if mw:
+                    if int(mw.group(1)) == wf:
+                        cause_reads = block
+                    block = []
             writes = [m for m in (re.search(r'write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function '
                                             r'0x([0-9a-f]+) from 0x([0-9a-f]+) frame (\d+)', l) for l in log)
                       if m and int(m.group(6)) == wf]
@@ -959,21 +973,29 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                              f'(0x{fn:x}) left {last_v:08x}, the frame ended with {word(q1, addr):08x} in the port: '
                              f'changed after it by no function of the game (a poke, a DMA, the IOP) ({before}): stopped')
                 break
-            args.port_env = saved + [f'PS2X_READ_WATCH_FN={fn:x}:{wf}-{wf}']
-            run_r, _ = port_replay_run(args, game, script_path, wf + 1, [], f'replay-{args.name}-cause-r{level}')
             reads = {}
-            for l in open(os.path.join(run_r, 'port.log'), encoding='utf-8', errors='replace'):
-                m = re.search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
-                              r'frame', l)
-                if m:
+            if cause_reads is not None:
+                # the loads before the last write, the nearest first (the value just read wins over an older one)
+                # (the last CAUSE_READS loads: the computation that led to the write, not the whole frame's)
+                for m in reversed(cause_reads[-CAUSE_READS:]):
                     a0, size = int(m.group(1), 16) & 0x1FFFFFF, int(m.group(2))
                     for k in range(0, min(max(size, 4), 16), 4):
                         reads.setdefault(a0 + k, int(m.group(3 + k // 4), 16))
+            else:  # a port built before PS2X_CAUSE: the writer's own reads, a pass of their own
+                args.port_env = saved + [f'PS2X_READ_WATCH_FN={fn:x}:{wf}-{wf}']
+                run_r, _ = port_replay_run(args, game, script_path, wf + 1, [], f'replay-{args.name}-cause-r{level}')
+                for l in open(os.path.join(run_r, 'port.log'), encoding='utf-8', errors='replace'):
+                    m = re.search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
+                                  r'([0-9a-f]+) frame', l)
+                    if m:
+                        a0, size = int(m.group(1), 16) & 0x1FFFFFF, int(m.group(2))
+                        for k in range(0, min(max(size, 4), 16), 4):
+                            reads.setdefault(a0 + k, int(m.group(3 + k // 4), 16))
             # (19/12, 912: 0x46eed0 written at the label 0x135b08, the return of a call, from a register: no read
             # there) the word before the label a jal: the called function's reads taken (its body up to its first
             # "jr ra", read from the game's code in PCSX2's memory), told as such
             callee = None
-            if p0 is not None and fn >= 8 and not any(apart(wf, a) for a in reads if a < STACK_FROM):
+            if cause_reads is None and p0 is not None and fn >= 8 and not any(apart(wf, a) for a in reads if a < STACK_FROM):
                 jw = word(p0, fn - 8)
                 if jw >> 26 == 3:
                     callee = (jw & 0x3FFFFFF) << 2

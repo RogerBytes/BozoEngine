@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <format>
+#include <vector>
 
 namespace bozo::ee
 {
@@ -1231,6 +1232,15 @@ namespace bozo
     static uint64_t g_readWatchFirst = 0, g_readWatchLast = 0;
     static uint32_t g_readWatchFnSet = 0;
     static uint32_t g_readWatchLo = 0, g_readWatchHi = 0; // PS2X_READ_WATCH_FN=<lo>-<hi>:...: ctx->pc in [lo, hi]
+    // PS2X_CAUSE=<frame> (decimal; the bench's tracing of a difference's cause, tools/bench replay.py --cause): on that
+    // frame every load kept in a ring (the last kCauseRing), printed before each write of PS2X_WRITE_WATCH: what the
+    // game read up to that write, its called functions' reads included, in one pass of the port
+    static uint64_t g_causeFrame = 0;
+    static bool g_causeRec = false;
+    struct CauseRead { uint32_t addr, size, pc, w[4]; };
+    static constexpr size_t kCauseRing = 16384;
+    static std::vector<CauseRead> g_causeRing;
+    static size_t g_causeNext = 0, g_causeCount = 0;
 
     namespace
     {
@@ -1246,6 +1256,13 @@ namespace bozo
                     std::fprintf(stderr, "[bench] writes to 0x%08x (+0x%x bytes) logged (PS2X_WRITE_WATCH)\n",
                                  g_writeWatchAt, g_writeWatchBytes);
                 }
+            }
+            if (const char *e = std::getenv("PS2X_CAUSE"))
+            {
+                g_causeFrame = std::strtoull(e, nullptr, 10);
+                g_causeRing.resize(kCauseRing);
+                std::fprintf(stderr, "[bench] the loads of frame %llu kept for the writes watched (PS2X_CAUSE)\n",
+                             static_cast<unsigned long long>(g_causeFrame));
             }
             // PS2X_READ_WATCH_FN=<function>:<first>-<last> (see ops_mem.h): armed by benchFrameEnd on those frames only
             if (const char *e = std::getenv("PS2X_READ_WATCH_FN"))
@@ -1284,10 +1301,29 @@ namespace bozo
     {
         g_benchFrame = frames;
         g_readWatchFn = (g_readWatchFnSet && frames >= g_readWatchFirst && frames <= g_readWatchLast) ? g_readWatchFnSet : 0;
+        g_causeRec = g_causeFrame != 0 && frames == g_causeFrame;
+        if (g_causeRec)
+        {
+            g_readWatchFn = 0xFFFFFFFFu;
+            g_causeNext = g_causeCount = 0;
+        }
     }
 
     void readWatched(R5900Context *ctx, uint32_t addr, uint32_t size, const void *value)
     {
+        if (g_causeRec)
+        {
+            CauseRead &r = g_causeRing[g_causeNext];
+            r.addr = addr;
+            r.size = size;
+            r.pc = ctx->pc;
+            std::memset(r.w, 0, sizeof r.w);
+            std::memcpy(r.w, value, size < 16 ? size : 16);
+            g_causeNext = (g_causeNext + 1) % kCauseRing;
+            ++g_causeCount;
+            if (!g_readWatchFnSet || g_benchFrame < g_readWatchFirst || g_benchFrame > g_readWatchLast)
+                return;
+        }
         if (g_readWatchHi != 0 && (ctx->pc < g_readWatchLo || ctx->pc > g_readWatchHi))
             return;
         uint32_t w[4] = {};
@@ -1298,6 +1334,19 @@ namespace bozo
 
     void writeWatched(R5900Context *ctx, uint32_t addr, uint32_t size, uint64_t value)
     {
+        if (g_causeRec && g_causeCount)
+        {
+            const size_t n = g_causeCount < kCauseRing ? g_causeCount : kCauseRing;
+            if (g_causeCount > kCauseRing)
+                std::fprintf(stderr, "[bench] cause reads: %zu before this write, the last %zu kept\n", g_causeCount, n);
+            for (size_t i = 0; i < n; ++i)
+            {
+                const CauseRead &r = g_causeRing[(g_causeNext + kCauseRing - n + i) % kCauseRing];
+                std::fprintf(stderr, "[bench] cause read 0x%08x size %u value 0x%08x %08x %08x %08x by 0x%08x\n", r.addr,
+                             r.size, r.w[0], r.w[1], r.w[2], r.w[3], r.pc);
+            }
+            g_causeNext = g_causeCount = 0;
+        }
         std::fprintf(stderr, "[bench] write 0x%08x size %u value 0x%llx by function 0x%08x from 0x%08x frame %llu\n", addr,
                      size, static_cast<unsigned long long>(value), ctx->pc, ctx->r[31].uw[0],
                      static_cast<unsigned long long>(g_benchFrame));
