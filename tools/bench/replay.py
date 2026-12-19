@@ -903,6 +903,32 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 lines.append(f'CAUSE {level}: 0x{addr:x} already apart at the window\'s start ({lo}: PCSX2 '
                              f'{word(p, addr):08x}, the port {word(q, addr):08x}): older than the window, to trace again '
                              f'with --cause 0x{addr:x}@{lo} from an earlier checkpoint')
+                left = args.cause_depth - level
+                if not getattr(args, 'cause_no_auto', False) and left > 0 and lo - args.cause_window > 0:
+                    # (19/12, Harry: the tracing goes on by itself) the next window asked at once: the same command, the
+                    # word and its frame, the resume point before the new window, the steps left; queued first
+                    argv = sys.argv[1:]
+                    out, skip = [], False
+                    for i, x in enumerate(argv):
+                        if skip:
+                            skip = False
+                            continue
+                        if x in ('--cause', '--resume-at', '--cause-depth'):
+                            skip = True
+                            continue
+                        if x.startswith(('--cause=', '--resume-at=', '--cause-depth=')):
+                            continue
+                        out.append(x)
+                    out += ['--cause', f'{addr:x}@{lo}', '--resume-at', str(max(1, lo - args.cause_window - 5)),
+                            '--cause-depth', str(left)]
+                    qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
+                    qname = f'0-cause-auto-{addr:x}-{lo}.cmd'
+                    try:
+                        with open(os.path.join(qdir, qname), 'w', encoding='utf-8') as fh:
+                            fh.write('replay.py ' + ' '.join(out) + '\n')
+                        lines.append(f'CAUSE: going on by itself: queue/{qname} (the next window, {left} step(s) left)')
+                    except OSError as e:
+                        lines.append(f'CAUSE: the next window could not be queued ({e})')
                 break
             wf = f0 - 1
             p0, q0 = mems(wf)
@@ -4248,6 +4274,8 @@ def main():
     parser.add_argument('--cause', metavar='ADDR@FRAME',
                         help="the automatic tracing of a difference's cause: from the word ADDR (hex) apart at the port's "
                              "frame FRAME, back from writer to the inputs it read already apart, to where it began")
+    parser.add_argument('--cause-no-auto', action='store_true',
+                        help='--cause: not going on by itself to an earlier window when the cause is older')
     parser.add_argument('--cause-window', type=int, default=30, metavar='N',
                         help='--cause: the frames before FRAME dumped on both sides (default 30)')
     parser.add_argument('--cause-depth', type=int, default=6, metavar='N',
