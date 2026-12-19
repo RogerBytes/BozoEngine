@@ -3124,6 +3124,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     # pause (padtable_update, the match's clock as key). Nothing given (random state, timers): a check
                     # apart is told, the detailed mode tells why. N under 57 (the table's 64 entries).
                     def fast_run(f):
+                        if counters and counters[0]:
+                            # (19/12, 890: from the checkpoint at 1582, PCSX2's clock 90, the port's 91: the frame
+                            # counted from one too far) the start taken by PCSX2's clock, as at a return
+                            ca0 = counters[0][0]
+                            c0 = (pine.read32(ca0 & ~3) >> (8 * (ca0 & 3))) & 0xFFFF
+                            if counters[1].get(f) != c0:
+                                near0 = [g for g in range(f - 6, f + 7) if counters[1].get(g) == c0]
+                                if near0:
+                                    g0 = min(near0, key=lambda g: abs(g - f))
+                                    lines.append(f'FAST: start at the port\'s frame {g0}, not {f} (PCSX2\'s clock {c0})')
+                                    f = g0
                         step = max(1, min(int(args.fast), 40))  # (18/12, 866: entries written step + 16 ahead, the table's 64)
                         end_port = getattr(args, 'until', 0) or order[-1]
                         start_fw = pine.read32(frame_word)
