@@ -2721,7 +2721,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                       and phase_seen['at'] <= g <= port_frame), default=None)
             waited_here = (phase_seen.get('waited_at') is not None and phase_seen.get('at') is not None
                            and phase_seen['waited_at'] >= phase_seen['at'])
-            if (ph is not None and getattr(args, '_phase_state', None) and not waited_here
+            # (19/12, 955-958: given once, PCSX2's own intro camera went on from its own state, worse than without:
+            # left to --phase-first, off by default)
+            if (getattr(args, 'phase_first', False) and ph is not None and getattr(args, '_phase_state', None)
+                    and not waited_here
                     and 0 <= port_frame - phase_seen['at'] <= PHASE_GRACE and phase_seen.get('given_at') != ph):
                 port_frame_given = ph
                 with open(phase_ram[ph], 'rb') as fh:
@@ -3399,7 +3402,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -4601,6 +4604,8 @@ def main():
                              "\"padkey read\" sets a game's default")
     parser.add_argument('--no-padtable', action='store_true', help="state.txt's padtable not used: the virtual pad (a test)")
     parser.add_argument('--no-phasestate', action='store_true', help="state.txt's phasestate not given (a test)")
+    parser.add_argument('--phase-first', action='store_true',
+                        help="the phase's state given also when PCSX2 got to a phase before the port (a test)")
     parser.add_argument('--no-keep-going', dest='keep_going', action='store_false',
                         help='stop at the first difference (by default: noted, the port\'s values given, the run goes on)')
     parser.add_argument('--clock-check', action='store_true',
