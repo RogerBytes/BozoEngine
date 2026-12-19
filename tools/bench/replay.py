@@ -5155,6 +5155,34 @@ def main():
             if odd == 1:
                 reference = run2
             print(lines[-1], flush=True)
+            # (19/12, E16, 961: run 1's 4042 and 4043 run 2's 4043 and 4044, 4044 the same: a picture now and then
+            # captured a frame off, never the same frames twice) each picture taken from the two runs that agree on
+            # it, into the reference's folder; told whether the odd one is a neighbouring frame's picture
+            def pic(r, f):
+                path = os.path.join(r, 'shots', f'frame_{f}.png')
+                return open(path, 'rb').read() if os.path.isfile(path) else None
+            fixed, off = [], []
+            for f in shots:
+                v = [pic(r, f) for r in (run1, run2, run3)]
+                if None in v or v[0] == v[1] == v[2]:
+                    continue
+                maj = next((x for x in v if v.count(x) >= 2), None)
+                if maj is None:
+                    continue
+                odd_i = next(i for i, x in enumerate(v) if x != maj)
+                odd_r = (run1, run2, run3)[odd_i]
+                if any(pic(odd_r, g) == maj for g in (f - 1, f + 1)) or any(
+                        v[odd_i] == pic(r, g) for r in (run1, run2, run3) if r != odd_r for g in (f - 1, f + 1)):
+                    off.append(f)
+                if pic(reference, f) != maj:
+                    with open(os.path.join(reference, 'shots', f'frame_{f}.png'), 'wb') as fh:
+                        fh.write(maj)
+                    fixed.append(f)
+            if fixed or off:
+                lines.append(f'the port\'s pictures: {len(fixed)} taken from the two runs agreeing on them '
+                             f'({fixed[:12]}); a run\'s picture a neighbouring frame\'s at {off[:12]} (captured a '
+                             f'frame off)')
+                print(lines[-1], flush=True)
     rec_anchors = anchors_of(screens1)
     if [s for _, s in rec_anchors] != [s for _, s in anchors]:
         lines.append('the replay did not go through the recording\'s screens: ' +
