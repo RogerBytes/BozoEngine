@@ -4062,6 +4062,8 @@ def main():
                         help='--fast: at a check apart, the port\'s words of that frame given to PCSX2 (as the detailed mode)')
     parser.add_argument('--fast-random-probe', action='store_true',
                         help='--fast-give: one frame played after each pause, the random state compared (a diagnosis)')
+    parser.add_argument('--extra-skip', action='append', metavar='ADDR',
+                        help='a game function made to return at once on both sides, beside state.txt\'s skip lines (hex)')
     parser.add_argument('--fast-handover', action='store_true',
                         help='--fast: stopped before the port\'s next phase change, the detailed mode going on from there')
     parser.add_argument('--fast-settle', action='store_true',
@@ -4197,6 +4199,11 @@ def main():
     print(lines[0], flush=True)
 
     args.skips = load_skips(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    for extra in getattr(args, 'extra_skip', None) or []:
+        # --extra-skip ADDR (19/12, 897-902: the random library's 0x154208, called at 0x12d600 with a count from the
+        # performance counters and a timer, advances every generator by a number of steps PCSX2 and the port take
+        # otherwise): a skip tried without changing state.txt (its own checkpoints, the option in their key)
+        args.skips.append((int(extra, 16), 'extra'))
     if args.skips:
         lines.append('skipped on both sides (state.txt): ' + ', '.join(f'0x{a:x}' for a, _ in args.skips))
     # The port, twice (the same script both times: the runs must be the same).
