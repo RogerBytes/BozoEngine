@@ -36,3 +36,27 @@ for p in ('~/.var/app/net.pcsx2.PCSX2/config/PCSX2/sstates', '~/.var/app/net.pcs
     q = os.path.expanduser(p)
     if os.path.isdir(q):
         print(f'{size(q) / 2**30:7.1f} GB  {p}', flush=True)
+
+prefix = os.path.expanduser('~/Games/soul-calibur-3')
+if os.path.isdir(prefix):
+    rows = []
+    for root, dirs, _ in os.walk(prefix):
+        depth = root[len(prefix):].count(os.sep)
+        if depth >= 3:
+            dirs[:] = []
+            continue
+        for d in dirs:
+            rows.append((size(os.path.join(root, d)), os.path.join(root, d)[len(prefix) + 1:]))
+    print('the game prefix, its biggest folders:')
+    for v, d in sorted(rows, reverse=True)[:15]:
+        print(f'  {v / 2**30:6.1f} GB  {d}')
+    big = []
+    for root, _, files in os.walk(prefix):
+        for f in files:
+            try:
+                big.append((os.path.getsize(os.path.join(root, f)), os.path.join(root, f)[len(prefix) + 1:]))
+            except OSError:
+                pass
+    print('its biggest files:')
+    for v, f in sorted(big, reverse=True)[:10]:
+        print(f'  {v / 2**30:6.1f} GB  {f}')

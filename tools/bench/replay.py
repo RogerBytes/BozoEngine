@@ -52,6 +52,7 @@ DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-
                    ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',),
                    ('--pcsx2-shot-later', '1'))
 PRUNE_HOURS = 2
+CACHE_KEEP = 24  # (19/12) the port's passes the cache keeps: a test makes up to 6 per record
 RAM_MINUTES = 30  # (19/12) the memories of PCSX2's runs and of the traces' passes, kept that long
 KEEP_RUNS = 20  # (19/12: 40, the disk full: the trace runs hold 30 memories of 32 MB each) run folders kept at least (a test makes up to 9: the port's passes, PCSX2's, the analysis)
 KEEP_CP_KEYS = 2  # (19/12: 4, the disk full) checkpoint folders (one per set of options) kept per record, the most recently used
@@ -356,6 +357,18 @@ def prune_runs(runs):
         cache = json.load(open(cache_path, encoding='utf-8'))
     except (OSError, ValueError):
         cache = {}
+    # (19/12, 629 folders, 140 GB: every pass the cache ever named kept, each 0.6 to 1.7 GB of memories) the cache
+    # held to its CACHE_KEEP most recently made passes; the others dropped from it, their folders deleted below
+    def _mt(v):
+        try:
+            return os.path.getmtime(v.get('run', ''))
+        except OSError:
+            return 0
+    if len(cache) > CACHE_KEEP:
+        newest_keys = set(sorted(cache, key=lambda k: _mt(cache[k]))[-CACHE_KEEP:])
+        cache = {k: v for k, v in cache.items() if k in newest_keys}
+        with open(cache_path, 'w', encoding='utf-8') as fh:
+            json.dump(cache, fh)
     kept = {os.path.normpath(v.get('run', '')) for v in cache.values()}
     before = shutil.disk_usage(runs).free
     gone = 0
