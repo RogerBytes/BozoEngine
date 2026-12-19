@@ -3255,9 +3255,6 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     fast_fn = fast_run
                     handed = fast_run(f)
                     if handed is not None:
-                        # (18/12, 879: the detailed mode after a handover 9000 against 0700 on the clock, PCSX2 placed
-                        # by the checkpoint's spacing) the spacing taken again where the fast mode left PCSX2
-                        gate_ref = (locate(anchors, handed)[0], handed, frame_now())
                         resume_n = next((i for i, g in enumerate(order) if g > handed), len(order))
                         fast_skip = handed
                     else:
@@ -3292,8 +3289,6 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         print(lines[-1], flush=True)
                         handed = fast_fn(start_g)
                         fast_skip = handed if handed is not None else 10 ** 9
-                        if handed is not None:
-                            gate_ref = (locate(anchors, handed)[0], handed, frame_now())
                         if port_frame <= fast_skip:
                             continue
                 if getattr(args, 'until', 0) and port_frame > args.until:
