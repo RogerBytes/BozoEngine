@@ -899,9 +899,15 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         heap_maps[f] = pairs
         return pairs
 
+    static_end = (getattr(args, '_data_region', None) or (0, 0))[1]
+
     def twin(f, a):
-        """PCSX2's address of the port's word a (through the nearest pointer pair at or below it), a itself if none."""
+        """PCSX2's address of the port's word a (through the nearest pointer pair at or below it), a itself if none.
+        (19/12, 929: the camera's two buffers, in the game's static data, taken as a relocation by swapped pointers)
+        only in the heap, past the ELF's end: the static data are at the same addresses on both sides."""
         import bisect
+        if a < static_end:
+            return a
         pairs = heap_map(f)
         i = bisect.bisect_right(pairs, (a, 0xFFFFFFFF)) - 1
         if i >= 0 and a - pairs[i][0] < HEAP_OBJECT and pairs[i][0] != pairs[i][1]:
