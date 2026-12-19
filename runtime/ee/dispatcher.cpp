@@ -1354,7 +1354,7 @@ namespace bozo
 
     void writeWatchedNative(R5900Context *ctx, uint32_t addr, uint32_t size)
     {
-        std::fprintf(stderr, "[bench] native write 0x%08x size %u (a library call at 0x%08x, from 0x%08x)\n", addr, size,
-                     ctx->pc, ctx->r[31].uw[0]);
+        std::fprintf(stderr, "[bench] native write 0x%08x size %u (a library call at 0x%08x, from 0x%08x) frame %llu\n", addr,
+                     size, ctx->pc, ctx->r[31].uw[0], static_cast<unsigned long long>(g_benchFrame));
     }
 }

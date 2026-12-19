@@ -1049,12 +1049,18 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 nxt = [m for m in allw if wf < int(m.group(6)) <= wf + 3][:3]
                 desc = lambda ms: ', '.join(f'{int(m.group(6))}: {int(m.group(3), 16) & 0xFFFFFFFF:08x} by 0x{m.group(4)}'
                                             for m in ms) or 'none'
+                natives = [m for m in (re.search(r'native write 0x([0-9a-f]+) size (\d+) \(a library call at 0x([0-9a-f]+), '
+                                                 r'from 0x([0-9a-f]+)\) frame (\d+)', l) for l in log)
+                           if m and int(m.group(5)) == wf]
                 pv1 = word(p1, addr) if p1 is not None else None
                 late = [int(m.group(6)) - wf for m in nxt if pv1 is not None
                         and (int(m.group(3), 16) & 0xFFFFFFFF) == pv1]
                 lines.append(f'CAUSE {level}: 0x{addr:x} went apart during the port\'s frame {wf}, written by no function '
                              f'of the game in the port then ({before}); the port\'s last writes before: {desc(prev)}; '
                              f'after: {desc(nxt)}'
+                             + (f'; a native library call wrote it then: '
+                                + ', '.join(f'0x{m.group(1)} ({m.group(2)} bytes, the call at 0x{m.group(3)} from '
+                                            f'0x{m.group(4)})' for m in natives[-3:]) if natives else '')
                              + (f': PCSX2\'s value written by the port {late[0]} frame(s) LATER, the same computation '
                                 f'out of phase (a frame skipped or run twice on a side: the frame\'s timing, not a '
                                 f'value): stopped' if late else

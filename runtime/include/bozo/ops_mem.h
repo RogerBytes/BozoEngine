@@ -153,9 +153,12 @@ namespace bozo
         addr &= ~15u;
         if (BOZO_UNLIKELY(g_writeWatchBytes && addr + 16u > g_writeWatchAt && addr < g_writeWatchAt + g_writeWatchBytes))
         {
-            uint64_t bits;
-            std::memcpy(&bits, in, 8);
-            writeWatched(ctx, addr, 16u, bits);
+            // (19/12, 933: the camera's quadword stores logged with their first word, not the watched one's) the
+            // watched word inside the quadword, at its own address
+            uint32_t at = g_writeWatchAt > addr ? (g_writeWatchAt & ~3u) : addr;
+            uint32_t w;
+            std::memcpy(&w, static_cast<const uint8_t *>(in) + (at - addr), 4);
+            writeWatched(ctx, at, 16u, w);
         }
         if (BOZO_LIKELY(addr < kRamSize))
         {
