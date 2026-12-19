@@ -985,6 +985,33 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 lines.append(f'CAUSE {level}: 0x{addr:x} already apart at the window\'s start ({lo}: PCSX2 '
                              f'{word(p, addr):08x}, the port {word(q, addr):08x}): older than the window, to trace again '
                              f'with --cause 0x{addr:x}@{lo} from an earlier checkpoint')
+                # (19/12, 937: the field parity apart at every frame, its writer never told) the word on both sides at
+                # the window's first frames (a phase shows) and who writes it in the port
+                seq = []
+                for g in range(lo, min(lo + 6, frame + 1)):
+                    pg, qg = mems(g)
+                    if pg is not None:
+                        seq.append(f'{g}: {word(pg, addr):08x}/{word(qg, addr):08x}')
+                if seq:
+                    lines.append(f'CAUSE {level}: 0x{addr:x} PCSX2/the port at the window\'s first frames: ' + ', '.join(seq))
+                wl = first_watch.get(addr) or []
+                ws = {}
+                for l in wl:
+                    m = re.search(r'write 0x[0-9a-f]+ size \d+ value 0x([0-9a-f]+) by function 0x([0-9a-f]+) from '
+                                  r'0x([0-9a-f]+) frame (\d+)', l)
+                    if m and lo <= int(m.group(4)) <= frame:
+                        k = (m.group(2), m.group(3))
+                        ws.setdefault(k, []).append(int(m.group(4)))
+                    elif 'native write' in l:
+                        mn = re.search(r'call at 0x([0-9a-f]+), from 0x([0-9a-f]+)\) frame (\d+)', l)
+                        if mn and lo <= int(mn.group(3)) <= frame:
+                            ws.setdefault(('native ' + mn.group(1), mn.group(2)), []).append(int(mn.group(3)))
+                if ws:
+                    lines.append(f'CAUSE {level}: 0x{addr:x} written in the port in the window by: ' + '; '.join(
+                        f'0x{fn} from 0x{ca} at {len(fr)} frame(s) ({", ".join(map(str, sorted(set(fr))[:6]))})'
+                        for (fn, ca), fr in ws.items()))
+                elif level == 0:
+                    lines.append(f'CAUSE {level}: 0x{addr:x} written by no function of the game in the port in the window')
                 left = args.cause_depth - level - 1  # (19/12: a window more is a step, the chain ends)
                 if not getattr(args, 'cause_no_auto', False) and left > 0 and lo - args.cause_window > 0:
                     # (19/12, Harry: the tracing goes on by itself) the next window asked at once: the same command, the
