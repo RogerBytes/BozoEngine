@@ -2715,13 +2715,21 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # its camera's intro then 3 frames ahead of the port's, the CPU's AI reading it in partie4) the port's
             # state of the phase's start given too when PCSX2 got there first, at the port's own phase change
             phase_ram = getattr(args, '_phase_ram', {})
-            if (port_frame in phase_ram and getattr(args, '_phase_state', None) and phase_seen.get('at') is not None
-                    and 0 <= port_frame - phase_seen['at'] <= PHASE_GRACE
-                    and phase_seen.get('given_at') != port_frame and phase_seen.get('waited_at') != port_frame):
-                with open(phase_ram[port_frame], 'rb') as fh:
+            # (19/12, 953: not given at 1294, the port's phase frame not one the run compares) the port's newest phase
+            # change since PCSX2's, at the first compared frame after it
+            ph = max((g for g in phase_ram if phase_seen.get('at') is not None
+                      and phase_seen['at'] <= g <= port_frame), default=None)
+            waited_here = (phase_seen.get('waited_at') is not None and phase_seen.get('at') is not None
+                           and phase_seen['waited_at'] >= phase_seen['at'])
+            if (ph is not None and getattr(args, '_phase_state', None) and not waited_here
+                    and 0 <= port_frame - phase_seen['at'] <= PHASE_GRACE and phase_seen.get('given_at') != ph):
+                port_frame_given = ph
+                with open(phase_ram[ph], 'rb') as fh:
                     port_mem = fh.read()
                 given = pointers = 0
                 for s_address, s_size in args._phase_state:
+                    if port_frame - ph > 1 and s_size > 0x10000:
+                        continue  # (the fighters' whole block of an earlier frame of the port not put over PCSX2's)
                     have = pine.read_block(s_address, s_size)
                     want = port_mem[s_address:s_address + s_size]
                     for i in range(0, min(len(have), len(want)) - 3, 4):
@@ -2733,8 +2741,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                 continue
                             pine.write32(s_address + i, v)
                             given += 1
-                phase_seen['given_at'] = port_frame
-                lines.append(f'after the port\'s frame {port_frame}: the port\'s phase change, PCSX2 there first: the '
+                phase_seen['given_at'] = port_frame_given
+                lines.append(f'after the port\'s frame {port_frame}: the port\'s phase change ({port_frame_given}), PCSX2 there first: the '
                              f'game\'s state of the phase\'s start given from the port: {given} word(s), {pointers} '
                              f'pointer(s) left as PCSX2 has them')
             # Shortly after PCSX2 was played on to a phase (16/12, test 575: 7 frames at 1324, then at 1333 its fighters'
