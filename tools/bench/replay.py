@@ -827,6 +827,7 @@ def trace_reads(args, game, script_path, lines, pcsx2_run, port_run):
         args.port_env = saved
 
 
+HEAP_OBJECT = 0x4000  # --cause: a heap object's size at most, for an address's twin in PCSX2 (19/12)
 MOVED_SPAN = 0x10000  # --cause: an input looked for this far in PCSX2's memory, laid out elsewhere (19/12)
 CAUSE_READS = 1500  # --cause: the loads before the write taken as its inputs (19/12)
 STACK_FROM = 0x1F00000  # the game's stacks (SC3: sp near 0x1ff....), left out of the traces
@@ -873,11 +874,48 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
     finally:
         args.port_env = saved0
 
+    heap_maps = {}
+
+    def heap_map(f):
+        """(19/12, 923: the camera's source object at another address in PCSX2, read through its own pointer there)
+        the pointers both sides hold at the same address (the game's data, outside the heaps' own blocks), as pairs
+        (the port's value, PCSX2's): a port address in an object (within HEAP_OBJECT of a pointed-to start) has its
+        twin in PCSX2 at the same distance from the paired pointer."""
+        if f in heap_maps:
+            return heap_maps[f]
+        import numpy as np
+        p, q = mems(f)
+        pairs = []
+        if p is not None:
+            pa = np.frombuffer(p, dtype='<u4')
+            qa = np.frombuffer(q, dtype='<u4')
+            lo_p, hi_p = 0x100000, 0x2000000
+            both = ((qa >= lo_p) & (qa < hi_p) & ((qa & 3) == 0) & (pa >= lo_p) & (pa < hi_p) & ((pa & 3) == 0))
+            from collections import Counter
+            seen_p = {}
+            for qv, pv in zip(qa[both].tolist(), pa[both].tolist()):
+                seen_p.setdefault(qv, Counter())[pv] += 1
+            pairs = sorted((qv, c.most_common(1)[0][0]) for qv, c in seen_p.items())
+        heap_maps[f] = pairs
+        return pairs
+
+    def twin(f, a):
+        """PCSX2's address of the port's word a (through the nearest pointer pair at or below it), a itself if none."""
+        import bisect
+        pairs = heap_map(f)
+        i = bisect.bisect_right(pairs, (a, 0xFFFFFFFF)) - 1
+        if i >= 0 and a - pairs[i][0] < HEAP_OBJECT and pairs[i][0] != pairs[i][1]:
+            return pairs[i][1] + (a - pairs[i][0])
+        return a
+
     def apart(f, a):
         p, q = mems(f)
         if p is None or a + 4 > len(p):
             return None
-        return bool(same_but_float_bits(p[a:a + 4], q[a:a + 4]))
+        b = twin(f, a)
+        if b + 4 > len(p):
+            return None
+        return bool(same_but_float_bits(p[b:b + 4], q[a:a + 4]))
 
     def moved_to(p, q, a):
         """Where in PCSX2's memory (within MOVED_SPAN of a) the port's 3 words at a are found, a float's last bits
@@ -918,8 +956,9 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             seen.add(addr)
             pf, qf = mems(frame)
             if pf is not None and level == 0:
-                mv = moved_to(pf, qf, addr) or moved_to(pf, qf, addr - 4) or moved_to(pf, qf, addr - 8)
-                if mv is not None and same_but_float_bits(pf[addr:addr + 4], qf[addr:addr + 4]):
+                mv = twin(frame, addr)
+                mv = mv if mv != addr and not apart(frame, addr) else None
+                if mv is not None:
                     # (19/12, 920 then 0-cause-auto 3690..3602: the heap's array followed back a window after another)
                     lines.append(f'CAUSE {level}: the port\'s words at 0x{addr:x} found in PCSX2 near 0x{mv:x}: the same '
                                  f'values laid out elsewhere (the heap), not a difference of the game\'s logic: stopped')
@@ -1047,33 +1086,15 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             for a in sorted(reads):
                 if a >= STACK_FROM or a in timer_words or a == addr or p0 is None or a + 4 > len(p0):
                     continue
+                t = twin(wf, a)
+                if t != a and not apart(wf, a):
+                    moved.append((a, t))  # the same value at its twin in PCSX2's heap: not apart
+                    continue
                 if apart(wf, a):
-                    # (19/12, 917: the camera's array at 0x8e2d18, zeros in PCSX2, the port's values found 0xfc further
-                    # on in PCSX2's memory: the same objects laid out elsewhere, the heap's doing, not a difference) the
-                    # port's 3 words there looked for near it in PCSX2 (a float's last bits apart allowed)
-                    where_m = moved_to(p0, q0, a)
-                    if where_m is not None:
-                        moved.append((a, where_m))
-                        continue
-                    inputs.append((first_apart(a, wf) or wf, a, word(p0, a), word(q0, a)))
-            if len(moved) >= 3:
-                # (19/12, 920: the array 0x100 further on in PCSX2, its words that matched alone found that way, the
-                # others, zeros or neighbours, still apart) the offset most found, tried on every input left
-                from collections import Counter
-                d_off, n_off = Counter(b - a for a, b in moved).most_common(1)[0]
-                if n_off >= 3:
-                    kept_in = []
-                    for item in inputs:
-                        a = item[1]
-                        if (0 <= a + d_off < len(p0) - 4
-                                and not same_but_float_bits(p0[a + d_off:a + d_off + 4], q0[a:a + 4])):
-                            moved.append((a, a + d_off))
-                        else:
-                            kept_in.append(item)
-                    inputs = kept_in
+                    inputs.append((first_apart(a, wf) or wf, a, word(p0, t), word(q0, a)))
             if moved:
-                lines.append(f'CAUSE {level}: {len(moved)} input(s) only laid out elsewhere in PCSX2 (the same values '
-                             f'nearby), left out: ' + ' '.join(f'0x{a:x}->0x{b:x}' for a, b in moved[:8]))
+                lines.append(f'CAUSE {level}: {len(moved)} input(s) at another address in PCSX2\'s heap (its twin through the '
+                             f'pointers, the same value), not apart: ' + ' '.join(f'0x{a:x}->0x{b:x}' for a, b in moved[:8]))
             lines.append(f'CAUSE {level}: 0x{addr:x} went apart during the port\'s frame {wf}, written by function '
                          f'0x{fn:x} (called from 0x{caller}), {len(writes)} write(s) then ({before}); the function read '
                          f'{len(reads)} word(s) then, {len(inputs)} already apart before the frame'
