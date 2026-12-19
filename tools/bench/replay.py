@@ -915,6 +915,12 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         b = twin(f, a)
         if b + 4 > len(p):
             return None
+        pv, qv = int.from_bytes(p[b:b + 4], 'little'), int.from_bytes(q[a:a + 4], 'little')
+        if 0x100000 <= pv < 0x2000000 and 0x100000 <= qv < 0x2000000 and not (pv | qv) & 3:
+            # (19/12, 926/927: the camera reading an object, the same in both, from the same inputs another result: a
+            # pointer, left out as "the heap laid out otherwise", may point to ANOTHER object) a pointer apart when the
+            # port's object's twin is not the one PCSX2's points to
+            return twin(f, qv) != pv
         return bool(same_but_float_bits(p[b:b + 4], q[a:a + 4]))
 
     def moved_to(p, q, a):
