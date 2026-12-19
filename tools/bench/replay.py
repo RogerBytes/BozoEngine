@@ -1018,8 +1018,13 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                     break
             f0 = first_apart(addr, frame)
             if f0 is None:
-                lines.append(f'CAUSE {level}: 0x{addr:x} not apart in the window (a float\'s last bits only, or the '
-                             f'dumps missing): stopped')
+                p_f, q_f = mems(frame)
+                why = ('the dumps missing' if p_f is None else
+                       'not apart in this pass at all, even at its frame: the difference did not happen here (PCSX2 '
+                       'slower in a trace pass, its memory copied at every frame: a difference that depends on its '
+                       'timing, sounds and reads, not on a computation)' if level == 0 and not apart(frame, addr) else
+                       'a float\'s last bits only')
+                lines.append(f'CAUSE {level}: 0x{addr:x} not apart in the window ({why}): stopped')
                 break
             if f0 == lo:
                 p, q = mems(lo)
