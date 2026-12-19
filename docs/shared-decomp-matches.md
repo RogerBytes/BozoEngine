@@ -583,3 +583,271 @@ CFrame code, recursive through DC-only Call hooks, matching nothing elsewhere).
 | 0x13b450 vuabs__FPf | DistVector__FPf | 6dc7ac0c05e30956/0x30 | - | - |
 | 0x13b480 SetDir__5CWindFPf | SetDir__5CWindFPf | 86782016936cc089/0x24 | - | - |
 
+## Step 3: TMB's library routines
+
+Step 3 of `docs/specs/shared-decomp.md`: the library functions TMB still lifted after step 2 (its `decomp/src/lifted/`, less the game's own files), written as shared routines from TMB's generated code (each statement in the lifter's form, every masked field through its reference: `tools/decomp_sig.py`'s scan says which instruction holds which reference). Each binds in TMB's ELF (SCUS_971.01) at the function it was written from, by its symbol's extent; the differential against TMB's lifted original agrees on random states with forced stops and resumes. Matches in VP2S (SLUS_214.52, stripped: `recomp/maps/main.map`'s extents; no gp, so no routine with a gp reference binds there) and DC (SCUS_971.11, its function symbols and start-up code) as in step 2.
+
+| file | functions | routines | with a match in VP2S | in DC |
+|---|---|---|---|---|
+| `sdk_libmpeg.cpp` | 82 | 82 | 0 | 0 |
+| `sdk_libipu.cpp` | 3 | 3 | 0 | 0 |
+| `sdk_liblgdev.cpp` | 19 | 19 | 0 | 0 |
+| `sdk_libcdvd.cpp` | 4 | 4 | 0 | 0 |
+| `sdk_libpad.cpp` | 1 | 1 | 0 | 0 |
+| `sdk_libkernel.cpp` | 5 | 5 | 2 | 0 |
+| `cxxrt_gcc.cpp` | 48 | 30 | 0 | 0 |
+| `stl_gcc.cpp` | 27 | 19 | 1 | 0 |
+| `libgcc2.cpp` | 6 | 6 | 2 | 0 |
+| `newlib.cpp` | 4 | 4 | 2 | 0 |
+| **all** | **199** | **173** | **7** | **0** |
+
+TMB's 199 functions have 173 distinct signatures (one routine binds every function with its signature: the type_info functions `__tf*`, the destructors `_$_*`, the two instantiations of the STL map's code). None matches DC (CodeWarrior and SDK 2.1.x: other code); VP2S (GCC 2.9x like TMB, a later SDK) shares sbrk, topThread, exit, __floatdisf, powf, rint and an 8-byte tail-call stub.
+
+### Sony's libmpeg (mpeg.c, mpc.c, csc.c): `sdk_libmpeg.cpp`
+
+| TMB | routine | signature | VP2S | DC |
+|---|---|---|---|---|
+| 0x208a28 sceMpegGetPictureRAW8 | sceMpegGetPictureRAW8 | a9b0d42e8b4ba226/0x44 | - | - |
+| 0x208a70 sceMpegGetPictureRAW8xy | sceMpegGetPictureRAW8xy | a20e4b316714f8b3/0x50 | - | - |
+| 0x208ad8 sceMpegGetDecodeMode | sceMpegGetDecodeMode | cb6f6c0b1b2cce9f/0x20 | - | - |
+| 0x208b08 sceMpegIsRefBuffEmpty | sceMpegIsRefBuffEmpty | 645b763b6a01eeee/0x10 | - | - |
+| 0x208b58 sceMpegClearRefBuff | sceMpegClearRefBuff | e88a62cd321849ab/0x68 | - | - |
+| 0x208be8 _dispatchMpegCallback | _dispatchMpegCallback | b62c07dfe8173e6b/0x50 | - | - |
+| 0x208c38 _dispatchMpegCbNodata | _dispatchMpegCbNodata | 982e9db734158ac1/0x24 | - | - |
+| 0x208c60 sceMpegSetDefaultPtsGap | sceMpegSetDefaultPtsGap | e909a14e5f846526/0x14 | - | - |
+| 0x208c78 sceMpegResetDefaultPtsGap | sceMpegResetDefaultPtsGap | ce5c7d48c95ee026/0x10 | - | - |
+| 0x208cf0 sceSetPtm | sceSetPtm | cda2340153dd5453/0x14 | - | - |
+| 0x208d40 _alalcAlloc | _alalcAlloc | 10219b2c73b0bed4/0x68 | - | - |
+| 0x208dc0 _getpic | _getpic | 0346d11eab12d357/0x170 | - | - |
+| 0x208f30 _decodeOrSkipFrame | _decodeOrSkipFrame | 1178d39a7241ac2d/0x124 | - | - |
+| 0x209058 _decodeOrSkip | _decodeOrSkip | 5fe5a5d349e678f4/0x3c | - | - |
+| 0x209098 _decodeOrSkipField | _decodeOrSkipField | 62096978545006eb/0x170 | - | - |
+| 0x209208 _sceMpegFlush | _sceMpegFlush | 8cc0e4d5e0b5ebee/0x70 | - | - |
+| 0x209e70 _motionComp0 | _motionComp0 | cf7522ec64e34457/0x334 | - | - |
+| 0x20a1a8 _getAllRefs | _getAllRefs | 4f09529c6493dcbe/0x6b0 | - | - |
+| 0x20a858 _getRef0 | _getRef0 | 3c5e65637866e965/0x420 | - | - |
+| 0x20ac78 _doMC | _doMC | 02a943115fc2a6f3/0x18c | - | - |
+| 0x20ae08 _rix_000 | _rix_000 | 302963da03ca9a68/0x74 | - | - |
+| 0x20ae80 _ri0_000 | _ri0_000 | a6daab69490cb090/0x94 | - | - |
+| 0x20af18 _rix_001 | _rix_001 | fc1ca6508be1dc6b/0xb4 | - | - |
+| 0x20afd0 _ri0_001 | _ri0_001 | 5979d0a563d6c5ae/0xcc | - | - |
+| 0x20b0a0 _rix_010 | _rix_010 | 7a81763e489cfd40/0xac | - | - |
+| 0x20b150 _ri0_010 | _ri0_010 | a1618257ae93b639/0xb8 | - | - |
+| 0x20b208 _rix_011 | _rix_011 | 00a3d3ef713158f0/0xf8 | - | - |
+| 0x20b300 _ri0_011 | _ri0_011 | 7b02717a47fede42/0xfc | - | - |
+| 0x20b400 _rix_100 | _rix_100 | d0f0f1293c656bf9/0xa4 | - | - |
+| 0x20b4a8 _ri0_100 | _ri0_100 | b575d7bb58a7c65e/0xac | - | - |
+| 0x20b558 _rix_101 | _rix_101 | 32874d3925e070cb/0xe4 | - | - |
+| 0x20b640 _ri0_101 | _ri0_101 | bbf86a2514537d26/0xe4 | - | - |
+| 0x20b728 _rix_110 | _rix_110 | 4ccc8723761ee2d8/0xdc | - | - |
+| 0x20b808 _ri0_110 | _ri0_110 | 869c25da23be91ff/0xd0 | - | - |
+| 0x20b8d8 _rix_111 | _rix_111 | f33260073d05b9d7/0x128 | - | - |
+| 0x20ba00 _ri0_111 | _ri0_111 | 6cdabdeed77cf829/0x114 | - | - |
+| 0x20bb18 _copyAddRefImage | _copyAddRefImage | 714ad3620d77a378/0x5c | - | - |
+| 0x20bb78 _copyRefImage | _copyRefImage | ab85a43fc06e417b/0x60 | - | - |
+| 0x20bbd8 _ipuSetMPEG1 | _ipuSetMPEG1 | eabe46630451ea65/0x28 | - | - |
+| 0x20bc00 _waitBdecOut | _waitBdecOut | 5877adddbb9772a5/0x1fc | - | - |
+| 0x20be00 _dmVector | _dmVector | 615ff833b0a7a442/0x1c | - | - |
+| 0x20be20 _dualPrimeVector | _dualPrimeVector | ef227e1c327a4fea/0x188 | - | - |
+| 0x20bfa8 _mbAddressIncrement | _mbAddressIncrement | 18753dda64ddfc3e/0x110 | - | - |
+| 0x20c0b8 _pictureData0 | _pictureData0 | 7c9afe2d76aef2f6/0x124 | - | - |
+| 0x20c1e0 _sliceA0 | _sliceA0 | 4825fe4a32ab5553/0x124 | - | - |
+| 0x20c308 _slice0 | _slice0 | 211ef6f389c45739/0x200 | - | - |
+| 0x20c508 _skipMB0 | _skipMB0 | 1168a12f86e5306b/0xcc | - | - |
+| 0x20c5d8 _decMB0 | _decMB0 | 991062799b94179e/0x524 | - | - |
+| 0x20cb00 decode_motion_vector | decode_motion_vector | b4051f4322c56678/0x88 | - | - |
+| 0x20cb88 _motionVectors | _motionVectors | 0841f8bec479a7c7/0x17c | - | - |
+| 0x20cd08 _motionVector | _motionVector | 18e5f98e01acfa35/0x13c | - | - |
+| 0x20ce48 _sendIpuCommand | _sendIpuCommand | a0e53f073661e774/0x30 | - | - |
+| 0x20ce78 _waitIpuIdle | _waitIpuIdle | 9e9db67736688ccd/0xa4 | - | - |
+| 0x20cf20 _waitIpuIdle64 | _waitIpuIdle64 | aff8c30f666247a7/0xb0 | - | - |
+| 0x20cfd0 _ipuVdec | _ipuVdec | c0bc06b9bda86dda/0x1b4 | - | - |
+| 0x20d188 _peepBit | _peepBit | 7cd06e7279858533/0x134 | - | - |
+| 0x20d2c0 _flushBuf | _flushBuf | 2219035d590fa055/0x114 | - | - |
+| 0x20d3d8 _nextBit | _nextBit | 94c81cc3750b556d/0x168 | - | - |
+| 0x20d540 _nextStartCode | _nextStartCode | 84f2c5d84dfebe3a/0x68 | - | - |
+| 0x20d5a8 _sliceB | _sliceB | 3732759615dd469c/0x6c | - | - |
+| 0x20d618 _nextHeader | _nextHeader | 4a7a0db30370db5a/0x124 | - | - |
+| 0x20d740 _pictureHeader | _pictureHeader | 36f16f2c91793aab/0xcc | - | - |
+| 0x20d810 _extensionAndUserData | _extensionAndUserData | 3bfab67c8e3c2a84/0xb0 | - | - |
+| 0x20d8c0 _pictureCodingExtension | _pictureCodingExtension | 43fb86f926dd77e7/0x22c | - | - |
+| 0x20daf0 _extrainfo | _extrainfo | 6f1b36c569fe43aa/0x34 | - | - |
+| 0x20db28 _updateTempTackData | _updateTempTackData | e607a3a2011f53ed/0xe0 | - | - |
+| 0x20dc08 _groupOfPicturesHeader | _groupOfPicturesHeader | 20e9b76d11c88433/0xe4 | - | - |
+| 0x20dcf0 _quantMatrixExtension | _quantMatrixExtension | 5d49cd23ba9f8485/0xac | - | - |
+| 0x20dda0 _pictureDisplayExtension | _pictureDisplayExtension | c4608a197336e524/0xf0 | - | - |
+| 0x20de90 _copyrightExtension | _copyrightExtension | c3f9851dac575129/0xac | - | - |
+| 0x20df40 _decPicture | _decPicture | 03cca2c8266164ed/0xe0 | - | - |
+| 0x20e020 _outputFrame | _outputFrame | d948eeb6ac5286c1/0xb8 | - | - |
+| 0x20e0d8 _updateRefImage | _updateRefImage | b13df21d952d3f14/0x3dc | - | - |
+| 0x20e4b8 _isOutSizeOK | _isOutSizeOK | ebf209c5d7aafa87/0x9c | - | - |
+| 0x20e558 _cpr8 | _cpr8 | ac451c7650af8446/0x1ec | - | - |
+| 0x20e780 _getPtsDtsFlags | _getPtsDtsFlags | a7d23df77af9d938/0x194 | - | - |
+| 0x20e918 _dispRefImage | _dispRefImage | fc6233de6d200426/0x118 | - | - |
+| 0x20ea30 _dispRefImageField | _dispRefImageField | d91f2ca32727bd53/0x1c0 | - | - |
+| 0x20ebf0 _doCSC | _doCSC | bc8bac99b322284c/0xe8 | - | - |
+| 0x20ecd8 _ch3dmaCSC | _ch3dmaCSC | d17fa344f726e06a/0xb8 | - | - |
+| 0x20ed90 _doCSC2 | _doCSC2 | d1aeabe713466abc/0x1b0 | - | - |
+| 0x20ef40 _csc_storeRefImage | _csc_storeRefImage | 1b1cf44256581a36/0x154 | - | - |
+
+### Sony's libipu: `sdk_libipu.cpp`
+
+| TMB | routine | signature | VP2S | DC |
+|---|---|---|---|---|
+| 0x20f2a8 sceIpuStopDMA | sceIpuStopDMA | 2aeb411a2cea8cac/0x17c | - | - |
+| 0x20f428 sceIpuRestartDMA | sceIpuRestartDMA | 2c52e48db21aaf02/0x1d0 | - | - |
+| 0x20f5f8 sceIpuSync | sceIpuSync | 562f34d23eada789/0x68 | - | - |
+
+### Logitech's liblgdev: `sdk_liblgdev.cpp`
+
+| TMB | routine | signature | VP2S | DC |
+|---|---|---|---|---|
+| 0x20f990 lgDevGetState | lgDevGetState | 88192d222d3791e8/0x30 | - | - |
+| 0x20f9c0 lgDevEnumHint | lgDevEnumHint | 98ef922327584121/0x4c | - | - |
+| 0x20fa10 lgDevEnumerate | lgDevEnumerate | 7ced5b6316e63785/0x100 | - | - |
+| 0x20fb10 lgDevOpen | lgDevOpen | 089be098d3646865/0xe4 | - | - |
+| 0x20fbf8 lgDevClose | lgDevClose | a7b2168477e839d5/0xa8 | - | - |
+| 0x20fca0 lgDevGetDeviceProperty | lgDevGetDeviceProperty | 701de76391b5a903/0xe8 | - | - |
+| 0x20fd88 lgDevSetDeviceProperty | lgDevSetDeviceProperty | 56c8254b82baf1fc/0xc8 | - | - |
+| 0x20fe50 lgDevRead | lgDevRead | 2790c4757f30e19c/0x100 | - | - |
+| 0x20ff50 lgDevSetForceEffect | lgDevSetForceEffect | f94769344658aad2/0x178 | - | - |
+| 0x2100c8 lgDevStartForceEffect | lgDevStartForceEffect | 98eb0dcc8d00c53a/0xb8 | - | - |
+| 0x210180 lgDevStopForceEffect | lgDevStopForceEffect | 9c7e30d4e6d94d03/0xb8 | - | - |
+| 0x210238 lgDevDestroyForceEffect | lgDevDestroyForceEffect | 941006d9a1563b28/0xb8 | - | - |
+| 0x2102f0 lgDevASync | lgDevASync | dbb01fde168d5ae0/0x4c | - | - |
+| 0x210340 fnReadEndFunc | fnReadEndFunc | 057266a237afe2c6/0x44 | - | - |
+| 0x2103e0 lgDevAEnumHint | lgDevAEnumHint | 4e3843bf8d2b92f6/0xa0 | - | - |
+| 0x210480 lgDevARead | lgDevARead | 4e481d508cf8c229/0xc0 | - | - |
+| 0x210540 lgDevASetForceEffect | lgDevASetForceEffect | e45f14908820448f/0x148 | - | - |
+| 0x210688 lgDevAStartForceEffect | lgDevAStartForceEffect | ed8cd1a720b91204/0x94 | - | - |
+| 0x210720 lgDevAStopForceEffect | lgDevAStopForceEffect | d020422aba808ca5/0x94 | - | - |
+
+### Sony's libcdvd (eecdvd.c's N commands): `sdk_libcdvd.cpp`
+
+| TMB | routine | signature | VP2S | DC |
+|---|---|---|---|---|
+| 0x2113f0 sceCdReadChain | sceCdReadChain_2130 | 47d1556ef4ca2161/0x2e8 | - | - |
+| 0x211d40 sceCdStandby | sceCdStandby_2130 | 3196c8a6d3a70d94/0xac | - | - |
+| 0x211df0 sceCdStop | sceCdStop_2130 | f1a5e362a2101865/0xb0 | - | - |
+| 0x211ea0 sceCdPause | sceCdPause_2130 | f1b954616912c88a/0xac | - | - |
+
+### Sony's libpad: `sdk_libpad.cpp`
+
+| TMB | routine | signature | VP2S | DC |
+|---|---|---|---|---|
+| 0x204e80 _send_to_iop | _send_to_iop_2130 | 5b76bd02fdd384e6/0x130 | - | - |
+
+### Sony's crt0 and libkernel's glue.c, thread.c: `sdk_libkernel.cpp`
+
+| TMB | routine | signature | VP2S | DC |
+|---|---|---|---|---|
+| 0x100008 _start | _start | e9c00a0488a4dd80/0xa8 | - | - |
+| 0x1000b0 _exit | _exit_2130 | 91dd106b08de1ec8/0x8 | - | - |
+| 0x223a60 VSync2 | VSync2_2130 | 1e18e6d2ef953bb5/0x60 | - | - |
+| 0x223bf8 sbrk | sbrk_2130 | 2436589968533f6d/0xac | 0x1378e0 fn_1378e0 | - |
+| 0x224360 topThread | topThread_2130 | 506cd20613ebe43e/0xd8 | 0x137ee0 fn_137ee0 | - |
+
+### GCC 2.9x's C++ runtime (exception.cc, tinfo.cc, tinfo2.cc, new1.cc, new2.cc): `cxxrt_gcc.cpp`
+
+| TMB | routine | signature | VP2S | DC |
+|---|---|---|---|---|
+| 0x218840 terminate__Fv | terminate__Fv | 00cf948bd93aae4e/0x18 | - | - |
+| 0x218888 unexpected__Fv | terminate__Fv | 00cf948bd93aae4e/0x18 | (as above) | |
+| 0x2188a0 __cp_exception_info | __cp_exception_info | e04f8fdc184357d1/0x24 | - | - |
+| 0x2188c8 __cp_eh_info | __cp_eh_info | 5533913979c945a3/0x20 | - | - |
+| 0x2188e8 __start_cp_handler | __start_cp_handler | 75063875c529225b/0x38 | - | - |
+| 0x218920 __eh_alloc | __eh_alloc | 8eab2b81934da55e/0x28 | - | - |
+| 0x218968 __cplus_type_matcher | __cplus_type_matcher | a22e8849dd482fc6/0x6c | - | - |
+| 0x2189d8 __cp_push_exception | __cp_push_exception | f61b4e1006b87a5f/0x90 | - | - |
+| 0x218a68 __cp_pop_exception | __cp_pop_exception | 9a97cf9268a63cea/0xc4 | - | - |
+| 0x218b30 __uncatch_exception | __uncatch_exception | 82f511eb40d83b5c/0x30 | - | - |
+| 0x218b60 __check_eh_spec | __check_eh_spec | de1e971d249d95ff/0x1b4 | - | - |
+| 0x218d18 __throw_bad_cast | __throw_bad_cast | bbeb34045d226f92/0x80 | - | - |
+| 0x218d98 __throw_bad_typeid | __throw_bad_cast | bbeb34045d226f92/0x80 | (as above) | |
+| 0x218e18 uncaught_exception__Fv | uncaught_exception__Fv | c12cee703a30c5dc/0x34 | - | - |
+| 0x218e50 what__C9exception | what__C9exception | 0750cfe05cde93bf/0x28 | - | - |
+| 0x218e78 _$_13bad_exception | ___13bad_exception | ca9c4b4e45ef6060/0x30 | - | - |
+| 0x218ec0 __tf13bad_exception | __tf13bad_exception | 45d3b5c907bb972d/0x50 | - | - |
+| 0x218f10 _$_9exception | ___13bad_exception | ca9c4b4e45ef6060/0x30 | (as above) | |
+| 0x218f58 __tf9exception | __tf9exception | 3deae0bfa52d7a31/0x40 | - | - |
+| 0x21ac58 __builtin_delete | __builtin_delete | 99f79b09891d01a9/0x78 | - | - |
+| 0x21acd0 __builtin_new | __builtin_new | 628dbda5bc848c0c/0x128 | - | - |
+| 0x21adf8 _$_9type_info | ___9type_info | 36fc4da2d43dcc50/0x30 | - | - |
+| 0x21ae28 __eq__C9type_infoRC9type_info | __eq__C9type_infoRC9type_info | e8caf5b455b2e96d/0x40 | - | - |
+| 0x21aed0 dcast__C16__user_type_infoRC9type_infoiPvPC9type_infoT3 | dcast__C16__user_type_infoRC9type_infoiPvPC9type_infoT3 | 723f8b0315dbe633/0x2c | - | - |
+| 0x21af00 dcast__C14__si_type_infoRC9type_infoiPvPC9type_infoT3 | dcast__C14__si_type_infoRC9type_infoiPvPC9type_infoT3 | b07c235c1c4f3fdc/0x94 | - | - |
+| 0x21af98 dcast__C17__class_type_infoRC9type_infoiPvPC9type_infoT3 | dcast__C17__class_type_infoRC9type_infoiPvPC9type_infoT3 | da33ab3896fe4600/0x1d8 | - | - |
+| 0x21b170 __17__class_type_infoPCcPCQ217__class_type_info9base_infoUi | __17__class_type_infoPCcPCQ217__class_type_info9base_infoUi | 028c6caa42fd80a7/0x20 | - | - |
+| 0x21b190 __tf17__class_type_info | __tf13bad_exception | 45d3b5c907bb972d/0x50 | (as above) | |
+| 0x21b220 __tf14__si_type_info | __tf13bad_exception | 45d3b5c907bb972d/0x50 | (as above) | |
+| 0x21b290 __16__user_type_infoPCc | __16__user_type_infoPCc | 46a0384752fcad13/0x18 | - | - |
+| 0x21b2a8 __tf16__user_type_info | __tf13bad_exception | 45d3b5c907bb972d/0x50 | (as above) | |
+| 0x21b318 _$_10bad_typeid | ___13bad_exception | ca9c4b4e45ef6060/0x30 | (as above) | |
+| 0x21b360 __tf10bad_typeid | __tf13bad_exception | 45d3b5c907bb972d/0x50 | (as above) | |
+| 0x21b3b0 _$_8bad_cast | ___13bad_exception | ca9c4b4e45ef6060/0x30 | (as above) | |
+| 0x21b3f8 __tf8bad_cast | __tf13bad_exception | 45d3b5c907bb972d/0x50 | (as above) | |
+| 0x21b448 __ne__C9type_infoRC9type_info | __ne__C9type_infoRC9type_info | e1d2796439317212/0x20 | - | - |
+| 0x21b488 __tf9type_info | __tf9exception | 3deae0bfa52d7a31/0x40 | (as above) | |
+| 0x21b4c8 before__C9type_infoRC9type_info | before__C9type_infoRC9type_info | 0f9c77862c529e2d/0x24 | - | - |
+| 0x21b4f0 __throw_type_match_rtti | __throw_type_match_rtti | e114f8f075c4cda7/0x4c8 | - | - |
+| 0x21b9b8 __is_pointer__FPv | __is_pointer__FPv | 92e959a85b4258a6/0x50 | - | - |
+| 0x21bad0 __dynamic_cast | __dynamic_cast | e1e9f38deba3cb8e/0xac | - | - |
+| 0x21bf38 __tf17__array_type_info | __tf13bad_exception | 45d3b5c907bb972d/0x50 | (as above) | |
+| 0x21bfa8 __tf16__ptmd_type_info | __tf13bad_exception | 45d3b5c907bb972d/0x50 | (as above) | |
+| 0x21c018 __tf16__ptmf_type_info | __tf13bad_exception | 45d3b5c907bb972d/0x50 | (as above) | |
+| 0x21c088 __tf16__func_type_info | __tf13bad_exception | 45d3b5c907bb972d/0x50 | (as above) | |
+| 0x21c0f8 __tf19__builtin_type_info | __tf13bad_exception | 45d3b5c907bb972d/0x50 | (as above) | |
+| 0x21c168 __tf16__attr_type_info | __tf13bad_exception | 45d3b5c907bb972d/0x50 | (as above) | |
+| 0x21c1d8 __tf19__pointer_type_info | __tf13bad_exception | 45d3b5c907bb972d/0x50 | (as above) | |
+
+### SGI STL (stl_alloc.h; TMB's map instantiations): `stl_gcc.cpp`
+
+| TMB | routine | signature | VP2S | DC |
+|---|---|---|---|---|
+| 0x1fa900 _S_oom_malloc__t23__malloc_alloc_template1i0Ui | _S_oom_malloc__t23__malloc_alloc_template1i0Ui | d9d0110d0b4df021/0x64 | - | - |
+| 0x1fa968 _S_chunk_alloc__t24__default_alloc_template2b0i0UiRi | _S_chunk_alloc__t24__default_alloc_template2b0i0UiRi | f9476efb4df00da7/0x194 | - | - |
+| 0x1fab00 _S_refill__t24__default_alloc_template2b0i0Ui | _S_refill__t24__default_alloc_template2b0i0Ui | e48bedc8b0ad8dc8/0xa0 | - | - |
+| 0x1faba0 destroy_node__t8_Rb_tree5ZUiZt4pair2ZCUiZUsZt10_Select1st1Zt4pair2ZCUiZUsZt4less1ZUiZt9allocator1ZUsPt13_Rb_tree_node1Zt4pair2ZCUiZUs | deallocate__t23__malloc_alloc_template1i0PvUi | efe4fb84103a30a5/0x8 | (as above) | |
+| 0x1faba8 _M_erase__t8_Rb_tree5ZUiZt4pair2ZCUiZUsZt10_Select1st1Zt4pair2ZCUiZUsZt4less1ZUiZt9allocator1ZUsPt13_Rb_tree_node1Zt4pair2ZCUiZUs | _M_erase__t8_Rb_tree5ZUiZt4pair2ZCUiZUsZt10_Select1st1Zt4pair2ZCUiZUsZt4less1ZUiZt9allocator1ZUsPt13_Rb_tree_node1Zt4pair2ZCUiZUs | cb268a63aaf7fb2a/0x64 | - | - |
+| 0x1fac10 deallocate__t12simple_alloc2Zt13_Rb_tree_node1Zt4pair2ZCUsZUsZt24__default_alloc_template2b0i0Pt13_Rb_tree_node1Zt4pair2ZCUsZUsUi | deallocate__t12simple_alloc2Zt13_Rb_tree_node1Zt4pair2ZCUsZUsZt24__default_alloc_template2b0i0Pt13_Rb_tree_node1Zt4pair2ZCUsZUsUi | d50451ceddb8a68e/0x24 | - | - |
+| 0x1fac38 _M_put_node__t19_Rb_tree_alloc_base3Zt4pair2ZCUsZUsZt9allocator1ZUsb1Pt13_Rb_tree_node1Zt4pair2ZCUsZUs | _M_put_node__t19_Rb_tree_alloc_base3Zt4pair2ZCUiZUsZt9allocator1ZUsb1Pt13_Rb_tree_node1Zt4pair2ZCUiZUs | e75a9d8cb0c7fa9c/0xc | (as above) | |
+| 0x1fac48 destroy_node__t8_Rb_tree5ZUsZt4pair2ZCUsZUsZt10_Select1st1Zt4pair2ZCUsZUsZt4less1ZUsZt9allocator1ZUsPt13_Rb_tree_node1Zt4pair2ZCUsZUs | deallocate__t23__malloc_alloc_template1i0PvUi | efe4fb84103a30a5/0x8 | (as above) | |
+| 0x1fac50 _M_erase__t8_Rb_tree5ZUsZt4pair2ZCUsZUsZt10_Select1st1Zt4pair2ZCUsZUsZt4less1ZUsZt9allocator1ZUsPt13_Rb_tree_node1Zt4pair2ZCUsZUs | _M_erase__t8_Rb_tree5ZUiZt4pair2ZCUiZUsZt10_Select1st1Zt4pair2ZCUiZUsZt4less1ZUiZt9allocator1ZUsPt13_Rb_tree_node1Zt4pair2ZCUiZUs | cb268a63aaf7fb2a/0x64 | (as above) | |
+| 0x1facb8 _M_insert__t8_Rb_tree5ZUiZt4pair2ZCUiZUsZt10_Select1st1Zt4pair2ZCUiZUsZt4less1ZUiZt9allocator1ZUsP18_Rb_tree_node_baseT1RCt4pair2ZCUiZUs | _M_insert__t8_Rb_tree5ZUiZt4pair2ZCUiZUsZt10_Select1st1Zt4pair2ZCUiZUsZt4less1ZUiZt9allocator1ZUsP18_Rb_tree_node_baseT1RCt4pair2ZCUiZUs | f56b1c1ea8e6705e/0x374 | - | - |
+| 0x1fb030 insert_unique__t8_Rb_tree5ZUiZt4pair2ZCUiZUsZt10_Select1st1Zt4pair2ZCUiZUsZt4less1ZUiZt9allocator1ZUsRCt4pair2ZCUiZUs | insert_unique__t8_Rb_tree5ZUiZt4pair2ZCUiZUsZt10_Select1st1Zt4pair2ZCUiZUsZt4less1ZUiZt9allocator1ZUsRCt4pair2ZCUiZUs | 5a43cd8ce1e5af80/0x168 | - | - |
+| 0x1fb198 _M_insert__t8_Rb_tree5ZUsZt4pair2ZCUsZUsZt10_Select1st1Zt4pair2ZCUsZUsZt4less1ZUsZt9allocator1ZUsP18_Rb_tree_node_baseT1RCt4pair2ZCUsZUs | _M_insert__t8_Rb_tree5ZUsZt4pair2ZCUsZUsZt10_Select1st1Zt4pair2ZCUsZUsZt4less1ZUsZt9allocator1ZUsP18_Rb_tree_node_baseT1RCt4pair2ZCUsZUs | a43fbd5ae9218b16/0x374 | - | - |
+| 0x1fb510 insert_unique__t8_Rb_tree5ZUsZt4pair2ZCUsZUsZt10_Select1st1Zt4pair2ZCUsZUsZt4less1ZUsZt9allocator1ZUsRCt4pair2ZCUsZUs | insert_unique__t8_Rb_tree5ZUsZt4pair2ZCUsZUsZt10_Select1st1Zt4pair2ZCUsZUsZt4less1ZUsZt9allocator1ZUsRCt4pair2ZCUsZUs | 5787ee0d220a2798/0x168 | - | - |
+| 0x1fb678 _$_t13_Rb_tree_base2Zt4pair2ZCUsZUsZt9allocator1ZUs | ___t13_Rb_tree_base2Zt4pair2ZCUiZUsZt9allocator1ZUs | 72a55c57fe6d9fbf/0x50 | (as above) | |
+| 0x1fb6c8 _$_t8_Rb_tree5ZUsZt4pair2ZCUsZUsZt10_Select1st1Zt4pair2ZCUsZUsZt4less1ZUsZt9allocator1ZUs | ___t8_Rb_tree5ZUiZt4pair2ZCUiZUsZt10_Select1st1Zt4pair2ZCUiZUsZt4less1ZUiZt9allocator1ZUs | 80afeba07b5267e1/0x64 | (as above) | |
+| 0x1fb730 _$_t3map4ZUsZUsZt4less1ZUsZt9allocator1ZUs | ___t3map4ZUsZUsZt4less1ZUsZt9allocator1ZUs | f6e14b0fa3a1933b/0x50 | - | - |
+| 0x1fb780 _GLOBAL_$D$texmDupMap | _GLOBAL__D_texmDupMap | b917e94e9be8f0d6/0x10 | - | - |
+| 0x1fb790 _$_t9allocator1Zt4pair2ZCUsZUs | ___t9allocator1Zt4pair2ZCUsZUs | a1887811f592593b/0x1c | - | - |
+| 0x1fb7b0 _GLOBAL_$I$texmDupMap | _GLOBAL__I_texmDupMap | a5583f4effb49180/0x98 | - | - |
+| 0x1fb848 _$_t9allocator1Zt4pair2ZCUiZUs | ___t9allocator1Zt4pair2ZCUsZUs | a1887811f592593b/0x1c | (as above) | |
+| 0x1fb868 _M_put_node__t19_Rb_tree_alloc_base3Zt4pair2ZCUiZUsZt9allocator1ZUsb1Pt13_Rb_tree_node1Zt4pair2ZCUiZUs | _M_put_node__t19_Rb_tree_alloc_base3Zt4pair2ZCUiZUsZt9allocator1ZUsb1Pt13_Rb_tree_node1Zt4pair2ZCUiZUs | e75a9d8cb0c7fa9c/0xc | - | - |
+| 0x1fb878 deallocate__t12simple_alloc2Zt13_Rb_tree_node1Zt4pair2ZCUiZUsZt24__default_alloc_template2b0i0Pt13_Rb_tree_node1Zt4pair2ZCUiZUsUi | deallocate__t12simple_alloc2Zt13_Rb_tree_node1Zt4pair2ZCUiZUsZt24__default_alloc_template2b0i0Pt13_Rb_tree_node1Zt4pair2ZCUiZUsUi | 35a3580852984bca/0x24 | - | - |
+| 0x1fb8a0 deallocate__t24__default_alloc_template2b0i0PvUi | deallocate__t24__default_alloc_template2b0i0PvUi | 997b1e40f6b125a9/0x40 | - | - |
+| 0x1fb8e0 deallocate__t23__malloc_alloc_template1i0PvUi | deallocate__t23__malloc_alloc_template1i0PvUi | efe4fb84103a30a5/0x8 | 0x100218 thunk_FUN_00141958, 0x141898 thunk_FUN_00140cf8 | - |
+| 0x1fb8e8 _$_t3map4ZUiZUsZt4less1ZUiZt9allocator1ZUs | ___t3map4ZUsZUsZt4less1ZUsZt9allocator1ZUs | f6e14b0fa3a1933b/0x50 | (as above) | |
+| 0x1fb938 _$_t8_Rb_tree5ZUiZt4pair2ZCUiZUsZt10_Select1st1Zt4pair2ZCUiZUsZt4less1ZUiZt9allocator1ZUs | ___t8_Rb_tree5ZUiZt4pair2ZCUiZUsZt10_Select1st1Zt4pair2ZCUiZUsZt4less1ZUiZt9allocator1ZUs | 80afeba07b5267e1/0x64 | - | - |
+| 0x1fb9a0 _$_t13_Rb_tree_base2Zt4pair2ZCUiZUsZt9allocator1ZUs | ___t13_Rb_tree_base2Zt4pair2ZCUiZUsZt9allocator1ZUs | 72a55c57fe6d9fbf/0x50 | - | - |
+
+### libgcc2.c: `libgcc2.cpp`
+
+| TMB | routine | signature | VP2S | DC |
+|---|---|---|---|---|
+| 0x216770 __do_global_dtors | __do_global_dtors | 2268e9cc19a182c8/0x54 | - | - |
+| 0x2167c8 __do_global_ctors | __do_global_ctors | 8cc28ff4f2f5b1bc/0xb0 | - | - |
+| 0x216878 __main | __main | cf36b550ea6fcce7/0x20 | - | - |
+| 0x217808 exit | exit_gcc | 9e1d18806c21fe8a/0x30 | 0x124f70 exit | - |
+| 0x217838 __fixsfdi | __fixsfdi | 6e311dd21487ab6f/0x3c | - | - |
+| 0x217a08 __floatdisf | __floatdisf | 6243b25a1c1415f9/0xe0 | 0x125220 fn_125220 | - |
+
+### newlib (powf, __ieee754_powf, rint, _vfprintf_r): `newlib.cpp`
+
+| TMB | routine | signature | VP2S | DC |
+|---|---|---|---|---|
+| 0x213dc8 powf | powf | 6b69a75f3f116a10/0x508 | 0x12e6c0 fn_12e6c0 | - |
+| 0x2149d8 __ieee754_powf | __ieee754_powf | 635d79ab9c2893b3/0x88c | - | - |
+| 0x216390 rint | rint | a42fe31a2959300e/0x1fc | 0x12d6e8 fn_12d6e8 | - |
+| 0x21e408 _vfprintf_r | _vfprintf_r_gcc | 1401aed03aabcc7b/0x1518 | - | - |

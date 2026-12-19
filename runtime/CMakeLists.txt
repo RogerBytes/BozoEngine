@@ -24,7 +24,18 @@ add_library(bozo_decomp_lib OBJECT
   decomp/lib/clib.cpp
   decomp/lib/sdk_2110.cpp
   decomp/lib/cxxrt_cw.cpp
-  decomp/lib/libvu0.cpp)
+  decomp/lib/libvu0.cpp
+  # step 3: written from TMB's code
+  decomp/lib/sdk_libmpeg.cpp
+  decomp/lib/sdk_libipu.cpp
+  decomp/lib/sdk_liblgdev.cpp
+  decomp/lib/sdk_libcdvd.cpp
+  decomp/lib/sdk_libpad.cpp
+  decomp/lib/sdk_libkernel.cpp
+  decomp/lib/cxxrt_gcc.cpp
+  decomp/lib/stl_gcc.cpp
+  decomp/lib/libgcc2.cpp
+  decomp/lib/newlib.cpp)
 target_link_libraries(bozo_decomp_lib PUBLIC bozo_decomp)
 target_compile_options(bozo_decomp_lib PRIVATE -Wall -Wextra -Wno-unused-label -Wno-unused-variable
   -Wno-unused-function -ffp-contract=off -fno-strict-aliasing)
