@@ -108,7 +108,10 @@ timer 0x4d7e50 0xf8 fighter-2-counters
 # given: its lag shows whether PCSX2's alternation is a frame off the port's
 # (18/12, test 8276: the 8 bytes together matched at no clear lag, 0x46e980 a free counter apart on both sides) the
 # alternating word alone
-observe 0x46e984 0x4 field-parity
+# (19/12, tests 947/948: the port's FIELD inverted, its camera the same to the bit: the camera follows the game's own
+# frame toggle here, not FIELD; PCSX2's camera holds the port's copy and its copy the port's camera, the two buffers
+# filled the other way round from the resume on) the toggle given like the fighters' counters
+timer 0x46e984 0x4 field-parity
 # (19/12, 0-cause-auto-46ea54-3600: the camera's inputs all the same but its buffer pointer, 0x46ee98, PCSX2 0x46ea50 /
 # the port 0x46ec10 at 3580; test 940: the port's FIELD inverted from the start, the camera apart from the match's
 # start: the two sides in phase at first, apart from a frame to find) the buffers' pointers
