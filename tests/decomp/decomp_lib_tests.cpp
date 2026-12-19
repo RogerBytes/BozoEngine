@@ -428,6 +428,55 @@ namespace
     }
 
     // Samples whose every store changes a byte: the reported ranges must be exactly the bytes that changed.
+    // The unaligned loads and stores (lwl/lwr/ldl/ldr, swl/swr/sdl/sdr) reach a native block where the port moved one
+    // (g_nativeAt), as every other access does: the same results as the engine's own on flat RAM, the guest bytes
+    // left alone. They used to merge in flat RAM only, so a port that took its pages away (TMB's native blocks)
+    // faulted on every std::map insert's unaligned pair store.
+    uint8_t g_unalignedHome[16];
+    uint8_t *unalignedAt(uint32_t address, uint32_t size)
+    {
+        return address >= 0x400000u && address + size <= 0x400010u ? g_unalignedHome + (address - 0x400000u) : nullptr;
+    }
+    void unalignedNative()
+    {
+        std::vector<uint8_t> moved(bozo::kRamSize + bozo::kScratchpadSize + 64), flat(moved.size());
+        R5900Context ctx{};
+        const NativeAt before = g_nativeAt;
+        g_nativeAt = unalignedAt;
+        int wrong = 0;
+        for (uint32_t k = 0; k < 8; ++k)
+            for (int op = 0; op < 8; ++op)
+            {
+                for (uint32_t i = 0; i < 16; ++i)
+                    g_unalignedHome[i] = flat[0x400000 + i] = static_cast<uint8_t>(0x11 * (i + 1) + k);
+                std::memset(moved.data() + 0x400000, 0xEE, 16);
+                const uint32_t a = 0x400000u + k;
+                const uint64_t old = 0x0123456789ABCDEFull, value = 0xF0E1D2C3B4A59687ull;
+                Call c;
+                c.ram = moved.data(), c.ctx = &ctx, c.rt = nullptr;
+                uint64_t got = 0, want = 0;
+                switch (op)
+                {
+                case 0: got = c.lwl(a, old), want = bozo::lwl(flat.data(), &ctx, nullptr, a, old); break;
+                case 1: got = c.lwr(a, old), want = bozo::lwr(flat.data(), &ctx, nullptr, a, old); break;
+                case 2: got = c.ldl(a, old), want = bozo::ldl(flat.data(), &ctx, nullptr, a, old); break;
+                case 3: got = c.ldr(a, old), want = bozo::ldr(flat.data(), &ctx, nullptr, a, old); break;
+                case 4: c.swl(a, value), bozo::swl(flat.data(), &ctx, nullptr, a, value); break;
+                case 5: c.swr(a, value), bozo::swr(flat.data(), &ctx, nullptr, a, value); break;
+                case 6: c.sdl(a, value), bozo::sdl(flat.data(), &ctx, nullptr, a, value); break;
+                case 7: c.sdr(a, value), bozo::sdr(flat.data(), &ctx, nullptr, a, value); break;
+                }
+                bool ok = got == want && std::memcmp(g_unalignedHome, flat.data() + 0x400000, 16) == 0;
+                for (uint32_t i = 0; i < 16; ++i)
+                    ok = ok && moved[0x400000 + i] == 0xEE;
+                wrong += !ok;
+            }
+        g_nativeAt = before;
+        char line[128];
+        std::snprintf(line, sizeof line, "unaligned accesses on a native block: %d of 64 differ", wrong);
+        check(wrong == 0, line);
+    }
+
     void writesExact()
     {
         struct Sample
@@ -690,6 +739,7 @@ int main(int argc, char **argv)
     std::printf("%zu shared routines\n", routines);
     sourcesUseCall();
     writesExact();
+    unalignedNative();
     if (argc < 2)
         return failures ? 1 : 0;
     if (std::strcmp(argv[1], "--tmb") == 0)
