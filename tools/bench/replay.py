@@ -855,6 +855,21 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
 
     timer_words = {t + i for t, n in timers for i in range(0, n, 4)}
     word = lambda m, a: int.from_bytes(m[a:a + 4], 'little')
+    # (19/12, faster: 15 to 20 min a trace) the port's memories of the window in one pass of their own, the first
+    # word's write watch in the same pass (run 1 and run 2 then kept from the cache, the window not in them)
+    saved0 = list(getattr(args, 'port_env', None) or [])
+    first_watch = {}
+    try:
+        args.port_env = saved0 + [f'PS2X_WRITE_WATCH={addr:x}:4']
+        run_m, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-cause-m',
+                                   ram=list(range(lo - 1, frame + 1)))
+        port_run = run_m
+        first_watch[addr] = open(os.path.join(run_m, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
+    except (SystemExit, OSError) as e:
+        lines.append(f'CAUSE: the port\'s pass for the window failed ({str(e)[:120]})')
+        return
+    finally:
+        args.port_env = saved0
 
     def apart(f, a):
         p, q = mems(f)
@@ -892,9 +907,12 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             wf = f0 - 1
             p0, q0 = mems(wf)
             p1, q1 = mems(f0)
-            args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4']
-            run_w, _ = port_replay_run(args, game, script_path, wf + 1, [], f'replay-{args.name}-cause-w{level}')
-            log = open(os.path.join(run_w, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
+            if addr in first_watch:
+                log = first_watch.pop(addr)
+            else:
+                args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4']
+                run_w, _ = port_replay_run(args, game, script_path, wf + 1, [], f'replay-{args.name}-cause-w{level}')
+                log = open(os.path.join(run_w, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
             writes = [m for m in (re.search(r'write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function '
                                             r'0x([0-9a-f]+) from 0x([0-9a-f]+) frame (\d+)', l) for l in log)
                       if m and int(m.group(6)) == wf]
@@ -4315,6 +4333,7 @@ def main():
         retime.retime(args, bench_game.load(args.game))
         return
     args.dump_frames = [int(x) for x in args.dumps.split(',')] if args.dumps else []
+    args._user_dumps = list(args.dump_frames)  # (19/12) the port's passes take these only, not --cause's window
     if args.cause:
         # --cause ADDR@FRAME: the window's frames dumped on both sides, the run up to FRAME
         c_frame = int(args.cause.partition('@')[2])
@@ -4377,7 +4396,7 @@ def main():
     # and the frames beside each screenshot's, to tell which of the port's pictures PCSX2's shows (15/12)
     port_frames = sorted(set(shots) | {f + d for f in shots for d in SHOT_SPAN if d} | candidates
                          | {f - STILL_BEFORE for f in candidates if f > STILL_BEFORE}
-                         | {f - 1 for f in args.dump_frames})  # --dumps: the port's picture there too
+                         | {f - 1 for f in args._user_dumps})  # --dumps: the port's picture there too
     run1, screens1 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-1')
     import shots as pictures
     gates = {}  # press frame -> (the port's picture just before it, its fixed parts)
@@ -4474,7 +4493,7 @@ def main():
     derived_key = hashlib.sha1(open(os.path.abspath(__file__), 'rb').read() + repr((
         bool(getattr(args, 'no_menu_check', False)), bool(args.follow_all), getattr(args, '_data_region', None),
         state_lines(game))).encode()).hexdigest()
-    derived_ok = not (args.dump_frames or args.resync_frames or args.match is not None or args.state_dumps
+    derived_ok = not (args._user_dumps or args.resync_frames or args.match is not None or args.state_dumps
                       or getattr(args, 'no_cache', False))
 
     def derived_load(run):
@@ -4489,7 +4508,7 @@ def main():
                                  ram=sorted({g for f in sync for g in (f - 3, f - 2, f - 1)} | cursor_frames
                                             | {anchors[k][0] for k in anchor_random}
                                             | {f for fs in draw_frames.values() for f in fs} | match_ram
-                                            | {f - 1 for f in args.dump_frames}
+                                            | {f - 1 for f in args._user_dumps}
                                             | {f - 1 for f in args.resync_frames}),
                                  watch=(random_words(random_state) if random_state else []) + (
                                      [(pad_word, 4)] if pad_word is not None else []) + (
