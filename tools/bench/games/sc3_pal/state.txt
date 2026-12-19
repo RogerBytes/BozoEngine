@@ -109,6 +109,10 @@ timer 0x4d7e50 0xf8 fighter-2-counters
 # (18/12, test 8276: the 8 bytes together matched at no clear lag, 0x46e980 a free counter apart on both sides) the
 # alternating word alone
 observe 0x46e984 0x4 field-parity
+# (19/12, 0-cause-auto-46ea54-3600: the camera's inputs all the same but its buffer pointer, 0x46ee98, PCSX2 0x46ea50 /
+# the port 0x46ec10 at 3580; test 940: the port's FIELD inverted from the start, the camera apart from the match's
+# start: the two sides in phase at first, apart from a frame to find) the buffers' pointers
+observe 0x46ee90 0x18 camera-buffers
 # The game's frame counters (FrameNumber 0x473e08 and the ones after it, halves, quarters...): PCSX2's ~957 ahead of
 # the port's in the match, its loads longer (16/12, test 613: the first difference left at 3487, the CPU fighter's
 # input, the pad the same on both sides). Tried as timers (tests 615, 616): the bench lost its place (0x473e08 is its
