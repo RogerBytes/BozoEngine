@@ -3757,7 +3757,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             near_phase = phase_seen['at'] is not None and port_frame - phase_seen['at'] <= PHASE_GRACE
             # (20/12, A030: a cause run giving nothing stopped at 1292, the intro's phase 2 frames sooner in PCSX2, given
             # in the other runs) a cause run gives only at a phase change (a timing, not a computation)
-            if (getattr(args, 'keep_going', True) and (not getattr(args, 'cause_strict', False) or near_phase)
+            # (20/12, A047: a cause at 1821 stopped at 1685, out of step in the match's clock, far from the frame asked)
+            # strict only near the frame asked; a difference given before it is kept (GIVEN_DIFFS) and traced first
+            strict_from = getattr(args, '_cause_strict_from', None)
+            strict = getattr(args, 'cause_strict', False) and (strict_from is None or port_frame >= strict_from)
+            if (getattr(args, 'keep_going', True) and (not strict or near_phase)
                     and kept['count'] < KEEP_GOING_MAX):
                 kept['count'] += 1
                 if differ and not near_phase:  # (20/12, A020) the run's differences given: the first, for the cause
@@ -5731,6 +5735,10 @@ def main():
         # PCSX2's memory then the port's, its dumps of the window too) a cause run gives no difference from the port:
         # the first one stops it and becomes the difference traced (queue_earlier_cause)
         args.cause_strict = True
+        try:
+            args._cause_strict_from = int(args.cause.partition('@')[2]) - 4 * args.cause_window
+        except ValueError:
+            pass
     if getattr(args, 'bench_pcsx2', False):
         # (20/12, Harry: the newest build taken by itself) the fork's newest AppImage fetched when it is a new one
         import fetch_pcsx2
