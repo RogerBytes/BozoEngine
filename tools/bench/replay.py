@@ -373,7 +373,7 @@ def prune_runs(runs):
     kept = {os.path.normpath(v.get('run', '')) for v in cache.values()}
     before = shutil.disk_usage(runs).free
     gone = 0
-    folders = [os.path.join(runs, f) for f in os.listdir(runs) if f != 'checkpoints']
+    folders = [os.path.join(runs, f) for f in os.listdir(runs) if f not in ('checkpoints', 'port_states')]
     cps = os.path.join(runs, 'checkpoints')
     if os.path.isdir(cps):
         # each record's newest checkpoint folder always kept (16/12: test 563 started from the boot, the night's
@@ -416,6 +416,14 @@ def prune_runs(runs):
                     if os.path.isfile(fp) and f.endswith(('.p2s', '.ram', '.pickle')):
                         os.remove(fp)
                         gone += 1
+    # (20/12) the port's states for resumed passes not used for a day (another build of the port: never again)
+    pst = os.path.join(runs, 'port_states')
+    if os.path.isdir(pst):
+        for f in os.listdir(pst):
+            fp = os.path.join(pst, f)
+            if os.path.isdir(fp) and os.path.getmtime(fp) < time.time() - 24 * 3600:
+                shutil.rmtree(fp, ignore_errors=True)
+                gone += 1
     # the cache's entries whose pass is gone
     alive = {k: v for k, v in cache.items() if os.path.isdir(v.get('run', ''))}
     if len(alive) != len(cache):
@@ -1868,16 +1876,110 @@ import threading
 PORT_CACHE_LOCK = threading.Lock()
 
 
+PORT_STATE_STEP = 500  # (20/12) the port's states for resumed passes, at multiples of this (shared by the tests)
+PORT_STATE_CHECK = 30  # frames after the state where the resumed pass's memory must be the full pass's to the byte
+PORT_RESUME_PASSES = ('-1', '-2', '-3', '-3b', '-3c', '-5')
+
+
+def port_resume_plan(args, game, script_path, name):
+    """(20/12, Harry: the port's passes no longer played from the boot for a test of a few hundred frames) a record's
+    main passes (runs 1, 2, 3, 3b, 3c, 5) started from a state of the port before --resume-at: (state file, card folder,
+    its frame), or None (no --resume-at, --port-full, a state that does not give the full pass's memory). Each state is
+    made once (a pass to it) and checked once: a pass resumed from it must have, PORT_STATE_CHECK frames on, the same
+    memory to the byte as the pass played from the boot; otherwise it is never used (the passes stay whole)."""
+    import hashlib
+    if (getattr(args, 'port_full', False) or not getattr(args, 'resume_at', None) or getattr(args, 'no_cache', False)
+            or not name.startswith(f'replay-{args.name}') or not name.endswith(PORT_RESUME_PASSES)
+            or '-cause-' in name):
+        return None
+    at = (args.resume_at - 60) // PORT_STATE_STEP * PORT_STATE_STEP
+    if at < PORT_STATE_STEP:
+        return None
+    stamp = port_build_stamp(game)
+    if stamp is None:
+        return None
+    key = hashlib.sha1(json.dumps([stamp, open(script_path, 'rb').read().hex(),
+                                   [a for a, _ in getattr(args, 'skips', None) or []],
+                                   bool(getattr(args, 'field_per_frame', False)),
+                                   sorted(getattr(args, 'port_env', None) or []), state_lines(game)]).encode()
+                       ).hexdigest()[:12]
+    folder = os.path.join(game['runs'], 'port_states', f'{key}_{at}')
+    meta_path = os.path.join(folder, 'check.json')
+    with PORT_CACHE_LOCK:
+        try:
+            meta = json.load(open(meta_path))
+        except (OSError, ValueError):
+            meta = None
+        if meta is None:
+            os.makedirs(folder, exist_ok=True)
+            check = at + PORT_STATE_CHECK
+            print(f'  (the port\'s state at {at}: made once, then checked)', flush=True)
+            sname = f'replay-{args.name}-state{at}'
+            full_run, _ = port_replay_run(args, game, script_path, check + 2, [], sname, ram=[check], save_state_at=at)
+            made = os.path.join(game['runs'], 'states', f'{sname}_{at}.bin')
+            ok, why = False, ''
+            if os.path.isfile(made):
+                shutil.move(made, os.path.join(folder, 'state.bin'))
+                if os.path.isdir(os.path.join(full_run, 'cards')):
+                    shutil.copytree(os.path.join(full_run, 'cards'), os.path.join(folder, 'cards'), dirs_exist_ok=True)
+                card = os.path.join(folder, 'cards') if os.path.isdir(os.path.join(folder, 'cards')) else None
+                res_run, _ = port_replay_run(args, game, script_path, check + 2, [], sname + '-check', ram=[check],
+                                             load_state=os.path.join(folder, 'state.bin'), card=card)
+                try:
+                    a = open(os.path.join(full_run, 'ram', f'ram_{check}.bin'), 'rb').read()
+                    b = open(os.path.join(res_run, 'ram', f'ram_{check}.bin'), 'rb').read()
+                    diff = sum(1 for i in range(0, min(len(a), len(b)), 4) if a[i:i + 4] != b[i:i + 4])
+                    ok = len(a) == len(b) and diff == 0
+                    why = '' if ok else f'{diff} word(s) apart at {check}'
+                except OSError as e:
+                    why = f'a memory missing ({e})'
+                for r in (full_run, res_run):
+                    shutil.rmtree(r, ignore_errors=True)
+            else:
+                why = 'no state written'
+                shutil.rmtree(full_run, ignore_errors=True)
+            meta = {'ok': ok, 'why': why, 'at': at}
+            with open(meta_path, 'w') as fh:
+                json.dump(meta, fh)
+            print(f'  (the port\'s state at {at}: ' + ('the same memory as the full pass, used)' if ok else
+                  f'not the full pass\'s memory ({why}): the passes stay whole)'), flush=True)
+    if not meta.get('ok'):
+        return None
+    try:
+        os.utime(folder)  # used: kept by prune_runs
+    except OSError:
+        pass
+    card = os.path.join(folder, 'cards')
+    return os.path.join(folder, 'state.bin'), (card if os.path.isdir(card) else None), at
+
+
 def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=(), accept=None):
     """port_replay_run, a pass kept (runs/<game>/port_cache.json) while the port's program, the recording and the
     pass's options are the same: the port gives the same pass each time (its memory the same to the byte), its
     pictures but now and then another frame's (all passes then kept as they were made). --no-cache: made again."""
     import hashlib
     import json
+    plan = None
+    try:
+        plan = port_resume_plan(args, game, script_path, name)
+    except (OSError, SystemExit) as e:
+        print(f'  (the port\'s state not made: {e}; the pass whole)', flush=True)
+    resumed = {}
+    if plan:
+        # (20/12) the pass from the state before --resume-at, up to just past --until: what it would have given
+        # before the state is not asked (nothing of the test reads it: PCSX2 starts at --resume-at too)
+        state_file, card, at = plan
+        if getattr(args, 'until', None):
+            frames = min(frames, int(args.until) + 100)
+        shots = [f for f in shots if f > at]
+        ram = [f for f in ram if f > at]
+        watch_frames = [(max(a, at + 1), b) for a, b in watch_frames if b > at]
+        resumed = {'load_state': state_file, 'card': card}
+        print(f'  (from the port\'s state at {at}, up to {frames})', flush=True)
     stamp = None if getattr(args, 'no_cache', False) else port_build_stamp(game)
     if stamp is None:
-        return port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames)
-    key = hashlib.sha1(json.dumps([stamp, open(script_path, 'rb').read().hex(), frames, sorted(shots), name,
+        return port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames, **resumed)
+    key = hashlib.sha1(json.dumps([stamp, plan[2] if plan else None, open(script_path, 'rb').read().hex(), frames, sorted(shots), name,
                                    sorted(set(ram)), [list(w) for w in watch], [list(w) for w in watch_frames],
                                    [a for a, _ in getattr(args, 'skips', None) or []],
                                    bool(getattr(args, 'field_per_frame', False)),
@@ -1897,7 +1999,7 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
                                                   for f in set(ram)) or (accept is not None and accept(hit['run']))):
         print(f'  (the port\'s pass kept: {hit["run"]})', flush=True)
         return hit['run'], [tuple(x) for x in hit['screens']]
-    run, screens = port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames)
+    run, screens = port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames, **resumed)
     if '-cause-' in name or name.endswith('-analysis'):
         # (20/12, 996: the record's passes made again each test) a trace's one-time passes kept out of the cache:
         # its CACHE_KEEP places hold the passes every test of a record asks again (runs 1, 2, 3, 3b, 5), not
@@ -1914,10 +2016,17 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
     return run, screens
 
 
-def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=()):
+def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=(), load_state=None,
+                    card=None, save_state_at=None):
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name,
                '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path'],
                '--native-rand']
+    if load_state:
+        command += ['--load-state', load_state]
+    if card:
+        command += ['--card', card]
+    if save_state_at:
+        command += ['--save-state-at', str(save_state_at)]
     if getattr(args, 'skips', None):
         command += ['--skip', ','.join(f'{a:x}' for a, _ in args.skips)]
     if getattr(args, 'field_per_frame', False):
@@ -3687,7 +3796,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -4926,6 +5035,8 @@ def main():
                         help="with --bench-pcsx2: a range's loads in PCSX2 logged (only from pcs in the range if given)")
     parser.add_argument('--pcsx2-watch', metavar='ADDR:SIZE[:PCLO-PCHI]',
                         help="with --bench-pcsx2: a range's stores in PCSX2 logged (only from pcs in the range if given)")
+    parser.add_argument('--port-full', action='store_true',
+                        help="the port's passes played from the boot even with --resume-at (not from its state)")
     parser.add_argument('--bench-vpad', action='store_true',
                         help="with --bench-pcsx2: the game's presses still through the virtual pad (not its PINE op)")
     parser.add_argument('--bench-hotkeys', action='store_true',
