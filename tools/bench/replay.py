@@ -3633,9 +3633,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # The run kept going (16/12, decided: the bench to the recording's end first, the differences listed for
             # later): the words apart written from the port's values, the difference in the report, the run goes on;
             # at most KEEP_GOING times (past that, PCSX2 is no longer playing the same game: a stop)
-            if getattr(args, 'keep_going', True) and kept['count'] < KEEP_GOING_MAX:
+            near_phase = phase_seen['at'] is not None and port_frame - phase_seen['at'] <= PHASE_GRACE
+            # (20/12, A030: a cause run giving nothing stopped at 1292, the intro's phase 2 frames sooner in PCSX2, given
+            # in the other runs) a cause run gives only at a phase change (a timing, not a computation)
+            if (getattr(args, 'keep_going', True) and (not getattr(args, 'cause_strict', False) or near_phase)
+                    and kept['count'] < KEEP_GOING_MAX):
                 kept['count'] += 1
-                if differ:  # (20/12, A020) the run's differences given from the port: the first, for the cause
+                if differ and not near_phase:  # (20/12, A020) the run's differences given: the first, for the cause
                     GIVEN_DIFFS.append((port_frame, differ[0][0] + differ[0][1][0]))
                 theirs_all = checks[1][port_frame]
                 total = 0
@@ -5588,7 +5592,7 @@ def main():
         # (20/12, A025a: the cause of 0x4ba0d8 at 1424 not apart: 0x4d9910 apart at 1419 had been given from the port,
         # PCSX2's memory then the port's, its dumps of the window too) a cause run gives no difference from the port:
         # the first one stops it and becomes the difference traced (queue_earlier_cause)
-        args.keep_going = False
+        args.cause_strict = True
     if getattr(args, 'bench_pcsx2', False):
         # (20/12, Harry: the newest build taken by itself) the fork's newest AppImage fetched when it is a new one
         import fetch_pcsx2
