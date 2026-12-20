@@ -1074,10 +1074,26 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                         if x.startswith(('--cause=', '--resume-at=', '--cause-depth=')):
                             continue
                         out.append(x)
-                    out += ['--cause', f'{addr:x}@{lo}', '--resume-at', str(max(1, lo - args.cause_window - 5)),
+                    # (19/12, A1b: 0x4ba354 followed back 30 frames a window from 4456, apart since 3925 by the last
+                    # whole run's report) the word's first frame apart in the last report (noted, given or in a
+                    # DIFFERENCE line), if before this window: the next window ends just after it, not 30 frames back
+                    target = lo
+                    try:
+                        rep = open(os.path.join(game['results'], f'replay_{args.name}', 'replay.txt'),
+                                   encoding='utf-8', errors='replace').read()
+                        hits = [int(m.group(1)) for m in re.finditer(r"after the port's frame (\d+)[^\n]*0x%x\b" % addr,
+                                                                     rep)]
+                        early = [h for h in hits if h < lo]
+                        if early:
+                            target = min(early) + 2
+                            lines.append(f'CAUSE: 0x{addr:x} first apart at {min(early)} in the last report: the next '
+                                         f'window ends at {target}')
+                    except (OSError, KeyError):
+                        pass
+                    out += ['--cause', f'{addr:x}@{target}', '--resume-at', str(max(1, target - args.cause_window - 5)),
                             '--cause-depth', str(left)]
                     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
-                    qname = f'0-cause-auto-{addr:x}-{lo}.cmd'
+                    qname = f'0-cause-auto-{addr:x}-{target}.cmd'
                     try:
                         with open(os.path.join(qdir, qname), 'w', encoding='utf-8') as fh:
                             fh.write('replay.py ' + ' '.join(out) + '\n')
