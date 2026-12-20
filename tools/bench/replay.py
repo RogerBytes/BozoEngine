@@ -2174,6 +2174,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         environment = compositor.environment(environment)
     # PCSX2's own log kept (17/12: the game database's settings it applies, its rounding and clamping among them)
     pcsx2_log = open(os.path.join(run, 'pcsx2.log'), 'wb')
+    # (20/12, 9975-9995: a PCSX2 left running by a stopped test, every later one failed to open its Vulkan device)
+    # the bench's own PCSX2 still there from an earlier test ended first (by its AppImage's path in the bench's folder:
+    # never another PCSX2 of the PC)
+    if probe.APPIMAGE == probe.BENCH_APPIMAGE:
+        if subprocess.run(['pkill', '-f', '--', os.path.abspath(probe.BENCH_APPIMAGE)], capture_output=True).returncode == 0:
+            lines.append("the bench's PCSX2 of an earlier test still running: ended")
+            time.sleep(2)
     pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=pcsx2_log,
                              stderr=subprocess.STDOUT, env=environment)
     taken, seen, held = {}, [], set()
