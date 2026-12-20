@@ -942,7 +942,9 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
                            + (' (the same address)' if pa == qa else ' (another address: its twin)'))
             if ps != qs:
                 break
-    if diffs == 0:
+    if min(len(pl), len(ql)) == 0:
+        out.append('    nothing to pair (one side logged no load before the store)')
+    elif diffs == 0:
         out.append(f'    every paired load the same ({min(len(pl), len(ql))}): the function computed another value '
                    'from the same inputs (the place to look: its arithmetic, its rounding)')
     return out
