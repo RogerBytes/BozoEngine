@@ -2074,6 +2074,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         state = {'paused': False}
         bench_ops = {'advance': getattr(args, 'bench_pcsx2', False) and not getattr(args, 'bench_hotkeys', False)
                      and pine.has_bench()}
+        bench_ops['shot'] = bench_ops['advance']
         if bench_ops['advance']:
             lines.append("the bench's PCSX2: frames advanced through its PINE op (exactly one each)")
         if bench_ops['advance'] and not getattr(args, 'bench_vpad', False):
@@ -2340,6 +2341,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 at = advance()
                 pad.tap('GUIDE', 0.15)
                 time.sleep(0.5)
+            elif bench_ops['shot']:
+                # (20/12) the bench's PCSX2: the next frame's picture asked through PINE (no hotkey held, no 0.5 s),
+                # written as that frame is shown
+                pine.snapshot(os.path.join(shots_dir, f'bench_{port_frame}.png'))
+                if later:
+                    advance()
+                else:
+                    at = advance()
             else:
                 pad.tap('GUIDE', 0.15)
                 time.sleep(0.5)
@@ -2367,7 +2376,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         def live_picture():
             """PCSX2's picture now (running): a screenshot, read and removed."""
             before = set(os.listdir(shots_dir))
-            pad.tap('GUIDE', 0.15)
+            if bench_ops['shot']:
+                pine.snapshot(os.path.join(shots_dir, f'live_{time.monotonic_ns()}.png'))
+            else:
+                pad.tap('GUIDE', 0.15)
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 new = [f for f in os.listdir(shots_dir) if f not in before and f.endswith('.png')]
@@ -3224,8 +3236,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # on to have it written), and pressed at once when it is the port's.
             if state['paused']:
                 before_files = set(os.listdir(shots_dir))
-                pad.tap('GUIDE', 0.15)
-                time.sleep(0.3)
+                if bench_ops['shot']:
+                    pine.snapshot(os.path.join(shots_dir, f'screen_{time.monotonic_ns()}.png'))
+                else:
+                    pad.tap('GUIDE', 0.15)
+                    time.sleep(0.3)
                 advance()
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:

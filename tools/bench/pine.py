@@ -89,6 +89,10 @@ class Pine:
         """A pad binding set in PCSX2 at once (its DualShock2's input index, 0.0 to 1.0), as a press would."""
         self._call(BENCH_PAD, struct.pack('<IIf', port, bind, float(value)))
 
+    def snapshot(self, path):
+        """The next presented frame's picture written to path (PNG), as the screenshot hotkey would."""
+        self._call(BENCH_SNAPSHOT, self._path(path))
+
     def watch_read(self, address, size, path):
         """Every EE load from [address, address+size) logged to path (the same file as the stores' watch)."""
         self._call(BENCH_WATCH_READ, struct.pack('<II', address, size) + self._path(path))
