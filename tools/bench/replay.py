@@ -2202,6 +2202,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     compositor = None
     if not args.visible:
         import headless
+        # (20/12: two bench westons left by stopped tests, PCSX2's Vulkan device refused since) the bench's own
+        # compositors still there (socket bozo-bench-*) ended first, with any bench PCSX2
+        if probe.APPIMAGE == probe.BENCH_APPIMAGE:
+            end_bench_pcsx2()
+        if subprocess.run(['pkill', '-f', '--', '--socket=bozo-bench-'], capture_output=True).returncode == 0:
+            print("  (the bench's compositor of an earlier test still running: ended)", flush=True)
+            time.sleep(2)
         compositor = headless.Compositor()
         environment = compositor.environment(environment)
     # PCSX2's own log kept (17/12: the game database's settings it applies, its rounding and clamping among them)
