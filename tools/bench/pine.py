@@ -221,7 +221,10 @@ class PinePad:
 
     def release_all(self):
         for name in list(self.held):
-            self.set(name, False)
+            try:
+                self.set(name, False)
+            except (OSError, RuntimeError):  # PCSX2 already closed (its socket gone): nothing held there any more
+                self.held.discard(name)
         self.vpad.release_all()
 
     def close(self):
