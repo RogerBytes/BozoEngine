@@ -4404,9 +4404,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     t_hi = int(t_hi_s, 16) if t_hi_s else t_lo + 0x1000
                     t_frame = int(t_f)
                     tstate = args.__dict__.setdefault('_trace_state', {})
-                    if not tstate.get('on') and not tstate.get('done') and port_frame >= t_frame - 1:
+                    # (20/12, 999995: the moments are not every frame, the first past FRAME was 1882) set at the
+                    # last moment before it, PCSX2's frames for FRAME counted ahead from its frame count now
+                    nxt = order[n + 1] if n + 1 < len(order) else 10 ** 9
+                    if (not tstate.get('on') and not tstate.get('done')
+                            and (port_frame >= t_frame - 1 or nxt >= t_frame - 1)):
                         tstate['path'] = os.path.join(run, 'pcsx2_trace.txt')
-                        fc = pine.frame_count()
+                        fc0 = pine.frame_count()
+                        fc = fc0 + max(0, t_frame - port_frame - 2)
                         try:
                             pine.trace(t_lo, t_hi, fc, fc + 6, tstate['path'])
                             tstate['on'] = True
@@ -4421,6 +4426,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         import insn_trace
                         lines.extend(insn_trace.analyze(tstate['path']))
                 if getattr(args, 'until', 0) and port_frame > args.until:
+                    tstate = args.__dict__.get('_trace_state') or {}
+                    if tstate.get('on'):  # (20/12, 999995) the trace read even when the run stops before its end
+                        pine.trace_clear()
+                        tstate['on'], tstate['done'] = False, True
+                        import insn_trace
+                        lines.extend(insn_trace.analyze(tstate['path']))
                     lines.append(f'stopped after the port\'s frame {args.until} (--until): a test on one question, '
                                  f'not the whole recording')
                     print('\n' + lines[-1], flush=True)
