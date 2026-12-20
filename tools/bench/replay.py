@@ -3811,6 +3811,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # strict only near the frame asked; a difference given before it is kept (GIVEN_DIFFS) and traced first
             strict_from = getattr(args, '_cause_strict_from', None)
             strict = getattr(args, 'cause_strict', False) and (strict_from is None or port_frame >= strict_from)
+            # (20/12, 0-cause-trace-1b2160-1424: stopped at 1422 on the camera's 0x4bc128/0x4bc158, words noted long
+            # before) words all noted before: not a new difference, given even in a cause run
+            if strict and differ and all((address + i) in noted for address, words in differ for i in words):
+                strict = False
             if (getattr(args, 'keep_going', True) and (not strict or near_phase)
                     and kept['count'] < KEEP_GOING_MAX):
                 kept['count'] += 1
