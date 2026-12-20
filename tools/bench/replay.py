@@ -1451,12 +1451,15 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                         if skip:
                             skip = False
                             continue
-                        if x in ('--cause', '--resume-at', '--cause-depth'):
+                        if x in ('--cause', '--resume-at', '--cause-depth', '--cause-window'):
                             skip = True
                             continue
-                        if x.startswith(('--cause=', '--resume-at=', '--cause-depth=')):
+                        if x.startswith(('--cause=', '--resume-at=', '--cause-depth=', '--cause-window=')):
                             continue
                         out.append(x)
+                    # (20/12, A037/A040: 0x4ba0d8 apart through 1410-1424, then 1396-1410, 14 frames a test) the next
+                    # window four times wider (at most 120 frames): the first frame apart found in fewer steps
+                    out += ['--cause-window', str(min(args.cause_window * 4, 120))]
                     # (19/12, A1b: 0x4ba354 followed back 30 frames a window from 4456, apart since 3925 by the last
                     # whole run's report) the word's first frame apart in the last report (noted, given or in a
                     # DIFFERENCE line), if before this window: the next window ends just after it, not 30 frames back
@@ -1473,7 +1476,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                                          f'window ends at {target}')
                     except (OSError, KeyError):
                         pass
-                    out += ['--cause', f'{addr:x}@{target}', '--resume-at', str(max(1, target - args.cause_window - 5)),
+                    out += ['--cause', f'{addr:x}@{target}', '--resume-at', str(max(1, target - min(args.cause_window * 4, 120) - 5)),
                             '--cause-depth', str(left)]
                     fns = [fn for fn, _ in ws if not fn.startswith('native')] if ws else []
                     if addr >= 0x800000 and fns and '--bench-pcsx2' in out and '--pcsx2-watch' not in out:
