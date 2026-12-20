@@ -1075,6 +1075,12 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
                            + (f' (sizes {ps}/{qs}: the sequences part here)' if ps != qs else '')
                            + (' (the same address)' if pa == qa else ' (another address: its twin)'))
             if ps != qs:
+                if k == 1:
+                    # (20/12, self-check) parted at the very first load: the two lists are not of the same code, the
+                    # pairing tells nothing; said so, not taken as a result
+                    out.append('    CHECK: the two sides\' loads part at the first one: not the same code watched, '
+                               'this pairing is not a result')
+                    args._pairing_invalid = True
                 break
     if min(len(pl), len(ql)) == 0:
         out.append('    nothing to pair (one side logged no load before the store)')
@@ -1712,6 +1718,10 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                          + (':' if inputs else ''))
             for f_in, a, x, y in sorted(inputs)[:12]:
                 lines.append(f'    0x{a:x}: PCSX2 {x:08x} / the port {y:08x} (apart since the port\'s frame {f_in})')
+            if not inputs and getattr(args, '_pairing_invalid', False):
+                lines.append(f'CAUSE: CHECK: PCSX2\'s loads not set beside the port\'s (not the same code): 0x{fn:x} '
+                             f'not concluded; the step made again with all the game\'s code watched')
+                break
             if not inputs:
                 where = f'0x{callee:x} (called before 0x{fn:x})' if callee is not None else f'0x{fn:x}'
                 lines.append(f'CAUSE: the start found: function {where} wrote another value at the port\'s frame {wf} '
@@ -4801,7 +4811,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         pine.trace_clear()
                         tstate['on'], tstate['done'] = False, True
                         import insn_trace
-                        lines.extend(insn_trace.analyze(tstate['path']))
+                        got = insn_trace.analyze(tstate['path'])
+                        lines.extend(got)
+                        if got and 'no instruction logged' in got[0]:
+                            # (20/12, self-check) an empty trace: its frames missed (said so, made again once)
+                            lines.append('CHECK: PCSX2\'s trace empty: its frames missed, this step is not a result')
                 spec = getattr(args, 'pcsx2_watch_read', None)
                 if spec and '@' in spec and bench_ops.get('advance'):
                     # (20/12, 999996) --pcsx2-watch-read ADDR:SIZE:PCLO-PCHI@FRAME: the loads watched over the port's
