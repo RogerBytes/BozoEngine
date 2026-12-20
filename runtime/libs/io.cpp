@@ -2,6 +2,9 @@
 // call logs' io-load and io-store records (their values, and the interrupts raised inside them).
 #include <cstdlib>
 #include "bozo/libs/io.h"
+#include "bozo/libs/bench_dma_digest.h"
+#include "bozo/ops_mem.h"
+#include <cstdio>
 
 #include "bozo/ee/dispatcher.h"
 #include "bozo/libs/libraries.h"
@@ -57,6 +60,32 @@ namespace bozo::libs
         }
 
         constexpr uint32_t kFromScratchpadChannel = 8, kToScratchpadChannel = 9;
+
+        // PS2X_EVENT_LOG=1 (the bench, 20/12, E13): a GIF or VIF1 transfer's digest when the game starts it (the
+        // drawings, the models, the textures in them), set beside PCSX2's (its fork's event log, the same walk)
+        void benchDmaDigest(Libraries &l, uint32_t ch, bool chain, uint32_t madr, uint32_t qwc, uint32_t tadr)
+        {
+            static const bool on = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            if (!on || (ch != 1 && ch != 2) || !l.dispatcher())
+                return;
+            auto &mem = l.dispatcher()->runtime().memory;
+            auto read = [&mem](uint32_t a, uint8_t *out) {
+                if (a & 0x80000000u)
+                {
+                    std::memcpy(out, mem.scratchpad() + (a & 0x3FF0u), 16);
+                    return true;
+                }
+                std::memcpy(out, mem.ram() + (a & 0x01FFFFF0u), 16);
+                return true;
+            };
+            const bench_dma::Digest d = bench_dma::walk(read, chain, madr, qwc, tadr, ch == 2);
+            const char *name = ch == 2 ? "gif" : "vif1";
+            std::fprintf(stderr, "[bench] event draw %s qwords %u tags %u hash %016llx frame %llu\n", name, d.qwords, d.tags,
+                         static_cast<unsigned long long>(d.hash), static_cast<unsigned long long>(bozo::g_benchFrame));
+            for (const auto &im : d.images)
+                std::fprintf(stderr, "[bench] event texture %s qwords %u hash %016llx frame %llu\n", name, im.second,
+                             static_cast<unsigned long long>(im.first), static_cast<unsigned long long>(bozo::g_benchFrame));
+        }
 
         // A scratchpad channel in normal mode: the copy is all the transfer is. The chain modes are not reached.
         void copyScratchpad(Libraries &l, uint32_t ch, const IoState::Channel &c)
@@ -222,6 +251,7 @@ namespace bozo::libs
                     c.running = false; // STR cleared: the channel stops (TMB stops channel 4 at a movie's end)
                 else if (!c.running)
                 {
+                    benchDmaDigest(l, static_cast<uint32_t>(ch), ((v >> 2) & 3u) == 1u, c.madr, c.qwc, c.tadr);
                     if (l.dmaStarted)
                         l.dmaStarted(static_cast<uint32_t>(ch), c);
                     if (ch == 0)
@@ -333,6 +363,12 @@ namespace bozo::libs
         void submitDma(Libraries &l, Guest &g)
         {
             const uint32_t ch = sdkChannel(g);
+            // the bench: the transfer the game asks for, before the native renderer takes it (sceDmaSend: a chain's first
+            // tag; sceDmaSendN/I: data and its quadword count)
+            if ((Mode & 0xcu) == 4u)
+                benchDmaDigest(l, ch, true, 0, 0, g.arg(1));
+            else
+                benchDmaDigest(l, ch, false, g.arg(1), g.arg(2), 0);
             if ((ch == kFromScratchpad || ch == kToScratchpad) && (Mode & 0xcu) == 0)
             {
                 scratchpadCopy(l, g, ch);
