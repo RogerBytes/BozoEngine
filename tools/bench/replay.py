@@ -2144,6 +2144,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             pass
                 return out
 
+            if bench_ops['advance'] and not getattr(args, 'bench_hotkeys', False):
+                # (20/12) the bench's PCSX2: its state written to the slot's file through PINE, returning once written
+                names = done_files()
+                name = max(names, key=names.get) if names else pine.slot_name()
+                try:
+                    pine.save_state_file(os.path.join(states_dir, name))
+                    return True
+                except RuntimeError:
+                    return False
             before = done_files()
             control.tap('TRIANGLE', 0.05)
             deadline = time.monotonic() + 10
@@ -2156,6 +2165,19 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
 
         def load_state(frame):
             """PCSX2 back to the state saved at its frame `frame` (paused there)."""
+            if bench_ops['advance'] and not getattr(args, 'bench_hotkeys', False):
+                # (20/12) the bench's PCSX2: the slot's file (the newest, as the hotkey's slot) loaded through PINE
+                files = [f for f in os.listdir(states_dir) if f.endswith('.p2s')]
+                if files:
+                    newest = max(files, key=lambda f: os.path.getmtime(os.path.join(states_dir, f)))
+                    try:
+                        pine.load_state_file(os.path.join(states_dir, newest))
+                    except RuntimeError:
+                        return False
+                    if frame_now() == frame:
+                        state['paused'] = True
+                        return True
+                    return False
             control.tap('SQUARE', 0.05)
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:

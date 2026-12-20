@@ -167,6 +167,14 @@ class Pine:
     def version(self):
         return self._text(VERSION)
 
+    def game_uuid(self):
+        """The disc's CRC as PCSX2 gives it (8 hex digits)."""
+        return self._text(0xD)
+
+    def slot_name(self, slot=1):
+        """PCSX2's file name of a state slot ("SERIAL (CRC).NN.p2s"), as its hotkey writes it."""
+        return f'{self.game_id()} ({self.game_uuid().upper()}).{slot:02d}.p2s'
+
     def game_id(self):
         return self._text(ID)
 
