@@ -4,6 +4,7 @@ pcsx2/pcsx2-bench.AppImage next to this script; the bench uses it when it is the
 (~/AppImages/pcsx2.appimage) otherwise. --sha SHA: that build's, not the newest."""
 import argparse
 import io
+import time
 import os
 import re
 import stat
@@ -24,10 +25,16 @@ def update(run=None, sha=None):
     """The newest AppImage of bench-pine (or of a run / commit) put in place if it is not the one already there;
     returns a line for the report. A failure to reach the builds keeps the AppImage already there."""
     listing = f'https://nightly.link/RogerBytes/pcsx2/actions/runs/{run}' if run else LISTING
-    try:
-        page = get(listing).decode(errors='replace')
-    except OSError as e:
-        return f"the bench's PCSX2: its builds not reached ({e}), the one there kept"
+    page, err = None, None
+    for attempt in range(4):  # (20/12, 999990: nightly.link answered 500 once, the old AppImage kept) tried again
+        try:
+            page = get(listing).decode(errors='replace')
+            break
+        except OSError as e:
+            err = e
+            time.sleep(5 * (attempt + 1))
+    if page is None:
+        return f"the bench's PCSX2: its builds not reached ({err}), the one there kept"
     links = re.findall(r'href="(https://nightly\.link/[^"]*appimage[^"]*\.zip)"', page, re.I)
     if sha:
         links = [l for l in links if sha[:7] in l]
