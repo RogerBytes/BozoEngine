@@ -882,6 +882,7 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
     the port's loads before its write (PS2X_CAUSE): the first pairs whose values differ, with each side's address.
     None when there is no such log; then (level 0) a pass with the read watch is queued, once."""
     wlog = getattr(args, '_pcsx2_watch_log', None)
+    p_addr = int(args.cause_twin, 16) if getattr(args, 'cause_twin', None) else addr  # PCSX2's own address of it
     has_reads = False
     seq, cur, found = [], [], None
     if wlog and os.path.isfile(wlog):
@@ -901,7 +902,7 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
                     # holding the load: its own bytes taken
                     v = (v >> (8 * (a & 3))) & ((1 << (8 * size)) - 1)
                 cur.append((a & 0x1FFFFFF, size, v, vs))
-            elif addr <= (a & 0x1FFFFFF) < addr + 4:
+            elif p_addr <= (a & 0x1FFFFFF) < p_addr + 4:
                 # (20/12, A001: the first such store at vsync 5213, before the loads' window: none paired) only a store
                 # with loads logged before it
                 if found is None and cur and (pcsx2_after is None or v == pcsx2_after):
@@ -961,7 +962,10 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
                     while '--pcsx2-watch-read' in next_cmd:
                         j = next_cmd.index('--pcsx2-watch-read')
                         del next_cmd[j:j + 2]
-                    next_cmd += ['--pcsx2-watch-read', f'0:2000000:100000-400000@{wf}']
+                    while '--cause-twin' in next_cmd:
+                        j = next_cmd.index('--cause-twin')
+                        del next_cmd[j:j + 2]
+                    next_cmd += ['--pcsx2-watch-read', f'0:2000000:100000-400000@{wf}', '--cause-twin', f'{pa:x}']
                     qname = f'0-cause-next-{qa:x}-{wf}.cmd'
                     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
                     try:
@@ -1130,7 +1134,8 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             if ' load 0x' in ln[:30]:
                 continue
             ma = re.search(r' addr 0x([0-9a-f]+) size (\d+)', ln)
-            if ma and not (int(ma.group(1), 16) <= addr < int(ma.group(1), 16) + int(ma.group(2))):
+            t_addr = int(args.cause_twin, 16) if getattr(args, 'cause_twin', None) else addr
+            if ma and not (int(ma.group(1), 16) <= t_addr < int(ma.group(1), 16) + int(ma.group(2))):
                 continue  # a store of a --pcsx2-watch range, not the word's
             if m:
                 k = (int(m.group(2), 16), int(m.group(3), 16))
@@ -2377,7 +2382,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # (20/12) --cause: the word's writers in PCSX2 too (its write watch, the store's pc and ra), to set beside
             # the port's
             try:
-                w_addr = int(args.cause.partition('@')[0], 16) & ~3
+                w_addr = int(getattr(args, 'cause_twin', None) or args.cause.partition('@')[0], 16) & ~3
                 args._pcsx2_watch_log = os.path.join(run, 'pcsx2_watch.log')
                 pine_retry(lambda: pine.watch(w_addr, 4, args._pcsx2_watch_log))
             except (RuntimeError, ValueError) as e:
@@ -4000,11 +4005,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
         _vals = ('--trace', '--trace-fn', '--cause', '--cause-window', '--cause-depth', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
-                 '--float-drift', '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace')
+                 '--float-drift', '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -5306,6 +5311,9 @@ def main():
     parser.add_argument('--clock-drift', type=int, default=589824, metavar='CYCLES',
                         help='EE cycles the clock runs ahead at each frame for --clock-check (default 589824, a tenth '
                              'of a frame)')
+    parser.add_argument('--cause-twin', metavar='ADDR',
+                        help="--cause: PCSX2's own address of the word (its heap laid out otherwise; given by the step "
+                             "before)")
     parser.add_argument('--pcsx2-trace', metavar='FN[-END]@FRAME',
                         help="with --bench-pcsx2: the instructions of FN (to END, else 4 KB) in PCSX2 around the port's "
                              "FRAME, each float operation set beside the same rounded to nearest and toward zero")
