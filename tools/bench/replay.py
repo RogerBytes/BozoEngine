@@ -2212,8 +2212,43 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     if probe.APPIMAGE == probe.BENCH_APPIMAGE and end_bench_pcsx2():
         lines.append("the bench's PCSX2 of an earlier test still running: ended")
         print("  (the bench's PCSX2 of an earlier test still running: ended)", flush=True)
-    pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=pcsx2_log,
-                             stderr=subprocess.STDOUT, env=environment)
+    # (20/12, 9975-999978: now and then PCSX2's "vkCreateDevice failed", its GS not opened, PCSX2 gone at once) its
+    # opening watched in its log; on that failure it is ended and launched again (3 tries, 5 s apart)
+    emulog = os.path.join(run, 'emulog.txt')
+    for attempt in range(3):
+        pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=pcsx2_log,
+                                 stderr=subprocess.STDOUT, env=environment)
+        failed, deadline = False, time.monotonic() + 30
+        while time.monotonic() < deadline:
+            time.sleep(0.2)
+            try:
+                text = open(emulog, errors='replace').read()
+            except OSError:
+                text = ''
+            if 'Failed to create GS device' in text or 'GS failed to open' in text:
+                failed = True
+                break
+            if 'Opening GS' in text and ('VK_EXT' in text or 'GL_' in text or time.monotonic() > deadline - 20):
+                break
+            if pcsx2.poll() is not None:
+                failed = True
+                break
+        if not failed:
+            break
+        lines.append(f"PCSX2's GS not opened (try {attempt + 1} of 3): launched again")
+        print(f"  (PCSX2's GS not opened, try {attempt + 1} of 3: launched again)", flush=True)
+        pcsx2.terminate()
+        try:
+            pcsx2.wait(10)
+        except subprocess.TimeoutExpired:
+            pcsx2.kill()
+        if probe.APPIMAGE == probe.BENCH_APPIMAGE:
+            end_bench_pcsx2()
+        try:
+            os.rename(emulog, f'{emulog}.failed{attempt + 1}')
+        except OSError:
+            pass
+        time.sleep(5)
     taken, seen, held = {}, [], set()
     started = time.monotonic()
     try:
