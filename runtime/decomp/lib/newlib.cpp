@@ -4846,4 +4846,106 @@ namespace bozo::decomp::lib
                    0x1268, 0x1280, 0x12c0, 0x12c8, 0x12e0, 0x12e8, 0x1310, 0x1338, 0x1344, 0x134c, 0x1354, 0x1358,
                    0x1370, 0x1380, 0x138c, 0x1394, 0x139c, 0x13a0, 0x13c0, 0x1404, 0x1410, 0x1428, 0x1430, 0x1460,
                    0x1468, 0x149c, 0x14a4, 0x14b0, 0x14c4, 0x14cc, 0x14d0, 0x14d4, 0x14e8, 0x14ec);
+
+    // int atexit(void (*fn)(void)): registers fn in the reent's list of 32-entry blocks (r->_atexit; a new block
+    // malloc'd when the top one is full); 0, or -1 when no block can be had. It calls malloc.
+    // From TMB 0x21c268 atexit.
+    SHARED_ROUTINE(atexit, SHARED_SIG(0x935d5cab43b63c91ull, 0x98), calls, v0, "gcg")
+    {
+        auto &r = call.ctx->r;
+        switch (call.fromOffset())
+        {
+        case 0x2c: goto L_002c;
+        case 0x44: goto L_0044;
+        case 0x58: goto L_0058;
+        case 0x70: goto L_0070;
+        case 0x84: goto L_0084;
+        default: break;
+        }
+        r[29].ud[0] = sx(r[29].uw[0] + 0xffffffd0u);
+        st<uint64_t>(call, r[29].uw[0], r[16].ud[0]);
+        r[16].ud[0] = sx(call.hi(0));
+        st<uint64_t>(call, (r[29].uw[0] + 0x10u), r[17].ud[0]);
+        st<uint64_t>(call, (r[29].uw[0] + 0x20u), r[31].ud[0]);
+        r[2].ud[0] = sx(ld<uint32_t>(call, (r[16].uw[0] + call.lo(0))));
+        r[5].ud[0] = sx(ld<uint32_t>(call, (r[2].uw[0] + 0x148u)));
+        {
+            const bool c = r[5].ud[0] != r[0].ud[0];
+            r[17].ud[0] = r[4].ud[0] + r[0].ud[0];
+            if (c)
+            {
+                goto L_002c;
+            }
+        }
+        r[5].ud[0] = sx(r[2].uw[0] + 0x14cu);
+        st<uint32_t>(call, (r[2].uw[0] + 0x148u), r[5].uw[0]);
+    L_002c:
+        r[4].ud[0] = sx(ld<uint32_t>(call, (r[5].uw[0] + 0x4u)));
+        r[2].ud[0] = r[4].sd[0] < 32ll ? 1u : 0u;
+        {
+            const bool c = r[2].ud[0] != r[0].ud[0];
+            r[3].ud[0] = sx(r[4].uw[0] << 2);
+            if (c)
+            {
+                goto L_0070;
+            }
+        }
+        r[4].ud[0] = sx(r[0].uw[0] + 0x88u);
+        if (call.callGuest(8, call.callee(1), call.at(0x44)))
+            return;
+    L_0044:
+        r[5].ud[0] = r[2].ud[0] + r[0].ud[0];
+        {
+            const bool c = r[5].ud[0] != r[0].ud[0];
+            r[3].ud[0] = sx(ld<uint32_t>(call, (r[16].uw[0] + call.lo(2))));
+            if (c)
+            {
+                goto L_0058;
+            }
+        }
+        r[2].ud[0] = sx(r[0].uw[0] + 0xffffffffu);
+        goto L_0084;
+    L_0058:
+        r[4].ud[0] = r[0].ud[0] + r[0].ud[0];
+        st<uint32_t>(call, (r[5].uw[0] + 0x4u), r[0].uw[0]);
+        r[2].ud[0] = sx(ld<uint32_t>(call, (r[3].uw[0] + 0x148u)));
+        st<uint32_t>(call, r[5].uw[0], r[2].uw[0]);
+        st<uint32_t>(call, (r[3].uw[0] + 0x148u), r[5].uw[0]);
+        r[3].ud[0] = sx(r[4].uw[0] << 2);
+    L_0070:
+        r[2].ud[0] = r[0].ud[0] + r[0].ud[0];
+        r[3].ud[0] = sx(r[5].uw[0] + r[3].uw[0]);
+        r[4].ud[0] = sx(r[4].uw[0] + 0x1u);
+        st<uint32_t>(call, (r[3].uw[0] + 0x8u), r[17].uw[0]);
+        st<uint32_t>(call, (r[5].uw[0] + 0x4u), r[4].uw[0]);
+    L_0084:
+        r[31].ud[0] = ld<uint64_t>(call, (r[29].uw[0] + 0x20u));
+        r[17].ud[0] = ld<uint64_t>(call, (r[29].uw[0] + 0x10u));
+        r[16].ud[0] = ld<uint64_t>(call, r[29].uw[0]);
+        {
+            r[29].ud[0] = sx(r[29].uw[0] + 0x30u);
+            return;
+        }
+    }
+    SHARED_RESUMES(atexit, 0x2c, 0x44, 0x58, 0x70, 0x84);
+
+    // int finitef(float x): nonzero when x is finite: the exponent bits below all ones (sf_finite.c). A leaf (no
+    // calls).
+    // From TMB 0x216590 finitef. Matches VP2S 0x12dcc8 fn_12dcc8.
+    SHARED_ROUTINE(finitef, SHARED_SIG(0x92b084b000d4fd36ull, 0x24), calls, v0, "gh")
+    {
+        auto &r = call.ctx->r;
+        auto &f = call.ctx->fu;
+        r[3].ud[0] = sx(f[12]);
+        r[2].ud[0] = r[3].ud[0] + r[0].ud[0];
+        r[4].ud[0] = sx(call.hi(0));
+        r[4].ud[0] = r[4].ud[0] | static_cast<uint64_t>(call.lo(0));
+        r[3].ud[0] = sx(call.hi(1));
+        r[2].ud[0] = r[2].ud[0] & r[4].ud[0];
+        r[2].ud[0] = sx(r[2].uw[0] + r[3].uw[0]);
+        {
+            r[2].ud[0] = sx(r[2].uw[0] >> 31);
+            return;
+        }
+    }
 }
