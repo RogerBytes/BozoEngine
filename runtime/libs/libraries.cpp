@@ -29,6 +29,8 @@ namespace bozo::libs
         const int64_t o = GuestMemory::flatOffset(address, bytes ? bytes : 1);
         if (o < 0)
             throw BadAccess{address, bytes};
+        if (uint8_t *p = rt_.memory.resolve(static_cast<uint32_t>(o), bytes ? bytes : 1))
+            return p;
         return rt_.memory.flat() + o;
     }
 
@@ -65,7 +67,9 @@ namespace bozo::libs
         const int64_t o = GuestMemory::flatOffset(address, bytes ? bytes : 1);
         if (o < 0)
             throw BadAccess{address, bytes};
-        uint8_t *p = rt_.memory.flat() + o;
+        uint8_t *p = rt_.memory.resolve(static_cast<uint32_t>(o), bytes ? bytes : 1);
+        if (!p)
+            p = rt_.memory.flat() + o;
         if (g_writeWatchBytes && bytes && address + bytes > g_writeWatchAt && address < g_writeWatchAt + g_writeWatchBytes
             && ctx_)
             writeWatchedNative(ctx_, address, bytes);

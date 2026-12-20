@@ -1783,9 +1783,10 @@ namespace bozo::native::irx
                 const auto bytes = read(descriptor + 8), attributes = read(descriptor + 12);
                 if (attributes) throw std::runtime_error("unported native bulk-copy attributes");
                 const auto offset = physical(source, bytes);
-                auto *to = ee.hostPointer(destination, bytes);
-                if (!to || to < ee.ram() || uint64_t(to - ee.ram()) + bytes > 0x2000000u)
+                const int64_t at = GuestMemory::flatOffset(destination, bytes);
+                if (at < 0 || uint64_t(at) + bytes > kRamSize)
                     throw std::runtime_error("native bulk-copy destination is outside EE RAM");
+                auto *to = ee.hostPointer(destination, bytes);
                 batch.push_back({to, std::vector<uint8_t>(memory.begin() + offset, memory.begin() + offset + bytes)});
             }
             // Validate and snapshot the whole batch before writing any output.
@@ -1891,9 +1892,10 @@ namespace bozo::native::irx
                 auto *dispatcher = libraries.dispatcher();
                 if (!dispatcher) throw std::runtime_error("native EE data read requires attached EE data");
                 auto &ee = dispatcher->runtime().memory;
-                const auto *from = a3 ? ee.hostPointer(a1, a3) : nullptr;
-                if (a3 && (!from || from < ee.ram() || uint64_t(from - ee.ram()) + a3 > 0x2000000u))
+                const int64_t at = a3 ? GuestMemory::flatOffset(a1, a3) : 0;
+                if (a3 && (at < 0 || uint64_t(at) + a3 > kRamSize))
                     throw std::runtime_error("native EE data read source is outside EE RAM");
+                const auto *from = a3 ? ee.hostPointer(a1, a3) : nullptr;
                 if (a3) copy(a2, from, a3);
                 ret(0);
                 return;

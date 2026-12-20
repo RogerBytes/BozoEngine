@@ -6,10 +6,11 @@
 // onAudio, once a game frame); the device plays it a short, steady time later.
 //
 // The EE clock and the PC's clock drift apart (an NTSC field is 1/59.94 s, the frames are held to 60.0 a second; the
-// sound card's crystal is its own: a few tenths of a percent at most), so the stream's frequency ratio follows the
-// queue's smoothed level: a little faster when it is beyond the target, slower when below, at most 0.3% (5 cents, a
-// pitch change no one hears; 1% let a queue that a few slow frames had drained play a sixth of a semitone flat for a
-// second, music going off-key, issue Steambot #141). What arrives while the queue is far beyond the target (the game
+// sound card's crystal is its own, a virtual device's is another device's), so the stream's frequency ratio follows the
+// queue: a drift learnt slowly from where the queue sits (a device that runs fast or slow: a steady speed, up to 2%),
+// and the queue's smoothed level, at most 0.3% either way (5 cents, a pitch change no one hears; 1% let a queue that
+// a few slow frames had drained play a sixth of a semitone flat for a second, music going off-key, issue Steambot
+// #141). A summary line goes to the log each minute. What arrives while the queue is far beyond the target (the game
 // ran ahead of real time) is dropped. When the queue runs dry (the game fell behind real time: a slow frame, a load),
 // the device plays silence, the underrun is counted, and the device is paused until the queue is back at its target:
 // one short gap, not silence in each device period until the ratio has filled it again (a crackle, Steambot #137).
@@ -60,6 +61,7 @@ namespace bozo::app
             double queueMs = 0, minQueueMs = 0, maxQueueMs = 0; // the queue now, and its range since the device started
             double deviceMs = 0;               // the device's buffer
             double ratio = 1;                  // the stream's frequency ratio now
+            double drift = 0;                  // its slow part, the device's clock against the game's (a fraction)
         };
         Stats stats() const;
 

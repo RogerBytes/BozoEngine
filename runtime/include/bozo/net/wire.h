@@ -16,7 +16,10 @@
 namespace bozo::net
 {
     constexpr uint16_t kMagic = 0xB07E;
-    constexpr uint8_t kProtocol = 1;
+    constexpr uint8_t kProtocol = 3; // 2: up to four players, the host relays every player's inputs; 3: players' names
+    constexpr size_t kNameBytes = 24; // a player's name: at most this many bytes of UTF-8 (longer ones are cut)
+    // A name as it goes on the wire: control characters dropped, cut to kNameBytes at a character's start.
+    std::string cleanName(const std::string &name);
     constexpr size_t kMaxDatagram = 1200; // below every path MTU worth supporting (IPv6's minimum is 1280)
     constexpr size_t kHeaderBytes = 10;
     constexpr uint32_t kMaxInputFrames = 64; // frames one INPUT packet carries at most
@@ -164,13 +167,20 @@ namespace bozo::net
         BuildId build;
         std::string reason;
     };
+    // One player's frames in an INPUT: a guest sends its own, the host every player's but the receiver's (it relays).
+    struct InputBlock
+    {
+        uint8_t player = 0;       // the pad slot 0-3
+        uint32_t first = 0;       // the frame of frames[0]
+        std::vector<PadWire> frames;
+    };
     struct InputBody
     {
         Link link;
-        uint32_t ack = 0;         // the first frame of yours I do not have yet
         uint32_t hashAck = 0;     // the newest hash frame of yours I have (0: none)
-        uint32_t first = 0;       // the frame of frames[0]
-        std::vector<PadWire> frames;
+        uint8_t ackMask = 0;      // the players whose frames I take from you (a bit each)
+        std::array<uint32_t, 4> ack{}; // for each of them: the first frame I do not have yet
+        std::vector<InputBlock> blocks; // at most 4
         std::vector<HashRecord> hashes;
     };
     struct OfferBody
@@ -179,6 +189,8 @@ namespace bozo::net
         uint32_t packedBytes = 0, chunks = 0, chunkBytes = 0;
         uint64_t checksum = 0; // of the packed bytes
         uint32_t frame = 0;    // the game frame the state is at (both sides start from it)
+        uint8_t players = 0;   // the pad slots of the epoch it starts (a bit each): every machine plays these
+        std::array<std::string, 4> names; // each pad slot's player's name ("" none), the same on every machine
     };
     struct ChunkBody
     {

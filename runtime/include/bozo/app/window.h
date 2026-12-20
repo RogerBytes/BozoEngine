@@ -87,6 +87,22 @@ namespace bozo::app
     std::string stateSlotSummary(int slot);
     // A short line shown over the game for a few seconds (any thread): a save state's result.
     void notify(const std::string &text);
+    // While the game is held by something outside it (an online session syncing, another player's inputs late): the
+    // picture dimmed with `text` at its centre (any thread; a string that lives for the program, a literal; nullptr ends
+    // it). Shown only once the wait has lasted 0.2 s, so the ordinary waits of a frame never flash it.
+    void showWaiting(const char *text);
+    // Short texts on the game's picture, drawn over it by the window (any thread): players' names over their characters.
+    // `x`, `y`: where on the picture (0-1 of the picture as shown, the widescreen shape included) the text's bottom centre
+    // sits; `height`: its height as a part of the picture's; `rgba`: R in the low byte. A list replaces the last one and
+    // is shown for a quarter of a second, so a port sets it each frame it wants them (none: they go). Not in captures.
+    struct PictureLabel
+    {
+        float x = 0.5f, y = 0.5f;
+        std::string text;
+        uint32_t rgba = 0xffffffffu;
+        float height = 0.03f;
+    };
+    void setPictureLabels(std::vector<PictureLabel> labels);
     // The capture burst (F9) as the window runs it (any thread): while it is on, a line at the top right says so, with
     // the pictures it has written, so a burst started by mistake (a handheld's button mapped to F9) does not go on
     // unseen, writing ten pictures a second and slowing the game.

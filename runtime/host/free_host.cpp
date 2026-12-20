@@ -426,8 +426,10 @@ namespace bozo::host
         const bool deferred = d_->takeDeferredStop(ctx, pc);
         d_->markOutcallEnd(ctx);
         // It leaves to the dispatcher when it stopped, when its thread no longer runs, or when it goes on elsewhere than
-        // its return address (abi.md section 3: the dispatcher runs the thread on from there).
-        if (deferred || d_->kernel().running() != selfId || pc != ra)
+        // its return address (abi.md section 3: the dispatcher runs the thread on from there). Going on at 0 is the
+        // thread's or the handler's end, as the bottom function's return there: the return reaches the dispatcher
+        // (every caller's check of pc fails), which ends it.
+        if (deferred || d_->kernel().running() != selfId || (pc != ra && pc != 0))
             d_->stop(ctx, pc);
     }
 
@@ -896,12 +898,14 @@ namespace bozo::host
         lastFrameCycle_ = d_->now();
         if (writing_)
         {
-            uint8_t *flat = d_->runtime().memory.flat();
+            GuestMemory &memory = d_->runtime().memory;
             reference::FrameRecord fr;
             fr.frame = static_cast<uint32_t>(frame);
             fr.thread = d_->kernel().running();
-            fr.ram = hash::xxh64(flat, 0x2000000, 0);
-            fr.scratchpad = hash::xxh64(flat + 0x2000000, 0x4000, 0);
+            hash::Xxh64 ram(0); // the console's RAM, as the reference's records take it
+            memory.visit(0, kConsoleRamSize, [&](const uint8_t *p, uint32_t n) { ram.update(p, n); });
+            fr.ram = ram.digest();
+            fr.scratchpad = hash::xxh64(memory.flat() + kFlatScratchpadOffset, 0x4000, 0);
             std::vector<int32_t> order;
             d_->kernel().runOrder(order);
             fr.threads = reference::threadsHash(order);
@@ -1256,11 +1260,7 @@ namespace bozo::host
         state::fields(a, stats_.frames, lastFrameCycle_);
         a.end();
         for (state::Section &s : sections_.all())
-        {
-            a.begin(s.name.c_str());
-            s.serialize(a);
-            a.end();
-        }
+            state::serializeSection(a, s);
         if (!a.atEnd() && a.loading())
             throw state::Error("save state: the file has sections this runtime does not know");
         if (a.loading())
@@ -1439,8 +1439,11 @@ namespace bozo::host
 
     uint64_t FreeHost::hashMemory()
     {
-        // EE RAM (32 MB) then the scratchpad, as the reference's records take them.
-        return hash::xxh64(d_->runtime().memory.flat(), 0x2000000u + 0x4000u, 0);
+        // EE RAM (32 MB, or the port's: kRamSize) then the scratchpad, one run in the flat space.
+        static_assert(kFlatScratchpadOffset == kRamSize);
+        hash::Xxh64 h(0);
+        d_->runtime().memory.visit(0, kRamSize + 0x4000u, [&](const uint8_t *p, uint32_t n) { h.update(p, n); });
+        return h.digest();
     }
 
     uint64_t FreeHost::hashSections(const std::vector<std::string> &names)

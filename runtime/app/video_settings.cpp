@@ -9,6 +9,7 @@
 #include "bozo/app/video_settings.h"
 
 #include "bozo/app/app.h"
+#include "bozo/app/observe.h"
 #include "bozo/app/recomp_launcher.h"
 #include "bozo/app/settings_tabs.h"
 #include "bozo/render/renderer.h"
@@ -113,6 +114,8 @@ namespace bozo::app::video
                 settings.frameRate = -1;
             settings.renderScale = std::clamp(settings.renderScale, 0.25f, 4.0f);
             settings.gsScale = std::clamp(settings.gsScale, 1, 4);
+            if (settings.textureMemory != 0)
+                settings.textureMemory = std::clamp(settings.textureMemory, 256, 65536);
             if (settings.textureUpscale.factor != 2u && settings.textureUpscale.factor != 4u)
                 settings.textureUpscale.factor = 1u;
             if (settings.textureUpscale.filter != render::UpscaleFilter::Smooth)
@@ -165,10 +168,14 @@ namespace bozo::app::video
                     parseSwitch(value, settings.sharpPixels);
                 else if (name == "texture_pack")
                     settings.texturePack = value;
+                else if (name == "texture_memory")
+                    parseTextureMemory(value, settings.textureMemory);
                 else if (name == "pause_in_background")
                     parseSwitch(value, settings.pauseInBackground);
                 else if (name == "widescreen")
-                    parseSwitch(value, settings.widescreen);
+                    parseWidescreen(value, settings.widescreen, settings.widescreen16x10, settings.widescreenUltrawide);
+                else if (name == "widescreen_hud")
+                    settings.widescreenHud16x9 = value == "16:9";
                 else if (name == "fast_forward")
                     parseFastForward(value, settings.fastForward);
                 else if (name == "vsync")
@@ -185,6 +192,24 @@ namespace bozo::app::video
             if (g_disableUpscaleWithPack && !texturePackFolder(settings.texturePack).empty())
                 upscale.factor = 1;
             render::Renderer::instance().setTextureUpscale(upscale);
+        }
+
+        // The texture pack's memory: a size set, the replacements' budget; auto, the budget the engine or the port had before
+        // the first size was set (g_autoBudget, taken then), given back.
+        size_t g_autoBudget = 0;
+        void applyTextureMemory(int megabytes)
+        {
+            auto &replacements = render::TextureReplacements::instance();
+            if (megabytes > 0)
+            {
+                if (g_autoBudget == 0)
+                    g_autoBudget = replacements.budget();
+                replacements.setBudget(static_cast<size_t>(megabytes) << 20);
+            }
+            else if (g_autoBudget != 0)
+                replacements.setBudget(g_autoBudget);
+            std::fprintf(stderr, "[video] texture pack memory %zu MB (%s)\n", replacements.budget() >> 20,
+                         megabytes > 0 ? "set" : "auto");
         }
 
         // The replacements' folder from the setting ("" the user folder's texture_pack if it exists, "off" none), and with
@@ -389,6 +414,24 @@ namespace bozo::app::video
         return level <= 0 ? "off" : level == 1 ? "trilinear" : std::to_string(level) + "x";
     }
 
+    bool parseTextureMemory(const std::string &text, int &megabytes)
+    {
+        if (text == "auto" || text == "0")
+        {
+            megabytes = 0;
+            return true;
+        }
+        if (text.empty() || text.size() > 5 || text.find_first_not_of("0123456789") != std::string::npos)
+            return false;
+        const int n = std::atoi(text.c_str());
+        if (n < 256 || n > 65536)
+            return false;
+        megabytes = n;
+        return true;
+    }
+
+    std::string textureMemoryName(int megabytes) { return megabytes > 0 ? std::to_string(megabytes) : std::string("auto"); }
+
     bool parseAntiAliasing(const std::string &text, int &samples)
     {
         if (text == "off" || text == "0" || text == "1")
@@ -452,6 +495,8 @@ namespace bozo::app::video
             render::parseUpscaleFilter(filter, settings.textureUpscale.filter);
         if (const char *pack = std::getenv("PS2X_TEXTURE_PACK"); pack && *pack)
             settings.texturePack = pack;
+        if (const char *memory = std::getenv("PS2X_TEXTURE_MEMORY"); memory && *memory)
+            parseTextureMemory(memory, settings.textureMemory);
         if (const char *smoothing = std::getenv("PS2X_TEXTURE_SMOOTHING"); smoothing && *smoothing)
             parseTextureSmoothing(smoothing, settings.textureSmoothing);
         if (const char *aa = std::getenv("PS2X_ANTI_ALIASING"); aa && *aa)
@@ -461,7 +506,7 @@ namespace bozo::app::video
         if (const char *pause = std::getenv("PS2X_PAUSE_IN_BACKGROUND"); pause && *pause)
             parseSwitch(pause, settings.pauseInBackground);
         if (const char *wide = std::getenv("PS2X_WIDESCREEN"); wide && *wide)
-            parseSwitch(wide, settings.widescreen);
+            parseWidescreen(wide, settings.widescreen, settings.widescreen16x10, settings.widescreenUltrawide);
         if (const char *fast = std::getenv("PS2X_FAST_FORWARD"); fast && *fast)
             parseFastForward(fast, settings.fastForward);
         if (const char *vsync = std::getenv("PS2X_VSYNC"); vsync && *vsync)
@@ -486,6 +531,7 @@ namespace bozo::app::video
         render::Renderer::instance().setAntiAliasing(target.antiAliasing);
         render::Renderer::instance().setSharpPixels(target.sharpPixels);
         applyTexturePack(target.texturePack);
+        applyTextureMemory(target.textureMemory);
         g_current = target;
         publish();
         std::fprintf(stderr, "[video] %dx%d %s, render scale %.2f, frame rate %s, texture upscale %s%s%s (%s)\n", g_current.width,
@@ -603,6 +649,56 @@ namespace bozo::app::video
     }
     void offerWidescreen(bool offered) { g_widescreenOffered.store(offered, std::memory_order_relaxed); }
     bool widescreenOffered() { return g_widescreenOffered.load(std::memory_order_relaxed); }
+    namespace
+    {
+        std::atomic<bool> g_widescreen16x10Offered{false};
+    }
+    void offerWidescreen16x10(bool offered) { g_widescreen16x10Offered.store(offered, std::memory_order_relaxed); }
+    bool widescreen16x10Offered() { return g_widescreen16x10Offered.load(std::memory_order_relaxed); }
+    namespace
+    {
+        std::atomic<bool> g_widescreenUltrawideOffered{false};
+        constexpr const char *kUltrawideNames[] = {"21:9", "32:9", "48:9"};
+        constexpr float kUltrawideAspects[] = {64.0f / 27.0f, 32.0f / 9.0f, 48.0f / 9.0f}; // (21:9: 2560 x 1080)
+    }
+    void offerWidescreenUltrawide(bool offered) { g_widescreenUltrawideOffered.store(offered, std::memory_order_relaxed); }
+    bool widescreenUltrawideOffered() { return g_widescreenUltrawideOffered.load(std::memory_order_relaxed); }
+    const char *ultrawideName(int ultrawide) { return ultrawide >= 1 && ultrawide <= 3 ? kUltrawideNames[ultrawide - 1] : nullptr; }
+    float ultrawideAspect(int ultrawide) { return ultrawide >= 1 && ultrawide <= 3 ? kUltrawideAspects[ultrawide - 1] : 0.0f; }
+    float widescreenAspect(const Settings &settings)
+    {
+        if (!settings.widescreen)
+            return 0.0f;
+        if (const float ultra = ultrawideAspect(settings.widescreenUltrawide); ultra > 0.0f && widescreenUltrawideOffered())
+            return ultra;
+        return settings.widescreen16x10 && widescreen16x10Offered() ? 16.0f / 10.0f : 16.0f / 9.0f;
+    }
+    bool parseWidescreen(std::string_view text, bool &on, bool &sixteenTen, int &ultrawide)
+    {
+        for (int u = 1; u <= 3; ++u)
+            if (text == ultrawideName(u))
+            {
+                on = true, ultrawide = u;
+                return true;
+            }
+        if (!parseWidescreen(text, on, sixteenTen))
+            return false;
+        if (on)
+            ultrawide = 0;
+        return true;
+    }
+    bool parseWidescreen(std::string_view text, bool &on, bool &sixteenTen)
+    {
+        if (text == "16:9")
+            on = true, sixteenTen = false;
+        else if (text == "16:10")
+            on = true, sixteenTen = true;
+        else if (bool value = false; parseSwitch(text, value))
+            on = value, sixteenTen = value ? false : sixteenTen; // on: 16:9 (as before); off keeps the shape for later
+        else
+            return false;
+        return true;
+    }
 
     std::string texturePackFolder(const std::string &setting)
     {
@@ -621,7 +717,8 @@ namespace bozo::app::video
     void apply()
     {
         sanitize(g_edited);
-        if (g_edited.mode != g_current.mode || g_edited.width != g_current.width || g_edited.height != g_current.height)
+        const bool modeChanged = g_edited.mode != g_current.mode;
+        if (modeChanged || g_edited.width != g_current.width || g_edited.height != g_current.height)
             applyWindow(g_current, g_edited);
         render::Renderer::instance().setRenderScale(g_edited.renderScale);
         render::Renderer::instance().setFrameRate(g_edited.frameRate);
@@ -631,8 +728,12 @@ namespace bozo::app::video
         render::Renderer::instance().setSharpPixels(g_edited.sharpPixels);
         if (g_edited.texturePack != g_current.texturePack)
             applyTexturePack(g_edited.texturePack);
+        if (g_edited.textureMemory != g_current.textureMemory)
+            applyTextureMemory(g_edited.textureMemory);
         g_current = g_edited;
         publish();
+        if (modeChanged)
+            observe::event("window", modeName(g_current.mode));
         const auto [w, h] = windowSize();
         std::fprintf(stderr, "[video] applied %dx%d %s, render scale %.2f, frame rate %s, texture upscale %s%s%s (window %dx%d)\n",
                      g_current.width, g_current.height, modeName(g_current.mode), g_current.renderScale,
@@ -663,6 +764,8 @@ namespace bozo::app::video
                 "# made (edge: sharp edges kept, smooth: bicubic; PS2X_TEXTURE_FILTER). texture_pack: a folder of texture\n"
                 "# replacements, <identity>.png files the player made (off: none; unset: texture_pack in this folder when it\n"
                 "# exists; PS2X_TEXTURE_PACK, PS2X_TEXTURE_PACK_RELOAD=1 to read changed files again while playing).\n"
+                "# texture_memory: the pack's textures kept decoded in memory, in MB (256 to 65536; the least recently drawn\n"
+                "# read again from the disk past it) or auto (512 MB, or what the game sets; PS2X_TEXTURE_MEMORY).\n"
                 "# texture_smoothing: off (textures sampled as the console does), trilinear (levels made from them: distant\n"
                 "# textures stop shimmering) or 2x .. 16x (trilinear with that much anisotropic filtering;\n"
                 "# PS2X_TEXTURE_SMOOTHING). anti_aliasing: off, 2x, 4x or 8x (the 3D's edges smoothed with that many samples\n"
@@ -670,7 +773,10 @@ namespace bozo::app::video
                 "# and menus, magnified evenly with sharp edges; PS2X_SHARP_PIXELS) or off (as the console). pause_in_background: on (the game held while another window has the focus or\n"
                 "# this one is minimised) or off (it runs on; PS2X_PAUSE_IN_BACKGROUND). fast_forward: the game's speed while\n"
                 "# fast forward is held (input.ini fast_forward; ` by default): 2x .. 10x or unlimited (as fast as the PC goes; PS2X_FAST_FORWARD).\n"
-                "# widescreen: on (a 16:9 picture where the game can show more at the sides; PS2X_WIDESCREEN) or off.\n"
+                "# widescreen: on (a 16:9 picture where the game can show more at the sides; PS2X_WIDESCREEN), 16:10 (that\n"
+                "# shape, where the port offers it: a 1920x1200 screen filled), 21:9, 32:9, 48:9 (ultrawide, where the port\n"
+                "# offers them) or off. widescreen_hud: edges (the HUD at the screen's edges) or 16:9 (within a 16:9 area in\n"
+                "# the middle, in the ultrawide shapes).\n"
                 "# vsync: on waits for the monitor. Off may reduce latency but can cause tearing (PS2X_VSYNC).\n"
                 "# Defaults to off in a detected Wayland session and on elsewhere. Applies at the game's frame rate.\n"
                 "\n[video]\n"
@@ -686,11 +792,17 @@ namespace bozo::app::video
              << "sharp_pixels = " << (s.sharpPixels ? "on" : "off") << "\n"
              << "pause_in_background = " << (s.pauseInBackground ? "on" : "off") << "\n"
              << "fast_forward = " << fastForwardName(s.fastForward) << "\n"
-             << "widescreen = " << (s.widescreen ? "on" : "off") << "\n";
+             << "widescreen = "
+             << (!s.widescreen ? "off" : ultrawideName(s.widescreenUltrawide) ? ultrawideName(s.widescreenUltrawide) : s.widescreen16x10 ? "16:10" : "on")
+             << "\n";
+        if (s.widescreenHud16x9)
+            file << "widescreen_hud = 16:9\n";
         if (s.vsync != defaultVsync()) // written only when it differs from the system's default (unset: that default)
             file << "vsync = " << (s.vsync ? "on" : "off") << "\n";
         if (!s.texturePack.empty())
             file << "texture_pack = " << s.texturePack << "\n";
+        if (s.textureMemory != 0) // written only when set (unset: auto)
+            file << "texture_memory = " << textureMemoryName(s.textureMemory) << "\n";
         return static_cast<bool>(file);
     }
 

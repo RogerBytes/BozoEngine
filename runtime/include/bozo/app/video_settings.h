@@ -79,6 +79,10 @@ namespace bozo::app::video
         // Texture replacements (bozo/render/texture_replace.h): a folder of <identity>.png files; "" the user folder's
         // texture_pack when it exists, "off" none.
         std::string texturePack;
+        // The texture pack's memory (TextureReplacements::setBudget, live): the replacements kept decoded, in MB, the least
+        // recently drawn dropped first and read again from the disk when needed; 0 (auto, the default) leaves the
+        // engine's 512 MB or what the port set.
+        int textureMemory = 0;
         // The game held while the window is in the background (another window has the focus, or it is minimised):
         // FramePacer::backgroundHold, set by the window's loop. Off by default (the game runs on, as before).
         bool pauseInBackground = false;
@@ -89,6 +93,15 @@ namespace bozo::app::video
         // bozo::app::setPictureAspect while it does). Off by default; offered in the Video tab once the port calls
         // offerWidescreen. A port without it ignores it.
         bool widescreen = false;
+        // Its shape when on: 16:10 instead of 16:9 (widescreen = 16:10, a 1920x1200 screen filled), for a port that
+        // offers it (offerWidescreen16x10); widescreenAspect gives the shape to show.
+        bool widescreen16x10 = false;
+        // Or an ultrawide shape (widescreen = 21:9, 32:9 or 48:9: 1, 2, 3; 0 none), for a port that offers them
+        // (offerWidescreenUltrawide); it comes before widescreen16x10.
+        int widescreenUltrawide = 0;
+        // In an ultrawide shape, the HUD kept within a 16:9 area in the middle (widescreen_hud = 16:9) instead of at
+        // the screen's edges (edges, the default), for a port that offers the ultrawide shapes.
+        bool widescreenHud16x9 = false;
         // At the game's frame rate, wait for the monitor unless --no-vsync was given.
         // Interpolation uses its own swap interval (monitor always syncs, fixed rates never do).
         bool vsync = defaultVsync();
@@ -104,6 +117,11 @@ namespace bozo::app::video
     // anti_aliasing / PS2X_ANTI_ALIASING: "off", "2x", "4x" or "8x" (false for anything else).
     bool parseAntiAliasing(const std::string &text, int &samples);
     std::string antiAliasingName(int samples);
+
+    // texture_memory / PS2X_TEXTURE_MEMORY: "auto" (0) or a size in MB, 256 to 65536 ("512", "2048"...; false for anything
+    // else: the setting kept).
+    bool parseTextureMemory(const std::string &text, int &megabytes);
+    std::string textureMemoryName(int megabytes);
 
     // frame_rate / PS2X_FRAME_RATE: "game", "monitor" or a number (false for anything else).
     bool parseFrameRate(const char *text, int &rate);
@@ -128,6 +146,24 @@ namespace bozo::app::video
     // A port that implements Settings::widescreen says so (any thread, before the window opens): the Video tab offers it.
     void offerWidescreen(bool offered);
     bool widescreenOffered();
+    // A port whose widescreen can take a 16:10 shape too says so (any thread, before the window opens): the Video tab
+    // then offers Off / 16:9 / 16:10.
+    void offerWidescreen16x10(bool offered);
+    bool widescreen16x10Offered();
+    // A port whose widescreen can take the ultrawide shapes too (21:9, 32:9, 48:9: its views widened to any shape) says
+    // so (any thread, before the window opens): the Video tab then offers them after 16:9 (and 16:10).
+    void offerWidescreenUltrawide(bool offered);
+    bool widescreenUltrawideOffered();
+    // The widescreen picture's shape the settings ask for: 0 when off; an ultrawide one (21:9 is 64/27) when chosen and
+    // offered; 16/10 when 16:10 is chosen and offered; else 16/9.
+    float widescreenAspect(const Settings &settings);
+    // widescreen / PS2X_WIDESCREEN: on or 16:9, 16:10, off (false for anything else).
+    bool parseWidescreen(std::string_view text, bool &on, bool &sixteenTen);
+    // The same with the ultrawide shapes: 21:9, 32:9, 48:9 set `ultrawide` (1-3); the others set it to 0 (off keeps it).
+    bool parseWidescreen(std::string_view text, bool &on, bool &sixteenTen, int &ultrawide);
+    // An ultrawide shape's name and aspect (1-3: 21:9 64/27, 32:9, 48:9; nullptr / 0 for others).
+    const char *ultrawideName(int ultrawide);
+    float ultrawideAspect(int ultrawide);
 
     // Before the window opens: the file then the environment over the defaults (the port's window size). The port may
     // then change edited() (its command line) before the window opens.

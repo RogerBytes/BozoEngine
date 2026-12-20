@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <thread>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -68,11 +69,47 @@ namespace bozo::net
     {
         autoRepair_ = options_.autoRepair;
         host_.sync = this;
+        if (!options_.nameFile.empty())
+        {
+            std::ifstream in(std::filesystem::u8path(options_.nameFile), std::ios::binary);
+            std::string line;
+            if (in && std::getline(in, line))
+                name_ = cleanName(line);
+        }
+    }
+
+    std::string Lockstep::name() const
+    {
+        std::lock_guard lock(nameM_);
+        return name_;
+    }
+
+    void Lockstep::setName(const std::string &name)
+    {
+        const std::string clean = cleanName(name);
+        {
+            std::lock_guard lock(nameM_);
+            if (clean == name_)
+                return;
+            name_ = clean;
+        }
+        if (options_.nameFile.empty())
+            return;
+        std::error_code ec;
+        const auto path = std::filesystem::u8path(options_.nameFile);
+        std::filesystem::create_directories(path.parent_path(), ec);
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << clean << '\n';
     }
 
     Lockstep::~Lockstep()
     {
+        stopJoiner();
         finish();
+        {
+            std::lock_guard lock(m_);
+            invite_.reset();
+        }
         if (host_.sync == this)
             host_.sync = nullptr;
     }
@@ -128,33 +165,119 @@ namespace bozo::net
         }
         SessionConfig c;
         c.host = true;
-        c.port = settings.port;
+        c.port = settings.invite ? 0 : settings.port;
+        c.loopbackOnly = settings.invite; // only the bridge reaches it
         c.delay = settings.delay;
         c.hostSlot = settings.slot;
+        c.name = cleanName(settings.name.empty() ? name() : settings.name);
         c.hashInterval = settings.hashInterval;
+        c.maxPlayers = options_.maxPlayers;
         c.build = buildOf(options_, frameRate());
         c.testLoss = testLoss_, c.testReorder = testReorder_;
         auto s = std::make_shared<Session>();
         s->onAttention = [this] { host_.requestSafePoint(); };
         if (!s->start(c, error))
             return false;
+        if (settings.invite)
+        {
+            std::shared_ptr<Invite> invite = Invite::host(options_.gameTag, s->status().port, error);
+            if (!invite)
+            {
+                s->stop("no invite");
+                return false;
+            }
+            attach(s);
+            {
+                std::lock_guard lock(m_);
+                invite_ = std::move(invite);
+            }
+            // (Never the code itself in a log line: the tab shows it.)
+            say(std::string("Hosting with an invite code: waiting for the other player") +
+                (options_.maxPlayers > 2 ? "s (up to " + std::to_string(options_.maxPlayers) + " players)." : "."));
+            host_.requestSafePoint();
+            return true;
+        }
         attach(s);
-        say("Hosting on UDP port " + std::to_string(s->status().port) + ": waiting for the other player.");
+        say("Hosting on UDP port " + std::to_string(s->status().port) + ": waiting for the other player" +
+            (options_.maxPlayers > 2 ? "s (up to " + std::to_string(options_.maxPlayers) + " players)." : "."));
         host_.requestSafePoint();
         return true;
     }
 
     bool Lockstep::startJoin(const JoinSettings &settings, std::string &error)
     {
-        if (session())
+        if (session() || joining_.load())
         {
             error = "a session is already open: leave it first";
             return false;
         }
+        if (!Invite::looksLikeCode(settings.address))
+            return joinAddress(settings, error);
+        // An invite code: the bridge links to the host first (seconds), then the session joins its loopback port.
+        std::shared_ptr<Invite> invite = Invite::join(options_.gameTag, settings.address, error);
+        if (!invite)
+            return false;
+        stopJoiner();
+        {
+            std::lock_guard lock(m_);
+            invite_ = invite;
+        }
+        joinCancel_ = false;
+        joining_ = true;
+        say("Connecting to the host with the invite code");
+        joiner_ = std::thread([this, invite, settings] {
+            const auto start = std::chrono::steady_clock::now();
+            while (!joinCancel_.load())
+            {
+                if (const uint16_t port = invite->port())
+                {
+                    JoinSettings local = settings;
+                    local.address = "127.0.0.1:" + std::to_string(port);
+                    std::string why;
+                    if (!joinAddress(local, why))
+                        say(why);
+                    else
+                        say("Linked to the host: joining"); // (not the bridge's loopback address)
+                    break;
+                }
+                const InviteStatus st = invite->status();
+                if (st.phase == InviteStatus::Ended)
+                {
+                    say(st.text);
+                    break;
+                }
+                if (std::chrono::steady_clock::now() - start > std::chrono::seconds(90))
+                {
+                    say("The host did not answer: check the code, and that the host is still waiting");
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            if (!session())
+            {
+                std::lock_guard lock(m_);
+                if (invite_ == invite)
+                    invite_.reset();
+            }
+            joining_ = false;
+        });
+        return true;
+    }
+
+    void Lockstep::stopJoiner()
+    {
+        joinCancel_ = true;
+        if (joiner_.joinable() && joiner_.get_id() != std::this_thread::get_id())
+            joiner_.join();
+    }
+
+    bool Lockstep::joinAddress(const JoinSettings &settings, std::string &error)
+    {
         SessionConfig c;
         c.host = false;
         c.remote = settings.address;
         c.wantedSlot = settings.slot;
+        c.name = cleanName(settings.name.empty() ? name() : settings.name);
         c.build = buildOf(options_, frameRate());
         c.testLoss = testLoss_, c.testReorder = testReorder_;
         auto s = std::make_shared<Session>();
@@ -169,6 +292,16 @@ namespace bozo::net
 
     void Lockstep::leave()
     {
+        if (joining_.load())
+        {
+            stopJoiner();
+            if (!session())
+            {
+                std::lock_guard lock(m_);
+                invite_.reset();
+                message_ = "You left before the host answered.";
+            }
+        }
         if (auto s = session())
         {
             s->stop("left");
@@ -191,7 +324,14 @@ namespace bozo::net
             s = session_;
             st.message = message_;
             st.exportedCards = exported_;
+            if (invite_)
+            {
+                st.hasInvite = true;
+                st.inviteCode = invite_->code();
+                st.invite = invite_->status();
+            }
         }
+        st.inviting = joining_.load();
         st.hasSession = s != nullptr;
         if (s)
             st.session = s->status();
@@ -263,6 +403,8 @@ namespace bozo::net
         setLive(false);
         setGuest(false);
         setRemotePlayer(-1);
+        setPlayers(0, -1);
+        setPlayerNames({});
         hashDue_ = -1;
         waitingSafe_ = false;
         if (s)
@@ -274,6 +416,17 @@ namespace bozo::net
                          static_cast<unsigned long long>(st.sent), static_cast<unsigned long long>(st.received),
                          static_cast<unsigned long long>(st.badPackets), st.rttMs, static_cast<unsigned long long>(st.stalls),
                          st.stalledMs, st.lastMatchedFrame, st.desyncs, st.repairs);
+        // The invite's bridge closes a moment after the session, so that its last datagrams (a guest's Leave) still cross.
+        std::shared_ptr<Invite> invite;
+        {
+            std::lock_guard lock(m_);
+            invite = std::move(invite_);
+        }
+        if (invite)
+            std::thread([invite = std::move(invite)]() mutable {
+                std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                invite.reset();
+            }).detach();
         const std::string text = !st.text.empty() && st.ended ? st.text : why;
         say("Online session over: " + (text.empty() ? why : text));
     }
@@ -285,12 +438,29 @@ namespace bozo::net
         nextLocal_ = frame + s.inputs().delay();
         hashDue_ = -1;
         live_ = true;
+        netInput_->setSlots(s.localSlot(), s.remoteSlot());
         setRemotePlayer(s.remoteSlot());
+        setPlayers(s.players(), s.localSlot());
+        setPlayerNames(s.names());
         setGuest(!s.config().host);
         setLive(true);
         waitingSafe_ = false;
-        say("Online co-op: playing (you are player " + std::to_string(s.localSlot() + 1) + ", delay " +
-            std::to_string(s.inputs().delay()) + " frames).");
+        int count = 0;
+        for (unsigned m = s.players(); m; m &= m - 1)
+            ++count;
+        say("Online co-op: playing (you are player " + std::to_string(s.localSlot() + 1) +
+            (count > 2 ? " of " + std::to_string(count) : std::string()) + ", delay " + std::to_string(s.inputs().delay()) + " frames).");
+    }
+
+    namespace
+    {
+        // The player's waiting line for as long as a scope holds the game.
+        struct Held
+        {
+            const std::function<void(const char *)> &waiting;
+            Held(const std::function<void(const char *)> &w, const char *text) : waiting(w) { if (waiting) waiting(text); }
+            ~Held() { if (waiting) waiting(nullptr); }
+        };
     }
 
     void Lockstep::hostGiveState(Session &s)
@@ -318,18 +488,30 @@ namespace bozo::net
             teardown(std::string("the state could not be saved: ") + e.what());
             return;
         }
-        if (!s.offerState(a.data(), frame))
+        const Held held(options_.waiting, "Syncing with the other players");
+        for (bool offered = false;;)
         {
-            teardown("the other player is gone");
-            return;
-        }
-        say("Sending the state to the other player.");
-        for (;;)
-        {
+            if (!offered)
+            {
+                // Again after a Restart: a guest joined or left while the state was on its way (the same state, the same
+                // frame: the game has not moved).
+                if (!s.offerState(a.data(), frame))
+                {
+                    teardown("the other player is gone");
+                    return;
+                }
+                say(s.status().peers.size() > 1 ? "Sending the state to the other players." : "Sending the state to the other player.");
+                offered = true;
+            }
             std::string why;
             const Session::Delivery d = s.delivery(why, 50);
             if (d == Session::Delivery::Done)
                 break;
+            if (d == Session::Delivery::Restart)
+            {
+                offered = false;
+                continue;
+            }
             if (d == Session::Delivery::Failed)
             {
                 teardown(why.empty() ? "the other player did not get the state" : why);
@@ -360,6 +542,7 @@ namespace bozo::net
         }
         waitingSafe_ = false;
         say("Receiving the host's state.");
+        const Held held(options_.waiting, "Syncing with the host");
         std::vector<uint8_t> raw;
         uint32_t frame = 0;
         for (;;)
@@ -458,6 +641,11 @@ namespace bozo::net
             h.frame = static_cast<uint32_t>(frames);
             h.ram = host_.hashMemory();
             h.sections = host_.hashSections(options_.hashSections);
+            if (options_.portDigest)
+            {
+                const uint64_t digest = options_.portDigest();
+                h.sections = hash::xxh64(&digest, sizeof digest, h.sections);
+            }
             if (std::getenv("BOZO_NET_HASHLOG"))
                 std::fprintf(stderr, "[hash] %u %016llx\n", h.frame, static_cast<unsigned long long>(h.ram));
             s->submitHash(h);
@@ -481,8 +669,18 @@ namespace bozo::net
                 host_.requestSafePoint();
             if (options_.hold && !entered_)
             {
-                // Held until the session is on: wait for the state to give or take (or the end), a few ms at a time.
-                while (!host_.stopping() && !s->waitAttention(50))
+                // Held until the session is on: wait for the state to give or take (or the end), a few ms at a time; a host
+                // asked for more players waits until they are all in, so every one starts at the same frame.
+                const auto ready = [&]
+                {
+                    if (!s->waitAttention(50))
+                        return false;
+                    if (s->ended() || !s->config().host || s->status().peers.size() + 1 >= options_.holdPlayers)
+                        return true;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                    return false;
+                };
+                while (!host_.stopping() && !ready())
                 {
                 }
                 host_.requestSafePoint();
@@ -500,7 +698,11 @@ namespace bozo::net
             hashDue_ = static_cast<int64_t>(frames);
             host_.requestSafePoint();
         }
-        const Wait w = s->waitFrame(static_cast<uint32_t>(frames), [this] { return host_.stopping(); });
+        Wait w = Wait::Ready;
+        {
+            const Held held(options_.waiting, "Waiting for the other players");
+            w = s->waitFrame(static_cast<uint32_t>(frames), [this] { return host_.stopping(); });
+        }
         if (w == Wait::Ended || w == Wait::Interrupted)
             host_.requestSafePoint();
     }
@@ -551,14 +753,24 @@ namespace bozo::net
             mode = Join;
             address = value();
         }
+        else if (arg == "--net-invite")
+        {
+            mode = Host;
+            host.invite = true;
+            inviteFile = value();
+        }
         else if (arg == "--net-delay")
             host.delay = static_cast<uint8_t>(std::stoul(value()));
+        else if (arg == "--net-name")
+            host.name = join.name = value();
         else if (arg == "--net-slot")
             host.slot = join.slot = static_cast<uint8_t>(std::stoul(value()));
         else if (arg == "--net-hash")
             host.hashInterval = static_cast<uint16_t>(std::stoul(value()));
         else if (arg == "--net-hold")
             hold = true;
+        else if (arg == "--net-players")
+            holdPlayers = static_cast<uint8_t>(std::stoul(value()));
         else if (arg == "--net-corrupt")
             corruptAt = std::stoull(value());
         else if (arg == "--net-loss")
@@ -576,7 +788,20 @@ namespace bozo::net
         lockstep.setTestLoss(loss, reorder);
         lockstep.setTestCorruption(corruptAt);
         if (mode == Host)
-            return lockstep.startHost(host, error);
+        {
+            if (!lockstep.startHost(host, error))
+                return false;
+            if (host.invite)
+            {
+                const std::string code = lockstep.status().inviteCode;
+                if (inviteFile.empty())
+                    std::printf("Invite code: %s\n", code.c_str());
+                else if (std::ofstream out(inviteFile); out)
+                    out << code << "\n";
+                std::fflush(stdout);
+            }
+            return true;
+        }
         if (mode == Join)
         {
             JoinSettings j = join;

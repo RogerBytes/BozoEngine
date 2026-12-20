@@ -266,6 +266,16 @@ logged all of it as the override's one CALL record: the out-calls made inside ar
   library (`bozo::port::callLibrary`), not the guest code there: the reference's stub (TMB's `sceGsSetDefLoadImage`
   override returns libgraph's 0 through the stub, boot #192, where the game's own copy returns 6).
 
+Two cases of the free host follow what the same stop does outside an override. **The end of a time slice** inside one
+deschedules the thread as at any checkpoint (the next thread of its priority runs once the override has returned;
+before, the same thread ran on and left at its every following checkpoint, 8 cycles a dispatch: TMB's decompiled
+`dispSetTags`, run on the loading screen's thread against the movie thread, put the EE clock 16 cycles behind the
+baseline at frame 4). **An override ending at pc 0** (its thread's or handler's end, a bottom function's return there)
+returns: every caller's check of pc fails and the dispatcher ends the thread, as after the generated code's return
+there, where the stop it made before ran the thread on at address 0 (TMB's decompiled `videoDecMain`, resumed at a
+call's return address after a stop in `decBs0` so its own ra was that label, ended the movie decoder's thread with a
+tail call: "no code at 0x0").
+
 How guest code leaves: the stop is **deferred** (`Dispatcher::leave`): the context's pc is set to where the thread
 goes on, `ctx->leaving` is set, and the generated code returns at the next checkpoint (`bozo::checkpoint` returns
 true), after the call it just made (the check after every call also tests `ctx->leaving`), at the jump, or at the inner

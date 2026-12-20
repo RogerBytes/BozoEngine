@@ -1,0 +1,83 @@
+# wyrmyon's UDP bridge (MarcDownHQ/wyrmyon, crates/link-udp, MIT), prebuilt for the invite codes of netplay
+# (runtime/include/bozo/net/invite.h). wyrmyon's own releases ship its CLI, not this library, so it is built here from a
+# wyrmyon release: pushing a tag wyrmyon-v<version> builds wyrmyon's tag v<version> (wyrmyon-<40-hex commit>: that commit,
+# for testing before a release) for every platform the engine ships and publishes the archives on a pre-release of that
+# tag; runtime/CMakeLists.txt pins them by URL and SHA-256.
+name: wyrmyon
+on:
+  push:
+    tags: ['wyrmyon-*']
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x64
+            lib: wyrmyon_link_udp.dll
+            rustflags: -C target-feature=+crt-static # no Visual C++ runtime to install
+          - os: ubuntu-22.04 # glibc 2.35: older distributions load it too
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x64
+            lib: libwyrmyon_link_udp.so
+            rustflags: ''
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: The commit
+        run: |
+          rev="${GITHUB_REF_NAME#wyrmyon-}"
+          [[ "$rev" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$rev" =~ ^[0-9a-f]{40}$ ]] ||
+            { echo "::error::tag $GITHUB_REF_NAME: wyrmyon-v<version> or wyrmyon-<40-hex commit>"; exit 1; }
+          echo "REV=$rev" >> "$GITHUB_ENV"
+          [[ "$rev" == v* ]] && echo "NAME=$rev" >> "$GITHUB_ENV" || echo "NAME=${rev:0:12}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          repository: MarcDownHQ/wyrmyon
+          ref: ${{ env.REV }}
+          path: wyrmyon
+      - name: Build
+        working-directory: wyrmyon
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add ${{ matrix.target }}
+          cargo build --release --locked -p wyrmyon-link-udp --target ${{ matrix.target }}
+      - name: Archive
+        run: |
+          name="wyrmyon-link-udp-$NAME-${{ matrix.platform }}"
+          mkdir -p "dist/$name"
+          cp "wyrmyon/target/${{ matrix.target }}/release/${{ matrix.lib }}" "dist/$name/"
+          cp wyrmyon/LICENSE wyrmyon/crates/link-udp/include/wyrmyon_link_udp.h "dist/$name/"
+          echo "MarcDownHQ/wyrmyon $REV, crates/link-udp, ${{ matrix.target }}" > "dist/$name/SOURCE.txt"
+          (cd dist && tar -czf "$name.tar.gz" "$name")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*.tar.gz
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum *.tar.gz > SHA256SUMS
+          rev="${GITHUB_REF_NAME#wyrmyon-}"
+          [[ "$rev" == v* ]] && name="$rev" || name="${rev:0:12}"
+          printf 'wyrmyon UDP bridge (MarcDownHQ/wyrmyon %s, crates/link-udp, MIT) for netplay invite codes.\n\n```\n%s\n```\n' \
+            "$rev" "$(cat SHA256SUMS)" > notes.md
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" *.tar.gz SHA256SUMS \
+            --title "wyrmyon bridge $name" --notes-file notes.md --prerelease --latest=false --verify-tag

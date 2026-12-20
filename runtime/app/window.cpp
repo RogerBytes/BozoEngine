@@ -12,6 +12,7 @@
 #include "bozo/app/input_bindings.h"
 #include "bozo/app/live_debug.h"
 #include "bozo/app/log_later.h"
+#include "bozo/app/observe.h"
 #include "bozo/app/panel.h"
 #include "dxgi_present.h"
 #include "reshade_bridge.h"
@@ -381,11 +382,15 @@ namespace bozo::app
             FramePacer::userPause().store(paused, std::memory_order_release);
             std::fprintf(stderr, "[window] %s\n", paused ? "paused" : "resumed");
             notify(paused ? "Paused (Pause: resume, F10: next frame)" : "Resumed");
+            observe::event("pause", paused ? "on" : "off");
         };
         const auto frameAdvance = []
         {
             if (!bozo::net::live() && FramePacer::userPause().load(std::memory_order_acquire))
+            {
                 FramePacer::pauseSteps().fetch_add(1u, std::memory_order_acq_rel);
+                observe::event("frame-advance", "");
+            }
         };
         if (game.saveState && game.loadState)
             registerStateTab(saveState, loadState);
@@ -488,6 +493,7 @@ namespace bozo::app
             else
                 notify("Capture burst off: " + std::to_string(burstPictures) + " pictures in " + captureDir);
             showCaptureBurst(burst, burstPictures);
+            observe::event("burst", burst ? "on" : "off");
         };
         bool screenshot = false; // F12: the next present's game picture
         CaptureWriter writer;
@@ -573,7 +579,11 @@ namespace bozo::app
                         toggleBurst();
                     else if (!videoSettings && (event.key.scancode == SDL_SCANCODE_F11 ||
                                                 (event.key.scancode == SDL_SCANCODE_RETURN && (event.key.mod & SDL_KMOD_ALT))))
-                        SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
+                    {
+                        const bool full = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
+                        SDL_SetWindowFullscreen(window, full);
+                        observe::event("window", full ? "borderless" : "windowed");
+                    }
                 }
             }
             if (videoSettings)
@@ -697,7 +707,13 @@ namespace bozo::app
                 }();
                 const uint32_t speed = held ? static_cast<uint32_t>(videoSettings ? video::current().fastForward : s_fallback) : 100u;
                 if (FramePacer::speedPercent().exchange(speed, std::memory_order_relaxed) != speed)
+                {
                     std::fprintf(stderr, "[window] fast forward %s\n", held ? video::fastForwardName(static_cast<int>(speed)).c_str() : "off");
+                    std::string said = speed == 100u ? "normal" : video::fastForwardName(static_cast<int>(speed));
+                    if (speed % 100u)
+                        said += "%";
+                    observe::event("speed", said);
+                }
             }
             if (pad)
             {
@@ -813,6 +829,9 @@ namespace bozo::app
                 {
                     runFirst = now;
                     runFirstFrames = game.framesEnded();
+                    statsFrames = ratesFrames = runFirstFrames;
+                    statsSince = ratesSince = now;
+                    presents = ratesPresents = 0;
                 }
             }
             // The frames ended before this present: its picture is at least the last of them (a frame publishes its
@@ -892,6 +911,8 @@ namespace bozo::app
                     rh = rw / aspect;
                 renderer.present((static_cast<float>(pw) - rw) * 0.5f, (static_cast<float>(ph) - rh) * 0.5f, rw, rh);
             }
+            setPictureRect((static_cast<float>(pw) - rw) * 0.5f / static_cast<float>(pw), (static_cast<float>(ph) - rh) * 0.5f / static_cast<float>(ph),
+                           rw / static_cast<float>(pw), rh / static_cast<float>(ph));
             ++presents;
             ++ratesPresents;
             if (lockstep && options.onPresented) // (interpolating: reported too, so a holding host never stalls)
@@ -937,6 +958,7 @@ namespace bozo::app
                 const std::string path = screenshotPath();
                 writer.capture(path, pw, ph, true);
                 notify("Screenshot: " + std::filesystem::path(path).filename().string());
+                observe::event("screenshot", path);
             }
             if (interval > 0.0 && seconds(lastInterval, now) >= interval)
             {
@@ -978,6 +1000,7 @@ namespace bozo::app
                     ensureDir(sequenceDir);
                     sequenceLog.close();
                     sequenceLog.open(sequenceDir + "/seq" + std::to_string(sequences) + ".txt", std::ios::trunc);
+                    observe::event("capture", "started");
                 }
                 char name[64];
                 std::snprintf(name, sizeof(name), "seq%d_%03d.png", sequences, sequenceIndex);
@@ -997,7 +1020,10 @@ namespace bozo::app
                 }
                 ++sequenceIndex;
                 if (--sequenceLeft == 0)
+                {
                     sequenceLog.close();
+                    observe::event("capture", "done: " + sequenceDir);
+                }
             }
             while (nextBurstAt < burstAt.size() && elapsed >= burstAt[nextBurstAt])
             {

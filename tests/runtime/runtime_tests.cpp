@@ -2,10 +2,13 @@
 // function table with its overrides looked up first.
 #include "bozo/runtime.h"
 #include "bozo/ops_fpu.h"
+#include "bozo/hash.h"
 
 #include <cstdio>
 #include <memory>
 #include <thread>
+#include <vector>
+#include <algorithm>
 
 namespace
 {
@@ -59,10 +62,10 @@ int main()
     eq("uncached", GuestMemory::flatOffset(0x20123450u, 4), 0x123450);
     eq("uncached accelerated", GuestMemory::flatOffset(0x30123450u, 4), 0x123450);
     eq("RAM end", GuestMemory::flatOffset(0x01FFFFFCu, 4), 0x1FFFFFC);
-    eq("past RAM", GuestMemory::flatOffset(0x02000000u, 4), -1);
-    eq("scratchpad", GuestMemory::flatOffset(0x70000010u, 16), 0x2000010);
+    eq("past RAM", GuestMemory::flatOffset(bozo::kRamSize, 4), -1);
+    eq("scratchpad", GuestMemory::flatOffset(0x70000010u, 16), int64_t(bozo::kFlatScratchpadOffset) + 0x10);
     eq("scratchpad end", GuestMemory::flatOffset(0x70003FFCu, 8), -1);
-    eq("VU0 data", GuestMemory::flatOffset(0x11004FF0u, 16), 0x2004FF0);
+    eq("VU0 data", GuestMemory::flatOffset(0x11004FF0u, 16), int64_t(bozo::kFlatVu0Offset) + 0xFF0);
     eq("VU1 data (I/O)", GuestMemory::flatOffset(0x1100C000u, 4), -1);
     eq("a hardware register", GuestMemory::flatOffset(0x10009000u, 4), -1);
     eq("the BIOS", GuestMemory::flatOffset(0xBFC00000u, 4), -1);
@@ -192,6 +195,58 @@ int main()
             eq("ps2f mul at the smallest normal", bozo::ps2f::mul(c[0], c[1], flags), c[2]);
             eq("ps2f mul's underflow flags", flags, c[3]);
         }
+    }
+
+    {
+        // XXH64 in pieces is XXH64 in one run, however the bytes are cut.
+        std::vector<uint8_t> bytes(300);
+        for (size_t i = 0; i < bytes.size(); ++i)
+            bytes[i] = static_cast<uint8_t>(i * 37u + 11u);
+        for (size_t len : {0u, 3u, 31u, 32u, 33u, 64u, 100u, 300u})
+            for (size_t cut : {1u, 5u, 16u, 31u, 32u, 33u, 77u})
+            {
+                bozo::hash::Xxh64 h(7);
+                for (size_t at = 0; at < len; at += cut)
+                    h.update(bytes.data() + at, std::min(cut, len - at));
+                eq("Xxh64 in pieces", static_cast<long long>(h.digest()),
+                   static_cast<long long>(bozo::hash::xxh64(bytes.data(), len, 7)));
+            }
+    }
+    {
+        // visit(): one run without a resolver; with one, host pages, each from where the resolver says it lives.
+        GuestMemory memory;
+        uint8_t *const flat = memory.flat();
+        flat[0x10] = 1;
+        uint32_t runs = 0, total = 0;
+        memory.visit(0, 0x3000u, [&](const uint8_t *, uint32_t n) { ++runs, total += n; });
+        eq("visit without a resolver: runs", runs, 1);
+        eq("visit without a resolver: bytes", total, 0x3000);
+        static uint8_t native[0x2000];
+        native[0x10] = 2;
+        const uint32_t firstPage = 0x1000u - static_cast<uint32_t>(reinterpret_cast<uintptr_t>(flat) & 0xFFFu);
+        struct Where
+        {
+            uint32_t from;
+        } where{firstPage};
+        memory.setResolver(
+            [](void *user, uint32_t offset, uint32_t size) -> uint8_t * {
+                const uint32_t from = static_cast<Where *>(user)->from;
+                return offset >= from && offset + size <= from + 0x1000u ? native + (offset - from) : nullptr;
+            },
+            &where);
+        std::vector<uint8_t> seen;
+        runs = 0;
+        memory.visit(0, firstPage + 0x2000u, [&](const uint8_t *p, uint32_t n) {
+            ++runs;
+            seen.insert(seen.end(), p, p + n);
+        });
+        eq("visit with a resolver: runs (host pages)", runs, firstPage ? 3 : 2);
+        eq("visit with a resolver: bytes", static_cast<long long>(seen.size()), firstPage + 0x2000u);
+        eq("visit: the flat byte", seen[0x10 < firstPage ? 0x10 : firstPage + 0x1000u + 0x10], 0x10 < firstPage ? 1 : 0);
+        eq("visit: the native page's byte", seen[firstPage + 0x10], 2);
+        eq("hostPointer: the resolver's answer", static_cast<long long>(memory.hostPointer(firstPage + 0x10u, 4) - native), 0x10);
+        eq("hostPointer: the flat block elsewhere", static_cast<long long>(memory.hostPointer(0x10u, 4) - flat), 0x10);
+        memory.setResolver(nullptr, nullptr);
     }
 
     std::printf("runtime tests: %s\n", g_failures ? "FAILED" : "passed");

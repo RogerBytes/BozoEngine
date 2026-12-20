@@ -19,6 +19,9 @@
 #include <utility>
 #include <vector>
 
+// Ports test for this to give a section `absent` (optional sections, engines from 0.7.79).
+#define BOZO_STATE_OPTIONAL_SECTIONS 1
+
 namespace bozo::state
 {
     class Error : public std::runtime_error
@@ -78,7 +81,24 @@ namespace bozo::state
         std::string name;
         std::function<void(Archive &)> serialize;
         std::function<std::string()> unsaveable;
+        // Optional (set): a state written before the section existed loads without it. The section is then not next in
+        // the file (the file ends, or another section follows) and `absent` puts the part in the state such a file
+        // implies (often: taken from the older place the data had). Unset: the section is required.
+        std::function<void()> absent;
     };
+    // One section of a whole-state walk: begin, its fields, end; or, reading a file without an optional section, its
+    // `absent`.
+    inline void serializeSection(Archive &a, Section &s)
+    {
+        if (a.loading() && s.absent && !a.nextIs(s.name.c_str()))
+        {
+            s.absent();
+            return;
+        }
+        a.begin(s.name.c_str());
+        s.serialize(a);
+        a.end();
+    }
     class Sections
     {
     public:

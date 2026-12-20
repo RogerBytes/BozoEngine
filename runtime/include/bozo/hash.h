@@ -83,6 +83,76 @@ namespace bozo::hash
         return acc;
     }
 
+    // XXH64 over bytes given in pieces: the same value as xxh64() of them all in one run.
+    class Xxh64
+    {
+    public:
+        explicit Xxh64(uint64_t seed = 0) : seed_(seed)
+        {
+            using namespace detail;
+            v_[0] = seed + kP1 + kP2, v_[1] = seed + kP2, v_[2] = seed, v_[3] = seed - kP1;
+        }
+        void update(const void *data, size_t len)
+        {
+            using namespace detail;
+            const uint8_t *p = static_cast<const uint8_t *>(data);
+            total_ += len;
+            if (used_)
+            {
+                const size_t n = len < 32 - used_ ? len : 32 - used_;
+                std::memcpy(buffer_ + used_, p, n);
+                used_ += n, p += n, len -= n;
+                if (used_ < 32)
+                    return;
+                stripe(buffer_);
+                used_ = 0;
+            }
+            for (; len >= 32; p += 32, len -= 32)
+                stripe(p);
+            std::memcpy(buffer_, p, len);
+            used_ = len;
+        }
+        uint64_t digest() const
+        {
+            using namespace detail;
+            uint64_t acc;
+            if (total_ >= 32)
+            {
+                acc = rotl(v_[0], 1) + rotl(v_[1], 7) + rotl(v_[2], 12) + rotl(v_[3], 18);
+                for (uint64_t v : v_)
+                    acc = merge(acc, v);
+            }
+            else
+                acc = seed_ + kP5;
+            acc += total_;
+            const uint8_t *p = buffer_, *const end = buffer_ + used_;
+            for (; p + 8 <= end; p += 8)
+                acc = rotl(acc ^ round(0, rd64(p)), 27) * kP1 + kP4;
+            if (p + 4 <= end)
+                acc = rotl(acc ^ uint64_t(rd32(p)) * kP1, 23) * kP2 + kP3, p += 4;
+            for (; p < end; ++p)
+                acc = rotl(acc ^ uint64_t(*p) * kP5, 11) * kP1;
+            acc ^= acc >> 33;
+            acc *= kP2;
+            acc ^= acc >> 29;
+            acc *= kP3;
+            acc ^= acc >> 32;
+            return acc;
+        }
+
+    private:
+        void stripe(const uint8_t *p)
+        {
+            using namespace detail;
+            for (int i = 0; i < 4; ++i)
+                v_[i] = round(v_[i], rd64(p + 8 * i));
+        }
+        uint64_t seed_, v_[4];
+        uint64_t total_ = 0;
+        uint8_t buffer_[32] = {};
+        size_t used_ = 0;
+    };
+
     inline uint32_t fnv1a32(const void *data, size_t len)
     {
         const uint8_t *p = static_cast<const uint8_t *>(data);

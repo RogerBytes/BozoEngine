@@ -12,7 +12,11 @@ BozoEngine's own design.
   port can call one directly (TMB calls a dozen: `vehicleTakeHit__7VehicleP8_fvectorii_0x1ad208(rdram, &ctx, rt)`).
 - Arguments and results follow the guest's calling convention, in `ctx`: a0-a3 (r4-r7), then the stack; results in
   v0/v1 (r2/r3), floats in f0. A port calls a recompiled function by filling a copy of a context and calling it.
-- `rdram` is the 32 MB guest RAM; guest address `a` (with the KSEG bits masked, `a & 0x1FFFFFF`) is `rdram[a]`.
+- `rdram` is the guest RAM: the console's 32 MB, or what the port gives its game (CMake `BOZO_EE_RAM_MB`: 32, 64 or
+  128, `bozo/ram_size.h`); guest address `a` (with the KSEG bits masked, `a & bozo::kRamMask`) is `rdram[a]`. The game's
+  own addresses stay below 32 MB (`GetMemorySize` and the heap still say 32 MB); the rest is the port's, for what it adds
+  beside the game. A save state keeps the console's 32 MB as before, and the pages past it that are not all zero in a
+  section of its own (`memory-extended`).
 - A function table maps every guest function's address to its C++ function, for indirect calls and jumps.
 
 ## 2. The context
