@@ -23,13 +23,15 @@ def get(url):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--sha', help='a commit of bench-pine (its first 7 characters)')
+    p.add_argument('--run', help="a build's run id (its page: github.com/RogerBytes/pcsx2/actions/runs/ID)")
     args = p.parse_args()
-    page = get(LISTING).decode(errors='replace')
+    listing = f'https://nightly.link/RogerBytes/pcsx2/actions/runs/{args.run}' if args.run else LISTING
+    page = get(listing).decode(errors='replace')
     links = re.findall(r'href="(https://nightly\.link/[^"]*appimage[^"]*\.zip)"', page, re.I)
     if args.sha:
         links = [l for l in links if args.sha[:7] in l]
     if not links:
-        raise SystemExit(f'no AppImage build found at {LISTING} (still building, or the build failed)')
+        raise SystemExit(f'no AppImage build found at {listing} (still building, or the build failed)')
     url = links[0]
     print(f'downloading {url}', flush=True)
     data = get(url)
