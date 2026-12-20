@@ -896,6 +896,10 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
                 continue
             if kind == 'load':
                 has_reads = True
+                if size < 4:
+                    # (20/12, A003: a byte at 0x8b1f8f read as its whole word 01030000) PCSX2's watch gives the word
+                    # holding the load: its own bytes taken
+                    v = (v >> (8 * (a & 3))) & ((1 << (8 * size)) - 1)
                 cur.append((a & 0x1FFFFFF, size, v, vs))
             elif addr <= (a & 0x1FFFFFF) < addr + 4:
                 # (20/12, A001: the first such store at vsync 5213, before the loads' window: none paired) only a store
@@ -944,6 +948,30 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
         if ps == qs and (pv & mask) != (qv & mask) and all(0x100000 <= v < 0x2000000 for v in (pv & mask, qv & mask)):
             continue  # two pointers (the heaps laid out otherwise): not a difference
         if (pv & mask) != (qv & mask) or ps != qs:
+            if diffs == 0 and ps == qs and level == 0 and not getattr(args, 'cause_no_auto_next', False):
+                # (20/12) the first value read otherwise: the next step of the tracing, the port's address of it at
+                # the same frame (its twin in PCSX2 found again there by the same pairing)
+                next_cmd = [x for x in sys.argv[1:]]
+                try:
+                    i = next_cmd.index('--cause')
+                    next_cmd[i + 1] = f'{qa:x}@{wf}'
+                except ValueError:
+                    next_cmd = None
+                if next_cmd:
+                    while '--pcsx2-watch-read' in next_cmd:
+                        j = next_cmd.index('--pcsx2-watch-read')
+                        del next_cmd[j:j + 2]
+                    next_cmd += ['--pcsx2-watch-read', f'0:2000000:100000-400000@{wf}']
+                    qname = f'0-cause-next-{qa:x}-{wf}.cmd'
+                    qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
+                    try:
+                        if not os.path.exists(os.path.join(qdir, qname.replace('.cmd', '.done'))):
+                            with open(os.path.join(qdir, qname), 'w', encoding='utf-8') as fh:
+                                fh.write('replay.py ' + ' '.join(next_cmd) + '\n')
+                            out.append(f'    the next step queued by itself: queue/{qname} (who set the port\'s '
+                                       f'0x{qa:x} and PCSX2\'s 0x{pa:x})')
+                    except OSError:
+                        pass
             diffs += 1
             if diffs <= 12:
                 out.append(f'    load -{k}: PCSX2 0x{pa:x} = {pv:08x} / the port 0x{qa:x} = {qv:08x}'
