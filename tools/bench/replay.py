@@ -876,6 +876,38 @@ CAUSE_READS = 1500  # --cause: the loads before the write taken as its inputs (1
 STACK_FROM = 0x1F00000  # the game's stacks (SC3: sp near 0x1ff....), left out of the traces
 
 
+def cards_beside(pcsx2_run, port_run, lines):
+    """(20/12, E13) the memory card at the run's end on both sides (PCSX2's .ps2 card, the port's card folder): each
+    save's files, the same bytes or not (what the game wrote: its saves, its options)."""
+    try:
+        p_card = os.path.join(pcsx2_run, 'memcards', 'Mcd001.ps2')
+        q_card = os.path.join(port_run, 'cards')
+        if not os.path.isfile(p_card) or not os.path.isdir(q_card):
+            return
+        memcard = bench_game.memcard()
+        def files(saves):
+            out = {}
+            def walk(prefix, e):
+                if getattr(e, 'children', None):
+                    for c in e.children:
+                        walk(prefix + e.name + '/', c)
+                elif getattr(e, 'data', None) is not None:
+                    out[prefix + e.name] = bytes(e.data)
+            for sv in saves:
+                walk('', sv)
+            return out
+        pf = files(bench_game.card_saves(p_card, memcard))
+        qf = files(bench_game.card_saves(q_card, memcard))
+        apart = [n for n in sorted(set(pf) | set(qf)) if pf.get(n) != qf.get(n)]
+        lines.append(f'MEMORY CARD at the run\'s end: {len(pf)} file(s) in PCSX2\'s, {len(qf)} in the port\'s; '
+                     + ('the same bytes' if not apart else f'{len(apart)} apart: ' + ', '.join(
+                         f'{n} ({len(pf.get(n, b""))}/{len(qf.get(n, b""))} bytes'
+                         + (f', first byte apart at {next((i for i in range(min(len(pf[n]), len(qf[n]))) if pf[n][i] != qf[n][i]), "the end")}'
+                            if n in pf and n in qf else '') + ')' for n in apart[:6])))
+    except Exception as e:  # noqa: BLE001 (a card not readable: told, the report goes on)
+        lines.append(f'MEMORY CARD: not compared ({e})')
+
+
 def events_beside(args, game, script_path, lines):
     """(20/12) --events: the disc's reads in order on both sides (PCSX2's fork's event log, the port's PS2X_EVENT_LOG
     pass), paired by their sector: the frame each came at; the first read whose distance from PCSX2's (vsyncs less the
@@ -6390,6 +6422,7 @@ def main():
         trace_cause(args, game, script_path, lines, run_p, run2, timer_blocks)
     if getattr(args, 'events', False):
         events_beside(args, game, script_path, lines)
+    cards_beside(run_p, run2, lines)
     if pad_word is not None and pad_trace:
         # The pad as the game saw it, both sides: its changes in order, and the frames between them (the same gaps:
         # each press reached the game at the same spacing; another gap: where the presses' timing went apart).
