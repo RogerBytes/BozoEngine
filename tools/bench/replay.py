@@ -1902,6 +1902,8 @@ PORT_CACHE_LOCK = threading.Lock()
 
 
 KERNEL_END = 0x80000  # the BIOS kernel's memory in PCSX2 (the port has none: zeros there)
+# the port's bench options that only log (watches, traces): a state is the same with or without them
+WATCH_ENVS = ('PS2X_WRITE_WATCH', 'PS2X_READ_WATCH', 'PS2X_CAUSE', 'PS2X_TRACE')
 PORT_STATE_STEP = 500  # (20/12) the port's states for resumed passes, at multiples of this (shared by the tests)
 PORT_STATE_CHECK = 30  # frames after the state where the resumed pass's memory must be the full pass's to the byte
 PORT_RESUME_PASSES = ('-1', '-2', '-3', '-3b', '-3c', '-5')
@@ -1914,9 +1916,10 @@ def port_resume_plan(args, game, script_path, name):
     made once (a pass to it) and checked once: a pass resumed from it must have, PORT_STATE_CHECK frames on, the same
     memory to the byte as the pass played from the boot; otherwise it is never used (the passes stay whole)."""
     import hashlib
+    # (20/12, Harry: the cause tracing's own passes too) its watch and trace passes (-cause-*) from the same states
     if (getattr(args, 'port_full', False) or not getattr(args, 'resume_at', None) or getattr(args, 'no_cache', False)
-            or not name.startswith(f'replay-{args.name}') or not name.endswith(PORT_RESUME_PASSES)
-            or '-cause-' in name):
+            or not name.startswith(f'replay-{args.name}')
+            or not (name.endswith(PORT_RESUME_PASSES) or '-cause-' in name)):
         return None
     at = (args.resume_at - 60) // PORT_STATE_STEP * PORT_STATE_STEP
     if at < PORT_STATE_STEP:
@@ -1927,7 +1930,8 @@ def port_resume_plan(args, game, script_path, name):
     key = hashlib.sha1(json.dumps([stamp, open(script_path, 'rb').read().hex(),
                                    [a for a, _ in getattr(args, 'skips', None) or []],
                                    bool(getattr(args, 'field_per_frame', False)),
-                                   sorted(getattr(args, 'port_env', None) or []), state_lines(game)]).encode()
+                                   sorted(e for e in (getattr(args, 'port_env', None) or [])
+                                          if not e.startswith(WATCH_ENVS)), state_lines(game)]).encode()
                        ).hexdigest()[:12]
     folder = os.path.join(game['runs'], 'port_states', f'{key}_{at}')
     meta_path = os.path.join(folder, 'check.json')
@@ -2056,6 +2060,18 @@ def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name,
                '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path'],
                '--native-rand']
+    if load_state is None and '-cause-' in name:
+        # (20/12) a cause tracing's pass called on its own (not through port_replay): from the state before --resume-at
+        # when every memory it is asked for is after it
+        try:
+            plan = port_resume_plan(args, game, script_path, name)
+        except (OSError, SystemExit):
+            plan = None
+        if plan and frames > plan[2] + 1 and all(f > plan[2] for f in ram):
+            load_state, card = plan[0], plan[1]
+            shots = [f for f in shots if f > plan[2]]
+            watch_frames = [(max(a, plan[2] + 1), b) for a, b in watch_frames if b > plan[2]]
+            command[command.index('--shots') + 1] = ','.join(str(f) for f in shots)
     if load_state:
         command += ['--load-state', load_state]
     if card:
