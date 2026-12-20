@@ -1171,12 +1171,14 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                              f'(0x{fn:x}) left {last_v:08x}, the frame ended with {word(q1, addr):08x} in the port: '
                              f'changed after it by no function of the game (a poke, a DMA, the IOP) ({before}): stopped')
                 break
-            reads = {}
+            reads, read_size = {}, {}
             if cause_reads is not None:
                 # the loads before the last write, the nearest first (the value just read wins over an older one)
                 # (the last CAUSE_READS loads: the computation that led to the write, not the whole frame's)
                 for m in reversed(cause_reads[-CAUSE_READS:]):
                     a0, size = int(m.group(1), 16) & 0x1FFFFFF, int(m.group(2))
+                    if size < 4:
+                        read_size.setdefault(a0, size)
                     for k in range(0, min(max(size, 4), 16), 4):
                         reads.setdefault(a0 + k, int(m.group(3 + k // 4), 16))
             else:  # a port built before PS2X_CAUSE: the writer's own reads, a pass of their own
@@ -1217,6 +1219,14 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 if a >= STACK_FROM or a in timer_words or a == addr or p0 is None or a + 4 > len(p0):
                     continue
                 t = twin(wf, a)
+                sz = read_size.get(a, 4)
+                if sz < 4:
+                    # (20/12, 988: 0x88d3a5 a byte read, its 4-byte word apart by the byte after it) a byte or a half
+                    # read compared on its own size only
+                    if p0[t:t + sz] == q0[a:a + sz]:
+                        if t != a:
+                            moved.append((a, t))
+                        continue
                 if t != a and not apart(wf, a):
                     moved.append((a, t))  # the same value at its twin in PCSX2's heap: not apart
                     continue
@@ -1230,7 +1240,9 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                     near = [b - x for x, b in moved if abs(x - a) < HEAP_OBJECT]
                     if near:
                         d = max(set(near), key=near.count)
-                        if a + d + 4 <= len(p0) and not same_but_float_bits(p0[a + d:a + d + 4], q0[a:a + 4]):
+                        n = read_size.get(a, 4)
+                        if a + d + 4 <= len(p0) and (p0[a + d:a + d + n] == q0[a:a + n] if n < 4 else
+                                                     not same_but_float_bits(p0[a + d:a + d + 4], q0[a:a + 4])):
                             moved.append((a, a + d))
                             continue
                 inputs.append((first_apart(a, wf) or wf, a, word(p0, t), word(q0, a)))
