@@ -912,6 +912,33 @@ def events_beside(args, game, script_path, lines):
         gap = d
     if shown == 0:
         lines.append('    every paired disc read at the same distance: no load came at another time')
+    # (20/12, A1e) the requests to the IOP (RPC calls: sounds, files, the pad, the card) the same way, by function
+    # number and send size: PCSX2's SIF1 transfers whose command is an RPC call (0x8000000a), the port's calls
+    p_rpc = []
+    for l in open(path, errors='replace'):
+        m = re.match(r'frame (\d+) dma-out sif1 addr 0x[0-9a-f]+ size \d+ words((?: [0-9a-f]{8})+)', l)
+        if m:
+            w = [int(x, 16) for x in m.group(2).split()]
+            if len(w) >= 10 and w[2] == 0x8000000A:
+                p_rpc.append((int(m.group(1)), w[8], w[9]))
+    q_rpc = [(int(m.group(4)), int(m.group(2)), int(m.group(3))) for m in
+             (re.search(r'event rpc sid 0x([0-9a-f]+) fno (\d+) ssize (\d+) frame (\d+)', l)
+              for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
+    lines.append(f'EVENTS: requests to the IOP: PCSX2 {len(p_rpc)}, the port {len(q_rpc)}')
+    j, gap, shown = 0, None, 0
+    for qf, fno, size in q_rpc:
+        k = next((i for i in range(j, min(len(p_rpc), j + 64)) if p_rpc[i][1:] == (fno, size)), None)
+        if k is None:
+            continue
+        j = k + 1
+        d = p_rpc[k][0] - qf
+        if gap is not None and d != gap and shown < 8:
+            lines.append(f'    request fno {fno} ({size} bytes): the port\'s frame {qf}, PCSX2\'s vsync {p_rpc[k][0]}: '
+                         f'{d - gap:+d} frame(s) from the requests before it on one side')
+            shown += 1
+        gap = d
+    if shown == 0 and q_rpc and p_rpc:
+        lines.append('    every paired request at the same distance')
 
 
 def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap_same=None):
