@@ -898,7 +898,9 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
                 has_reads = True
                 cur.append((a & 0x1FFFFFF, size, v, vs))
             elif addr <= (a & 0x1FFFFFF) < addr + 4:
-                if found is None and (pcsx2_after is None or v == pcsx2_after):
+                # (20/12, A001: the first such store at vsync 5213, before the loads' window: none paired) only a store
+                # with loads logged before it
+                if found is None and cur and (pcsx2_after is None or v == pcsx2_after):
                     # (20/12, 999994: the last such store taken, frames later) the first store giving the value PCSX2
                     # has after the frame: the one that set it apart
                     found = (vs, list(cur))

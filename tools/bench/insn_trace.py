@@ -38,6 +38,37 @@ def chop(x):
     return n
 
 
+def ps2_add(a, b):
+    """The PS2's float add (a and b as bits) as PCSX2 gives it (20/12, 999997: 8 of 8 "neither" cases): the operands
+    aligned with one guard bit (the smaller one's lower bits dropped), summed, then cut toward zero. Bits, or None."""
+    g = 1
+
+    def parts(u):
+        e = (u >> 23) & 0xFF
+        return u >> 31, e, ((u & 0x7FFFFF) | (0x800000 if e else 0)) << g
+    sa, ea, ma = parts(a)
+    sb, eb, mb = parts(b)
+    if ea == 0 or eb == 0 or ea == 255 or eb == 255:
+        return None
+    if ea < eb or (ea == eb and ma < mb):
+        sa, ea, ma, sb, eb, mb = sb, eb, mb, sa, ea, ma
+    d = ea - eb
+    mb = mb >> d if d < 40 else 0
+    m = ma + mb if sa == sb else ma - mb
+    if m == 0:
+        return 0
+    e, top = ea, 0x800000 << g
+    while m >= top * 2:
+        m >>= 1
+        e += 1
+    while m < top:
+        m <<= 1
+        e -= 1
+    if e <= 0 or e >= 255:
+        return None
+    return (sa << 31) | (e << 23) | ((m >> g) & 0x7FFFFF)
+
+
 def exact(name, a, b, acc):
     """The operation's value in float64 (products and sums of float32 values exact or nearly), None if not one."""
     if name in ('add.s', 'adda.s'):
@@ -83,6 +114,11 @@ def analyze(path, limit=12):
             continue
         got = nxt[3] if name.endswith('a.s') else nxt[4][fd]
         n_, c_ = nearest(x), chop(x)
+        if name in ('add.s', 'sub.s', 'adda.s', 'suba.s'):
+            p_ = ps2_add(fpr[fs], fpr[ft] ^ (0x80000000 if name.startswith('sub') else 0))
+            if p_ is not None:
+                counts['ps2'] = counts.get('ps2', 0) + (got == p_)
+                counts['adds'] = counts.get('adds', 0) + 1
         if got == n_ and got == c_:
             counts['both'] += 1
             continue
@@ -92,10 +128,14 @@ def analyze(path, limit=12):
             odd.append(f'    {name} at 0x{pc:08x} (PCSX2 frame {f}): f{fs} {fpr[fs]:08x}, f{ft} {fpr[ft]:08x}'
                        + (f', acc {acc:08x}' if name.startswith(('madd', 'msub')) else '')
                        + f': PCSX2 {got:08x}, to nearest {n_:08x}, toward zero {c_:08x} ({kind})')
+    adds, ps2 = counts.pop('adds', 0), counts.pop('ps2', 0)
     total = sum(counts.values())
     out = [f'PCSX2 TRACE: {len(rows)} instruction(s), {total} float operation(s) checked: the same either way '
            f'{counts["both"]}, rounded toward zero {counts["chop"]}, to nearest {counts["nearest"]}, '
            f'neither {counts["neither"]}']
+    if adds:
+        out.append(f'    additions and subtractions as the PS2 does them (one guard bit, then cut toward zero): {ps2} of '
+                   f'{adds} the same as PCSX2' + (': the port should add this way' if ps2 == adds else ''))
     if counts['chop'] and not counts['nearest'] and not counts['neither']:
         out.append('    PCSX2 rounds toward zero here: a port rounding to nearest differs exactly at these operations')
     return out + odd
