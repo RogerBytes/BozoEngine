@@ -14,6 +14,7 @@ WRITE8, WRITE16, WRITE32, WRITE64 = 4, 5, 6, 7
 VERSION, SAVE_STATE, LOAD_STATE, TITLE, ID, UUID, GAME_VERSION, STATUS = 8, 9, 10, 11, 12, 13, 14, 15
 # The bench's own PCSX2 (RogerBytes/pcsx2, branch bench-pine, 20/12/2026): whole memory through a file, exact frames
 BENCH_DUMP_RAM, BENCH_LOAD_RAM, BENCH_FRAME_ADVANCE, BENCH_FRAME_COUNT = 0x20, 0x21, 0x22, 0x23
+BENCH_DUMP_SCRATCH = 0x36
 BENCH_SAVE_STATE_FILE, BENCH_LOAD_STATE_FILE = 0x24, 0x25
 BENCH_WATCH, BENCH_WATCH_CLEAR, BENCH_WATCH_PC, BENCH_WATCH_READ = 0x2C, 0x2D, 0x2E, 0x2F
 BENCH_PAD, BENCH_SNAPSHOT = 0x26, 0x27
@@ -69,6 +70,10 @@ class Pine:
 
     def frame_advance(self, n=1):
         self._call(BENCH_FRAME_ADVANCE, struct.pack('<I', n))
+
+    def dump_scratch(self, path):
+        """(20/12, A1d) the EE's scratchpad (16 KB) to path (the bench PCSX2's op 0x36)."""
+        self._call(BENCH_DUMP_SCRATCH, self._path(path))
 
     def dump_ram(self, path):
         self._call(BENCH_DUMP_RAM, self._path(path))

@@ -1285,6 +1285,16 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                  f'(PCSX2\'s memory and the port\'s at each frame), {args.cause_depth} step(s) at most:')
     saved = list(getattr(args, 'port_env', None) or [])
     seen = set()
+    try:  # (20/12, A1d) the scratchpad at the asked frame on both sides: a difference there is not in the dumps above
+        sp = open(os.path.join(pcsx2_run, 'ram', f'pcsx2_scratch_{frame}.bin'), 'rb').read()
+        sq = open(os.path.join(port_run, 'ram', f'scratch_{frame - 1}.bin'), 'rb').read()
+        apart_s = [i for i in range(0, min(len(sp), len(sq)), 4) if sp[i:i + 4] != sq[i:i + 4]]
+        lines.append(f'CAUSE: the scratchpad at {frame}: ' + ('the same on both sides' if not apart_s else
+                     f'{len(apart_s)} word(s) apart, first ' + ', '.join(
+                         f'0x{0x70000000 + i:x} (PCSX2 {sp[i:i + 4][::-1].hex()}, the port {sq[i:i + 4][::-1].hex()})'
+                         for i in apart_s[:6])))
+    except OSError:
+        pass
     time_words = set(timer_words)
     for ln in state_lines(game):  # (20/12, 0-cause-first-4d9910-1366: 0x473e10, the vertical blanks since the boot)
         parts = ln.split()
@@ -1353,6 +1363,24 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 break
             if f0 == lo:
                 p, q = mems(lo)
+                # (20/12, A1e) a count of time not in state.txt: +1 a frame on both sides through the window, the two
+                # a constant apart: the frames each side took, not a computation
+                steps = []
+                for f in range(lo, min(lo + 8, frame)):
+                    a1, b1 = mems(f)
+                    a2, b2 = mems(f + 1)
+                    if None in (a1, b1, a2, b2):
+                        break
+                    steps.append((word(a2, twin(f + 1, addr)) - word(a1, twin(f, addr)), word(b2, addr) - word(b1, addr),
+                                  word(a1, twin(f, addr)) - word(b1, addr)))
+                if len(steps) >= 4 and all(sp == sq and sp in (1, 2) for sp, sq, _ in steps) \
+                        and len({d for _, _, d in steps}) == 1:
+                    lines.append(f'CAUSE {level}: 0x{addr:x} goes up {steps[0][0]} a frame on both sides, '
+                                 f'{steps[0][2]} apart all along: a count of time (not in state.txt), the difference '
+                                 f'from the frames each side took to get here, not a computation: stopped (to add to '
+                                 f'state.txt as a timer)')
+                    args._cause_time_root = addr
+                    break
                 lines.append(f'CAUSE {level}: 0x{addr:x} already apart at the window\'s start ({lo}: PCSX2 '
                              f'{word(p, addr):08x}, the port {word(q, addr):08x}): older than the window, to trace again '
                              f'with --cause 0x{addr:x}@{lo} from an earlier checkpoint')
@@ -4936,6 +4964,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     os.makedirs(os.path.join(run, 'ram'), exist_ok=True)
                     with open(os.path.join(run, 'ram', f'pcsx2_at_{port_frame}.bin'), 'wb') as fh:
                         fh.write(pine.read_block(0, 32 * 1024 * 1024))
+                    try:  # (20/12, A1d) its scratchpad beside it (a PCSX2 of the fork from 5eac383 on)
+                        pine.dump_scratch(os.path.join(run, 'ram', f'pcsx2_scratch_{port_frame}.bin'))
+                    except (OSError, RuntimeError):
+                        pass
                     lines.append(f'PCSX2\'s memory at the port\'s frame {port_frame} (its {now}): '
                                  f'ram/pcsx2_at_{port_frame}.bin, the port\'s: ram/ram_{port_frame - 1}.bin of run 2')
                     # its picture too only when asked (--dump-shots): shot() plays a frame (17/12, tests 683, 684, 694,

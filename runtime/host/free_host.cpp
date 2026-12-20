@@ -1203,6 +1203,13 @@ namespace bozo::host
             }
             std::fprintf(stderr, "[bench] ram frame %llu (asked %llu): %s%s\n", static_cast<unsigned long long>(stats_.frames),
                          static_cast<unsigned long long>(asked), name.c_str(), written ? "" : " NOT WRITTEN");
+            // (20/12, A1d) the scratchpad (16 KB) beside it: scratch_<frame>.bin, set beside PCSX2's (its PINE op 0x36)
+            const std::string sname = std::format("{}scratch_{}.bin", dir && *dir ? std::string(dir) + "/" : std::string(), asked);
+            if (std::FILE *f = std::fopen(sname.c_str(), "wb"))
+            {
+                std::fwrite(d_->runtime().memory.scratchpad(), 1, 0x4000, f);
+                std::fclose(f);
+            }
         }
         if (stopRequested_.load(std::memory_order_relaxed))
         {
