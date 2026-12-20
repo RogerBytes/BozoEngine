@@ -1554,8 +1554,24 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                                 f'value): stopped' if late else
                                 ': a DMA, the IOP or a load wrote it in one of the two, or PCSX2 alone wrote it: stopped'))
                 break
-            fn, caller = int(writes[-1].group(4), 16), writes[-1].group(5)
-            last_v = int(writes[-1].group(3), 16) & 0xFFFFFFFF
+            # (20/12, A041: 0x4ba0d8's byte 0x4ba0da set to 1 by 0x1b2160 from 0x1d6028, then byte 0x4ba0db written 0:
+            # the last write taken as the word's value, "changed by no function") byte writes laid over the word as the
+            # frame began, in order; the writer the last one to touch the bytes apart at the frame's end
+            def lay(start, ws):
+                b = bytearray(start.to_bytes(4, 'little'))
+                for m in ws:
+                    a, n, v = int(m.group(1), 16), int(m.group(2)), int(m.group(3), 16)
+                    for k in range(n):
+                        if addr <= a + k < addr + 4:
+                            b[a + k - addr] = (v >> (8 * k)) & 0xFF
+                return int.from_bytes(b, 'little')
+            last_v = lay(word(q0, addr), writes) if q0 is not None else int(writes[-1].group(3), 16) & 0xFFFFFFFF
+            apart_b = [k for k in range(4) if p1 is not None and q1 is not None
+                       and p1[twin(f0, addr) + k] != q1[addr + k]] or list(range(4))
+            touching = [m for m in writes if any(int(m.group(1), 16) <= addr + k < int(m.group(1), 16) + int(m.group(2))
+                                                 for k in apart_b)]
+            w_last = touching[-1] if touching else writes[-1]
+            fn, caller = int(w_last.group(4), 16), w_last.group(5)
             if q1 is not None and word(q1, addr) != last_v:
                 # (19/12, 914: the control's poke at 1400, after the game's own write of the frame) the port's word at
                 # the frame's end not the last value a function wrote: changed after, by no function of the game
