@@ -12,6 +12,9 @@ import time
 READ8, READ16, READ32, READ64 = 0, 1, 2, 3
 WRITE8, WRITE16, WRITE32, WRITE64 = 4, 5, 6, 7
 VERSION, SAVE_STATE, LOAD_STATE, TITLE, ID, UUID, GAME_VERSION, STATUS = 8, 9, 10, 11, 12, 13, 14, 15
+# The bench's own PCSX2 (RogerBytes/pcsx2, branch bench-pine, 20/12/2026): whole memory through a file, exact frames
+BENCH_DUMP_RAM, BENCH_LOAD_RAM, BENCH_FRAME_ADVANCE, BENCH_FRAME_COUNT = 0x20, 0x21, 0x22, 0x23
+BENCH_SAVE_STATE_FILE, BENCH_LOAD_STATE_FILE = 0x24, 0x25
 DEFAULT_SLOT = 28011
 STATUS_NAMES = {0: 'running', 1: 'paused', 2: 'shutdown'}
 
@@ -38,8 +41,42 @@ class Pine:
                                      '(is PINE on in its settings: Advanced, "Enable PINE"?)')
                 time.sleep(0.2)
 
+        self._bench = None
+
     def close(self):
         self.sock.close()
+
+    def has_bench(self):
+        """True when PCSX2 is the bench's own build (its opcodes answer); the stock one answers them as failed."""
+        if self._bench is None:
+            try:
+                self._call(BENCH_FRAME_COUNT)
+                self._bench = True
+            except RuntimeError:
+                self._bench = False
+        return self._bench
+
+    def _path(self, path):
+        data = os.path.abspath(path).encode()
+        return struct.pack('<I', len(data)) + data
+
+    def frame_count(self):
+        return struct.unpack('<I', self._call(BENCH_FRAME_COUNT)[:4])[0]
+
+    def frame_advance(self, n=1):
+        self._call(BENCH_FRAME_ADVANCE, struct.pack('<I', n))
+
+    def dump_ram(self, path):
+        self._call(BENCH_DUMP_RAM, self._path(path))
+
+    def load_ram(self, address, path):
+        self._call(BENCH_LOAD_RAM, struct.pack('<I', address) + self._path(path))
+
+    def save_state_file(self, path):
+        self._call(BENCH_SAVE_STATE_FILE, self._path(path))
+
+    def load_state_file(self, path):
+        self._call(BENCH_LOAD_STATE_FILE, self._path(path))
 
     def _recv(self, n):
         out = b''
@@ -61,6 +98,18 @@ class Pine:
     def read_block(self, address, size, batch=16384):
         """size bytes from address (both multiples of 8), read 8 bytes at a time, `batch` reads a message (PCSX2 takes
         messages up to 650000 bytes and answers up to 450000: 16384 reads are 81924 bytes, their answer 131077)."""
+        if size >= (1 << 20) and address == 0 and self.has_bench():
+            # (20/12) the bench's PCSX2: the whole memory written to a file at once, not 4096 messages
+            tmp = os.path.join(os.environ.get('XDG_RUNTIME_DIR') or '/tmp', f'sc3bench_ram_{os.getpid()}.bin')
+            try:
+                self.dump_ram(tmp)
+                with open(tmp, 'rb') as fh:
+                    return fh.read(size)
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
         out = bytearray()
         end = address + size
         start = address
