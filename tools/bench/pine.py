@@ -16,6 +16,7 @@ VERSION, SAVE_STATE, LOAD_STATE, TITLE, ID, UUID, GAME_VERSION, STATUS = 8, 9, 1
 BENCH_DUMP_RAM, BENCH_LOAD_RAM, BENCH_FRAME_ADVANCE, BENCH_FRAME_COUNT = 0x20, 0x21, 0x22, 0x23
 BENCH_SAVE_STATE_FILE, BENCH_LOAD_STATE_FILE = 0x24, 0x25
 BENCH_WATCH, BENCH_WATCH_CLEAR, BENCH_WATCH_PC, BENCH_WATCH_READ = 0x2C, 0x2D, 0x2E, 0x2F
+BENCH_PAD, BENCH_SNAPSHOT = 0x26, 0x27
 DEFAULT_SLOT = 28011
 STATUS_NAMES = {0: 'running', 1: 'paused', 2: 'shutdown'}
 
@@ -83,6 +84,10 @@ class Pine:
         """Every EE store into [address, address+size) logged to path ("frame F store PC ra RA watch START"),
         PCSX2 not paused (the bench's build)."""
         self._call(BENCH_WATCH, struct.pack('<II', address, size) + self._path(path))
+
+    def pad(self, port, bind, value):
+        """A pad binding set in PCSX2 at once (its DualShock2's input index, 0.0 to 1.0), as a press would."""
+        self._call(BENCH_PAD, struct.pack('<IIf', port, bind, float(value)))
 
     def watch_read(self, address, size, path):
         """Every EE load from [address, address+size) logged to path (the same file as the stores' watch)."""
@@ -164,3 +169,49 @@ class Pine:
 
     def game_id(self):
         return self._text(ID)
+
+
+# PCSX2's DualShock2 input indexes (pcsx2/SIO/Pad/PadDualshock2.h, Inputs)
+DS2_BIND = {'UP': 0, 'RIGHT': 1, 'DOWN': 2, 'LEFT': 3, 'TRIANGLE': 4, 'CIRCLE': 5, 'CROSS': 6, 'SQUARE': 7,
+            'SELECT': 8, 'START': 9, 'L1': 10, 'L2': 11, 'R1': 12, 'R2': 13, 'L3': 14, 'R3': 15}
+DS2_STICK = {0x00: (21, 19), 0x01: (18, 20), 0x03: (25, 23), 0x04: (22, 24)}  # axis: (negative's, positive's)
+
+
+class PinePad:
+    """(20/12) The game's pad through the bench PCSX2's PINE op: a press set on its CPU thread at once (the virtual
+    pad's events are read by PCSX2 0 or 1 frame later). What is not a DualShock2 input (GUIDE: the screenshot hotkey)
+    still goes through the virtual pad."""
+
+    def __init__(self, vpad, pine, port=0):
+        self.vpad, self.pine, self.port = vpad, pine, port
+        self.held = set()
+
+    def set(self, name, pressed):
+        name = name.upper()
+        if name in DS2_BIND:
+            self.pine.pad(self.port, DS2_BIND[name], 1.0 if pressed else 0.0)
+            (self.held.add if pressed else self.held.discard)(name)
+        else:
+            self.vpad.set(name, pressed)
+
+    def stick(self, axis, value):
+        if axis not in DS2_STICK:
+            return self.vpad.stick(axis, value)
+        neg, pos = DS2_STICK[axis]
+        self.pine.pad(self.port, neg, min(1.0, -value / 32768.0) if value < 0 else 0.0)
+        self.pine.pad(self.port, pos, min(1.0, value / 32767.0) if value > 0 else 0.0)
+
+    def tap(self, name, seconds=0.1):
+        import time
+        self.set(name, True)
+        time.sleep(seconds)
+        self.set(name, False)
+
+    def release_all(self):
+        for name in list(self.held):
+            self.set(name, False)
+        self.vpad.release_all()
+
+    def close(self):
+        self.release_all()
+        self.vpad.close()

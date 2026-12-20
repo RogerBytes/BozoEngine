@@ -2076,6 +2076,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                      and pine.has_bench()}
         if bench_ops['advance']:
             lines.append("the bench's PCSX2: frames advanced through its PINE op (exactly one each)")
+        if bench_ops['advance'] and not getattr(args, 'bench_vpad', False):
+            # (20/12) the game's presses through PINE too: set in PCSX2 at once, not read by it a frame later or not
+            import pine as pine_mod
+            pad = pine_mod.PinePad(pad, pine)
+            lines.append("the bench's PCSX2: the game's presses set through its PINE op")
         if getattr(args, 'cause', None) and getattr(args, 'bench_pcsx2', False) and pine.has_bench():
             # (20/12) --cause: the word's writers in PCSX2 too (its write watch, the store's pc and ra), to set beside
             # the port's
@@ -3645,7 +3650,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--pcsx2-watch', '--pcsx2-watch-read')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -4884,6 +4889,8 @@ def main():
                         help="with --bench-pcsx2: a range's loads in PCSX2 logged (only from pcs in the range if given)")
     parser.add_argument('--pcsx2-watch', metavar='ADDR:SIZE[:PCLO-PCHI]',
                         help="with --bench-pcsx2: a range's stores in PCSX2 logged (only from pcs in the range if given)")
+    parser.add_argument('--bench-vpad', action='store_true',
+                        help="with --bench-pcsx2: the game's presses still through the virtual pad (not its PINE op)")
     parser.add_argument('--bench-hotkeys', action='store_true',
                         help="with --bench-pcsx2: frames still advanced through the hotkey (not its PINE op)")
     parser.add_argument('--bench-pcsx2', action='store_true',
