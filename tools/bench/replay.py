@@ -892,7 +892,7 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
                 continue
             vs, kind, pc, a, size, v = int(m.group(1)), m.group(2), int(m.group(3), 16), int(m.group(4), 16), \
                 int(m.group(5)), int(m.group(6), 16)
-            if not fn <= pc < fn + 0x1000:
+            if kind == 'store' and not fn <= pc < fn + 0x1000:
                 continue
             if kind == 'load':
                 has_reads = True
@@ -906,7 +906,7 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
     if not has_reads:
         if level == 0 and getattr(args, 'bench_pcsx2', False) and not getattr(args, 'pcsx2_watch_read', None):
             argv = [x for x in sys.argv[1:] if x not in ('--cause-no-auto',)]
-            argv += ['--pcsx2-watch-read', f'0:2000000:{fn:x}-{fn + 0x1000:x}', '--cause-depth', '1', '--cause-no-auto']
+            argv += ['--pcsx2-watch-read', f'0:2000000:100000-400000@{wf}', '--cause-depth', '1', '--cause-no-auto']
             qname = f'0-cause-reads-{addr:x}-{wf}.cmd'
             qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
             try:
@@ -924,11 +924,8 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
     vs, pl = found
     ql = []
     for m in (cause_reads or []):
-        # (20/12, 999994: 16384 loads in the port, its callees' and the frame's before, beside PCSX2's 54) only the
-        # writer's own loads, as PCSX2's watch keeps them (pcs fn..fn+0x1000)
-        mb = re.search(r' by 0x([0-9a-f]+)', m.string)
-        if mb and not fn <= int(mb.group(1), 16) < fn + 0x1000:
-            continue
+        # (20/12, 999996: the writer's value computed in its callees, 0x11c... : none of the port's loads its own)
+        # every load before the write on both sides, PCSX2's watched over the frame only (--pcsx2-watch-read @FRAME)
         ql.append((int(m.group(1), 16) & 0x1FFFFFF, int(m.group(2)), int(m.group(3), 16)))
     out = [f'CAUSE {level}: the writer 0x{fn:x}\'s loads before its store of 0x{addr:x}: PCSX2 {len(pl)} (its vsync '
            f'{vs}), the port {len(ql)}; paired from the store back:']
@@ -2346,7 +2343,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 pine_retry(lambda: pine.watch(w_addr, 4, args._pcsx2_watch_log))
             except (RuntimeError, ValueError) as e:
                 lines.append(f"the bench's PCSX2: the cause word's write watch not set ({e})")
-        if getattr(args, 'pcsx2_watch_read', None) and getattr(args, 'bench_pcsx2', False) and pine.has_bench():
+        if (getattr(args, 'pcsx2_watch_read', None) and '@' not in args.pcsx2_watch_read
+                and getattr(args, 'bench_pcsx2', False) and pine.has_bench()):
             # (20/12) --pcsx2-watch-read ADDR:SIZE[:PCLO-PCHI]: a range's loads in PCSX2 (by the writer's pcs)
             try:
                 parts = args.pcsx2_watch_read.split(':')
@@ -4425,6 +4423,33 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         tstate['on'], tstate['done'] = False, True
                         import insn_trace
                         lines.extend(insn_trace.analyze(tstate['path']))
+                spec = getattr(args, 'pcsx2_watch_read', None)
+                if spec and '@' in spec and bench_ops.get('advance'):
+                    # (20/12, 999996) --pcsx2-watch-read ADDR:SIZE:PCLO-PCHI@FRAME: the loads watched over the port's
+                    # FRAME only (a whole run's would be hundreds of MB)
+                    r_spec, _, r_f = spec.partition('@')
+                    r_frame = int(r_f)
+                    rstate = args.__dict__.setdefault('_read_state', {})
+                    nxt_r = order[n + 1] if n + 1 < len(order) else 10 ** 9
+                    if not rstate.get('on') and not rstate.get('done') and (port_frame >= r_frame - 2
+                                                                           or nxt_r >= r_frame - 2):
+                        parts = r_spec.split(':')
+                        args._pcsx2_watch_log = getattr(args, '_pcsx2_watch_log', None) or os.path.join(
+                            run, 'pcsx2_watch.log')
+                        try:
+                            if len(parts) > 2:
+                                plo, _, phi = parts[2].partition('-')
+                                pine.watch_pc(int(plo, 16), int(phi, 16))
+                            pine.watch_read(int(parts[0], 16), int(parts[1], 16), args._pcsx2_watch_log)
+                            rstate['on'] = True
+                            lines.append(f"the bench's PCSX2: loads from {r_spec} logged from the port's frame "
+                                         f"{port_frame}")
+                        except RuntimeError as e:
+                            rstate['done'] = True
+                            lines.append(f"the bench's PCSX2: --pcsx2-watch-read not set ({e})")
+                    elif rstate.get('on') and port_frame >= r_frame + 2:
+                        pine.watch_clear()
+                        rstate['on'], rstate['done'] = False, True
                 if getattr(args, 'until', 0) and port_frame > args.until:
                     tstate = args.__dict__.get('_trace_state') or {}
                     if tstate.get('on'):  # (20/12, 999995) the trace read even when the run stops before its end
