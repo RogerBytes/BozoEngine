@@ -1245,6 +1245,22 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                                                      not same_but_float_bits(p0[a + d:a + d + 4], q0[a:a + 4])):
                             moved.append((a, a + d))
                             continue
+                if t == a and a >= static_end:
+                    # (20/12, 989: 0x89ab2f, a byte of an object PCSX2 has elsewhere, no moved input near it) the
+                    # port's 32 bytes around it looked for in PCSX2's memory nearby: found once, the same object there
+                    lo_b, hi_b = max(0, a - 16), a + 16
+                    ctx = q0[lo_b:hi_b]
+                    if ctx.count(0) < len(ctx) // 2:
+                        found, start = [], max(0, lo_b - MOVED_SPAN)
+                        while len(found) < 2:
+                            i = p0.find(ctx, start, min(len(p0), hi_b + MOVED_SPAN))
+                            if i < 0:
+                                break
+                            found.append(i)
+                            start = i + 1
+                        if len(found) == 1:
+                            moved.append((a, found[0] + (a - lo_b)))
+                            continue
                 inputs.append((first_apart(a, wf) or wf, a, word(p0, t), word(q0, a)))
             if moved:
                 lines.append(f'CAUSE {level}: {len(moved)} input(s) at another address in PCSX2\'s heap (its twin through the '
