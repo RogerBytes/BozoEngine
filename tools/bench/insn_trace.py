@@ -135,7 +135,7 @@ def analyze(path, limit=12):
            f'neither {counts["neither"]}']
     if adds:
         out.append(f'    additions and subtractions as the PS2 does them (one guard bit, then cut toward zero): {ps2} of '
-                   f'{adds} the same as PCSX2' + (': the port should add this way' if ps2 == adds else ''))
+                   f'{adds} the same as PCSX2' + (' (the port\'s FPU adds this way too: ops_fpu.h)' if ps2 == adds else ''))
     if counts['chop'] and not counts['nearest'] and not counts['neither']:
         out.append('    PCSX2 rounds toward zero here: a port rounding to nearest differs exactly at these operations')
     return out + odd
