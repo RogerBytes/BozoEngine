@@ -1003,7 +1003,16 @@ def events_beside(args, game, script_path, lines):
         qi = {}
         for i, x in enumerate(q_kon):
             qi.setdefault(keyed(x), i)
-        start = next(((i, qi[keyed(x)]) for i, x in enumerate(p_kon) if keyed(x) in qi), None)
+        # (20/12, A059: PCSX2's log from a checkpoint, the port's from the boot, the first shared sound a menu one
+        # played on both sides at other moments) the pairing with the longest run of the same sounds in order
+        start, best = None, -1
+        for i0 in range(min(len(p_kon), 40)):
+            for j0 in [j for j, x in enumerate(q_kon) if keyed(x) == keyed(p_kon[i0])][:200]:
+                n = 0
+                while i0 + n < len(p_kon) and j0 + n < len(q_kon) and keyed(p_kon[i0 + n]) == keyed(q_kon[j0 + n]):
+                    n += 1
+                if n > best:
+                    start, best = (i0, j0), n
         if start:
             i, j = start
             same = 0
