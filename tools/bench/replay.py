@@ -77,7 +77,7 @@ PHASE_WAIT_MAX = 900  # frames PCSX2 is played on alone at most to reach the por
 # before the next fight's intro at 4096 longer than 30 frames in PCSX2, the rest of the recording a few frames apart)
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 13  # raised by hand: every checkpoint dropped (19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
+CP_VERSION = 14  # raised by hand: every checkpoint dropped (20/12, 14: saved by A010, PCSX2 from the boot beside the port's passes from a state, out of step at the character select; 19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -2122,6 +2122,7 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
         # (20/12) the pass from the state before --resume-at, up to just past --until: what it would have given
         # before the state is not asked (nothing of the test reads it: PCSX2 starts at --resume-at too)
         state_file, card, at, before_screens = plan
+        args._port_plan_at = at if getattr(args, '_port_plan_at', None) is None else min(args._port_plan_at, at)
         if getattr(args, 'until', None):
             frames = min(frames, int(args.until) + 100)
         shots = [f for f in shots if f > at]
@@ -4172,6 +4173,20 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if cp['key'] == cp_key:
                     chosen = (f, cp)
                     break
+            p_at = getattr(args, '_port_plan_at', None)
+            if p_at is not None and (chosen is None or int(chosen[0]) <= p_at):
+                # (20/12, A010-A012: PCSX2 from the boot, the port's passes from its state at 3500: no pictures nor
+                # memories of the menus for PCSX2 to follow, stuck at the character select) the test made again with
+                # the port's passes whole
+                print(f'  (PCSX2 has no checkpoint past the port\'s state at {p_at}: the test made again with the '
+                      f'port\'s passes whole, --port-full)', flush=True)
+                try:
+                    pcsx2.terminate()
+                except Exception:
+                    pass
+                if probe.APPIMAGE == probe.BENCH_APPIMAGE:
+                    end_bench_pcsx2()
+                os.execv(sys.executable, [sys.executable] + sys.argv + ['--port-full'])
             if chosen is None:
                 lines.append(f'--resume-at {args.resume_at}: no checkpoint of these options at or before it: from the boot')
             else:
