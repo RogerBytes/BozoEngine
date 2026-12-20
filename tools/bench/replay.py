@@ -940,6 +940,36 @@ def events_beside(args, game, script_path, lines):
         gap = d
     if shown == 0 and q_rpc and p_rpc:
         lines.append('    every paired request at the same distance')
+    # (20/12, E13) what the game sends to draw: each GIF (drawings, textures) and VIF1 (models) transfer's digest, in
+    # order on both sides from the first one they share; the first that differs, with its frames
+    for kind in ('draw', 'texture'):
+        p_x = [(int(m.group(1)), m.group(2), int(m.group(3)), m.group(4)) for m in
+               (re.match(r'frame (\d+) %s (\w+) qwords (\d+)(?: tags \d+)? hash ([0-9a-f]+)' % kind, l)
+                for l in open(path, errors='replace')) if m]
+        q_x = [(int(m.group(4)), m.group(1), int(m.group(2)), m.group(3)) for m in
+               (re.search(r'event %s (\w+) qwords (\d+)(?: tags \d+)? hash ([0-9a-f]+) frame (\d+)' % kind, l)
+                for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
+        name = 'drawings and models sent (GIF, VIF1)' if kind == 'draw' else 'textures sent (GIF image transfers)'
+        lines.append(f'EVENTS: {name}: PCSX2 {len(p_x)}, the port {len(q_x)}')
+        if not p_x or not q_x:
+            continue
+        q_index = {}
+        for i, x in enumerate(q_x):
+            q_index.setdefault((x[1], x[3]), i)
+        start = next(((i, q_index[(x[1], x[3])]) for i, x in enumerate(p_x) if (x[1], x[3]) in q_index), None)
+        if start is None:
+            lines.append('    none the same on both sides (another game state, or the digests not comparable)')
+            continue
+        i, j = start
+        same = 0
+        while i < len(p_x) and j < len(q_x) and (p_x[i][1], p_x[i][3]) == (q_x[j][1], q_x[j][3]):
+            i, j, same = i + 1, j + 1, same + 1
+        if i < len(p_x) and j < len(q_x):
+            lines.append(f'    {same} the same in order from PCSX2\'s vsync {p_x[start[0]][0]} / the port\'s frame '
+                         f'{q_x[start[1]][0]}; then apart: PCSX2 {p_x[i][1]} {p_x[i][2]} qwords at its vsync {p_x[i][0]}, '
+                         f'the port {q_x[j][1]} {q_x[j][2]} qwords at its frame {q_x[j][0]}')
+        else:
+            lines.append(f'    {same} the same in order, to the end of one side')
 
 
 def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap_same=None):
