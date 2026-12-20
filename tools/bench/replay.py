@@ -981,6 +981,31 @@ def events_beside(args, game, script_path, lines):
                      f'the port {len(q_clock)} (first {q_clock[0] if q_clock else "-"})'
                      + ('' if not p_clock or not q_clock or p_clock[0] == q_clock[0] else
                         ': not the same date (PCSX2\'s clock to set as the port\'s: EmuCore/ManuallySetRealTimeClock)'))
+    # (20/12, E13) the sound: each voice started (core, voice, pitch; its sound's start told), both sides in order
+    p_kon = [(int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(5), 16), int(m.group(4), 16)) for m in
+             (re.match(r'frame (\d+) keyon core (\d+) voice (\d+) start 0x([0-9a-f]+) pitch 0x([0-9a-f]+)', l)
+              for l in open(path, errors='replace')) if m]
+    q_kon = [(int(m.group(5)), int(m.group(1)), int(m.group(2)), int(m.group(4), 16), int(m.group(3), 16)) for m in
+             (re.search(r'event keyon core (\d+) voice (\d+) start 0x([0-9a-f]+) pitch 0x([0-9a-f]+) frame (\d+)', l)
+              for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
+    lines.append(f'EVENTS: voices started (the sound): PCSX2 {len(p_kon)}, the port {len(q_kon)}')
+    if p_kon and q_kon:
+        keyed = lambda x: (x[1], x[2], x[3])  # core, voice, pitch
+        qi = {}
+        for i, x in enumerate(q_kon):
+            qi.setdefault(keyed(x), i)
+        start = next(((i, qi[keyed(x)]) for i, x in enumerate(p_kon) if keyed(x) in qi), None)
+        if start:
+            i, j = start
+            same = 0
+            while i < len(p_kon) and j < len(q_kon) and keyed(p_kon[i]) == keyed(q_kon[j]):
+                i, j, same = i + 1, j + 1, same + 1
+            lines.append(f'    {same} the same in order (core, voice, pitch)' + (
+                f'; then apart: PCSX2 core {p_kon[i][1]} voice {p_kon[i][2]} pitch 0x{p_kon[i][3]:x} at its vsync '
+                f'{p_kon[i][0]}, the port core {q_kon[j][1]} voice {q_kon[j][2]} pitch 0x{q_kon[j][3]:x} at its frame '
+                f'{q_kon[j][0]}' if i < len(p_kon) and j < len(q_kon) else ', to the end of one side'))
+        else:
+            lines.append('    none the same on both sides')
     # (20/12, E13) what the game sends to draw: each GIF (drawings, textures) and VIF1 (models) transfer's digest, in
     # order on both sides from the first one they share; the first that differs, with its frames
     for kind in ('draw', 'texture'):

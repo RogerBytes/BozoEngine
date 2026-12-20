@@ -3,6 +3,8 @@
 //
 // The native sound mixer (bozo/audio/mixer.h; behaviour: docs/specs/libraries.md section 15.14).
 #include "bozo/audio/mixer.h"
+#include "bozo/ops_mem.h"
+#include <cstdio>
 #include "bozo/audio/meter.h"
 
 #include "bozo/audio/port_stream.h"
@@ -269,6 +271,12 @@ namespace bozo::audio
             if ((mask & (1u << index)) == 0u)
                 continue;
             Voice &voice = g.voices[index];
+            // PS2X_EVENT_LOG=1 (the bench, 20/12, E13): each voice started (core, voice, its sound's start, its
+            // pitch), set beside PCSX2's SPU2 (its fork's event log)
+            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            if (eventLog)
+                std::fprintf(stderr, "[bench] event keyon core %d voice %d start 0x%x pitch 0x%x frame %llu\n", group, index,
+                             voice.start, voice.pitch, static_cast<unsigned long long>(bozo::g_benchFrame));
             voice.phase = Voice::Phase::Attack;
             voice.level = 0;
             voice.envelopeCounter = 0u;
