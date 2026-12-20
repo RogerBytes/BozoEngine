@@ -2435,6 +2435,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 lines.append("the bench's PCSX2: held at each vsync by its lockstep (never paused and resumed)")
             except RuntimeError:
                 pass
+        try:  # the PCSX2 this test used (its commit: --pcsx2-version to use it again)
+            lines.append("the bench's PCSX2: " + open(os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')).read().strip())
+        except OSError:
+            pass
         if bench_ops['advance']:
             lines.append("the bench's PCSX2: frames advanced through its PINE op (exactly one each)")
         if bench_ops['advance'] and not getattr(args, 'bench_vpad', False):
@@ -4088,11 +4092,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
         _vals = ('--trace', '--trace-fn', '--cause', '--cause-window', '--cause-depth', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
-                 '--float-drift', '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin')
+                 '--float-drift', '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin', '--events')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin', '--events', '--pcsx2-version')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -5412,6 +5416,8 @@ def main():
     parser.add_argument('--clock-drift', type=int, default=589824, metavar='CYCLES',
                         help='EE cycles the clock runs ahead at each frame for --clock-check (default 589824, a tenth '
                              'of a frame)')
+    parser.add_argument('--pcsx2-version', metavar='SHA',
+                        help="with --bench-pcsx2: the bench PCSX2 of that commit (its release bench-<commit>), not the newest")
     parser.add_argument('--events', action='store_true',
                         help="with --bench-pcsx2: the disc's reads on both sides by frame, the first one at another "
                              "time told (a port pass of its own)")
@@ -5462,7 +5468,9 @@ def main():
     if getattr(args, 'bench_pcsx2', False):
         # (20/12, Harry: the newest build taken by itself) the fork's newest AppImage fetched when it is a new one
         import fetch_pcsx2
-        print(fetch_pcsx2.update(), flush=True)
+        # (20/12) --pcsx2-version SHA: a test made again with the PCSX2 an older one used (its release bench-<commit>)
+        args._pcsx2_line = fetch_pcsx2.update(sha=getattr(args, 'pcsx2_version', None))
+        print(args._pcsx2_line, flush=True)
         if not os.path.isfile(probe.BENCH_APPIMAGE):
             raise SystemExit(f"--bench-pcsx2: {probe.BENCH_APPIMAGE} missing (fetch_pcsx2.py)")
         probe.APPIMAGE = probe.BENCH_APPIMAGE

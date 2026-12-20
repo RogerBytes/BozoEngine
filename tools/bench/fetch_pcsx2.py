@@ -24,12 +24,13 @@ def get(url):
 RELEASE = 'https://github.com/RogerBytes/pcsx2/releases/download/bench-latest/'
 
 
-def update_release():
+def update_release(tag='bench-latest'):
     """(20/12: nightly.link answering 500 for a while, the new build never fetched) the bench-latest release's asset
     (CI publishes each bench-pine AppImage there): its commit read from pcsx2-bench.sha, the AppImage downloaded when
     it is a new one. A line for the report, or None when the release is not reachable."""
     try:
-        sha_now = get(RELEASE + 'pcsx2-bench.sha').decode().strip()
+        base = RELEASE.replace('/bench-latest/', f'/{tag}/')
+        sha_now = get(base + 'pcsx2-bench.sha').decode().strip()
     except OSError:
         return None
     out = os.path.join(HERE, 'pcsx2', 'pcsx2-bench.AppImage')
@@ -41,7 +42,7 @@ def update_release():
     except OSError:
         pass
     try:
-        data = get(RELEASE + 'pcsx2-bench.AppImage')
+        data = get(base + 'pcsx2-bench.AppImage')
     except OSError as e:
         return f"the bench's PCSX2: the release's AppImage not downloaded ({e}), the one there kept"
     os.makedirs(os.path.join(HERE, 'pcsx2'), exist_ok=True)
@@ -58,8 +59,9 @@ def update_release():
 def update(run=None, sha=None):
     """The newest AppImage of bench-pine (or of a run / commit) put in place if it is not the one already there;
     returns a line for the report. A failure to reach the builds keeps the AppImage already there."""
-    if not run and not sha:
-        line = update_release()
+    if not run:
+        # (20/12) the release: bench-latest, or a build's own (bench-<commit>, its first 9 digits) for --sha
+        line = update_release(f'bench-{sha[:9]}' if sha else 'bench-latest')
         if line is not None:
             return line
     listing = f'https://nightly.link/RogerBytes/pcsx2/actions/runs/{run}' if run else LISTING
