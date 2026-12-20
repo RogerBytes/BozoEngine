@@ -1733,6 +1733,10 @@ def state_lines(game):
         return []
 
 
+import threading
+PORT_CACHE_LOCK = threading.Lock()
+
+
 def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=(), accept=None):
     """port_replay_run, a pass kept (runs/<game>/port_cache.json) while the port's program, the recording and the
     pass's options are the same: the port gives the same pass each time (its memory the same to the byte), its
@@ -1763,9 +1767,14 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
         print(f'  (the port\'s pass kept: {hit["run"]})', flush=True)
         return hit['run'], [tuple(x) for x in hit['screens']]
     run, screens = port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames)
-    cache[key] = {'run': run, 'screens': [list(x) for x in screens]}
-    with open(cache_path, 'w') as fh:
-        json.dump(cache, fh)
+    with PORT_CACHE_LOCK:  # (20/12) passes made side by side: the cache read again and written one at a time
+        try:
+            cache = json.load(open(cache_path))
+        except (OSError, ValueError):
+            cache = {}
+        cache[key] = {'run': run, 'screens': [list(x) for x in screens]}
+        with open(cache_path, 'w') as fh:
+            json.dump(cache, fh)
     return run, screens
 
 
@@ -3455,7 +3464,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -4690,6 +4699,8 @@ def main():
     parser.add_argument('--clock-drift', type=int, default=589824, metavar='CYCLES',
                         help='EE cycles the clock runs ahead at each frame for --clock-check (default 589824, a tenth '
                              'of a frame)')
+    parser.add_argument('--serial-port', action='store_true',
+                        help="the port's passes one after the other (by default run 3 and its sync test side by side)")
     parser.add_argument('--no-sync-test', action='store_true', help="without the port's second pass of the match (sync test)")
     parser.add_argument('--no-why', action='store_true', help="at a stop, without the port's pass finding who wrote the word")
     parser.add_argument('--full', action='store_true',
@@ -5046,10 +5057,17 @@ def main():
         first = min(anchors[k][0] for k in match_screens)
         a, size = match_clock
         print('the port, run 3 (the match\'s clock) ...', flush=True)
+        watch3 = [(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words] + outside_timers + observe_watch
+        # (20/12, Harry: the tests faster) the sync test's pass made at the same time as run 3, side by side
+        sync_job = None
+        if not getattr(args, 'no_sync_test', False) and check_blocks and not getattr(args, 'serial_port', False):
+            import concurrent.futures
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+            sync_job = pool.submit(port_replay, args, game, script_path, end, shots, f'replay-{args.name}-3b',
+                                   watch=watch3, watch_frames=[(first - 4, end)])
+            pool.shutdown(wait=False)
         run3, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3',
-                              watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words] + outside_timers
-                              + observe_watch,
-                              watch_frames=[(first - 4, end)])
+                              watch=watch3, watch_frames=[(first - 4, end)])
         for f, found in ranges_by_frame(run3).items():
             if check_blocks:
                 check_values[f] = {b: found[b] for b, _ in check_blocks + outside_timers + observe_watch if b in found}
@@ -5063,10 +5081,11 @@ def main():
         # Sync test (GGPO's, 16/12): the port's match twice, the same blocks frame by frame, before PCSX2 is blamed
         if not getattr(args, 'no_sync_test', False) and check_blocks:
             print('the port, run 3 again (sync test) ...', flush=True)
-            run3b, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3b',
-                                   watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words] + outside_timers
-                                   + observe_watch,
-                                   watch_frames=[(first - 4, end)])
+            if sync_job is not None:
+                run3b, _ = sync_job.result()
+            else:
+                run3b, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3b',
+                                       watch=watch3, watch_frames=[(first - 4, end)])
             again = ranges_by_frame(run3b)
             first_apart = None
             for f in sorted(check_values):
