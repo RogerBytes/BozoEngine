@@ -1040,6 +1040,46 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
     return out
 
 
+def queue_earlier_cause(args, addr, frame, lines):
+    """(20/12, A016: the cause of 0x4ba354 at 3936 asked, PCSX2 apart from the port at 1291 already, its run stopped
+    at 1547: nothing to compare at 3936) the earliest difference of the run traced first, by itself, then the cause
+    asked again: two requests queued (0-cause-first-..., 0-cause-then-...)."""
+    if getattr(args, 'cause_no_auto', False):
+        return
+    first = None
+    for f, a, _, _ in NOTED_WORDS:  # the words noted on the way (one or two apart, everything else the same)
+        if f < frame and (first is None or f < first[0]):
+            first = (f, a)
+    diverged = getattr(args, '_diverged', None)
+    if diverged and diverged[1] < frame and getattr(args, '_diverged_words', None):
+        if first is None or diverged[1] - 1 < first[0]:
+            first = (diverged[1] - 1, args._diverged_words[0])
+    if first is None:
+        return
+    f, a = first
+    base = [x for x in sys.argv[1:]]
+    for opt in ('--pcsx2-watch-read', '--cause-twin', '--cause', '--resume-at', '--until'):
+        while opt in base:
+            j = base.index(opt)
+            del base[j:j + 2]
+    earlier = base + ['--cause', f'{a:x}@{f}', '--resume-at', str(max(0, f - 90)), '--until', str(f + 1)]
+    qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
+    first_name = f'0-cause-first-{a:x}-{f}.cmd'
+    then_name = f'0-cause-then-{addr:x}-{frame}.cmd'
+    try:
+        if os.path.exists(os.path.join(qdir, first_name.replace('.cmd', '.done'))):
+            return  # traced once already: not queued again
+        with open(os.path.join(qdir, first_name), 'w', encoding='utf-8') as fh:
+            fh.write('replay.py ' + ' '.join(earlier) + '\n')
+        if not os.path.exists(os.path.join(qdir, then_name.replace('.cmd', '.done'))):
+            with open(os.path.join(qdir, then_name), 'w', encoding='utf-8') as fh:
+                fh.write('replay.py ' + ' '.join(sys.argv[1:]) + '\n')
+        lines.append(f'CAUSE: PCSX2 apart from the port earlier than {frame} (0x{a:x} at {f}): that difference traced '
+                     f'first, by itself (queue/{first_name}), then 0x{addr:x} again (queue/{then_name})')
+    except OSError:
+        pass
+
+
 def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
     """--cause ADDR@FRAME (19/12, A1: the automatic tracing of a difference's cause, for any game): from a word apart at
     the port's frame FRAME, back to where the difference began. PCSX2's whole memory and the port's at every frame of a
@@ -1266,6 +1306,8 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                        'timing, sounds and reads, not on a computation)' if level == 0 and not apart(frame, addr) else
                        'a float\'s last bits only')
                 lines.append(f'CAUSE {level}: 0x{addr:x} not apart in the window ({why}): stopped')
+                if level == 0 and p_f is None:
+                    queue_earlier_cause(args, addr, frame, lines)
                 break
             if f0 == lo:
                 p, q = mems(lo)
