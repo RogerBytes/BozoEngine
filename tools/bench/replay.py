@@ -876,6 +876,44 @@ CAUSE_READS = 1500  # --cause: the loads before the write taken as its inputs (1
 STACK_FROM = 0x1F00000  # the game's stacks (SC3: sp near 0x1ff....), left out of the traces
 
 
+def events_beside(args, game, script_path, lines):
+    """(20/12) --events: the disc's reads in order on both sides (PCSX2's fork's event log, the port's PS2X_EVENT_LOG
+    pass), paired by their sector: the frame each came at; the first read whose distance from PCSX2's (vsyncs less the
+    port's frames) is not the one before it: a load that came at another time on one side."""
+    path = getattr(args, '_pcsx2_events', None)
+    if not path or not os.path.isfile(path):
+        lines.append('EVENTS: no PCSX2 event log (a build of the fork without it?)')
+        return
+    p_reads = [(int(m.group(1)), int(m.group(2)), int(m.group(3))) for m in
+               (re.match(r'frame (\d+) cdread lsn (\d+) sectors (\d+)', l) for l in open(path, errors='replace')) if m]
+    saved = list(getattr(args, 'port_env', None) or [])
+    args.port_env = saved + ['PS2X_EVENT_LOG=1']
+    try:
+        end = int(getattr(args, 'until', 0) or 0) + 50 or 10 ** 6
+        run_e, _ = port_replay_run(args, game, script_path, end, [], f'replay-{args.name}-events')
+    finally:
+        args.port_env = saved
+    q_reads = [(int(m.group(3)), int(m.group(1)), int(m.group(2))) for m in
+               (re.search(r'event cdread lsn (\d+) sectors (\d+) frame (\d+)', l)
+                for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
+    lines.append(f'EVENTS: disc reads: PCSX2 {len(p_reads)}, the port {len(q_reads)} (in the port\'s pass)')
+    # the port's reads matched to PCSX2's in order, by sector
+    j, gap, shown = 0, None, 0
+    for qf, lsn, n in q_reads:
+        k = next((i for i in range(j, len(p_reads)) if p_reads[i][1] == lsn), None)
+        if k is None:
+            continue
+        j = k + 1
+        d = p_reads[k][0] - qf
+        if gap is not None and d != gap and shown < 8:
+            lines.append(f'    disc read of sector {lsn} ({n}): the port\'s frame {qf}, PCSX2\'s vsync {p_reads[k][0]}: '
+                         f'{d - gap:+d} frame(s) from the reads before it on one side (a load later or sooner there)')
+            shown += 1
+        gap = d
+    if shown == 0:
+        lines.append('    every paired disc read at the same distance: no load came at another time')
+
+
 def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
     """(20/12) --cause with the bench's PCSX2: the loads its read watch logged for the writer (pcs fn..fn+0x1000) in
     the vsync where PCSX2 wrote the word (its value after the frame), up to that store, paired from the store back with
@@ -1988,7 +2026,7 @@ def port_resume_plan(args, game, script_path, name):
     # (20/12, Harry: the cause tracing's own passes too) its watch and trace passes (-cause-*) from the same states
     if (getattr(args, 'port_full', False) or not getattr(args, 'resume_at', None) or getattr(args, 'no_cache', False)
             or not name.startswith(f'replay-{args.name}')
-            or not (name.endswith(PORT_RESUME_PASSES) or '-cause-' in name)):
+            or not (name.endswith(PORT_RESUME_PASSES) or '-cause-' in name or name.endswith('-events'))):
         return None
     at = (args.resume_at - 60) // PORT_STATE_STEP * PORT_STATE_STEP
     if at < PORT_STATE_STEP:
@@ -2415,6 +2453,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 pine_retry(lambda: pine.watch(w_addr, 4, args._pcsx2_watch_log))
             except (RuntimeError, ValueError) as e:
                 lines.append(f"the bench's PCSX2: the cause word's write watch not set ({e})")
+        if getattr(args, 'events', False) and getattr(args, 'bench_pcsx2', False) and pine.has_bench():
+            # (20/12) --events: PCSX2's disc reads and DMA by frame (its fork's event log)
+            try:
+                args._pcsx2_events = os.path.join(run, 'pcsx2_events.txt')
+                pine_retry(lambda: pine.events(args._pcsx2_events))
+            except RuntimeError as e:
+                lines.append(f"the bench's PCSX2: its events not logged ({e})")
         if (getattr(args, 'pcsx2_watch_read', None) and '@' not in args.pcsx2_watch_read
                 and getattr(args, 'bench_pcsx2', False) and pine.has_bench()):
             # (20/12) --pcsx2-watch-read ADDR:SIZE[:PCLO-PCHI]: a range's loads in PCSX2 (by the writer's pcs)
@@ -4037,7 +4082,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin', '--events')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -5343,6 +5388,9 @@ def main():
     parser.add_argument('--clock-drift', type=int, default=589824, metavar='CYCLES',
                         help='EE cycles the clock runs ahead at each frame for --clock-check (default 589824, a tenth '
                              'of a frame)')
+    parser.add_argument('--events', action='store_true',
+                        help="with --bench-pcsx2: the disc's reads on both sides by frame, the first one at another "
+                             "time told (a port pass of its own)")
     parser.add_argument('--cause-twin', metavar='ADDR',
                         help="--cause: PCSX2's own address of the word (its heap laid out otherwise; given by the step "
                              "before)")
@@ -5976,6 +6024,8 @@ def main():
         trace_reads(args, game, script_path, lines, run_p, run2)
     if getattr(args, 'cause', None):
         trace_cause(args, game, script_path, lines, run_p, run2, timer_blocks)
+    if getattr(args, 'events', False):
+        events_beside(args, game, script_path, lines)
     if pad_word is not None and pad_trace:
         # The pad as the game saw it, both sides: its changes in order, and the frames between them (the same gaps:
         # each press reached the game at the same spacing; another gap: where the presses' timing went apart).

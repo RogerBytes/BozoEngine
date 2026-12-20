@@ -18,7 +18,7 @@ BENCH_SAVE_STATE_FILE, BENCH_LOAD_STATE_FILE = 0x24, 0x25
 BENCH_WATCH, BENCH_WATCH_CLEAR, BENCH_WATCH_PC, BENCH_WATCH_READ = 0x2C, 0x2D, 0x2E, 0x2F
 BENCH_PAD, BENCH_SNAPSHOT = 0x26, 0x27
 BENCH_LOCKSTEP, BENCH_STEP, BENCH_HELD = 0x30, 0x31, 0x32
-BENCH_TRACE, BENCH_TRACE_CLEAR = 0x33, 0x34
+BENCH_TRACE, BENCH_TRACE_CLEAR, BENCH_EVENTS = 0x33, 0x34, 0x35
 DEFAULT_SLOT = 28011
 STATUS_NAMES = {0: 'running', 1: 'paused', 2: 'shutdown'}
 
@@ -94,6 +94,11 @@ class Pine:
     def trace(self, lo, hi, f0, f1, path):
         """Each instruction in [lo, hi) logged to path before it runs, PCSX2's frames f0 to f1."""
         self._call(BENCH_TRACE, struct.pack('<IIII', lo, hi, f0, f1) + self._path(path))
+
+    def events(self, path):
+        """The bench's events (disc reads, DMA into EE RAM) by frame to path; '' ends them."""
+        data = os.path.abspath(path).encode() if path else b''
+        self._call(BENCH_EVENTS, struct.pack('<I', len(data)) + data)
 
     def trace_clear(self):
         self._call(BENCH_TRACE_CLEAR)

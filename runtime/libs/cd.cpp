@@ -4,8 +4,11 @@
 #include "bozo/libs/libraries.h"
 
 #include "bozo/ee/dispatcher.h"
+#include "bozo/ops_mem.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <vector>
@@ -369,9 +372,20 @@ namespace bozo::libs
 
         // sceCdRead(lbn, sectors, buffer, mode): the sectors are in the buffer when it returns, after a drive's time;
         // 1 (0 when the disc cannot be read).
+        // PS2X_EVENT_LOG=1 (the bench, 20/12): each disc read logged with its frame, set beside PCSX2's
+        // (its fork's event log) to tell which load came a frame apart
+        void benchCdEvent(uint32_t lbn, uint32_t n)
+        {
+            static const bool on = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            if (on)
+                std::fprintf(stderr, "[bench] event cdread lsn %u sectors %u frame %llu\n", lbn, n,
+                             static_cast<unsigned long long>(bozo::g_benchFrame));
+        }
+
         void read(Libraries &l, Guest &g)
         {
             const uint32_t lbn = g.arg(0), n = g.arg(1), to = g.arg(2);
+            benchCdEvent(lbn, n);
             readEnds(l, g, sectorsTo(l, g, lbn, n, to), lbn, n);
         }
 
@@ -380,6 +394,7 @@ namespace bozo::libs
         void readIop(Libraries &l, Guest &g)
         {
             const uint32_t lbn = g.arg(0), n = g.arg(1), to = g.arg(2);
+            benchCdEvent(lbn, n);
             std::vector<uint8_t> data;
             const bool ok = l.sif.transfer && sectors(l, lbn, n, data);
             if (ok)
