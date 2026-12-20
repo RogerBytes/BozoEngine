@@ -5331,6 +5331,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                       end='', flush=True)
         except Diverged as e:
             at, d = e.args
+            tstate = args.__dict__.get('_trace_state') or {}
+            if tstate.get('on'):  # (20/12, A046: the trace never read, the run stopped at the word's difference)
+                try:
+                    pine.trace_clear()
+                except RuntimeError:
+                    pass
+                tstate['on'], tstate['done'] = False, True
+                import insn_trace
+                lines.extend(insn_trace.analyze(tstate['path']))
             os.makedirs(os.path.join(run, 'ram'), exist_ok=True)
             with open(os.path.join(run, 'ram', f'pcsx2_diverged_{at}.bin'), 'wb') as fh:
                 fh.write(pine.read_block(0, 32 * 1024 * 1024))
