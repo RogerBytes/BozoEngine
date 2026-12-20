@@ -21,15 +21,15 @@ def get(url):
         return r.read()
 
 
-RELEASE = 'https://github.com/RogerBytes/pcsx2/releases/download/bench-latest/'
+RELEASE = 'https://github.com/RogerBytes/pcsx2/releases/latest/download/'  # the newest build's release (20/12)
 
 
-def update_release(tag='bench-latest'):
+def update_release(tag=None):
     """(20/12: nightly.link answering 500 for a while, the new build never fetched) the bench-latest release's asset
     (CI publishes each bench-pine AppImage there): its commit read from pcsx2-bench.sha, the AppImage downloaded when
     it is a new one. A line for the report, or None when the release is not reachable."""
     try:
-        base = RELEASE.replace('/bench-latest/', f'/{tag}/')
+        base = RELEASE if tag is None else f'https://github.com/RogerBytes/pcsx2/releases/download/{tag}/'
         sha_now = get(base + 'pcsx2-bench.sha').decode().strip()
     except OSError:
         return None
@@ -61,7 +61,7 @@ def update(run=None, sha=None):
     returns a line for the report. A failure to reach the builds keeps the AppImage already there."""
     if not run:
         # (20/12) the release: bench-latest, or a build's own (bench-<commit>, its first 9 digits) for --sha
-        line = update_release(f'bench-{sha[:9]}' if sha else 'bench-latest')
+        line = update_release(f'bench-{sha[:9]}' if sha else None)
         if line is not None:
             return line
     listing = f'https://nightly.link/RogerBytes/pcsx2/actions/runs/{run}' if run else LISTING
