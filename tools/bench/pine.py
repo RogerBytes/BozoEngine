@@ -219,14 +219,34 @@ class PinePad:
     pad's events are read by PCSX2 0 or 1 frame later). What is not a DualShock2 input (GUIDE: the screenshot hotkey)
     still goes through the virtual pad."""
 
-    def __init__(self, vpad, pine, port=0):
+    # (20/12, A013: a D-pad direction's release made on its axis's first name only, as the virtual pad's hat had it:
+    # the other one left down in PCSX2) a direction pressed releases its opposite, a release releases both
+    OPPOSITE = {'UP': 'DOWN', 'DOWN': 'UP', 'LEFT': 'RIGHT', 'RIGHT': 'LEFT'}
+
+    def __init__(self, vpad, pine, port=0, log=None):
         self.vpad, self.pine, self.port = vpad, pine, port
         self.held = set()
+        self.log = open(log, 'a') if log else None  # each op with PCSX2's frame (pad_ops.txt)
+
+    def _pad(self, name, value):
+        self.pine.pad(self.port, DS2_BIND[name], value)
+        if self.log:
+            try:
+                f = self.pine.frame_count()
+            except (OSError, RuntimeError):
+                f = -1
+            self.log.write(f'{f} {name} {value:g}\n')
+            self.log.flush()
 
     def set(self, name, pressed):
         name = name.upper()
         if name in DS2_BIND:
-            self.pine.pad(self.port, DS2_BIND[name], 1.0 if pressed else 0.0)
+            if name in self.OPPOSITE:
+                other = self.OPPOSITE[name]
+                if pressed or other in self.held:
+                    self._pad(other, 0.0)
+                    self.held.discard(other)
+            self._pad(name, 1.0 if pressed else 0.0)
             (self.held.add if pressed else self.held.discard)(name)
         else:
             self.vpad.set(name, pressed)
