@@ -1898,6 +1898,11 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
         print(f'  (the port\'s pass kept: {hit["run"]})', flush=True)
         return hit['run'], [tuple(x) for x in hit['screens']]
     run, screens = port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames)
+    if '-cause-' in name or name.endswith('-analysis'):
+        # (20/12, 996: the record's passes made again each test) a trace's one-time passes kept out of the cache:
+        # its CACHE_KEEP places hold the passes every test of a record asks again (runs 1, 2, 3, 3b, 5), not
+        # those that pushed them out
+        return run, screens
     with PORT_CACHE_LOCK:  # (20/12) passes made side by side: the cache read again and written one at a time
         try:
             cache = json.load(open(cache_path))
