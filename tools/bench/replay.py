@@ -1157,13 +1157,26 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             lines.append(f'CAUSE: PCSX2\'s stores into {args.pcsx2_watch}: {len(at)} address(es); ' + ', '.join(
                 f'0x{a:x} (pc 0x{v[-1][1]:x}, last value 0x{v[-1][2]:08x}, {len(v)} time(s))'
                 for a, v in sorted(at.items())[:24]))
+        t_addr = int(args.cause_twin, 16) if getattr(args, 'cause_twin', None) else addr
+        dmas = collections.Counter()
+        dma_last = {}
+        for ln in open(wlog, errors='replace'):
+            m = re.match(r'frame (\d+) dma (\S+) addr 0x([0-9a-f]+) size (\d+)', ln)
+            if m and int(m.group(3), 16) <= t_addr < int(m.group(3), 16) + int(m.group(4)):
+                dmas[m.group(2)] += 1
+                dma_last[m.group(2)] = int(m.group(1))
+        if dmas:
+            # (20/12) a copy by the hardware, not a store of the game: the IOP's data (SIF0: a file read, the pad, the
+            # memory card, the sound), the scratchpad's
+            lines.append(f'CAUSE: 0x{addr:x} copied in PCSX2 by DMA (not by the game\'s code): ' + ', '.join(
+                f'{ch} {n} time(s) (last at its vsync {dma_last[ch]})' for ch, n in dmas.most_common()))
         if by:
             lines.append(f'CAUSE: 0x{addr:x} written in PCSX2 (its write watch, the whole run) by: ' + ', '.join(
                 f'pc 0x{pc:08x} ra 0x{ra:08x} {n} time(s) (last at its vsync {last[(pc, ra)]})'
                 for (pc, ra), n in by.most_common(6)))
-        else:
-            lines.append(f'CAUSE: 0x{addr:x} never written in PCSX2 over the run (its write watch): a DMA, the IOP '
-                         'or a load, or the CPU not writing it there')
+        elif not dmas:
+            lines.append(f'CAUSE: 0x{addr:x} never written in PCSX2 over the run (its write watch, DMA included): '
+                         'set before the run, or not at this address there')
     lines.append(f'CAUSE: from 0x{addr:x} apart at the port\'s frame {frame}, back through the window {lo}-{frame} '
                  f'(PCSX2\'s memory and the port\'s at each frame), {args.cause_depth} step(s) at most:')
     saved = list(getattr(args, 'port_env', None) or [])
