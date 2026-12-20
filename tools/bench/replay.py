@@ -924,11 +924,16 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
         return [f'CAUSE {level}: PCSX2\'s loads by 0x{fn:x} logged, but no store of 0x{addr:x} by it with its value '
                 'after the frame: not set beside the port\'s']
     vs, pl = found
+    # (20/12, A002: the pairs parted at the 9th load, a stack read in PCSX2 beside the port's read of the kernel's 0x24)
+    # the kernel's memory and the stack left out on both sides: the BIOS's code and the stacks are not the same calls
+    pl = [x for x in pl if KERNEL_END <= x[0] < STACK_FROM]
     ql = []
     for m in (cause_reads or []):
         # (20/12, 999996: the writer's value computed in its callees, 0x11c... : none of the port's loads its own)
         # every load before the write on both sides, PCSX2's watched over the frame only (--pcsx2-watch-read @FRAME)
-        ql.append((int(m.group(1), 16) & 0x1FFFFFF, int(m.group(2)), int(m.group(3), 16)))
+        a_q = int(m.group(1), 16) & 0x1FFFFFF
+        if KERNEL_END <= a_q < STACK_FROM:
+            ql.append((a_q, int(m.group(2)), int(m.group(3), 16)))
     out = [f'CAUSE {level}: the writer 0x{fn:x}\'s loads before its store of 0x{addr:x}: PCSX2 {len(pl)} (its vsync '
            f'{vs}), the port {len(ql)}; paired from the store back:']
     diffs = 0
@@ -936,6 +941,8 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
         pa, ps, pv, _ = pl[-k]
         qa, qs, qv = ql[-k]
         mask = 0xFFFFFFFF if min(ps, qs) >= 4 else (1 << (8 * min(ps, qs))) - 1
+        if ps == qs and (pv & mask) != (qv & mask) and all(0x100000 <= v < 0x2000000 for v in (pv & mask, qv & mask)):
+            continue  # two pointers (the heaps laid out otherwise): not a difference
         if (pv & mask) != (qv & mask) or ps != qs:
             diffs += 1
             if diffs <= 12:
