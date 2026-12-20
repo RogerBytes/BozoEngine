@@ -1212,6 +1212,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                     lines.append(f'CAUSE {level}: the value came from the call before the label (0x{fn - 8:x}: jal '
                                  f'0x{callee:x}); that function\'s reads (0x{callee:x}-0x{end_c + 4:x}) taken too')
             inputs, moved = [], []
+            cand = []
             for a in sorted(reads):
                 if a >= STACK_FROM or a in timer_words or a == addr or p0 is None or a + 4 > len(p0):
                     continue
@@ -1220,7 +1221,19 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                     moved.append((a, t))  # the same value at its twin in PCSX2's heap: not apart
                     continue
                 if apart(wf, a):
-                    inputs.append((first_apart(a, wf) or wf, a, word(p0, t), word(q0, a)))
+                    cand.append((a, t))
+            # (20/12, 987: 0x88d38c..0x88d3a4 found 0x80 further in PCSX2, 0x88d3a5 next to them taken at its own
+            # address, apart, the chain then on it) an input with no twin of its own tried at the shift of the moved
+            # inputs near it (within HEAP_OBJECT), the same object read on both sides
+            for a, t in cand:
+                if t == a and a >= static_end:
+                    near = [b - x for x, b in moved if abs(x - a) < HEAP_OBJECT]
+                    if near:
+                        d = max(set(near), key=near.count)
+                        if a + d + 4 <= len(p0) and not same_but_float_bits(p0[a + d:a + d + 4], q0[a:a + 4]):
+                            moved.append((a, a + d))
+                            continue
+                inputs.append((first_apart(a, wf) or wf, a, word(p0, t), word(q0, a)))
             if moved:
                 lines.append(f'CAUSE {level}: {len(moved)} input(s) at another address in PCSX2\'s heap (its twin through the '
                              f'pointers, the same value), not apart: ' + ' '.join(f'0x{a:x}->0x{b:x}' for a, b in moved[:8]))
