@@ -2085,6 +2085,7 @@ KERNEL_END = 0x80000  # the BIOS kernel's memory in PCSX2 (the port has none: ze
 # the port's bench options that only log (watches, traces): a state is the same with or without them
 WATCH_ENVS = ('PS2X_WRITE_WATCH', 'PS2X_READ_WATCH', 'PS2X_CAUSE', 'PS2X_TRACE')
 PORT_STATE_STEP = 500  # (20/12) the port's states for resumed passes, at multiples of this (shared by the tests)
+PORT_STATE_CHECK_V = 2  # (20/12) the check's rule: checked again when it changes
 PORT_STATE_CHECK = 30  # frames after the state where the resumed pass's memory must be the full pass's to the byte
 PORT_RESUME_PASSES = ('-1', '-2', '-3', '-3b', '-3c', '-5')
 
@@ -2122,12 +2123,17 @@ def port_resume_plan(args, game, script_path, name):
             meta = None
         if meta is not None and 'screens' not in meta:
             meta = None  # (20/12, 99962) made before the screens were kept: made again once
+        if meta is not None and meta.get('v') != PORT_STATE_CHECK_V:
+            meta = None  # checked by an older rule: checked again
         if meta is None:
             os.makedirs(folder, exist_ok=True)
-            check = at + PORT_STATE_CHECK
+            # (20/12, A018/A020, Harry: a state as complete as a rollback's) checked at 30 frames and again 500 frames
+            # on (0x4bc124 the same at 1030 from the state at 1000, apart at 1291)
+            checks = [at + PORT_STATE_CHECK, at + PORT_STATE_STEP]
+            check = checks[-1]
             print(f'  (the port\'s state at {at}: made once, then checked)', flush=True)
             sname = f'replay-{args.name}-state{at}'
-            full_run, full_screens = port_replay_run(args, game, script_path, check + 2, [], sname, ram=[check],
+            full_run, full_screens = port_replay_run(args, game, script_path, check + 2, [], sname, ram=checks,
                                                      save_state_at=at)
             made = os.path.join(game['runs'], 'states', f'{sname}_{at}.bin')
             ok, why = False, ''
@@ -2136,16 +2142,23 @@ def port_resume_plan(args, game, script_path, name):
                 if os.path.isdir(os.path.join(full_run, 'cards')):
                     shutil.copytree(os.path.join(full_run, 'cards'), os.path.join(folder, 'cards'), dirs_exist_ok=True)
                 card = os.path.join(folder, 'cards') if os.path.isdir(os.path.join(folder, 'cards')) else None
-                res_run, _ = port_replay_run(args, game, script_path, check + 2, [], sname + '-check', ram=[check],
+                res_run, _ = port_replay_run(args, game, script_path, check + 2, [], sname + '-check', ram=checks,
                                              load_state=os.path.join(folder, 'state.bin'), card=card)
-                try:
-                    a = open(os.path.join(full_run, 'ram', f'ram_{check}.bin'), 'rb').read()
-                    b = open(os.path.join(res_run, 'ram', f'ram_{check}.bin'), 'rb').read()
-                    diff = sum(1 for i in range(0, min(len(a), len(b)), 4) if a[i:i + 4] != b[i:i + 4])
-                    ok = len(a) == len(b) and diff == 0
-                    why = '' if ok else f'{diff} word(s) apart at {check}'
-                except OSError as e:
-                    why = f'a memory missing ({e})'
+                ok = True
+                for c in checks:
+                    try:
+                        a = open(os.path.join(full_run, 'ram', f'ram_{c}.bin'), 'rb').read()
+                        b = open(os.path.join(res_run, 'ram', f'ram_{c}.bin'), 'rb').read()
+                        apart = [i for i in range(0, min(len(a), len(b)), 4) if a[i:i + 4] != b[i:i + 4]]
+                        if len(a) != len(b) or apart:
+                            ok = False
+                            why = (f'{len(apart)} word(s) apart at {c}, first ' + ', '.join(
+                                f'0x{i:x} (full {a[i:i + 4][::-1].hex()}, resumed {b[i:i + 4][::-1].hex()})'
+                                for i in apart[:4]))
+                            break
+                    except OSError as e:
+                        ok, why = False, f'a memory missing ({e})'
+                        break
                 for r in (full_run, res_run):
                     shutil.rmtree(r, ignore_errors=True)
             else:
@@ -2154,7 +2167,7 @@ def port_resume_plan(args, game, script_path, name):
             # (20/12, 99962: the resumed passes told no screen before the state, the match's screen entered before it
             # never seen: its clock watched at 0 frames, its sync test and comparisons empty) the screens of the pass
             # from the boot up to the state, given back with every resumed pass
-            meta = {'ok': ok, 'why': why, 'at': at, 'screens': [list(x) for x in full_screens if x[0] <= at]}
+            meta = {'v': PORT_STATE_CHECK_V, 'ok': ok, 'why': why, 'at': at, 'screens': [list(x) for x in full_screens if x[0] <= at]}
             with open(meta_path, 'w') as fh:
                 json.dump(meta, fh)
             print(f'  (the port\'s state at {at}: ' + ('the same memory as the full pass, used)' if ok else
