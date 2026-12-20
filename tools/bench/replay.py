@@ -1341,6 +1341,8 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             for a in sorted(reads):
                 if a >= STACK_FROM or a in timer_words or a == addr or p0 is None or a + 4 > len(p0):
                     continue
+                if a < KERNEL_END:
+                    continue  # (20/12, 999984: 0x24 "apart") the BIOS kernel's memory: PCSX2's, none in the port
                 t = twin(wf, a)
                 sz = read_size.get(a, 4)
                 if sz < 4:
@@ -1876,6 +1878,7 @@ import threading
 PORT_CACHE_LOCK = threading.Lock()
 
 
+KERNEL_END = 0x80000  # the BIOS kernel's memory in PCSX2 (the port has none: zeros there)
 PORT_STATE_STEP = 500  # (20/12) the port's states for resumed passes, at multiples of this (shared by the tests)
 PORT_STATE_CHECK = 30  # frames after the state where the resumed pass's memory must be the full pass's to the byte
 PORT_RESUME_PASSES = ('-1', '-2', '-3', '-3b', '-3c', '-5')
@@ -2283,13 +2286,25 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             import pine as pine_mod
             pad = pine_mod.PinePad(pad, pine)
             lines.append("the bench's PCSX2: the game's presses set through its PINE op")
+        def pine_retry(call, seconds=60.0):
+            """(20/12, 999984: "PINE op 44 failed": a watch asked while PCSX2 was still booting, its VM not there yet)
+            a bench op tried again until PCSX2's VM answers it"""
+            deadline = time.monotonic() + seconds
+            while True:
+                try:
+                    return call()
+                except RuntimeError:
+                    if time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.25)
+
         if getattr(args, 'cause', None) and getattr(args, 'bench_pcsx2', False) and pine.has_bench():
             # (20/12) --cause: the word's writers in PCSX2 too (its write watch, the store's pc and ra), to set beside
             # the port's
             try:
                 w_addr = int(args.cause.partition('@')[0], 16) & ~3
                 args._pcsx2_watch_log = os.path.join(run, 'pcsx2_watch.log')
-                pine.watch(w_addr, 4, args._pcsx2_watch_log)
+                pine_retry(lambda: pine.watch(w_addr, 4, args._pcsx2_watch_log))
             except (RuntimeError, ValueError) as e:
                 lines.append(f"the bench's PCSX2: the cause word's write watch not set ({e})")
         if getattr(args, 'pcsx2_watch_read', None) and getattr(args, 'bench_pcsx2', False) and pine.has_bench():
@@ -2299,8 +2314,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 args._pcsx2_watch_log = getattr(args, '_pcsx2_watch_log', None) or os.path.join(run, 'pcsx2_watch.log')
                 if len(parts) > 2:
                     plo, _, phi = parts[2].partition('-')
-                    pine.watch_pc(int(plo, 16), int(phi, 16))
-                pine.watch_read(int(parts[0], 16), int(parts[1], 16), args._pcsx2_watch_log)
+                    pine_retry(lambda: pine.watch_pc(int(plo, 16), int(phi, 16)))
+                pine_retry(lambda: pine.watch_read(int(parts[0], 16), int(parts[1], 16), args._pcsx2_watch_log))
                 lines.append(f"the bench's PCSX2: loads from {args.pcsx2_watch_read} logged")
             except (RuntimeError, ValueError, IndexError) as e:
                 lines.append(f"the bench's PCSX2: --pcsx2-watch-read not set ({e})")
@@ -2313,8 +2328,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     os.path.join(run, 'pcsx2_watch.log')
                 if len(parts) > 2:
                     plo, _, phi = parts[2].partition('-')
-                    pine.watch_pc(int(plo, 16), int(phi, 16))
-                pine.watch(int(parts[0], 16), int(parts[1], 16), args._pcsx2_watch_log)
+                    pine_retry(lambda: pine.watch_pc(int(plo, 16), int(phi, 16)))
+                pine_retry(lambda: pine.watch(int(parts[0], 16), int(parts[1], 16), args._pcsx2_watch_log))
                 lines.append(f"the bench's PCSX2: stores into {args.pcsx2_watch} logged")
             except (RuntimeError, ValueError, IndexError) as e:
                 lines.append(f"the bench's PCSX2: --pcsx2-watch not set ({e})")
