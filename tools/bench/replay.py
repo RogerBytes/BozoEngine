@@ -1239,6 +1239,15 @@ def queue_earlier_cause(args, addr, frame, lines):
     try:
         if os.path.exists(os.path.join(qdir, first_name.replace('.cmd', '.done'))):
             return  # traced once already: not queued again
+        # (20/12, self-check: partie3 3773, 3736, 3351, 3067, 2749, 2449... each step back to an earlier difference,
+        # none concluded) at most 5 steps back waiting: then said, not stepped further
+        waiting = [n for n in os.listdir(qdir) if n.startswith('0-cause-then-') and n.endswith('.cmd')
+                   and not os.path.exists(os.path.join(qdir, n.replace('.cmd', '.done')))]
+        if len(waiting) >= 5:
+            lines.append(f'CAUSE: CHECK: {len(waiting)} steps back already waiting ({", ".join(sorted(waiting)[:6])}): the '
+                         f'run apart from the port all along (0x{a:x} at {f}); not stepped further back: the differences '
+                         'start earlier than any checkpoint window, to look at from the start of that part')
+            return
         with open(os.path.join(qdir, first_name), 'w', encoding='utf-8') as fh:
             fh.write('replay.py ' + ' '.join(earlier) + '\n')
         if not os.path.exists(os.path.join(qdir, then_name.replace('.cmd', '.done'))):
