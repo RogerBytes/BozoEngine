@@ -979,8 +979,10 @@ def events_beside(args, game, script_path, lines):
     if p_clock or q_clock:
         lines.append(f'EVENTS: the console\'s clock read: PCSX2 {len(p_clock)} time(s) (first {p_clock[0] if p_clock else "-"}), '
                      f'the port {len(q_clock)} (first {q_clock[0] if q_clock else "-"})'
-                     + ('' if not p_clock or not q_clock or p_clock[0] == q_clock[0] else
-                        ': not the same date (PCSX2\'s clock to set as the port\'s: EmuCore/ManuallySetRealTimeClock)'))
+                     + ('' if not p_clock or not q_clock or p_clock[0][:14] == q_clock[0][:14] else
+                        ': not the same date (PCSX2\'s clock to set as the port\'s: EmuCore/ManuallySetRealTimeClock)')
+                     + (': the same to the minute (the seconds tick in PCSX2)' if p_clock and q_clock
+                        and p_clock[0][:14] == q_clock[0][:14] else ''))
     # (20/12, E13) the sound: each voice started (core, voice, pitch; its sound's start told), both sides in order
     p_kon = [(int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(5), 16), int(m.group(4), 16)) for m in
              (re.match(r'frame (\d+) keyon core (\d+) voice (\d+) start 0x([0-9a-f]+) pitch 0x([0-9a-f]+)', l)
@@ -994,6 +996,9 @@ def events_beside(args, game, script_path, lines):
         # a sound by its start in the sound memory and its pitch; PCSX2's IOP keying every voice at its start (silence
         # at 0x5000, pitch 0x3fff) left out
         p_kon = [x for x in p_kon if not (x[4] == 0x5000 and x[3] == 0x3fff)]
+        if getattr(args, 'resume_at', None) and not any(x[4] == 0x5000 for x in p_kon[:1]) and p_kon and p_kon[0][0] > 1000:
+            # (20/12, A058) PCSX2's log from a checkpoint (the boot's sounds not in it): the port's from that frame on
+            q_kon = [x for x in q_kon if x[0] >= args.resume_at]
         keyed = lambda x: (x[4], x[3])  # start, pitch
         qi = {}
         for i, x in enumerate(q_kon):
@@ -2629,8 +2634,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     extra = (('EmuCore/Speedhacks', 'vuThread', 'false'),) if getattr(args, 'no_mtvu', False) else ()
     # (20/12, E13, A056: PCSX2 read the PC's date, the port its fixed 2001-06-18 12:00:00) the console's clock set to
     # the port's, so the game's date reads (saves, any randomness from it) are the same on both sides
+    # (A058: set to 12:00, the game read 20:00) PCSX2 takes the set time as the PC's local time and gives the game
+    # Japan's (UTC+9): the hour set so that Japan's is 12:00
+    rtc_hour = (12 - 9 + (-(time.altzone if time.localtime().tm_isdst > 0 else time.timezone)) // 3600) % 24
     extra += tuple(('EmuCore', k, v) for k, v in (('ManuallySetRealTimeClock', 'true'), ('RtcYear', '1'),
-                                                  ('RtcMonth', '6'), ('RtcDay', '18'), ('RtcHour', '12'),
+                                                  ('RtcMonth', '6'), ('RtcDay', '18'), ('RtcHour', str(rtc_hour)),
                                                   ('RtcMinute', '0'), ('RtcSecond', '0')))
     for section, key, value in (('Folders', 'Logs', run), ('Logging', 'EnableFileLogging', 'true')) + extra:
         restore.setdefault(section, {})[key] = probe.get_ini(probe.INI, section, key)
