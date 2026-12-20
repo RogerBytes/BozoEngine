@@ -146,6 +146,11 @@ vblank 0x473e10 0x473dbc vertical-blanks
 timer 0x473e10 0x4 vblank-count
 timer 0x4763a8 0x4 vblank-count-last
 timer 0x4f7e0c 0x1c vblank-count-copies
+# (20/12, 0-cause-auto-4ba0d8-1410: 0x4d9910 apart again at 1366 with the count given: PCSX2's count a field off the
+# port's now and then, its vertical blank at another moment of the frame) the words 0x1e4ef0 computes from the count
+# (the cause traced: 0-cause-first-4d9910-1366) given too
+timer 0x4d9910 0x4 vblank-derived
+timer 0x4d9920 0x4 vblank-derived-2
 # 0x4d5ce4, 0x64234c, 0x6423b8 (14/12): tried as timers, no effect: 0x6423b8 and 0x64234c are 1 at each frame of
 # PCSX2 and 0 in the port (a count of fields over a frame's budget?), not counts to give. Left out.
 # 0x642300-0x6423ff (14/12): looked like an object of the intro, more likely the GS's draw packets (0x81000201...,
