@@ -331,6 +331,10 @@ namespace bozo::libs
                     year = tm->tm_year % 100;
                 }
             }
+            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            if (eventLog) // the bench (20/12, E13): the console's clock as the game reads it, set beside PCSX2's
+                std::fprintf(stderr, "[bench] event clock %02d-%02d-%02d %02d:%02d:%02d frame %llu\n", year, month, day, hour, min,
+                             sec, static_cast<unsigned long long>(bozo::g_benchFrame));
             const uint8_t c[8] = {0, bcd(sec), bcd(min), bcd(hour), 0, bcd(day), bcd(month), bcd(year)};
             g.write(g.arg(0), c, 8);
             g.ret(1);

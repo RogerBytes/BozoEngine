@@ -972,6 +972,15 @@ def events_beside(args, game, script_path, lines):
         gap = d
     if shown == 0 and q_rpc and p_rpc:
         lines.append('    every paired request at the same distance')
+    # (20/12, E13) the console's clock as the game read it, both sides (the port's is fixed: 2001-06-18 12:00:00)
+    p_clock = [l.split(' clock ', 1)[1].strip() for l in open(path, errors='replace') if ' clock ' in l and l.startswith('frame')]
+    q_clock = [m.group(1) for m in (re.search(r'event clock (\S+ \S+) frame', l)
+                                    for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
+    if p_clock or q_clock:
+        lines.append(f'EVENTS: the console\'s clock read: PCSX2 {len(p_clock)} time(s) (first {p_clock[0] if p_clock else "-"}), '
+                     f'the port {len(q_clock)} (first {q_clock[0] if q_clock else "-"})'
+                     + ('' if not p_clock or not q_clock or p_clock[0] == q_clock[0] else
+                        ': not the same date (PCSX2\'s clock to set as the port\'s: EmuCore/ManuallySetRealTimeClock)'))
     # (20/12, E13) what the game sends to draw: each GIF (drawings, textures) and VIF1 (models) transfer's digest, in
     # order on both sides from the first one they share; the first that differs, with its frames
     for kind in ('draw', 'texture'):
