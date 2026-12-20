@@ -1828,6 +1828,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         f.write(memcard.build_card(bench_game.card_saves(game['card'], memcard)))
     settings = dict(probe.SETTINGS)
     settings['SPU2/Output'] = {'OutputMuted': 'true', 'OutputVolume': '100'}
+    if getattr(args, 'bench_pcsx2', False):
+        settings['SPU2/Output']['Backend'] = 'Null'  # (20/12) no sound sent to the PC, the emulation unchanged
     # The disc read at once, as the port reads its files (12/12: PCSX2's slower loads ate the presses made as soon as a
     # screen was there: the character select's cursor never moved). The game's logic is not touched.
     settings['EmuCore/Speedhacks'] = {'fastCDVD': 'true'}
@@ -4725,6 +4727,9 @@ def main():
         if not os.path.isfile(probe.BENCH_APPIMAGE):
             raise SystemExit(f"--bench-pcsx2: {probe.BENCH_APPIMAGE} missing (fetch_pcsx2.py)")
         probe.APPIMAGE = probe.BENCH_APPIMAGE
+        # (20/12) the bench's PCSX2: its states not compressed (checkpoints saved and loaded faster), no sound sent to
+        # the PC (its emulation unchanged, the machine spared)
+        probe.SETTINGS.setdefault('EmuCore', {})['SavestateCompressionType'] = '0'
     if getattr(args, 'fast', 0):
         # (18/12, 867/868: 16 of 18 checks the same, 2 a frame off, the poke at 1600 found at 1619) the fast mode's
         # settings by default: the port's frame by the match's clock, one frame advance after each pause
