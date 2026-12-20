@@ -1046,9 +1046,9 @@ def queue_earlier_cause(args, addr, frame, lines):
     asked again: two requests queued (0-cause-first-..., 0-cause-then-...)."""
     if getattr(args, 'cause_no_auto', False):
         return
-    first = None
+    first = GIVEN_DIFFS[0] if GIVEN_DIFFS and GIVEN_DIFFS[0][0] < frame else None
     for f, a, _, _ in NOTED_WORDS:  # the words noted on the way (one or two apart, everything else the same)
-        if f < frame and (first is None or f < first[0]):
+        if f < frame and first is None:  # a difference given from the port first: a noted word went on unchanged
             first = (f, a)
     diverged = getattr(args, '_diverged', None)
     if diverged and diverged[1] < frame and getattr(args, '_diverged_words', None):
@@ -1266,6 +1266,11 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         elif not dmas:
             lines.append(f'CAUSE: 0x{addr:x} never written in PCSX2 over the run (its write watch, DMA included): '
                          'set before the run, or not at this address there')
+    if GIVEN_DIFFS and GIVEN_DIFFS[0][0] < lo:
+        # (20/12, A020: 2347 differences given from the port from 1419 on, the asked 3936 far downstream of them)
+        lines.append(f'CAUSE: the run apart from the port well before {frame} ({len(GIVEN_DIFFS)} difference(s) given '
+                     f'from the port, the first at {GIVEN_DIFFS[0][0]}): the earliest traced first')
+        queue_earlier_cause(args, addr, frame, lines)
     lines.append(f'CAUSE: from 0x{addr:x} apart at the port\'s frame {frame}, back through the window {lo}-{frame} '
                  f'(PCSX2\'s memory and the port\'s at each frame), {args.cause_depth} step(s) at most:')
     saved = list(getattr(args, 'port_env', None) or [])
@@ -1687,6 +1692,7 @@ FLOATS_GIVEN = {'words': 0}
 ADVANCE_T = {'n': 0, 'tap': 0.0, 'counter': 0.0, 'pause': 0.0}
 CP_TAINT_WAIT = 60  # a phase waited for this many of PCSX2's frames or more: no checkpoint after it in that run
 CP_SUSPECT = 300  # checkpoints this close before a divergence dropped; a resumed run out of step this soon: dropped
+GIVEN_DIFFS = []  # (the port's frame, first address): differences of the run given from the port
 NOTED_WORDS = []  # (the port's frame, address, PCSX2's value, the port's): single words apart, noted
 
 
@@ -3592,6 +3598,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # at most KEEP_GOING times (past that, PCSX2 is no longer playing the same game: a stop)
             if getattr(args, 'keep_going', True) and kept['count'] < KEEP_GOING_MAX:
                 kept['count'] += 1
+                if differ:  # (20/12, A020) the run's differences given from the port: the first, for the cause
+                    GIVEN_DIFFS.append((port_frame, differ[0][0] + differ[0][1][0]))
                 theirs_all = checks[1][port_frame]
                 total = 0
                 for d_address, d_words in differ:
