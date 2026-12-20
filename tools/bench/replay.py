@@ -1316,7 +1316,10 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         sp = open(os.path.join(pcsx2_run, 'ram', f'pcsx2_scratch_{frame}.bin'), 'rb').read()
         sq = open(os.path.join(port_run, 'ram', f'scratch_{frame - 1}.bin'), 'rb').read()
         apart_s = [i for i in range(0, min(len(sp), len(sq)), 4) if sp[i:i + 4] != sq[i:i + 4]]
-        lines.append(f'CAUSE: the scratchpad at {frame}: ' + ('the same on both sides' if not apart_s else
+        # (20/12, A036: 2974 of its 4096 words apart at a frame's end in partie4, the game's work area each frame:
+        # told, not followed; a function that reads it shows it in its loads (0x70000000...))
+        lines.append(f'CAUSE: the scratchpad at {frame} (a work area: most of it apart at a frame\'s end, the words a '
+                     f'function read are in its loads): ' + ('the same on both sides' if not apart_s else
                      f'{len(apart_s)} word(s) apart, first ' + ', '.join(
                          f'0x{0x70000000 + i:x} (PCSX2 {sp[i:i + 4][::-1].hex()}, the port {sq[i:i + 4][::-1].hex()})'
                          for i in apart_s[:6])))
