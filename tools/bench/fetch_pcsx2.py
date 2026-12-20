@@ -21,9 +21,47 @@ def get(url):
         return r.read()
 
 
+RELEASE = 'https://github.com/RogerBytes/pcsx2/releases/download/bench-latest/'
+
+
+def update_release():
+    """(20/12: nightly.link answering 500 for a while, the new build never fetched) the bench-latest release's asset
+    (CI publishes each bench-pine AppImage there): its commit read from pcsx2-bench.sha, the AppImage downloaded when
+    it is a new one. A line for the report, or None when the release is not reachable."""
+    try:
+        sha_now = get(RELEASE + 'pcsx2-bench.sha').decode().strip()
+    except OSError:
+        return None
+    out = os.path.join(HERE, 'pcsx2', 'pcsx2-bench.AppImage')
+    source = os.path.join(HERE, 'pcsx2', 'source.txt')
+    tag = f'release {sha_now}'
+    try:
+        if os.path.isfile(out) and open(source).read().strip() == tag:
+            return f"the bench's PCSX2: already the newest (bench-pine {sha_now[:9]})"
+    except OSError:
+        pass
+    try:
+        data = get(RELEASE + 'pcsx2-bench.AppImage')
+    except OSError as e:
+        return f"the bench's PCSX2: the release's AppImage not downloaded ({e}), the one there kept"
+    os.makedirs(os.path.join(HERE, 'pcsx2'), exist_ok=True)
+    tmp = out + '.part'
+    with open(tmp, 'wb') as fh:
+        fh.write(data)
+    os.chmod(tmp, os.stat(tmp).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    os.replace(tmp, out)
+    with open(source, 'w') as fh:
+        fh.write(tag + '\n')
+    return f"the bench's PCSX2 updated: bench-pine {sha_now[:9]} ({len(data) // (1 << 20)} MB, from its release)"
+
+
 def update(run=None, sha=None):
     """The newest AppImage of bench-pine (or of a run / commit) put in place if it is not the one already there;
     returns a line for the report. A failure to reach the builds keeps the AppImage already there."""
+    if not run and not sha:
+        line = update_release()
+        if line is not None:
+            return line
     listing = f'https://nightly.link/RogerBytes/pcsx2/actions/runs/{run}' if run else LISTING
     page, err = None, None
     for attempt in range(4):  # (20/12, 999990: nightly.link answered 500 once, the old AppImage kept) tried again
