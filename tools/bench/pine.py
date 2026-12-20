@@ -15,6 +15,7 @@ VERSION, SAVE_STATE, LOAD_STATE, TITLE, ID, UUID, GAME_VERSION, STATUS = 8, 9, 1
 # The bench's own PCSX2 (RogerBytes/pcsx2, branch bench-pine, 20/12/2026): whole memory through a file, exact frames
 BENCH_DUMP_RAM, BENCH_LOAD_RAM, BENCH_FRAME_ADVANCE, BENCH_FRAME_COUNT = 0x20, 0x21, 0x22, 0x23
 BENCH_SAVE_STATE_FILE, BENCH_LOAD_STATE_FILE = 0x24, 0x25
+BENCH_WATCH, BENCH_WATCH_CLEAR = 0x2C, 0x2D
 DEFAULT_SLOT = 28011
 STATUS_NAMES = {0: 'running', 1: 'paused', 2: 'shutdown'}
 
@@ -77,6 +78,14 @@ class Pine:
 
     def load_state_file(self, path):
         self._call(BENCH_LOAD_STATE_FILE, self._path(path))
+
+    def watch(self, address, size, path):
+        """Every EE store into [address, address+size) logged to path ("frame F store PC ra RA watch START"),
+        PCSX2 not paused (the bench's build)."""
+        self._call(BENCH_WATCH, struct.pack('<II', address, size) + self._path(path))
+
+    def watch_clear(self):
+        self._call(BENCH_WATCH_CLEAR)
 
     def _recv(self, n):
         out = b''

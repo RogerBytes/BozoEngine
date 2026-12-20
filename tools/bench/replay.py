@@ -1000,6 +1000,25 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 return f
         return None
 
+    wlog = getattr(args, '_pcsx2_watch_log', None)
+    if wlog and os.path.isfile(wlog):
+        # (20/12) PCSX2's own writers of the word over the run (its build's write watch): set beside the port's below
+        import collections
+        by = collections.Counter()
+        last = {}
+        for ln in open(wlog, errors='replace'):
+            m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+)', ln)
+            if m:
+                k = (int(m.group(2), 16), int(m.group(3), 16))
+                by[k] += 1
+                last[k] = int(m.group(1))
+        if by:
+            lines.append(f'CAUSE: 0x{addr:x} written in PCSX2 (its write watch, the whole run) by: ' + ', '.join(
+                f'pc 0x{pc:08x} ra 0x{ra:08x} {n} time(s) (last at its vsync {last[(pc, ra)]})'
+                for (pc, ra), n in by.most_common(6)))
+        else:
+            lines.append(f'CAUSE: 0x{addr:x} never written in PCSX2 over the run (its write watch): a DMA, the IOP '
+                         'or a load, or the CPU not writing it there')
     lines.append(f'CAUSE: from 0x{addr:x} apart at the port\'s frame {frame}, back through the window {lo}-{frame} '
                  f'(PCSX2\'s memory and the port\'s at each frame), {args.cause_depth} step(s) at most:')
     saved = list(getattr(args, 'port_env', None) or [])
@@ -1956,6 +1975,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                      and pine.has_bench()}
         if bench_ops['advance']:
             lines.append("the bench's PCSX2: frames advanced through its PINE op (exactly one each)")
+        if getattr(args, 'cause', None) and getattr(args, 'bench_pcsx2', False) and pine.has_bench():
+            # (20/12) --cause: the word's writers in PCSX2 too (its write watch, the store's pc and ra), to set beside
+            # the port's
+            try:
+                w_addr = int(args.cause.partition('@')[0], 16) & ~3
+                args._pcsx2_watch_log = os.path.join(run, 'pcsx2_watch.log')
+                pine.watch(w_addr, 4, args._pcsx2_watch_log)
+            except (RuntimeError, ValueError) as e:
+                lines.append(f"the bench's PCSX2: the cause word's write watch not set ({e})")
 
         def status_is(want):
             deadline = time.monotonic() + 3
