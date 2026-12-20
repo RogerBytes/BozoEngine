@@ -1952,6 +1952,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     try:
         pine = Pine(timeout=60.0)
         state = {'paused': False}
+        bench_ops = {'advance': getattr(args, 'bench_pcsx2', False) and not getattr(args, 'bench_hotkeys', False)
+                     and pine.has_bench()}
+        if bench_ops['advance']:
+            lines.append("the bench's PCSX2: frames advanced through its PINE op (exactly one each)")
 
         def status_is(want):
             deadline = time.monotonic() + 3
@@ -2025,7 +2029,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 pad_cur['f'] += 1
             before = pine.read32(frame_word)
             t0 = time.monotonic()
-            control.tap('CIRCLE', getattr(args, 'advance_press', None) or 0.02)  # (18/12, 801/802: 0.02 s, was 0.05)
+            if bench_ops['advance']:
+                # (20/12) the bench's PCSX2: exactly one frame through PINE (no hotkey held, so never two)
+                pine.frame_advance(1)
+            else:
+                control.tap('CIRCLE', getattr(args, 'advance_press', None) or 0.02)  # (18/12, 801/802: 0.02 s, was 0.05)
             t1 = time.monotonic()
             deadline = time.monotonic() + 3
             after = before
@@ -4717,6 +4725,8 @@ def main():
     parser.add_argument('--clock-drift', type=int, default=589824, metavar='CYCLES',
                         help='EE cycles the clock runs ahead at each frame for --clock-check (default 589824, a tenth '
                              'of a frame)')
+    parser.add_argument('--bench-hotkeys', action='store_true',
+                        help="with --bench-pcsx2: frames still advanced through the hotkey (not its PINE op)")
     parser.add_argument('--bench-pcsx2', action='store_true',
                         help="the bench's own PCSX2 (pcsx2/pcsx2-bench.AppImage, fetch_pcsx2.py) instead of the stock one")
     parser.add_argument('--serial-port', action='store_true',
