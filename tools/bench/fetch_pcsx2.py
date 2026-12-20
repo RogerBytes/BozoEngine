@@ -20,6 +20,43 @@ def get(url):
         return r.read()
 
 
+def update(run=None, sha=None):
+    """The newest AppImage of bench-pine (or of a run / commit) put in place if it is not the one already there;
+    returns a line for the report. A failure to reach the builds keeps the AppImage already there."""
+    listing = f'https://nightly.link/RogerBytes/pcsx2/actions/runs/{run}' if run else LISTING
+    try:
+        page = get(listing).decode(errors='replace')
+    except OSError as e:
+        return f"the bench's PCSX2: its builds not reached ({e}), the one there kept"
+    links = re.findall(r'href="(https://nightly\.link/[^"]*appimage[^"]*\.zip)"', page, re.I)
+    if sha:
+        links = [l for l in links if sha[:7] in l]
+    if not links:
+        return f"the bench's PCSX2: no AppImage build found at {listing}, the one there kept"
+    url = links[0]
+    source = os.path.join(HERE, 'pcsx2', 'source.txt')
+    out = os.path.join(HERE, 'pcsx2', 'pcsx2-bench.AppImage')
+    try:
+        if os.path.isfile(out) and open(source).read().strip() == url:
+            return f"the bench's PCSX2: already the newest ({url.rsplit('/', 1)[-1]})"
+    except OSError:
+        pass
+    data = get(url)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        name = next((n for n in z.namelist() if n.lower().endswith('.appimage')), None)
+        if not name:
+            return f"the bench's PCSX2: no .AppImage in {url}, the one there kept"
+        os.makedirs(os.path.join(HERE, 'pcsx2'), exist_ok=True)
+        tmp = out + '.part'
+        with open(tmp, 'wb') as fh:
+            fh.write(z.read(name))
+        os.chmod(tmp, os.stat(tmp).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        os.replace(tmp, out)
+    with open(source, 'w') as fh:
+        fh.write(url + '\n')
+    return f"the bench's PCSX2 updated: {name} ({os.path.getsize(out) // (1 << 20)} MB)"
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--sha', help='a commit of bench-pine (its first 7 characters)')

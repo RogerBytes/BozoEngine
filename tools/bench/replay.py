@@ -4740,6 +4740,9 @@ def main():
                 sys.argv += list(option)
     args = parser.parse_args()
     if getattr(args, 'bench_pcsx2', False):
+        # (20/12, Harry: the newest build taken by itself) the fork's newest AppImage fetched when it is a new one
+        import fetch_pcsx2
+        print(fetch_pcsx2.update(), flush=True)
         if not os.path.isfile(probe.BENCH_APPIMAGE):
             raise SystemExit(f"--bench-pcsx2: {probe.BENCH_APPIMAGE} missing (fetch_pcsx2.py)")
         probe.APPIMAGE = probe.BENCH_APPIMAGE
