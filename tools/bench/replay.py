@@ -1008,7 +1008,17 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
     # the kernel's memory and the stack left out on both sides: the BIOS's code and the stacks are not the same calls
     pl = [x for x in pl if KERNEL_END <= x[0] < STACK_FROM or HW_LO <= x[0] < HW_HI]
     ql = []
+    # (20/12, A048: PCSX2's loads watched from 0x1b2160's own pcs only, the port's with its callees': the sequences
+    # parted at once) the port's loads taken from the same pcs as PCSX2's watch
+    pc_lo, pc_hi = 0, 1 << 32
+    spec = getattr(args, 'pcsx2_watch_read', None) or ''
+    parts = spec.partition('@')[0].split(':')
+    if len(parts) > 2 and '-' in parts[2]:
+        lo_s, _, hi_s = parts[2].partition('-')
+        pc_lo, pc_hi = int(lo_s, 16), int(hi_s, 16)
     for m in (cause_reads or []):
+        if m.lastindex and m.lastindex >= 7 and not pc_lo <= int(m.group(7), 16) < pc_hi:
+            continue
         # (20/12, 999996: the writer's value computed in its callees, 0x11c... : none of the port's loads its own)
         # every load before the write on both sides, PCSX2's watched over the frame only (--pcsx2-watch-read @FRAME)
         a_q = int(m.group(1), 16)
@@ -1512,7 +1522,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             cause_reads, block = None, []
             for l in log:
                 m = re.search(r'cause read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
-                              r'([0-9a-f]+) by', l)
+                              r'([0-9a-f]+) by 0x([0-9a-f]+)', l)
                 if m:
                     block.append(m)
                     continue
@@ -1720,7 +1730,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                     nxt_cmd = [x for x in nxt_cmd if x != '--cause-no-auto']
                     nxt_cmd += ['--cause-depth', '1', '--cause-no-auto',
                                 '--pcsx2-trace', f'{t_fn:x}-{t_fn + 0x400:x}@{wf}',
-                                '--pcsx2-watch-read', f'0:2000000:{t_fn:x}-{t_fn + 0x400:x}@{wf}']
+                                '--pcsx2-watch-read', f'0:2000000:100000-400000@{wf}']
                     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
                     qname = f'0-cause-trace-{t_fn:x}-{wf}.cmd'
                     try:
