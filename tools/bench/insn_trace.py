@@ -138,6 +138,12 @@ def analyze(path, limit=12):
                    f'{adds} the same as PCSX2' + (' (the port\'s FPU adds this way too: ops_fpu.h)' if ps2 == adds else ''))
     if counts['chop'] and not counts['nearest'] and not counts['neither']:
         out.append('    PCSX2 rounds toward zero here: a port rounding to nearest differs exactly at these operations')
+    # (20/12, A1c) the VU0 macro instructions logged with their vector registers (a PCSX2 of the fork from 5eac383 on)
+    vu = [ln for ln in open(path, errors='replace') if ' vu0 ' in ln]
+    if vu:
+        out.append(f'PCSX2 TRACE: {len(vu)} VU0 instruction(s) with their registers (fd, fs, ft, ACC, Q), first: '
+                   + ' | '.join(ln.split(' pc ', 1)[1].split(' rs ')[0] + ' ' + ln.split(' vu0 ', 1)[1].strip()[:120]
+                                for ln in vu[:3]))
     return out + odd
 
 
