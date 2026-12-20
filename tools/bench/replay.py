@@ -919,8 +919,9 @@ def events_beside(args, game, script_path, lines):
         m = re.match(r'frame (\d+) dma-out sif1 addr 0x[0-9a-f]+ size \d+ words((?: [0-9a-f]{8})+)', l)
         if m:
             w = [int(x, 16) for x in m.group(2).split()]
-            if len(w) >= 10 and w[2] == 0x8000000A:
-                p_rpc.append((int(m.group(1)), w[8], w[9]))
+            # (20/12, A042: the transfer starts with the DMA's 4-word tag, then the command's header: its id word 6)
+            if len(w) >= 14 and w[6] == 0x8000000A:
+                p_rpc.append((int(m.group(1)), w[12], w[13]))
     q_rpc = [(int(m.group(4)), int(m.group(2)), int(m.group(3))) for m in
              (re.search(r'event rpc sid 0x([0-9a-f]+) fno (\d+) ssize (\d+) frame (\d+)', l)
               for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
