@@ -914,7 +914,7 @@ def events_beside(args, game, script_path, lines):
         lines.append('    every paired disc read at the same distance: no load came at another time')
 
 
-def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
+def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap_same=None):
     """(20/12) --cause with the bench's PCSX2: the loads its read watch logged for the writer (pcs fn..fn+0x1000) in
     the vsync where PCSX2 wrote the word (its value after the frame), up to that store, paired from the store back with
     the port's loads before its write (PS2X_CAUSE): the first pairs whose values differ, with each side's address.
@@ -989,7 +989,8 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
         pa, ps, pv, _ = pl[-k]
         qa, qs, qv = ql[-k]
         mask = 0xFFFFFFFF if min(ps, qs) >= 4 else (1 << (8 * min(ps, qs))) - 1
-        if ps == qs and (pv & mask) != (qv & mask) and all(0x100000 <= v < 0x2000000 for v in (pv & mask, qv & mask)):
+        if ps == qs and (pv & mask) != (qv & mask) and all(0x100000 <= v < 0x2000000 for v in (pv & mask, qv & mask)) \
+                and not (heap_same and heap_same(pv & mask, qv & mask)):
             continue  # two pointers (the heaps laid out otherwise): not a difference
         if (pv & mask) != (qv & mask) or ps != qs:
             if diffs == 0 and ps == qs and level == 0 and not getattr(args, 'cause_no_auto_next', False) \
@@ -1461,8 +1462,16 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                                  f'0x{callee:x}); that function\'s reads (0x{callee:x}-0x{end_c + 4:x}) taken too')
             # (20/12) the bench's PCSX2: the writer's own loads there (its read watch, filtered by its pcs), set beside
             # the port's in the same order: a value read otherwise shows at once, at whatever address each side keeps it
+            def heap_same(pv, qv, f=wf):
+                # (20/12, A006: the pointer 0x4d7808 004f9278 / 004f92a0 told "heaps laid out otherwise", yet PCSX2
+                # holds the port's object at 004f92a0 too: it pointed to ANOTHER one) the port's target the same bytes
+                # at the same address in PCSX2: a pointer apart there is a real difference
+                pm, qm = mems(f)
+                if pm is None or qm is None or qv + 16 > len(qm) or pv + 16 > len(pm):
+                    return False
+                return pm[qv & ~3:(qv & ~3) + 16] == qm[qv & ~3:(qv & ~3) + 16]
             cmp_lines = pcsx2_reads_beside(args, addr, fn, wf, word(p1, addr) if p1 is not None else None,
-                                           cause_reads, level)
+                                           cause_reads, level, heap_same)
             if cmp_lines is not None:
                 lines.extend(cmp_lines)
             inputs, moved = [], []
