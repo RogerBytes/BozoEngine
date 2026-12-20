@@ -897,6 +897,9 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
                 continue
             if kind == 'load':
                 has_reads = True
+                if HW_LO <= a < HW_HI:
+                    cur.append((a, size, v, vs))  # (20/12) a hardware register (a timer...): kept, not masked
+                    continue
                 if size < 4:
                     # (20/12, A003: a byte at 0x8b1f8f read as its whole word 01030000) PCSX2's watch gives the word
                     # holding the load: its own bytes taken
@@ -931,13 +934,15 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
     vs, pl = found
     # (20/12, A002: the pairs parted at the 9th load, a stack read in PCSX2 beside the port's read of the kernel's 0x24)
     # the kernel's memory and the stack left out on both sides: the BIOS's code and the stacks are not the same calls
-    pl = [x for x in pl if KERNEL_END <= x[0] < STACK_FROM]
+    pl = [x for x in pl if KERNEL_END <= x[0] < STACK_FROM or HW_LO <= x[0] < HW_HI]
     ql = []
     for m in (cause_reads or []):
         # (20/12, 999996: the writer's value computed in its callees, 0x11c... : none of the port's loads its own)
         # every load before the write on both sides, PCSX2's watched over the frame only (--pcsx2-watch-read @FRAME)
-        a_q = int(m.group(1), 16) & 0x1FFFFFF
-        if KERNEL_END <= a_q < STACK_FROM:
+        a_q = int(m.group(1), 16)
+        if not HW_LO <= a_q < HW_HI:
+            a_q &= 0x1FFFFFF
+        if KERNEL_END <= a_q < STACK_FROM or HW_LO <= a_q < HW_HI:
             ql.append((a_q, int(m.group(2)), int(m.group(3), 16)))
     out = [f'CAUSE {level}: the writer 0x{fn:x}\'s loads before its store of 0x{addr:x}: PCSX2 {len(pl)} (its vsync '
            f'{vs}), the port {len(ql)}; paired from the store back:']
@@ -949,7 +954,8 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
         if ps == qs and (pv & mask) != (qv & mask) and all(0x100000 <= v < 0x2000000 for v in (pv & mask, qv & mask)):
             continue  # two pointers (the heaps laid out otherwise): not a difference
         if (pv & mask) != (qv & mask) or ps != qs:
-            if diffs == 0 and ps == qs and level == 0 and not getattr(args, 'cause_no_auto_next', False):
+            if diffs == 0 and ps == qs and level == 0 and not getattr(args, 'cause_no_auto_next', False) \
+                    and not (HW_LO <= pa < HW_HI or HW_LO <= qa < HW_HI):  # a timer: no writer to look for
                 # (20/12) the first value read otherwise: the next step of the tracing, the port's address of it at
                 # the same frame (its twin in PCSX2 found again there by the same pairing)
                 next_cmd = [x for x in sys.argv[1:]]
@@ -978,7 +984,11 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
                         pass
             diffs += 1
             if diffs <= 12:
+                hw = HW_LO <= pa < HW_HI or HW_LO <= qa < HW_HI
                 out.append(f'    load -{k}: PCSX2 0x{pa:x} = {pv:08x} / the port 0x{qa:x} = {qv:08x}'
+                           + (' (a hardware register: ' + ('the EE\'s timers' if min(pa, qa) < 0x10002000 else
+                                                          'the EE\'s hardware') + ', its value the moment it was read: '
+                              'a time, not a computation)' if hw else '')
                            + (f' (sizes {ps}/{qs}: the sequences part here)' if ps != qs else '')
                            + (' (the same address)' if pa == qa else ' (another address: its twin)'))
             if ps != qs:
@@ -1959,6 +1969,7 @@ import threading
 PORT_CACHE_LOCK = threading.Lock()
 
 
+HW_LO, HW_HI = 0x10000000, 0x10010000  # the EE's hardware registers (timers at 0x10000000-0x10001830)
 KERNEL_END = 0x80000  # the BIOS kernel's memory in PCSX2 (the port has none: zeros there)
 # the port's bench options that only log (watches, traces): a state is the same with or without them
 WATCH_ENVS = ('PS2X_WRITE_WATCH', 'PS2X_READ_WATCH', 'PS2X_CAUSE', 'PS2X_TRACE')
@@ -4502,6 +4513,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                 plo, _, phi = parts[2].partition('-')
                                 pine.watch_pc(int(plo, 16), int(phi, 16))
                             pine.watch_read(int(parts[0], 16), int(parts[1], 16), args._pcsx2_watch_log)
+                            try:  # (20/12) the hardware registers' reads too (timers...)
+                                pine.watch_read(HW_LO, 0x2000, args._pcsx2_watch_log)
+                            except RuntimeError:
+                                pass
                             rstate['on'] = True
                             lines.append(f"the bench's PCSX2: loads from {r_spec} logged from the port's frame "
                                          f"{port_frame}")
