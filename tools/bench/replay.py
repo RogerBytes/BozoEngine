@@ -972,6 +972,12 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
                     v = (v >> (8 * (a & 3))) & ((1 << (8 * size)) - 1)
                 cur.append((a & 0x1FFFFFF, size, v, vs))
             elif p_addr <= (a & 0x1FFFFFF) < p_addr + 4:
+                # (20/12, A046: PCSX2 writes the word's value every frame, the first such store taken was the frame
+                # before the one asked, its loads before the watch began) the store of the asked frame by its vsync
+                v0 = getattr(args, '_read_vsync0', None)
+                if v0 is not None and vs < v0[1] + (wf - v0[0]):
+                    cur = []
+                    continue
                 # (20/12, A001: the first such store at vsync 5213, before the loads' window: none paired) only a store
                 # with loads logged before it
                 if found is None and cur and (pcsx2_after is None or v == pcsx2_after):
@@ -4805,6 +4811,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             except RuntimeError:
                                 pass
                             rstate['on'] = True
+                            try:  # (20/12, A046) the vsync of this port frame: the store of the asked frame found by it
+                                args._read_vsync0 = (port_frame, pine.frame_count())
+                            except RuntimeError:
+                                pass
                             lines.append(f"the bench's PCSX2: loads from {r_spec} logged from the port's frame "
                                          f"{port_frame}")
                         except RuntimeError as e:
