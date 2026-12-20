@@ -1285,8 +1285,21 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                  f'(PCSX2\'s memory and the port\'s at each frame), {args.cause_depth} step(s) at most:')
     saved = list(getattr(args, 'port_env', None) or [])
     seen = set()
+    time_words = set(timer_words)
+    for ln in state_lines(game):  # (20/12, 0-cause-first-4d9910-1366: 0x473e10, the vertical blanks since the boot)
+        parts = ln.split()
+        if parts and parts[0] == 'vblank':
+            time_words.update(int(x, 16) for x in parts[1:] if x.startswith('0x'))
     try:
         for level in range(args.cause_depth):
+            if level and addr in time_words:
+                # a count of time (state.txt's timers and vertical blanks): apart because one side took more frames
+                # to get here (its loads, its menus), not a computation; the end of the chain
+                lines.append(f'CAUSE {level}: 0x{addr:x} is a count of time (state.txt): the difference comes from the '
+                             f'time each side took to get here (frames since the boot), not from a computation: stopped '
+                             f'(the cause found: the game reads it)')
+                args._cause_time_root = addr
+                break
             seen.add(addr)
             pf, qf = mems(frame)
             rs_ = getattr(args, '_pcsx2_range_stores', None)
