@@ -1092,6 +1092,12 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
     (older than the window). A float's last bits, the timers (state.txt) and the stacks are left out."""
     a_s, _, f_s = args.cause.partition('@')
     addr, frame = int(a_s, 16), int(f_s)
+    dv = getattr(args, '_diverged', None)
+    if dv and dv[1] == frame + 1 and addr in (getattr(args, '_diverged_words', None) or []):
+        # (20/12, 0-cause-then-4ba0d8-1424: the run stopped at the difference after 1424, PCSX2's memory of 1425 only in
+        # its divergence dump, the window up to 1424 the same on both sides) the frame where the word is apart
+        lines.append(f'CAUSE: 0x{addr:x} apart after the port\'s frame {frame} (the run stopped there): traced at {frame + 1}')
+        frame += 1
     addr0 = addr  # the word asked (its PCSX2 address: --cause-twin)
     lo = frame - args.cause_window
     mem_p, mem_q = {}, {}
@@ -1099,7 +1105,10 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
     def mems(f):
         if f not in mem_p:
             try:
-                mem_p[f] = open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{f}.bin'), 'rb').read()
+                at_f = os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{f}.bin')
+                if not os.path.isfile(at_f):  # (20/12) the frame where the run stopped: its divergence dump
+                    at_f = os.path.join(pcsx2_run, 'ram', f'pcsx2_diverged_{f}.bin')
+                mem_p[f] = open(at_f, 'rb').read()
                 mem_q[f] = open(os.path.join(port_run, 'ram', f'ram_{f - 1}.bin'), 'rb').read()
             except OSError:
                 mem_p[f] = mem_q[f] = None
