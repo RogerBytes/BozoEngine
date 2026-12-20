@@ -1910,12 +1910,15 @@ def port_resume_plan(args, game, script_path, name):
             meta = json.load(open(meta_path))
         except (OSError, ValueError):
             meta = None
+        if meta is not None and 'screens' not in meta:
+            meta = None  # (20/12, 99962) made before the screens were kept: made again once
         if meta is None:
             os.makedirs(folder, exist_ok=True)
             check = at + PORT_STATE_CHECK
             print(f'  (the port\'s state at {at}: made once, then checked)', flush=True)
             sname = f'replay-{args.name}-state{at}'
-            full_run, _ = port_replay_run(args, game, script_path, check + 2, [], sname, ram=[check], save_state_at=at)
+            full_run, full_screens = port_replay_run(args, game, script_path, check + 2, [], sname, ram=[check],
+                                                     save_state_at=at)
             made = os.path.join(game['runs'], 'states', f'{sname}_{at}.bin')
             ok, why = False, ''
             if os.path.isfile(made):
@@ -1938,7 +1941,10 @@ def port_resume_plan(args, game, script_path, name):
             else:
                 why = 'no state written'
                 shutil.rmtree(full_run, ignore_errors=True)
-            meta = {'ok': ok, 'why': why, 'at': at}
+            # (20/12, 99962: the resumed passes told no screen before the state, the match's screen entered before it
+            # never seen: its clock watched at 0 frames, its sync test and comparisons empty) the screens of the pass
+            # from the boot up to the state, given back with every resumed pass
+            meta = {'ok': ok, 'why': why, 'at': at, 'screens': [list(x) for x in full_screens if x[0] <= at]}
             with open(meta_path, 'w') as fh:
                 json.dump(meta, fh)
             print(f'  (the port\'s state at {at}: ' + ('the same memory as the full pass, used)' if ok else
@@ -1950,7 +1956,8 @@ def port_resume_plan(args, game, script_path, name):
     except OSError:
         pass
     card = os.path.join(folder, 'cards')
-    return os.path.join(folder, 'state.bin'), (card if os.path.isdir(card) else None), at
+    return os.path.join(folder, 'state.bin'), (card if os.path.isdir(card) else None), at, \
+        [tuple(x) for x in meta['screens']]
 
 
 def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=(), accept=None):
@@ -1968,7 +1975,7 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
     if plan:
         # (20/12) the pass from the state before --resume-at, up to just past --until: what it would have given
         # before the state is not asked (nothing of the test reads it: PCSX2 starts at --resume-at too)
-        state_file, card, at = plan
+        state_file, card, at, before_screens = plan
         if getattr(args, 'until', None):
             frames = min(frames, int(args.until) + 100)
         shots = [f for f in shots if f > at]
@@ -1978,8 +1985,9 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
         print(f'  (from the port\'s state at {at}, up to {frames})', flush=True)
     stamp = None if getattr(args, 'no_cache', False) else port_build_stamp(game)
     if stamp is None:
-        return port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames, **resumed)
-    key = hashlib.sha1(json.dumps([stamp, plan[2] if plan else None, open(script_path, 'rb').read().hex(), frames, sorted(shots), name,
+        r, sc = port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames, **resumed)
+        return r, ([tuple(x) for x in plan[3]] if plan else []) + sc
+    key = hashlib.sha1(json.dumps([stamp, [plan[2], 'screens-before'] if plan else None, open(script_path, 'rb').read().hex(), frames, sorted(shots), name,
                                    sorted(set(ram)), [list(w) for w in watch], [list(w) for w in watch_frames],
                                    [a for a, _ in getattr(args, 'skips', None) or []],
                                    bool(getattr(args, 'field_per_frame', False)),
@@ -1998,13 +2006,14 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
     if hit and os.path.isdir(hit['run']) and (all(os.path.isfile(os.path.join(hit['run'], 'ram', f'ram_{f}.bin'))
                                                   for f in set(ram)) or (accept is not None and accept(hit['run']))):
         print(f'  (the port\'s pass kept: {hit["run"]})', flush=True)
-        return hit['run'], [tuple(x) for x in hit['screens']]
+        return hit['run'], ([tuple(x) for x in plan[3]] if plan else []) + [tuple(x) for x in hit['screens']]
     run, screens = port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames, **resumed)
+    before = [tuple(x) for x in plan[3]] if plan else []
     if '-cause-' in name or name.endswith('-analysis'):
         # (20/12, 996: the record's passes made again each test) a trace's one-time passes kept out of the cache:
         # its CACHE_KEEP places hold the passes every test of a record asks again (runs 1, 2, 3, 3b, 5), not
         # those that pushed them out
-        return run, screens
+        return run, before + screens
     with PORT_CACHE_LOCK:  # (20/12) passes made side by side: the cache read again and written one at a time
         try:
             cache = json.load(open(cache_path))
@@ -2013,7 +2022,7 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
         cache[key] = {'run': run, 'screens': [list(x) for x in screens]}
         with open(cache_path, 'w') as fh:
             json.dump(cache, fh)
-    return run, screens
+    return run, before + screens
 
 
 def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=(), load_state=None,
