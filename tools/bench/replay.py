@@ -1685,6 +1685,8 @@ def same_but_float_bits(a, b, tally=None, base=0, frame=None):
 
 FLOATS_GIVEN = {'words': 0}
 ADVANCE_T = {'n': 0, 'tap': 0.0, 'counter': 0.0, 'pause': 0.0}
+CP_TAINT_WAIT = 60  # a phase waited for this many of PCSX2's frames or more: no checkpoint after it in that run
+CP_SUSPECT = 300  # checkpoints this close before a divergence dropped; a resumed run out of step this soon: dropped
 NOTED_WORDS = []  # (the port's frame, address, PCSX2's value, the port's): single words apart, noted
 
 
@@ -3438,6 +3440,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                      f'(PCSX2 there {waited} frame(s) later)')
                     mine = {address: pine.read_block(address, size) for address, size in checks[0]}
                     differ = differing(port_frame)
+                    if waited >= CP_TAINT_WAIT and phase_seen.get('taint') is None:
+                        # (20/12, A016/A019: 900 frames waited at 1294, a checkpoint saved at 1514 with PCSX2 900
+                        # frames ahead, resumed from by the next test and out of step at once) no checkpoint after this
+                        phase_seen['taint'] = port_frame
                     if lagged['times'] <= 40:
                         lines.append(f'after the port\'s frame {port_frame}: PCSX2 played {waited} frame(s) on to the '
                                      f'port\'s phase ({sum(len(w) for _, w in differ)} word(s) apart then)')
@@ -4153,6 +4159,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     'state': state}
 
         def checkpoint(n, port_frame, k, gate_ref, follow_until, last_down, skip_checked):
+            if phase_seen.get('taint') is not None:  # (20/12, A019) after a long wait for a phase: none kept
+                return
             pause()
             f_before = frame_now()
             if not save_state():
@@ -5155,7 +5163,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             args._diverged = (run, at)
             args._diverged_words = [int(x, 16) for x in re.findall(r'0x([0-9a-f]+)', d.split(':', 1)[1] if ':' in d else d)
                                     if int(x, 16) >= 0x100000][1:13]  # the block's address first, then its words
-            dropped = [f for f in cp_written if f >= at]
+            taint = phase_seen.get('taint')
+            # (20/12, A019) also those of the last CP_SUSPECT frames before it and after a long wait for a phase
+            dropped = [f for f in cp_written if f >= at - CP_SUSPECT or (taint is not None and f >= taint)]
             for f in dropped:  # written past the divergence: not a state to resume from
                 for ext in ('p2s', 'ram', 'pickle'):
                     try:
@@ -5163,7 +5173,27 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     except OSError:
                         pass
             if dropped:
-                lines.append(f'checkpoints at or after the divergence dropped: {", ".join(map(str, dropped))}')
+                lines.append(f'checkpoints near or after the divergence dropped: {", ".join(map(str, dropped))}')
+            r_at = getattr(args, '_resumed_at', None)
+            tries = int(os.environ.get('BENCH_CP_RETRY', '0'))
+            if r_at is not None and at - r_at <= CP_SUSPECT and tries < 3:
+                # (20/12, A019: resumed at 1514, out of step at 1570) a checkpoint PCSX2 leaves the port from soon
+                # after: a bad one; dropped, the test made again from the one before it
+                for ext in ('p2s', 'ram', 'pickle'):
+                    try:
+                        os.remove(os.path.join(cp_dir, f'{r_at}.{ext}'))
+                    except OSError:
+                        pass
+                print(f'  (out of step {at - r_at} frame(s) after the checkpoint at {r_at}: that checkpoint dropped, '
+                      'the test made again from an earlier one)', flush=True)
+                try:
+                    pcsx2.terminate()
+                except Exception:
+                    pass
+                if probe.APPIMAGE == probe.BENCH_APPIMAGE:
+                    end_bench_pcsx2()
+                os.environ['BENCH_CP_RETRY'] = str(tries + 1)
+                os.execv(sys.executable, [sys.executable] + sys.argv)
         except Stuck as e:
             message = f'STOPPED: {e} -- PCSX2 hung or paused'
             try:  # what it was doing: its memory, its screen word, a picture
