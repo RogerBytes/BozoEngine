@@ -138,7 +138,14 @@ loaded 0x4d7828 0x4 character-loaded-flags
 # 0x4763a8 is the count at the last frame (the same as 0x473e10 at each frame's end): the game's time step (the
 # floats 0x46f80c and 0x46f850: 1/59.94, 2/59.94 at the port's 1074) is the count less it, so only the count itself
 # is given the fields more (14/12: both given, the step stayed 1/59.94 in PCSX2).
+# (20/12, the cause tracing's first chain end to end: 0x4d9910 apart at 1366, written by 0x1e4ef0 from the count of
+# vertical blanks since the boot, 0x473e10 and its copies 0x4f7e0c..0x4f7e24: PCSX2 2278, the port 1353, PCSX2's loads
+# and menus longer) the count and its copies given from the port as timers (the frame word 0x473e08 left alone: the
+# bench's place, why 615/616 failed); the field rule below kept
 vblank 0x473e10 0x473dbc vertical-blanks
+timer 0x473e10 0x4 vblank-count
+timer 0x4763a8 0x4 vblank-count-last
+timer 0x4f7e0c 0x1c vblank-count-copies
 # 0x4d5ce4, 0x64234c, 0x6423b8 (14/12): tried as timers, no effect: 0x6423b8 and 0x64234c are 1 at each frame of
 # PCSX2 and 0 in the port (a count of fields over a frame's budget?), not counts to give. Left out.
 # 0x642300-0x6423ff (14/12): looked like an object of the intro, more likely the GS's draw packets (0x81000201...,
