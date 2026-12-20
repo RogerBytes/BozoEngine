@@ -5,8 +5,11 @@
 #include "bozo/libs/libraries.h"
 #include <stdexcept>
 #include "bozo/ee/dispatcher.h"
+#include "bozo/ops_mem.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -141,6 +144,15 @@ namespace bozo::libs
         {
             const uint32_t client = g.arg(0), fno = g.arg(1), mode = g.arg(2), send = g.arg(3);
             const uint32_t ssize = g.arg(4), recv = g.arg(5), rsize = g.arg(6);
+            // PS2X_EVENT_LOG=1 (the bench, 20/12, A1e): each request to the IOP logged with its frame, set beside the
+            // RPC calls PCSX2's SIF1 carried (its fork's event log)
+            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            if (eventLog)
+            {
+                const auto b = l.sif.bound.find(client);
+                std::fprintf(stderr, "[bench] event rpc sid 0x%x fno %u ssize %u frame %llu\n",
+                             b != l.sif.bound.end() ? b->second : 0u, fno, ssize, static_cast<unsigned long long>(bozo::g_benchFrame));
+            }
             g.write32(client + 0x0C, mode);
             g.write32(client + 0x10, fno);
             const auto binding=l.sif.bound.find(client);
