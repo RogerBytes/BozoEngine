@@ -5752,14 +5752,18 @@ def main():
         lines.append('random state not known (discover.py): PCSX2 draws its own')
     print(lines[-1], flush=True)
     same_screens = screens1 == screens2
-    differ = []
+    differ, absent = [], []
     for f in shots:
         a, b = (os.path.join(r, 'shots', f'frame_{f}.png') for r in (run1, run2))
-        if not (os.path.isfile(a) and os.path.isfile(b)) or open(a, 'rb').read() != open(b, 'rb').read():
+        if not (os.path.isfile(a) or os.path.isfile(b)):
+            absent.append(f)  # (20/12) outside the passes (resumed from a state, stopped at --until): not compared
+        elif not (os.path.isfile(a) and os.path.isfile(b)) or open(a, 'rb').read() != open(b, 'rb').read():
             differ.append(f)
+    n_shots = len(shots) - len(absent)
     determinism = ('the port\'s two runs: ' + ('the same screens' if same_screens else 'NOT the same screens') + '; '
-                   + (f'{len(shots)} of {len(shots)} pictures the same to the bit' if not differ else
-                      f'pictures differing at frames {differ}'))
+                   + (f'{n_shots} of {n_shots} pictures the same to the bit' if not differ else
+                      f'pictures differing at frames {differ}')
+                   + (f' ({len(absent)} outside the passes)' if absent else ''))
     lines.append(determinism)
     print(determinism, flush=True)
     # A third run (the match's clock) told apart too: the port is not always the same (14/12: one run in four or five
@@ -5767,10 +5771,12 @@ def main():
     # with PCSX2's are those two runs agree on.
     reference = run1
     if match_clock and match_screens:
+        in_passes = [f for f in shots if f not in absent]
+
         def same(r1, r2):
-            return all(os.path.isfile(os.path.join(r, 'shots', f'frame_{f}.png')) for r in (r1, r2) for f in shots) and \
-                all(open(os.path.join(r1, 'shots', f'frame_{f}.png'), 'rb').read()
-                    == open(os.path.join(r2, 'shots', f'frame_{f}.png'), 'rb').read() for f in shots)
+            return all(os.path.isfile(os.path.join(r, 'shots', f'frame_{f}.png')) for r in (r1, r2) for f in in_passes) \
+                and all(open(os.path.join(r1, 'shots', f'frame_{f}.png'), 'rb').read()
+                        == open(os.path.join(r2, 'shots', f'frame_{f}.png'), 'rb').read() for f in in_passes)
         agree = {(1, 2): not differ, (1, 3): same(run1, run3), (2, 3): same(run2, run3)}
         if not all(agree.values()):
             odd = next((n for n in (1, 2, 3) if all(not v for k, v in agree.items() if n in k)
