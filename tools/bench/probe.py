@@ -54,6 +54,10 @@ from pine import Pine, DEFAULT_SLOT, STATUS_NAMES  # noqa: E402
 
 HOME = os.path.expanduser('~')
 APPIMAGE = os.path.join(HOME, 'AppImages', 'pcsx2.appimage')
+# (20/12) the bench's own PCSX2 (fetch_pcsx2.py), used when SC3_BENCH_PCSX2=1 (replay.py --bench-pcsx2) once checked
+BENCH_APPIMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pcsx2', 'pcsx2-bench.AppImage')
+if os.environ.get('SC3_BENCH_PCSX2') == '1' and os.path.isfile(BENCH_APPIMAGE):
+    APPIMAGE = BENCH_APPIMAGE
 INI = os.path.join(HOME, '.config', 'PCSX2', 'inis', 'PCSX2.ini')
 
 SETTINGS = {

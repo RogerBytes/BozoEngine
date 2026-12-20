@@ -3464,7 +3464,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -4699,6 +4699,8 @@ def main():
     parser.add_argument('--clock-drift', type=int, default=589824, metavar='CYCLES',
                         help='EE cycles the clock runs ahead at each frame for --clock-check (default 589824, a tenth '
                              'of a frame)')
+    parser.add_argument('--bench-pcsx2', action='store_true',
+                        help="the bench's own PCSX2 (pcsx2/pcsx2-bench.AppImage, fetch_pcsx2.py) instead of the stock one")
     parser.add_argument('--serial-port', action='store_true',
                         help="the port's passes one after the other (by default run 3 and its sync test side by side)")
     parser.add_argument('--no-sync-test', action='store_true', help="without the port's second pass of the match (sync test)")
@@ -4719,6 +4721,10 @@ def main():
             if (option[-1] if option[0] == '--pcsx2-set' else option[0]) not in sys.argv:
                 sys.argv += list(option)
     args = parser.parse_args()
+    if getattr(args, 'bench_pcsx2', False):
+        if not os.path.isfile(probe.BENCH_APPIMAGE):
+            raise SystemExit(f"--bench-pcsx2: {probe.BENCH_APPIMAGE} missing (fetch_pcsx2.py)")
+        probe.APPIMAGE = probe.BENCH_APPIMAGE
     if getattr(args, 'fast', 0):
         # (18/12, 867/868: 16 of 18 checks the same, 2 a frame off, the poke at 1600 found at 1619) the fast mode's
         # settings by default: the port's frame by the match's clock, one frame advance after each pause
