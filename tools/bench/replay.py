@@ -2059,6 +2059,29 @@ def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=
     return run, screens
 
 
+def end_bench_pcsx2():
+    """Every process of the bench's own PCSX2 AppImage (by its path in the bench's folder: never another PCSX2 of the
+    PC) ended and waited for: asked first, then killed. True when there was one."""
+    path = os.path.abspath(probe.BENCH_APPIMAGE)
+
+    def alive():
+        return subprocess.run(['pgrep', '-f', '--', path], capture_output=True).returncode == 0
+
+    if not alive():
+        return False
+    subprocess.run(['pkill', '-TERM', '-f', '--', path], capture_output=True)
+    deadline = time.monotonic() + 10
+    while alive() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    if alive():
+        subprocess.run(['pkill', '-KILL', '-f', '--', path], capture_output=True)
+        deadline = time.monotonic() + 5
+        while alive() and time.monotonic() < deadline:
+            time.sleep(0.2)
+    time.sleep(1)  # the GPU's device let go
+    return True
+
+
 def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, random_at=None, cursors=None,
                  random_anchor=None, random_draw=None, random_frames=None, clocks=None, match_words=None,
                  counters=None, pad_word=None, pad_trace=None, checks=None, menu_refs=None):
@@ -2186,10 +2209,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     # (20/12, 9975-9995: a PCSX2 left running by a stopped test, every later one failed to open its Vulkan device)
     # the bench's own PCSX2 still there from an earlier test ended first (by its AppImage's path in the bench's folder:
     # never another PCSX2 of the PC)
-    if probe.APPIMAGE == probe.BENCH_APPIMAGE:
-        if subprocess.run(['pkill', '-f', '--', os.path.abspath(probe.BENCH_APPIMAGE)], capture_output=True).returncode == 0:
-            lines.append("the bench's PCSX2 of an earlier test still running: ended")
-            time.sleep(2)
+    if probe.APPIMAGE == probe.BENCH_APPIMAGE and end_bench_pcsx2():
+        lines.append("the bench's PCSX2 of an earlier test still running: ended")
+        print("  (the bench's PCSX2 of an earlier test still running: ended)", flush=True)
     pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=pcsx2_log,
                              stderr=subprocess.STDOUT, env=environment)
     taken, seen, held = {}, [], set()
@@ -4910,6 +4932,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             pcsx2.wait(15)
         except subprocess.TimeoutExpired:
             pcsx2.kill()
+        if probe.APPIMAGE == probe.BENCH_APPIMAGE:
+            # (20/12, 9975-999972: the AppImage's own PCSX2 process outlived its launcher, the next test's PCSX2 then
+            # failed to open its Vulkan device) every process of the bench's AppImage gone before the test ends
+            end_bench_pcsx2()
         if compositor:
             compositor.close()
         if restore:
