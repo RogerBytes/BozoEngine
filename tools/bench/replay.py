@@ -1313,6 +1313,20 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 lines.append(f'CAUSE {level}: 0x{addr:x} not apart in the window ({why}): stopped')
                 if level == 0 and p_f is None:
                     queue_earlier_cause(args, addr, frame, lines)
+                elif level == 0 and not getattr(args, 'port_full', False) and getattr(args, 'resume_at', None):
+                    # (20/12, A018/A020: 0x4bc124 2.1 in the port's pass from the boot, 20.0 in its pass from a state
+                    # at 1000, the same memory at 1030: the port keeps something outside the game's memory) the cause
+                    # made again with the port's passes whole
+                    qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
+                    qname = f'0-cause-full-{addr:x}-{frame}.cmd'
+                    try:
+                        if not os.path.exists(os.path.join(qdir, qname.replace('.cmd', '.done'))):
+                            with open(os.path.join(qdir, qname), 'w', encoding='utf-8') as fh:
+                                fh.write('replay.py ' + ' '.join(sys.argv[1:] + ['--port-full']) + '\n')
+                            lines.append(f'CAUSE: the port\'s passes resumed from a state: made again with them whole '
+                                         f'(queue/{qname})')
+                    except OSError:
+                        pass
                 break
             if f0 == lo:
                 p, q = mems(lo)
