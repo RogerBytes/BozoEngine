@@ -1002,6 +1002,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
     (older than the window). A float's last bits, the timers (state.txt) and the stacks are left out."""
     a_s, _, f_s = args.cause.partition('@')
     addr, frame = int(a_s, 16), int(f_s)
+    addr0 = addr  # the word asked (its PCSX2 address: --cause-twin)
     lo = frame - args.cause_window
     mem_p, mem_q = {}, {}
 
@@ -1064,6 +1065,9 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         (19/12, 929: the camera's two buffers, in the game's static data, taken as a relocation by swapped pointers)
         only in the heap, past the ELF's end: the static data are at the same addresses on both sides."""
         import bisect
+        if getattr(args, 'cause_twin', None) and (a & ~3) == (addr0 & ~3):
+            # (20/12, A005: 0x4f92a4 "not apart", PCSX2's word read at the port's address) the step before found it
+            return (int(args.cause_twin, 16) & ~3) + (a & 3)
         if a < static_end:
             return a
         pairs = heap_map(f)
