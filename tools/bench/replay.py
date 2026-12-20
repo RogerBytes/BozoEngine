@@ -990,7 +990,11 @@ def events_beside(args, game, script_path, lines):
               for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
     lines.append(f'EVENTS: voices started (the sound): PCSX2 {len(p_kon)}, the port {len(q_kon)}')
     if p_kon and q_kon:
-        keyed = lambda x: (x[1], x[2], x[3])  # core, voice, pitch
+        # (20/12, A056) the voice's number is the sound driver's choice (the IOP's in PCSX2, the engine's in the port):
+        # a sound by its start in the sound memory and its pitch; PCSX2's IOP keying every voice at its start (silence
+        # at 0x5000, pitch 0x3fff) left out
+        p_kon = [x for x in p_kon if not (x[4] == 0x5000 and x[3] == 0x3fff)]
+        keyed = lambda x: (x[4], x[3])  # start, pitch
         qi = {}
         for i, x in enumerate(q_kon):
             qi.setdefault(keyed(x), i)
@@ -1000,10 +1004,15 @@ def events_beside(args, game, script_path, lines):
             same = 0
             while i < len(p_kon) and j < len(q_kon) and keyed(p_kon[i]) == keyed(q_kon[j]):
                 i, j, same = i + 1, j + 1, same + 1
-            lines.append(f'    {same} the same in order (core, voice, pitch)' + (
-                f'; then apart: PCSX2 core {p_kon[i][1]} voice {p_kon[i][2]} pitch 0x{p_kon[i][3]:x} at its vsync '
-                f'{p_kon[i][0]}, the port core {q_kon[j][1]} voice {q_kon[j][2]} pitch 0x{q_kon[j][3]:x} at its frame '
-                f'{q_kon[j][0]}' if i < len(p_kon) and j < len(q_kon) else ', to the end of one side'))
+            show = lambda xs: ', '.join(f'0x{x[4]:x}/0x{x[3]:x}@{x[0]}' for x in xs)
+            lines.append(f'    {same} the same in order (start, pitch)' + (
+                f'; then apart: PCSX2 {show(p_kon[i:i + 4])} (its vsyncs), the port {show(q_kon[j:j + 4])} (its frames)'
+                if i < len(p_kon) and j < len(q_kon) else ', to the end of one side'))
+            p_set, q_set = {keyed(x) for x in p_kon}, {keyed(x) for x in q_kon}
+            if p_set - q_set or q_set - p_set:
+                lines.append('    sounds on one side only (start/pitch): PCSX2 ' + (' '.join(
+                    f'0x{a:x}/0x{b:x}' for a, b in sorted(p_set - q_set)[:8]) or 'none') + ', the port ' + (' '.join(
+                    f'0x{a:x}/0x{b:x}' for a, b in sorted(q_set - p_set)[:8]) or 'none'))
         else:
             lines.append('    none the same on both sides')
     # (20/12, E13) what the game sends to draw: each GIF (drawings, textures) and VIF1 (models) transfer's digest, in
@@ -1244,6 +1253,12 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         # its divergence dump, the window up to 1424 the same on both sides) the frame where the word is apart
         lines.append(f'CAUSE: 0x{addr:x} apart after the port\'s frame {frame} (the run stopped there): traced at {frame + 1}')
         frame += 1
+    lost = getattr(args, '_lost_place', None)
+    if lost is not None and lost <= frame:
+        # (20/12, self-check, A054) PCSX2 lost its place before the frame: no step concluded, nothing queued from it
+        lines.append(f'CAUSE: CHECK: the run lost its place at the port\'s frame {lost} (PCSX2 far past a press), before '
+                     f'{frame}: not traced; to make again')
+        return
     addr0 = addr  # the word asked (its PCSX2 address: --cause-twin)
     lo = frame - args.cause_window
     mem_p, mem_q = {}, {}
@@ -2612,6 +2627,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     # (test 730: MTVU off, the pairs the same, 28 from 2525; 731: PCSX2's frame advance alone makes them) MTVU left as
     # set; --no-mtvu for a run without it
     extra = (('EmuCore/Speedhacks', 'vuThread', 'false'),) if getattr(args, 'no_mtvu', False) else ()
+    # (20/12, E13, A056: PCSX2 read the PC's date, the port its fixed 2001-06-18 12:00:00) the console's clock set to
+    # the port's, so the game's date reads (saves, any randomness from it) are the same on both sides
+    extra += tuple(('EmuCore', k, v) for k, v in (('ManuallySetRealTimeClock', 'true'), ('RtcYear', '1'),
+                                                  ('RtcMonth', '6'), ('RtcDay', '18'), ('RtcHour', '12'),
+                                                  ('RtcMinute', '0'), ('RtcSecond', '0')))
     for section, key, value in (('Folders', 'Logs', run), ('Logging', 'EnableFileLogging', 'true')) + extra:
         restore.setdefault(section, {})[key] = probe.get_ini(probe.INI, section, key)
         settings.setdefault(section, {})[key] = value
@@ -3724,6 +3744,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         # (20/12, A016/A019: 900 frames waited at 1294, a checkpoint saved at 1514 with PCSX2 900
                         # frames ahead, resumed from by the next test and out of step at once) no checkpoint after this
                         phase_seen['taint'] = port_frame
+                        # (20/12, A054: a press past at 1323, the checkpoint's state of before the wait loaded again,
+                        # PCSX2 back 1078 frames while the port went on: every comparison after it on a stale PCSX2)
+                        # the last checkpoint's state, from before this wait, never loaded again
+                        cp_last['pcsx2'] = None
                     if lagged['times'] <= 40:
                         lines.append(f'after the port\'s frame {port_frame}: PCSX2 played {waited} frame(s) on to the '
                                      f'port\'s phase ({sum(len(w) for _, w in differ)} word(s) apart then)')
@@ -5096,6 +5120,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         now = advance()
                 if now > target:
                     lines.append(f'PCSX2 went past the frame of a press: {now} for {target} (port frame {port_frame})')
+                    if now - target > 30 and not args.__dict__.get('_lost_place'):
+                        # (20/12, self-check, A054) far past: the run lost its place, its comparisons after it not results
+                        args._lost_place = port_frame
+                        lines.append(f'CHECK: PCSX2 {now - target} frames past a press at the port\'s frame {port_frame}: '
+                                     'the run lost its place, what it compares after it is not a result')
                     if (SKIP_PAST_PRESSES and lined and getattr(args, 'press_until_taken', False)
                             and any(kind == 'down' for kind, _ in todo[port_frame])):
                         # PCSX2 lined up past this press (its state already the port's after it, by the match's clock
