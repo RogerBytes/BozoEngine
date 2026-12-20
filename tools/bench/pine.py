@@ -17,6 +17,7 @@ BENCH_DUMP_RAM, BENCH_LOAD_RAM, BENCH_FRAME_ADVANCE, BENCH_FRAME_COUNT = 0x20, 0
 BENCH_SAVE_STATE_FILE, BENCH_LOAD_STATE_FILE = 0x24, 0x25
 BENCH_WATCH, BENCH_WATCH_CLEAR, BENCH_WATCH_PC, BENCH_WATCH_READ = 0x2C, 0x2D, 0x2E, 0x2F
 BENCH_PAD, BENCH_SNAPSHOT = 0x26, 0x27
+BENCH_LOCKSTEP, BENCH_STEP, BENCH_HELD = 0x30, 0x31, 0x32
 DEFAULT_SLOT = 28011
 STATUS_NAMES = {0: 'running', 1: 'paused', 2: 'shutdown'}
 
@@ -88,6 +89,17 @@ class Pine:
     def pad(self, port, bind, value):
         """A pad binding set in PCSX2 at once (its DualShock2's input index, 0.0 to 1.0), as a press would."""
         self._call(BENCH_PAD, struct.pack('<IIf', port, bind, float(value)))
+
+    def lockstep(self, on):
+        """The VM held at each vsync, running (on), or let run freely (off)."""
+        self._call(BENCH_LOCKSTEP, struct.pack('<I', 1 if on else 0))
+
+    def step(self, n=1):
+        """N frames let through the lockstep hold."""
+        self._call(BENCH_STEP, struct.pack('<I', n))
+
+    def held(self):
+        return struct.unpack('<I', self._call(BENCH_HELD)[:4])[0] == 1
 
     def snapshot(self, path):
         """The next presented frame's picture written to path (PNG), as the screenshot hotkey would."""
