@@ -140,7 +140,7 @@ namespace
         {0x114794, 0x1159e8}, // sceResetttyinit
     };
     // How many of TMB's functions (SCUS_971.01's symbols) the library binds.
-    constexpr size_t kTmbBindings = 667; // 432 of the routines written from DC, 235 of those written from TMB
+    constexpr size_t kTmbBindings = 706; // 432 of the routines written from DC, 274 of those written from TMB
 
     // DC's start-up code has no function symbol (its lifter knows it): ENTRYPOINT, crt0's body, _exit, _root.
     const std::vector<Candidate> kDcStartup = {{0x100008, 0x10}, {0x100018, 0x98}, {0x1000b0, 0x8}, {0x1000b8, 0x8}};

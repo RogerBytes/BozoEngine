@@ -851,3 +851,49 @@ TMB's 199 functions have 173 distinct signatures (one routine binds every functi
 | 0x2149d8 __ieee754_powf | __ieee754_powf | 635d79ab9c2893b3/0x88c | - | - |
 | 0x216390 rint | rint | a42fe31a2959300e/0x1fc | 0x12d6e8 fn_12d6e8 | - |
 | 0x21e408 _vfprintf_r | _vfprintf_r_gcc | 1401aed03aabcc7b/0x1518 | - | - |
+
+## Step 4: TMB's hand-written library routines
+
+The library functions TMB's decomp had written by hand (its `decomp/src`, not lifted) that no shared routine bound: written the same way as step 3, from TMB's generated code, so TMB can drop its copies. GCC 2.9x's RTTI (`tinfo.cc`, `tinfo2.cc`: the `__rtti_*` placement constructors and the builtin types' `__tf*`), two exception constructors, placement new, newlib's `atexit` and `finitef`, and the STL instantiations TMB's string and map code use. 39 functions, 14 routines (the 17 `__tf*` share one signature).
+
+| TMB | routine | file | signature | VP2S | DC |
+|---|---|---|---|---|---|
+| 0x1c11d0 lexicographical_compare__H2ZPCScZPCSc_X01X01X11X11_b | lexicographical_compare__H2ZPCScZPCSc_X01X01X11X11_b | `stl_gcc.cpp` | 54a28cb4c03ed53b/0x68 | - | - |
+| 0x1c1238 __lexicographical_compare_3way__H2ZPCScZPCSc_X01X01X11X11_i | __lexicographical_compare_3way__H2ZPCScZPCSc_X01X01X11X11_i | `stl_gcc.cpp` | 5c81bfdb6f68f68f/0x68 | - | - |
+| 0x1c12a0 find__t8_Rb_tree5ZUsZt4pair2ZCUsZUsZt10_Select1st1Zt4pair2ZCUsZUsZt4less1ZUsZt9allocator1ZUsRCUs | find__t8_Rb_tree5ZUsZt4pair2ZCUsZUsZt10_Select1st1Zt4pair2ZCUsZUsZt4less1ZUsZt9allocator1ZUsRCUs | `stl_gcc.cpp` | 18e46593f276f90a/0x6c | - | - |
+| 0x216590 finitef | finitef | `newlib.cpp` | 92b084b000d4fd36/0x24 | 0x12dcc8 fn_12dcc8 | - |
+| 0x218ea8 __13bad_exception | __13bad_exception | `cxxrt_gcc.cpp` | 3e0bf07d7eb25c3a/0x14 | - | - |
+| 0x218f40 __9exception | __13bad_exception | `cxxrt_gcc.cpp` | 3e0bf07d7eb25c3a/0x14 | (as above) | |
+| 0x21abb8 __vn__FUiPv | __vn__FUiPv | `cxxrt_gcc.cpp` | c2a4f98e0d416011/0x8 | 0x1266d0 fn_1266d0, 0x127398 fn_127398, 0x133388 fn_133388 | - |
+| 0x21abc0 __nw__FUiPv | __vn__FUiPv | `cxxrt_gcc.cpp` | c2a4f98e0d416011/0x8 | (as above) | |
+| 0x21ae68 __rtti_class | __rtti_class | `cxxrt_gcc.cpp` | b46783c1c70fcea0/0x24 | - | - |
+| 0x21ae90 __rtti_si | __rtti_si | `cxxrt_gcc.cpp` | ed1f2f170cea3668/0x20 | - | - |
+| 0x21aeb0 __rtti_user | __rtti_user | `cxxrt_gcc.cpp` | 02190efc1514740b/0x1c | - | - |
+| 0x21b200 __14__si_type_infoPCcRC16__user_type_info | __14__si_type_infoPCcRC16__user_type_info | `cxxrt_gcc.cpp` | de328e0451354d6c/0x1c | - | - |
+| 0x21b348 __10bad_typeid | __13bad_exception | `cxxrt_gcc.cpp` | 3e0bf07d7eb25c3a/0x14 | (as above) | |
+| 0x21b3e0 __8bad_cast | __13bad_exception | `cxxrt_gcc.cpp` | 3e0bf07d7eb25c3a/0x14 | (as above) | |
+| 0x21b468 name__C9type_info | name__C9type_info | `cxxrt_gcc.cpp` | 5a5fcf61b11d0c12/0x8 | - | - |
+| 0x21ba08 __rtti_ptr | __rtti_si | `cxxrt_gcc.cpp` | ed1f2f170cea3668/0x20 | (as above) | |
+| 0x21ba28 __rtti_attr | __rtti_attr | `cxxrt_gcc.cpp` | 370585eec71c2b10/0x24 | - | - |
+| 0x21ba50 __rtti_func | __rtti_user | `cxxrt_gcc.cpp` | 02190efc1514740b/0x1c | (as above) | |
+| 0x21ba70 __rtti_ptmf | __rtti_user | `cxxrt_gcc.cpp` | 02190efc1514740b/0x1c | (as above) | |
+| 0x21ba90 __rtti_ptmd | __rtti_user | `cxxrt_gcc.cpp` | 02190efc1514740b/0x1c | (as above) | |
+| 0x21bab0 __rtti_array | __rtti_user | `cxxrt_gcc.cpp` | 02190efc1514740b/0x1c | (as above) | |
+| 0x21bb80 __tfv | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | - | - |
+| 0x21bbb8 __tfx | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21bbf0 __tfl | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21bc28 __tfi | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21bc60 __tfs | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21bc98 __tfb | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21bcd0 __tfc | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21bd08 __tfw | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21bd40 __tfr | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21bd78 __tfd | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21bdb0 __tff | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21bde8 __tfUi | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21be20 __tfUl | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21be58 __tfUx | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21be90 __tfUs | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21bec8 __tfUc | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21bf00 __tfSc | __tfv | `cxxrt_gcc.cpp` | 28b4549aad652476/0x34 | (as above) | |
+| 0x21c268 atexit | atexit | `newlib.cpp` | 935d5cab43b63c91/0x98 | - | - |
