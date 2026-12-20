@@ -1099,6 +1099,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                          r' value 0x([0-9a-f]+)', ln)
             if m:
                 at[int(m.group(3), 16)].append((int(m.group(1)), int(m.group(2), 16), int(m.group(5), 16)))
+        args._pcsx2_range_stores = at
         if getattr(args, 'pcsx2_watch', None) and at:
             # (20/12) the range's addresses PCSX2 wrote (filtered by pc): where its twin of the port's object lies
             lines.append(f'CAUSE: PCSX2\'s stores into {args.pcsx2_watch}: {len(at)} address(es); ' + ', '.join(
@@ -1119,6 +1120,21 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         for level in range(args.cause_depth):
             seen.add(addr)
             pf, qf = mems(frame)
+            rs_ = getattr(args, '_pcsx2_range_stores', None)
+            if level == 0 and rs_ and qf is not None:
+                # (20/12, 999985: 4693 addresses listed, none picked) the range's stores in PCSX2 whose last value is
+                # the port's at the word: where PCSX2 keeps its twin
+                a4 = addr & ~3
+                want = int.from_bytes(qf[a4:a4 + 4], 'little')
+                sh = 8 * (addr & 3)
+                hits = []
+                for ta, v in rs_.items():
+                    val = v[-1][2]
+                    if (ta & 3) == (addr & 3) and (val & 0xFF) == ((want >> sh) & 0xFF) and \
+                            (val == (want >> sh) or (val & 0xFFFF) == ((want >> sh) & 0xFFFF)):
+                        hits.append(ta)
+                lines.append(f'CAUSE: 0x{addr:x}\'s twin in PCSX2 (stores of the range with the port\'s value '
+                             f'{want:08x}): ' + (', '.join(f'0x{h:x}' for h in hits[:12]) if hits else 'none'))
             if pf is not None and level == 0:
                 mv = twin(frame, addr)
                 mv = mv if mv != addr and not apart(frame, addr) else None
@@ -1208,7 +1224,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                         # (20/12) a heap word: PCSX2's stores by the port's writer of it looked for in its heap (its
                         # twin's address when laid out otherwise)
                         f0 = int(fns[0], 16)
-                        out += ['--pcsx2-watch', f'800000:1800000:{f0:x}-{f0 + 0x1000:x}']
+                        out += ['--pcsx2-watch', f'800000:1800000:{f0:x}-{f0 + 0x200:x}']
                     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
                     qname = f'0-cause-auto-{addr:x}-{target}.cmd'
                     try:
