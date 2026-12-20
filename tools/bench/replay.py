@@ -5572,6 +5572,11 @@ def main():
             if (option[-1] if option[0] == '--pcsx2-set' else option[0]) not in sys.argv:
                 sys.argv += list(option)
     args = parser.parse_args()
+    if getattr(args, 'cause', None):
+        # (20/12, A025a: the cause of 0x4ba0d8 at 1424 not apart: 0x4d9910 apart at 1419 had been given from the port,
+        # PCSX2's memory then the port's, its dumps of the window too) a cause run gives no difference from the port:
+        # the first one stops it and becomes the difference traced (queue_earlier_cause)
+        args.keep_going = False
     if getattr(args, 'bench_pcsx2', False):
         # (20/12, Harry: the newest build taken by itself) the fork's newest AppImage fetched when it is a new one
         import fetch_pcsx2
