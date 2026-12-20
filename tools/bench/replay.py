@@ -3957,6 +3957,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             for d_address, d_words in differ for i in d_words):
                         timing = f' [timing: PCSX2 {said} of the port, its values the port\'s of frame {port_frame + step}]'
                         kept.setdefault('timing', []).append(port_frame)
+                        # (20/12, chain 3773-3736-3351-3067-2749: each step went back to a given difference that was
+                        # only PCSX2 a frame or two off the port) a timing difference is not a cause to trace first
+                        if GIVEN_DIFFS and GIVEN_DIFFS[-1][0] == port_frame:
+                            GIVEN_DIFFS.pop()
                         break
                 # (18/12, the clock check) every word apart one the port changes when its clock alone drifts: the
                 # game's clock's doing (its time is the PC's in the port, the console's counted in PCSX2)
