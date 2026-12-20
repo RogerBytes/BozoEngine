@@ -1701,6 +1701,30 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 lines.append(f'CAUSE: the start found: function {where} wrote another value at the port\'s frame {wf} '
                              f'from the same inputs it read (a computation that differs, or a word read by a function it '
                              f'called: --trace-fn {fn:x}-<end>@{wf}); the place to look')
+                # (20/12, Harry: the tracing does it, not by hand) the next step queued by itself: the same cause with
+                # PCSX2's trace of the function (its instructions, registers, VU0) at that frame, its loads watched
+                if (not getattr(args, 'cause_no_auto', False) and '--bench-pcsx2' in sys.argv
+                        and not getattr(args, 'pcsx2_trace', None)):
+                    t_fn = callee if callee is not None else fn
+                    nxt_cmd = [x for x in sys.argv[1:]]
+                    for opt in ('--pcsx2-trace', '--pcsx2-watch-read', '--cause-depth'):
+                        while opt in nxt_cmd:
+                            j = nxt_cmd.index(opt)
+                            del nxt_cmd[j:j + 2]
+                    nxt_cmd = [x for x in nxt_cmd if x != '--cause-no-auto']
+                    nxt_cmd += ['--cause-depth', '1', '--cause-no-auto',
+                                '--pcsx2-trace', f'{t_fn:x}-{t_fn + 0x400:x}@{wf}',
+                                '--pcsx2-watch-read', f'0:2000000:{t_fn:x}-{t_fn + 0x400:x}@{wf}']
+                    qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
+                    qname = f'0-cause-trace-{t_fn:x}-{wf}.cmd'
+                    try:
+                        if not os.path.exists(os.path.join(qdir, qname.replace('.cmd', '.done'))):
+                            with open(os.path.join(qdir, qname), 'w', encoding='utf-8') as fh:
+                                fh.write('replay.py ' + ' '.join(nxt_cmd) + '\n')
+                            lines.append(f'CAUSE: the next step queued by itself: queue/{qname} (PCSX2\'s trace of '
+                                         f'0x{t_fn:x} at {wf}: its instructions and registers, set beside the port\'s)')
+                    except OSError:
+                        pass
                 break
             nxt = [(f_in, a) for f_in, a, _, _ in sorted(inputs) if a not in seen]
             if not nxt:
