@@ -898,7 +898,9 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
                 has_reads = True
                 cur.append((a & 0x1FFFFFF, size, v, vs))
             elif addr <= (a & 0x1FFFFFF) < addr + 4:
-                if pcsx2_after is None or v == pcsx2_after:
+                if found is None and (pcsx2_after is None or v == pcsx2_after):
+                    # (20/12, 999994: the last such store taken, frames later) the first store giving the value PCSX2
+                    # has after the frame: the one that set it apart
                     found = (vs, list(cur))
                 cur = []
     if not has_reads:
@@ -922,6 +924,11 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level):
     vs, pl = found
     ql = []
     for m in (cause_reads or []):
+        # (20/12, 999994: 16384 loads in the port, its callees' and the frame's before, beside PCSX2's 54) only the
+        # writer's own loads, as PCSX2's watch keeps them (pcs fn..fn+0x1000)
+        mb = re.search(r' by 0x([0-9a-f]+)', m.string)
+        if mb and not fn <= int(mb.group(1), 16) < fn + 0x1000:
+            continue
         ql.append((int(m.group(1), 16) & 0x1FFFFFF, int(m.group(2)), int(m.group(3), 16)))
     out = [f'CAUSE {level}: the writer 0x{fn:x}\'s loads before its store of 0x{addr:x}: PCSX2 {len(pl)} (its vsync '
            f'{vs}), the port {len(ql)}; paired from the store back:']
