@@ -1046,14 +1046,15 @@ def queue_earlier_cause(args, addr, frame, lines):
     asked again: two requests queued (0-cause-first-..., 0-cause-then-...)."""
     if getattr(args, 'cause_no_auto', False):
         return
+    # (20/12, A029: 0x4bc124 noted at 1290 picked before the divergence at 1420, a word the run had gone on with)
+    # the order: a difference given from the port, then the divergence, then a noted word
     first = GIVEN_DIFFS[0] if GIVEN_DIFFS and GIVEN_DIFFS[0][0] < frame else None
-    for f, a, _, _ in NOTED_WORDS:  # the words noted on the way (one or two apart, everything else the same)
-        if f < frame and first is None:  # a difference given from the port first: a noted word went on unchanged
-            first = (f, a)
     diverged = getattr(args, '_diverged', None)
-    if diverged and diverged[1] < frame and getattr(args, '_diverged_words', None):
-        if first is None or diverged[1] - 1 < first[0]:
-            first = (diverged[1] - 1, args._diverged_words[0])
+    if first is None and diverged and diverged[1] < frame and getattr(args, '_diverged_words', None):
+        first = (diverged[1] - 1, args._diverged_words[0])
+    for f, a, _, _ in NOTED_WORDS:  # the words noted on the way (one or two apart, everything else the same)
+        if f < frame and first is None:
+            first = (f, a)
     if first is None:
         return
     f, a = first
@@ -5211,7 +5212,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 lines.append(f'checkpoints near or after the divergence dropped: {", ".join(map(str, dropped))}')
             r_at = getattr(args, '_resumed_at', None)
             tries = int(os.environ.get('BENCH_CP_RETRY', '0'))
-            if r_at is not None and at - r_at <= CP_SUSPECT and tries < 3:
+            # (20/12, A029: 0x4d9910 apart 252 frames after the checkpoint at 1168, a real difference, the checkpoint
+            # dropped all the same) only when out of step in time (the match's clock), not for words apart
+            if r_at is not None and at - r_at <= CP_SUSPECT and tries < 3 and 'clock' in d:
                 # (20/12, A019: resumed at 1514, out of step at 1570) a checkpoint PCSX2 leaves the port from soon
                 # after: a bad one; dropped, the test made again from the one before it
                 for ext in ('p2s', 'ram', 'pickle'):
