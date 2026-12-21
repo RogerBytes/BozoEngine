@@ -6278,6 +6278,9 @@ def main():
     parser.add_argument('--pad-anchor-keep', type=int, default=None, metavar='N',
                         help="--pad-key read: at a phase change, the old anchor kept when its read for the frame is within "
                              "N reads of a new one (no load between); a test option")
+    parser.add_argument('--tolerant', action='store_true',
+                        help='the old tolerances (floats close, timers and load flags given, words noted): only to '
+                             'compare with an old run; the default has none')
     parser.add_argument('--no-tolerance', action='store_true',
                         help='nothing left out (floats exact, no timer or load flag given, no float drift): every '
                              'difference seen; only two heap pointers of each side\'s allocations left out')
@@ -6394,7 +6397,8 @@ def main():
         args.fast_by_clock = args.fast_settle = True
     global FLOAT_DRIFT, NO_TOLERANCE
     FLOAT_DRIFT = args.float_drift
-    NO_TOLERANCE = bool(getattr(args, 'no_tolerance', False))
+    # (21/12, Harry: the tolerances out, by default) --tolerant only to see an old run's way again
+    NO_TOLERANCE = not getattr(args, 'tolerant', False)
     if NO_TOLERANCE:
         FLOAT_DRIFT = None
     PADREAD_FORCE[0] = bool(getattr(args, 'padread', False))
