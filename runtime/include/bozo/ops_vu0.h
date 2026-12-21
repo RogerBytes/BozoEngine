@@ -42,13 +42,12 @@ namespace bozo::vu0
         const char *e = std::getenv("PS2X_VU0_ADD");
         return e && std::strcmp(e, "truncate") == 0;
     }();
-    // PS2X_VU0_MATH=chop: VU0's sums and products of normal numbers as the host's single-precision operation rounded
-    // toward zero (SSE with MXCSR's rounding set to zero), PCSX2's way with its VU rounding mode at "Chop / Zero"; other
-    // cases as below. A comparison setting, off by default (17/12, the bench: PS2X_VU0_ADD=truncate alone left the
-    // computer fighter's floats apart at 1624; the products were still rounded to nearest).
+    // VU0's sums and products of normal numbers as the host's single-precision operation rounded toward zero (SSE
+    // with MXCSR's rounding set to zero), as the console's VU0 and PCSX2 with its VU rounding at "Chop / Zero" (its
+    // default); other cases as below. On by default; PS2X_VU0_MATH=nearest gives the former rounding to nearest even.
     inline const bool kChop = [] {
         const char *e = std::getenv("PS2X_VU0_MATH");
-        return e && std::strcmp(e, "chop") == 0;
+        return !(e && std::strcmp(e, "nearest") == 0);
     }();
     // a (op) b toward zero when a, b and the result are normal; false otherwise (the caller's own path then).
     inline bool chopOp(char op, uint32_t a, uint32_t b, uint32_t &r)

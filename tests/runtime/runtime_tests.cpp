@@ -2,9 +2,11 @@
 // function table with its overrides looked up first.
 #include "bozo/runtime.h"
 #include "bozo/ops_fpu.h"
+#include "bozo/recomp.h"
 #include "bozo/hash.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -195,6 +197,15 @@ int main()
             eq("ps2f mul at the smallest normal", bozo::ps2f::mul(c[0], c[1], flags), c[2]);
             eq("ps2f mul's underflow flags", flags, c[3]);
         }
+    }
+
+    // The FPU's products rounded toward zero by default, as the console's and PCSX2's (pi * 1.1: 0x405d2b0b to
+    // nearest, 0x405d2b0a toward zero); PS2X_FPU_MUL=nearest for the former rounding.
+    if (!std::getenv("PS2X_FPU_MUL"))
+    {
+        R5900Context mctx;
+        eq("FPU mul rounded toward zero", bozo::fmul(&mctx, 0x40490fdbu, 0x3f8ccccdu), 0x405d2b0au);
+        eq("FPU madd's product rounded toward zero", bozo::fmadd(&mctx, 0u, 0x40490fdbu, 0x3f8ccccdu), 0x405d2b0au);
     }
 
     {
