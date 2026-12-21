@@ -5044,6 +5044,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 menu_stats['last_apart'] = None
                 menu_stats['same'] += 1
                 return
+            r_at_m = getattr(args, '_resumed_at', None)
+            if (r_at_m is not None and 0 <= at - r_at_m <= 5 and int(os.environ.get('BENCH_CP_RETRY', '0')) < 3):
+                # (21/12, 0-cause-trace-102fd0-1376-again: resumed at 920, the menu's cursor one step off at once and
+                # all along, the match chosen otherwise) a menu apart just after a resume: a bad checkpoint
+                raise BadResume(r_at_m)
             menu_stats['apart'] += 1
             per = menu_stats.setdefault('per_screen', {})
             per[k] = per.get(k, 0) + 1
@@ -6706,10 +6711,19 @@ def main():
         # (21/12) the word a chain started from, carried by every step it queues (sys.argv is their base)
         args.chain_origin = args.cause
         sys.argv += ['--chain-origin', args.cause]
+    if getattr(args, 'pcsx2_trace', None) and '@' in args.pcsx2_trace:
+        # (21/12, 0-cause-trace-102fd0-1376-again: armed at the moment of 1343 for 1376, PCSX2's frames counted ahead
+        # across 33 frames, nothing logged) moments at every frame around the trace's frame: armed just before it
+        try:
+            _tf = int(args.pcsx2_trace.partition('@')[2])
+            args.dumps = ','.join(x for x in [args.dumps or '', ','.join(str(_tf + k) for k in range(-3, 4))] if x)
+        except ValueError:
+            pass
     if getattr(args, 'store_regs', None):
         _a, _, _rest = args.store_regs.partition('@')
         _f, _, _r = _rest.partition(':')
         args.pcsx2_trace = f'{_r}@{_f}'
+        args.dumps = ','.join(x for x in [args.dumps or '', ','.join(str(int(_f) + k) for k in range(-3, 4))] if x)
         if not args.until or args.until < int(_f) + 4:
             args.until = int(_f) + 4
     if getattr(args, 'spr_writes', None):
