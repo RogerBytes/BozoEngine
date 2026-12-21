@@ -103,6 +103,19 @@ def run(name):
         done.write(f'exit {code} after {seconds:.0f} s\n')
     os.remove(running)
     say(f'{name}: exit {code} after {seconds:.0f} s')
+    # (21/12, 0-cause-trace-102fd0-1376: PCSX2's connection reset as it started, the chain's step lost) a run ended by
+    # PCSX2 or the port gone (not by the bench's own error) made again once, first in the queue
+    if code not in (0, 'refused') and not name.endswith('-again'):
+        try:
+            tail = open(base + '.out', encoding='utf-8', errors='replace').read()[-4000:]
+        except OSError:
+            tail = ''
+        if any(k in tail for k in ('ConnectionResetError', 'BrokenPipeError', 'ConnectionRefusedError',
+                                   'GS not opened')):
+            again = os.path.join(QUEUE, ('0-' if not name.startswith('0-') else '') + name + '-again.cmd')
+            with open(again, 'w', encoding='utf-8') as fh:
+                fh.write(line + '\n')
+            say(f'{name}: PCSX2 or the port gone, made again once ({os.path.basename(again)})')
 
 
 def write_status(state):
