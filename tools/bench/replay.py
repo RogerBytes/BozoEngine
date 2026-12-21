@@ -1555,15 +1555,23 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
     if their is None or not mine_st or not port_st:
         lines.append('SPR: CHECK: the stores of one side missing (its watch or its frame not found): nothing concluded')
         return
-    for i, (pm, pp) in enumerate(zip(mine_st, port_st)):
-        if pm[2] != pp[2]:
-            lines.append(f'SPR: the first store apart is the {i + 1}th: PCSX2 {pm[2]:08x} (pc 0x{pm[0]:x}, ra 0x{pm[1]:x}), the '
-                         f'port {pp[2]:08x} (function 0x{pp[0]:x}, from 0x{pp[1]:x}); the stores before it the same')
-            break
-    else:
-        lines.append(f'SPR: the {min(len(mine_st), len(port_st))} first stores the same on both sides'
-                     + ('' if len(mine_st) == len(port_st) else f', then {abs(len(mine_st) - len(port_st))} more on '
-                        + ('PCSX2\'s' if len(mine_st) > len(port_st) else 'the port\'s') + ' side'))
+    # (21/12) the scratchpad reused by several functions a frame, each side's stores not one for one: the two
+    # sequences of values set side by side (longest common run), the first values replaced named with their writers
+    import difflib
+    sm = difflib.SequenceMatcher(None, [v for _, _, v in mine_st], [v for _, _, v in port_st], autojunk=False)
+    same = sum(b.size for b in sm.get_matching_blocks())
+    told = 0
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == 'equal' or told >= 4:
+            continue
+        told += 1
+        pm = mine_st[i1] if i1 < i2 else None
+        pp = port_st[j1] if j1 < j2 else None
+        lines.append('SPR: stores apart (' + tag + '): '
+                     + (f'PCSX2 {pm[2]:08x} (pc 0x{pm[0]:x}, ra 0x{pm[1]:x})' if pm else 'PCSX2 none')
+                     + ', ' + (f'the port {pp[2]:08x} (function 0x{pp[0]:x})' if pp else 'the port none')
+                     + f' (store {i1 + 1} of {len(mine_st)} / {j1 + 1} of {len(port_st)})')
+    lines.append(f'SPR: {same} store(s) the same on both sides in order' + ('' if told else ': none apart'))
     lines.append('SPR: PCSX2 ' + ' '.join(f'{v:08x}' for _, _, v in mine_st[:12]))
     lines.append('SPR: port  ' + ' '.join(f'{v:08x}' for _, _, v in port_st[:12]))
 
