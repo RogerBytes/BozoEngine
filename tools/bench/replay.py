@@ -1277,7 +1277,7 @@ def _auto_base(drop=()):
     """The run's own arguments without the cause's and the automatic steps' own."""
     base = list(sys.argv[1:])
     for opt in ('--cause', '--cause-window', '--cause-depth', '--cause-twin', '--pcsx2-trace', '--pcsx2-watch-read',
-                '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--until') + tuple(drop):
+                '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole', '--until') + tuple(drop):
         while opt in base:
             j = base.index(opt)
             del base[j:j + 2]
@@ -1363,12 +1363,49 @@ def auto_check(args, game, lines):
     full = [w for w in (getattr(args, 'auto_set', None) or '').split(',') if w]
     n = int(getattr(args, 'auto_n', None) or 2)
     k = int(getattr(args, 'auto_i', None) or 0)
-    if not full:  # the first run: every float word left out, given
+    # (21/12, Harry: the cheapest way first) a single word assumed: one half given, kept if it is enough, else the
+    # other half taken without a run; at one word, a run with it alone checks it. Only if that check fails (words
+    # together) the pieces way below, from the whole set again.
+    fast = [w for w in (getattr(args, 'auto_fast', None) or '').split(',') if w]
+    fresh = False
+    if not full and not fast:  # the first run: every float word left out, given
         if apart:
             lines.append(f'AUTO: CHECK: giving the {len(given)} float word(s) left out does not keep 0x{addr:x} the '
                          'same: none of them is the cause, the tracing goes on elsewhere')
             return
-        full, n, k = given, 2, 0
+        cand = given
+        whole = given
+    elif fast:
+        whole = [w for w in (getattr(args, 'auto_whole', None) or '').split(',') if w]
+        if len(given) == 1 and len(fast) == 1:  # the check of the single word
+            if not apart:
+                return auto_found(args, base, addr, frame, given, lines)
+            lines.append(f'AUTO: 0x{given[0]} alone not enough: words together, the pieces way from the whole set')
+            full, n, k = whole, 2, 0
+            cand = None
+            fresh = True
+        else:
+            cand = given if not apart else [w for w in fast if w not in given]
+    else:
+        cand = None
+    if cand is not None:
+        if len(cand) == 1:
+            _auto_queue(f'0-auto-give-{addr:x}-{frame}-one-{cand[0]}.cmd',
+                        base + ['--until', str(frame + 1), '--give-words', cand[0], '--auto-check', f'{addr:x}@{frame}',
+                                '--auto-bisect', '--auto-fast', cand[0], '--auto-whole', ','.join(whole)], lines,
+                        f'0x{cand[0]} the one word left: a run with it alone, to check')
+            return
+        half = cand[:len(cand) // 2]
+        _auto_queue(f'0-auto-give-{addr:x}-{frame}-half-{half[0]}-{len(half)}.cmd',
+                    base + ['--until', str(frame + 1), '--give-words', ','.join(half), '--auto-check',
+                            f'{addr:x}@{frame}', '--auto-bisect', '--auto-fast', ','.join(cand), '--auto-whole',
+                            ','.join(whole)], lines,
+                    f'{len(cand)} word(s) left: {len(half)} of them given')
+        return
+    if not full:
+        return
+    elif fresh:
+        pass
     elif apart:  # this piece holds a needed word: kept, the next piece tried
         k += 1
         if k >= n:
@@ -4670,11 +4707,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
         _vals = ('--trace', '--trace-fn', '--cause', '--cause-window', '--cause-depth', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
-                 '--float-drift', '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version', '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i')
+                 '--float-drift', '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version', '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin', '--events', '--pcsx2-version', '--give-words', '--auto-check', '--auto-timer', '--auto-bisect', '--auto-set', '--auto-n', '--auto-i')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin', '--events', '--pcsx2-version', '--give-words', '--auto-check', '--auto-timer', '--auto-bisect', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -6029,6 +6066,8 @@ def main():
     parser.add_argument('--auto-check', metavar='ADDR@FRAME', help='(the bench\'s own steps) was ADDR apart up to FRAME')
     parser.add_argument('--auto-timer', action='store_true', help='(the bench\'s own steps) the given word kept as a timer if it helps')
     parser.add_argument('--auto-bisect', action='store_true', help='(the bench\'s own steps) the given words halved')
+    parser.add_argument('--auto-fast', help='(the bench\'s own steps) the words still possible, the halving way')
+    parser.add_argument('--auto-whole', help='(the bench\'s own steps) every float word given at first')
     parser.add_argument('--auto-set', help='(the bench\'s own steps) the words known to keep the word the same')
     parser.add_argument('--auto-n', help='(the bench\'s own steps) the pieces the set is cut into')
     parser.add_argument('--auto-i', help='(the bench\'s own steps) the piece taken away')
