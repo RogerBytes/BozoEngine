@@ -7287,8 +7287,11 @@ def main():
                 pickle.dump(derived_new, fh)
         except OSError as e:
             lines.append(f'(run 2\'s derived data not kept: {e})')
-    else:
+    elif not random_state:
         lines.append('random state not known (discover.py): PCSX2 draws its own')
+    else:
+        # (22/12: said "not known" when run 2's derived data was reused, the state given all the same)
+        lines.append(f'random state given to PCSX2 at {len(random_at)} presses (run 2\'s derived data reused)')
     print(lines[-1], flush=True)
     same_screens = screens1 == screens2
     differ, absent = [], []
