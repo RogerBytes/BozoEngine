@@ -4780,7 +4780,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     'pressed_at': pressed_at, 'held': held, 'script_held': script_held, 'noted': noted,
                     'lagged': lagged, 'counted': counted, 'menu_seen': menu_seen, 'pad_late': pad_late,
                     'followed': followed, 'timers_given': timers_given, 'fields_given': fields_given, 'seen': seen,
-                    'state': state, 'phase_seen': phase_seen}
+                    'state': state, 'phase_seen': phase_seen,
+                    # (21/12, A096/A097: a resume at 1514 had the pads apart at once, 0x4ba020 and the game's pad
+                    # history; test 597 already: the stub's clock and read count reset at 1514) the pad table's own
+                    # state saved too: its anchor, the wait it was anchored for, the entries written
+                    'padtab': padtab}
 
         def checkpoint(n, port_frame, k, gate_ref, follow_until, last_down, skip_checked):
             if phase_seen.get('taint') is not None:  # (20/12, A019) after a long wait for a phase: none kept
