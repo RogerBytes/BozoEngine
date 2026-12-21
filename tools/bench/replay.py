@@ -1234,8 +1234,11 @@ def queue_earlier_cause(args, addr, frame, lines):
             del base[j:j + 2]
     earlier = base + ['--cause', f'{a:x}@{f}', '--resume-at', str(max(0, f - 90)), '--until', str(f + 1)]
     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
-    first_name = f'0-cause-first-{a:x}-{f}.cmd'
-    then_name = f'0-cause-then-{addr:x}-{frame}.cmd'
+    # (21/12, 0-cause-auto-4bc158-1424: the step at 0x4bc120 done before with the drift tolerated, not made again
+    # without it: the chain stopped) the run's own options in the names: the same step with other options made too
+    tag = hashlib.sha1(' '.join(x for x in base if x != '--port-full').encode()).hexdigest()[:6]
+    first_name = f'0-cause-first-{a:x}-{f}-{tag}.cmd'
+    then_name = f'0-cause-then-{addr:x}-{frame}-{tag}.cmd'
     try:
         if os.path.exists(os.path.join(qdir, first_name.replace('.cmd', '.done'))):
             return  # traced once already: not queued again
