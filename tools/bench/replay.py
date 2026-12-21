@@ -5935,7 +5935,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             tries = int(os.environ.get('BENCH_CP_RETRY', '0'))
             # (20/12, A029: 0x4d9910 apart 252 frames after the checkpoint at 1168, a real difference, the checkpoint
             # dropped all the same) only when out of step in time (the match's clock), not for words apart
-            if r_at is not None and at - r_at <= CP_SUSPECT and tries < 3 and 'clock' in d:
+            # (21/12, 0-cause-auto-4ba010-1885: resumed at 1809, stopped at 1810 on 15 words, the pads apart at once) words
+            # apart within 5 frames of the resume: a bad checkpoint too
+            if r_at is not None and tries < 3 and (('clock' in d and at - r_at <= CP_SUSPECT) or 0 <= at - r_at <= 5):
                 # (20/12, A019: resumed at 1514, out of step at 1570) a checkpoint PCSX2 leaves the port from soon
                 # after: a bad one; dropped, the test made again from the one before it
                 for ext in ('p2s', 'ram', 'pickle'):
