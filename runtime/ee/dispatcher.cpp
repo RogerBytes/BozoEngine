@@ -1388,6 +1388,21 @@ namespace bozo
         std::fprintf(stderr, "[bench] write 0x%08x size %u value 0x%llx by function 0x%08x from 0x%08x frame %llu\n", addr,
                      size, static_cast<unsigned long long>(value), ctx->pc, ctx->r[31].uw[0],
                      static_cast<unsigned long long>(g_benchFrame));
+        // PS2X_WRITE_WATCH_REGS=1 (the bench, 21/12: a value written from a register its function got from its caller,
+        // the function's loads all the same on both sides) the float registers and the FPU accumulator at the write,
+        // beside PCSX2's own trace of the same store (its "fpr" field)
+        static const bool regs = [] { const char *e = std::getenv("PS2X_WRITE_WATCH_REGS"); return e && *e == '1'; }();
+        if (regs)
+        {
+            std::fprintf(stderr, "[bench] write regs acc %08x fpr", ctx->facc);
+            for (int i = 0; i < 32; ++i)
+            {
+                uint32_t u;
+                std::memcpy(&u, &ctx->f[i], 4);
+                std::fprintf(stderr, " %08x", u);
+            }
+            std::fprintf(stderr, "\n");
+        }
     }
 
     void writeWatchedNative(R5900Context *ctx, uint32_t addr, uint32_t size)
