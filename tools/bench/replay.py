@@ -1504,6 +1504,52 @@ def auto_found(args, base, addr, frame, words, lines):
                           str(frame + 1), '--port-full'], lines, f'the cause of 0x{w:x}, the drift not tolerated')
 
 
+def spr_writes(args, game, lines, pcsx2_run, port_run):
+    """(21/12) --spr-writes ADDR@FRAME: the stores of a scratchpad word during the port's frame FRAME, PCSX2's (its
+    write watch, at its own frame number for that port's frame) and the port's (PS2X_WRITE_WATCH, its port.log), in
+    order; the first store apart is the computation to look at: its function in the port, its pc in PCSX2. The
+    scratchpad is a work area rewritten many times a frame: its memory at a frame's end tells nothing, its stores do."""
+    a_s, _, f_s = args.spr_writes.partition('@')
+    addr, frame = int(a_s, 16), int(f_s)
+    their = None
+    for ln in lines:
+        m = re.search(r"PCSX2's memory at the port's frame (\d+) \(its (\d+)\)", ln)
+        if m and int(m.group(1)) == frame:
+            their = int(m.group(2))
+    wlog = getattr(args, '_pcsx2_watch_log', None)
+    mine_st, port_st = [], []
+    if wlog and os.path.isfile(wlog) and their is not None:
+        for ln in open(wlog, errors='replace'):
+            m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) size '
+                         r'(\d+) value 0x([0-9a-f]+)', ln)
+            # the frame's stores: those logged with PCSX2's frame number of the dump (taken at the frame's start) less 1
+            if m and int(m.group(1)) == their - 1 and int(m.group(4), 16) <= addr < int(m.group(4), 16) + int(m.group(5)):
+                mine_st.append((int(m.group(2), 16), int(m.group(3), 16), int(m.group(6), 16)))
+    plog = os.path.join(port_run, 'port.log')
+    if os.path.isfile(plog):
+        for ln in open(plog, errors='replace'):
+            m = re.search(r'\[bench\] write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function 0x([0-9a-f]+) '
+                          r'from 0x([0-9a-f]+) frame (\d+)', ln)
+            if m and int(m.group(6)) == frame and int(m.group(1), 16) <= addr < int(m.group(1), 16) + max(4, int(m.group(2))):
+                port_st.append((int(m.group(4), 16), int(m.group(5), 16), int(m.group(3), 16)))
+    lines.append(f'SPR: 0x{addr:x} at the port\'s frame {frame} (PCSX2\'s {their}): {len(mine_st)} store(s) in PCSX2, '
+                 f'{len(port_st)} in the port')
+    if their is None or not mine_st or not port_st:
+        lines.append('SPR: CHECK: the stores of one side missing (its watch or its frame not found): nothing concluded')
+        return
+    for i, (pm, pp) in enumerate(zip(mine_st, port_st)):
+        if pm[2] != pp[2]:
+            lines.append(f'SPR: the first store apart is the {i + 1}th: PCSX2 {pm[2]:08x} (pc 0x{pm[0]:x}, ra 0x{pm[1]:x}), the '
+                         f'port {pp[2]:08x} (function 0x{pp[0]:x}, from 0x{pp[1]:x}); the stores before it the same')
+            break
+    else:
+        lines.append(f'SPR: the {min(len(mine_st), len(port_st))} first stores the same on both sides'
+                     + ('' if len(mine_st) == len(port_st) else f', then {abs(len(mine_st) - len(port_st))} more on '
+                        + ('PCSX2\'s' if len(mine_st) > len(port_st) else 'the port\'s') + ' side'))
+    lines.append('SPR: PCSX2 ' + ' '.join(f'{v:08x}' for _, _, v in mine_st[:12]))
+    lines.append('SPR: port  ' + ' '.join(f'{v:08x}' for _, _, v in port_st[:12]))
+
+
 def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
     """--cause ADDR@FRAME (19/12, A1: the automatic tracing of a difference's cause, for any game): from a word apart at
     the port's frame FRAME, back to where the difference began. PCSX2's whole memory and the port's at every frame of a
@@ -1734,11 +1780,36 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         t_addr = int(args.cause_twin, 16) if getattr(args, 'cause_twin', None) else addr
         dmas = collections.Counter()
         dma_last = {}
+        spr_src = collections.Counter()
         for ln in open(wlog, errors='replace'):
             m = re.match(r'frame (\d+) dma (\S+) addr 0x([0-9a-f]+) size (\d+)', ln)
             if m and int(m.group(3), 16) <= t_addr < int(m.group(3), 16) + int(m.group(4)):
                 dmas[m.group(2)] += 1
                 dma_last[m.group(2)] = int(m.group(1))
+                ms = re.search(r' src 0x([0-9a-f]+)', ln)
+                if ms:  # (21/12) the scratchpad word it was copied from (the bench's PCSX2 from 21/12)
+                    spr_src[int(ms.group(1), 16) + (t_addr & 3)] += 1  # the source of the watched word itself
+        if spr_src and not getattr(args, 'cause_no_auto', False):
+            # (21/12, 0x4c0b90: copied from the scratchpad, its writer there not seen) its stores there compared, by
+            # themselves: queued
+            src = spr_src.most_common(1)[0][0]
+            base = [x for x in sys.argv[1:]]
+            for opt in ('--pcsx2-watch-read', '--pcsx2-watch', '--cause-twin', '--cause', '--resume-at', '--until',
+                        '--cause-window', '--cause-depth'):
+                while opt in base:
+                    j = base.index(opt)
+                    del base[j:j + 2]
+            qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
+            name = f'0-cause-spr-{src:x}-{lo}.cmd'
+            if not os.path.exists(os.path.join(qdir, name.replace('.cmd', '.done'))):
+                try:
+                    with open(os.path.join(qdir, name), 'w') as fh:
+                        fh.write(' '.join(['replay.py'] + base + ['--spr-writes', f'{src:x}@{lo}', '--resume-at',
+                                                                  str(max(0, lo - 90))]) + '\n')
+                    lines.append(f'CAUSE: 0x{addr:x} copied from the scratchpad\'s 0x{src:x} ({spr_src[src]} of '
+                                 f'{sum(spr_src.values())} copies): its stores there compared at {lo}: queue/{name}')
+                except OSError:
+                    pass
         if dmas:
             # (20/12) a copy by the hardware, not a store of the game: the IOP's data (SIF0: a file read, the pad, the
             # memory card, the sound), the scratchpad's
@@ -6269,6 +6340,9 @@ def main():
                         help="checkpoints shared whatever --port-env (runs that only change the port, from one savestate)")
     parser.add_argument('--shot-paused', action='store_true',
                         help="PCSX2's screenshots asked once the frame is played, PCSX2 paused (its picture standing still)")
+    parser.add_argument('--spr-writes', metavar='ADDR@FRAME',
+                        help='(21/12) a scratchpad word written on both sides during the port\'s frame FRAME: its '
+                             'stores in order, PCSX2\'s and the port\'s, set side by side; the first one apart named')
     parser.add_argument('--cause', metavar='ADDR@FRAME',
                         help="the automatic tracing of a difference's cause: from the word ADDR (hex) apart at the port's "
                              "frame FRAME, back from writer to the inputs it read already apart, to where it began")
@@ -6393,6 +6467,15 @@ def main():
             if (option[-1] if option[0] == '--pcsx2-set' else option[0]) not in sys.argv:
                 sys.argv += list(option)
     args = parser.parse_args()
+    if getattr(args, 'spr_writes', None):
+        # (21/12, 0x4c0b90: copied by DMA from the scratchpad, written there by the VU0's code) the scratchpad word
+        # watched on both sides, the frame dumped in PCSX2 (its own frame number), the run up to the frame after it
+        _a, _, _f = args.spr_writes.partition('@')
+        args.pcsx2_watch = f'{int(_a, 16):x}:4'
+        args.port_env = list(getattr(args, 'port_env', None) or []) + [f'PS2X_WRITE_WATCH={int(_a, 16):x}:4']
+        args.dumps = ','.join(x for x in [args.dumps or '', _f] if x)
+        if not args.until or args.until < int(_f) + 1:
+            args.until = int(_f) + 1
     if getattr(args, 'cause', None):
         # (20/12, A025a: the cause of 0x4ba0d8 at 1424 not apart: 0x4d9910 apart at 1419 had been given from the port,
         # PCSX2's memory then the port's, its dumps of the window too) a cause run gives no difference from the port:
@@ -7028,6 +7111,8 @@ def main():
         trace_difference(args, game, script_path, lines, run_p, run2)
     if getattr(args, 'trace_fn', None):
         trace_reads(args, game, script_path, lines, run_p, run2)
+    if getattr(args, 'spr_writes', None):
+        spr_writes(args, game, lines, run_p, run2)
     if getattr(args, 'cause', None):
         trace_cause(args, game, script_path, lines, run_p, run2, timer_blocks)
         auto_after_cause(args, game, lines)
