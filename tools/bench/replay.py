@@ -6298,6 +6298,9 @@ def main():
     parser.add_argument('--pad-anchor-keep', type=int, default=None, metavar='N',
                         help="--pad-key read: at a phase change, the old anchor kept when its read for the frame is within "
                              "N reads of a new one (no load between); a test option")
+    parser.add_argument('--sync-timers', action='store_true',
+                        help='without tolerance, the game\'s time counters (state.txt timers) still given: its time '
+                             'the same on both sides, every float compared exactly')
     parser.add_argument('--tolerant', action='store_true',
                         help='the old tolerances (floats close, timers and load flags given, words noted): only to '
                              'compare with an old run; the default has none')
@@ -6750,7 +6753,13 @@ def main():
             _m = re.match(r'loaded\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', _l)
             if _m:
                 LOADED_WORDS.update(range(int(_m.group(1), 16), int(_m.group(1), 16) + int(_m.group(2), 16), 4))
-    if NO_TOLERANCE:
+    if NO_TOLERANCE and getattr(args, 'sync_timers', False):
+        # (21/12, 0-cause-then-4c0b90-1290: a float of the intro's animation apart by many last bits, its changes at
+        # other frames: the game's time (its count of vertical blanks, PCSX2's loads longer) rather than a computation?)
+        # the time counters given like the random state, every float compared exactly
+        lines.append(f'--sync-timers: {len(timer_blocks)} time counter(s) of state.txt given (the game\'s time made the '
+                     f'same), nothing else left out')
+    elif NO_TOLERANCE:
         # (21/12) no timer, no load flag given: each one's difference seen and traced like any other
         lines.append(f'--no-tolerance: {len(timer_blocks)} timer(s) of state.txt and the bench\'s own not given, no '
                      f'float left out, nothing noted (only two heap pointers of each side\'s allocations left out)')
