@@ -1848,6 +1848,19 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         elif not dmas:
             lines.append(f'CAUSE: 0x{addr:x} never written in PCSX2 over the run (its write watch, DMA included): '
                          'set before the run, or not at this address there')
+    # (21/12, A131: the gameplay difference of 2278 sent back to 0x4d9948 at 1316, a float word whose own chain was
+    # made already) an earlier difference whose word has a chain of its own (a queue step done for it) is not traced
+    # first again: said, the asked one traced
+    qdir_ = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
+    def _has_chain(a_):
+        try:
+            return any(n.endswith('.done') and f'-{a_:x}-' in n for n in os.listdir(qdir_))
+        except OSError:
+            return False
+    while GIVEN_DIFFS and GIVEN_DIFFS[0][0] < lo and _has_chain(GIVEN_DIFFS[0][1]):
+        f_, a_ = GIVEN_DIFFS.pop(0)
+        lines.append(f'CAUSE: the earlier difference 0x{a_:x} at {f_} has a chain of its own already: not traced '
+                     f'first again')
     if GIVEN_DIFFS and GIVEN_DIFFS[0][0] < lo:
         # (20/12, A020: 2347 differences given from the port from 1419 on, the asked 3936 far downstream of them)
         lines.append(f'CAUSE: the run apart from the port well before {frame} ({len(GIVEN_DIFFS)} difference(s) given '
@@ -4421,6 +4434,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # (20/12, 0-cause-trace-1b2160-1424: stopped at 1422 on the camera's 0x4bc128/0x4bc158, words noted long
             # before) words all noted before: not a new difference, given even in a cause run
             if strict and differ and all((address + i) in noted for address, words in differ for i in words):
+                strict = False
+            if strict and differ and all((d_a + i) in {a for _, a in DIFF_SEEN} for d_a, d_w in differ for i in d_w):
+                # (21/12, A131: stopped at 2223 on the float words given since 1303, the run's own known differences)
+                # words all given before in this run: not a new difference, given again
                 strict = False
             if strict and differ:
                 # (21/12, 0-cause-auto-4c0b90-1290: stopped at 1169 on the load words of 1168, twice, the checkpoint
