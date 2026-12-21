@@ -1318,6 +1318,15 @@ def auto_after_cause(args, game, lines):
     addr, frame = int(a_s, 16), int(f_s)
     base = _auto_base()
     root = getattr(args, '_cause_time_root', None)
+    if root is not None and (root & ~0xF) == (addr & ~0xF):
+        # (21/12, 0-auto-timer-4b88d0-1290: the root itself checked once given: the same by construction) the check on
+        # the word the chain started from
+        o_a, _, o_f = (getattr(args, 'chain_origin', None) or '').partition('@')
+        if o_a and o_f and int(o_a, 16) != root:
+            addr, frame = int(o_a, 16), int(o_f)
+        else:
+            lines.append(f'AUTO: 0x{root:x} a time root, but no other word to check it on: not tried')
+            root = None
     if root is not None:
         _auto_queue(f'0-auto-timer-{root:x}-{frame}.cmd',
                     base + ['--until', str(frame + 1), '--give-words', f'{root:x}', '--auto-check', f'{addr:x}@{frame}',
@@ -5013,11 +5022,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             _argv = _kept
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
-        _vals = ('--trace', '--trace-fn', '--cause', '--cause-window', '--cause-depth', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
+        _vals = ('--chain-origin', '--trace', '--trace-fn', '--cause', '--cause-window', '--cause-depth', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
                  '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version', '--auto-check')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
-            a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
+            a for a in _argv if not a.startswith(('--chain-origin', '--resume-at', '--dumps', '--no-cache', '--state-dumps',
                                                           '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin', '--events', '--pcsx2-version', '--auto-check', '--auto-timer', '--auto-bisect', )) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
@@ -6399,6 +6408,8 @@ def main():
                         help="checkpoints shared whatever --port-env (runs that only change the port, from one savestate)")
     parser.add_argument('--shot-paused', action='store_true',
                         help="PCSX2's screenshots asked once the frame is played, PCSX2 paused (its picture standing still)")
+    parser.add_argument('--chain-origin', metavar='ADDR@FRAME',
+                        help='(set by the bench) the word and frame a cause chain started from')
     parser.add_argument('--spr-writes', metavar='ADDR@FRAME',
                         help='(21/12) a scratchpad word written on both sides during the port\'s frame FRAME: its '
                              'stores in order, PCSX2\'s and the port\'s, set side by side; the first one apart named')
@@ -6528,6 +6539,10 @@ def main():
             if (option[-1] if option[0] == '--pcsx2-set' else option[0]) not in sys.argv:
                 sys.argv += list(option)
     args = parser.parse_args()
+    if getattr(args, 'cause', None) and not getattr(args, 'chain_origin', None):
+        # (21/12) the word a chain started from, carried by every step it queues (sys.argv is their base)
+        args.chain_origin = args.cause
+        sys.argv += ['--chain-origin', args.cause]
     if getattr(args, 'spr_writes', None):
         # (21/12, 0x4c0b90: copied by DMA from the scratchpad, written there by the VU0's code) the scratchpad word
         # watched on both sides, the frame dumped in PCSX2 (its own frame number), the run up to the frame after it
@@ -6914,7 +6929,9 @@ def main():
         timer_blocks = []
     # (21/12) the time counters the bench found by itself (auto_timers, written by --auto-timer when giving the word
     # made the difference go): kept apart from state.txt, which the bench's updates replace
-    if not NO_TOLERANCE:
+    if not NO_TOLERANCE or not getattr(args, 'no_sync_timers', False):
+        # (21/12, A125: the timers found by the bench left out of the runs without tolerance, the chain finding them
+        # again and again) given with the others
         timer_blocks += load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'auto_timers.txt'))
     for w in (getattr(args, 'give_words', None) or '').split(','):
         # (21/12) --give-words ADDR[:BYTES],...: words given from the port at each compared frame, as the timers, for one
