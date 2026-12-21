@@ -1853,8 +1853,20 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
     # first again: said, the asked one traced
     qdir_ = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
     def _has_chain(a_):
+        # (21/12, the camera's float words: a chain for each of them, one after another, the queue full of them) a
+        # chain for a word of the same object (within 0x100) counts
         try:
-            return any(n.endswith('.done') and f'-{a_:x}-' in n for n in os.listdir(qdir_))
+            for n in os.listdir(qdir_):
+                if not n.endswith('.done'):
+                    continue
+                for part in n.split('-'):
+                    if len(part) >= 6 and all(c in '0123456789abcdef' for c in part):
+                        try:
+                            if abs(int(part, 16) - a_) < 0x100:
+                                return True
+                        except ValueError:
+                            pass
+            return False
         except OSError:
             return False
     skipped_ = []
