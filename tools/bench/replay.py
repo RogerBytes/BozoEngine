@@ -4779,11 +4779,16 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     'pressed_at': pressed_at, 'held': held, 'script_held': script_held, 'noted': noted,
                     'lagged': lagged, 'counted': counted, 'menu_seen': menu_seen, 'pad_late': pad_late,
                     'followed': followed, 'timers_given': timers_given, 'fields_given': fields_given, 'seen': seen,
-                    'state': state}
+                    'state': state, 'phase_seen': phase_seen}
 
         def checkpoint(n, port_frame, k, gate_ref, follow_until, last_down, skip_checked):
             if phase_seen.get('taint') is not None:  # (20/12, A019) after a long wait for a phase: none kept
-                return
+                # (21/12, Harry: the whole fight then had no checkpoint, every step of a tracing replayed hundreds of
+                # frames) kept again once the run is in place: no place lost, no difference given in the last 30
+                # frames; the phase's own state saved with it (phase_seen, the A019 resume out of step without it)
+                if getattr(args, '_lost_place', None) is not None or (kept['frames'] and
+                                                                      port_frame - kept['frames'][-1] < 30):
+                    return
             pause()
             f_before = frame_now()
             if not save_state():
