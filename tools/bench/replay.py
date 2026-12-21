@@ -1963,6 +1963,56 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                                  'trace when it started)')
                     args._cause_time_root = addr
                     break
+                # (21/12, 0x4c0b90: an animation value copied from the scratchpad every 3 frames, PCSX2's copies a
+                # frame before the port's all along, the values then the computation of another frame) a word changed
+                # at the same period on both sides with a constant phase between them: when it is updated differs (a
+                # timing), not how; the counters that keep that phase looked for in the window's memories
+                allv = []
+                for g in range(lo, frame + 1):
+                    pg, qg = mems(g)
+                    if pg is None or qg is None:
+                        break
+                    allv.append((g, word(pg, twin(g, addr)), word(qg, addr)))
+                chg_p = [allv[i][0] for i in range(1, len(allv)) if allv[i][1] != allv[i - 1][1]]
+                chg_q = [allv[i][0] for i in range(1, len(allv)) if allv[i][2] != allv[i - 1][2]]
+                per = lambda c: {b - a for a, b in zip(c, c[1:])}
+                if len(chg_p) >= 4 and len(chg_q) >= 4 and per(chg_p) == per(chg_q) and len(per(chg_p)) == 1:
+                    P_ = per(chg_p).pop()
+                    ph = (chg_p[0] - chg_q[0]) % P_
+                    if ph:
+                        ph_ = ph if ph <= P_ // 2 else ph - P_
+                        lines.append(f'CAUSE {level}: 0x{addr:x} updated every {P_} frames on both sides, PCSX2\'s '
+                                     f'updates {abs(ph_)} frame(s) ' + ('after' if ph_ > 0 else 'before') + ' the port\'s '
+                                     f'all along (PCSX2 at {", ".join(map(str, chg_p[:4]))}; the port at '
+                                     f'{", ".join(map(str, chg_q[:4]))}): when it is updated differs, a timing, not a '
+                                     f'computation')
+                        # the words with that period whose PCSX2 sequence is the port's shifted by the phase: the
+                        # counters that decide when
+                        try:
+                            import numpy as np
+                            seqs_p, seqs_q = [], []
+                            for g, _, _ in allv[:3 * P_ + 3]:
+                                pg, qg = mems(g)
+                                seqs_p.append(np.frombuffer(pg[:0x2000000], dtype='<u4'))
+                                seqs_q.append(np.frombuffer(qg[:0x2000000], dtype='<u4'))
+                            SP, SQ = np.stack(seqs_p), np.stack(seqs_q)
+                            n_ = len(SP)
+                            k_ = ph_
+                            a0, a1 = max(0, -k_), min(n_, n_ - k_)
+                            same_shift = np.all(SP[a0:a1] == SQ[a0 + k_:a1 + k_], axis=0)
+                            moving = np.any(SQ[1:] != SQ[:-1], axis=0) & np.any(SP[1:] != SP[:-1], axis=0)
+                            apart_now = SP[0] != SQ[0]
+                            cand = np.nonzero(same_shift & moving & apart_now)[0][:16] * 4
+                            if len(cand):
+                                lines.append(f'CAUSE {level}: the words that keep that phase (PCSX2\'s the port\'s '
+                                             f'{abs(k_)} frame(s) shifted, moving): ' + ', '.join(f'0x{c:x}' for c in cand))
+                                args._cause_time_root = int(cand[0])
+                            else:
+                                lines.append(f'CAUSE {level}: no word of the memory keeps that phase (the counter '
+                                             f'elsewhere: the IOP, a register, the scratchpad)')
+                        except Exception as e:
+                            lines.append(f'CAUSE {level}: the phase\'s counters not looked for ({str(e)[:80]})')
+                        break
                 lines.append(f'CAUSE {level}: 0x{addr:x} already apart at the window\'s start ({lo}: PCSX2 '
                              f'{word(p, addr):08x}, the port {word(q, addr):08x}): older than the window, to trace again '
                              f'with --cause 0x{addr:x}@{lo} from an earlier checkpoint')
