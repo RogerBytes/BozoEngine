@@ -4041,6 +4041,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     phase_seen['waited_at'] = port_frame
                     lagged['frames'] += waited
                     lagged['times'] += 1
+                    # (21/12, A093/A103/A104/A108: PCSX2 played 8 frames on to the port's phase at 1377, its game read
+                    # the pad in them, the entries of 1381-1385 by the read count; the anchor then taken again at 1378
+                    # and the phase's state given from the port) the reads of the frames played on to a phase are not
+                    # the port's frames': left out of the reads' check (not a wrong input)
+                    rc_ = getattr(args, '_readcheck', None)
+                    if rc_:
+                        f_wait = frame_now() - waited
+                        kept_rc = [x for x in rc_ if x[0] <= f_wait]
+                        if len(kept_rc) != len(rc_):
+                            lines.append(f'padtable: {len(rc_) - len(kept_rc)} pad read(s) of the {waited} frame(s) '
+                                         f'played on to the phase not checked (not the port\'s frames)')
+                        args._readcheck = kept_rc
                     # the game's state of the phase's start given from the port (state.txt "phasestate"): PCSX2's
                     # longer intro (its loads) leaves its fighters otherwise when the fight starts (tests 575-577)
                     phase_ram = getattr(args, '_phase_ram', {})
