@@ -2381,4 +2381,288 @@ namespace bozo::decomp::lib
 
     // _$_t13_Rb_tree_base2Zt4pair2ZCUsZUsZt9allocator1ZUs (TMB 0x1fb678): the same code as ___t13_Rb_tree_base2Zt4pair2ZCUiZUsZt9allocator1ZUs (one shared routine binds both).
     // _$_t8_Rb_tree5ZUsZt4pair2ZCUsZUsZt10_Select1st1Zt4pair2ZCUsZUsZt4less1ZUsZt9allocator1ZUs (TMB 0x1fb6c8): the same code as ___t8_Rb_tree5ZUiZt4pair2ZCUiZUsZt10_Select1st1Zt4pair2ZCUiZUsZt4less1ZUiZt9allocator1ZUs (one shared routine binds both).
+
+    // _Rb_tree<unsigned short, pair<const unsigned short, unsigned short>, ...>::find(const unsigned short &k): the
+    // node holding key k, or end(): the lower bound walk, then the key compared (the iterator returned through the
+    // hidden pointer). A leaf (no calls).
+    // From TMB 0x1c12a0
+    // find__t8_Rb_tree5ZUsZt4pair2ZCUsZUsZt10_Select1st1Zt4pair2ZCUsZUsZt4less1ZUsZt9allocator1ZUsRCUs.
+    SHARED_ROUTINE(find__t8_Rb_tree5ZUsZt4pair2ZCUsZUsZt10_Select1st1Zt4pair2ZCUsZUsZt4less1ZUsZt9allocator1ZUsRCUs, SHARED_SIG(0x18e46593f276f90aull, 0x6c), calls, v0, "")
+    {
+        auto &r = call.ctx->r;
+        switch (call.fromOffset())
+        {
+        case 0x20: goto L_0020;
+        case 0x34: goto L_0034;
+        case 0x3c: goto L_003c;
+        case 0x5c: goto L_005c;
+        case 0x60: goto L_0060;
+        default: break;
+        }
+        r[5].ud[0] = sx(ld<uint32_t>(call, r[5].uw[0]));
+        r[29].ud[0] = sx(r[29].uw[0] + 0xffffffe0u);
+        r[3].ud[0] = sx(ld<uint32_t>(call, (r[5].uw[0] + 0x4u)));
+        {
+            const bool c = r[3].ud[0] == r[0].ud[0];
+            r[7].ud[0] = r[5].ud[0] + r[0].ud[0];
+            if (c)
+            {
+                goto L_003c;
+            }
+        }
+        r[8].ud[0] = ld<uint16_t>(call, r[6].uw[0]);
+        r[2].ud[0] = ld<uint16_t>(call, (r[3].uw[0] + 0x10u));
+    L_0020:
+        r[2].ud[0] = r[2].ud[0] < r[8].ud[0] ? 1u : 0u;
+        {
+            const bool c = r[2].ud[0] != r[0].ud[0];
+            if (c)
+            {
+                r[3].ud[0] = sx(ld<uint32_t>(call, (r[3].uw[0] + 0xcu)));
+                goto L_0034;
+            }
+        }
+        r[7].ud[0] = r[3].ud[0] + r[0].ud[0];
+        r[3].ud[0] = sx(ld<uint32_t>(call, (r[7].uw[0] + 0x8u)));
+    L_0034:
+        {
+            const bool c = r[3].ud[0] != r[0].ud[0];
+            if (c)
+            {
+                r[2].ud[0] = ld<uint16_t>(call, (r[3].uw[0] + 0x10u));
+                if (call.checkpoint(32, call.at(0x20)))
+                    return;
+                goto L_0020;
+            }
+        }
+    L_003c:
+        st<uint32_t>(call, r[29].uw[0], r[7].uw[0]);
+        {
+            const bool c = r[7].ud[0] == r[5].ud[0];
+            st<uint32_t>(call, (r[29].uw[0] + 0x10u), r[5].uw[0]);
+            if (c)
+            {
+                goto L_005c;
+            }
+        }
+        r[2].ud[0] = ld<uint16_t>(call, r[6].uw[0]);
+        r[3].ud[0] = ld<uint16_t>(call, (r[7].uw[0] + 0x10u));
+        r[2].ud[0] = r[2].ud[0] < r[3].ud[0] ? 1u : 0u;
+        {
+            const bool c = r[2].ud[0] == r[0].ud[0];
+            if (c)
+            {
+                st<uint32_t>(call, r[4].uw[0], r[7].uw[0]);
+                goto L_0060;
+            }
+        }
+    L_005c:
+        st<uint32_t>(call, r[4].uw[0], r[5].uw[0]);
+    L_0060:
+        r[2].ud[0] = r[4].ud[0] + r[0].ud[0];
+        {
+            r[29].ud[0] = sx(r[29].uw[0] + 0x20u);
+            return;
+        }
+    }
+    SHARED_RESUMES(find__t8_Rb_tree5ZUsZt4pair2ZCUsZUsZt10_Select1st1Zt4pair2ZCUsZUsZt4less1ZUsZt9allocator1ZUsRCUs, 0x20,
+                   0x34, 0x3c, 0x5c, 0x60);
+
+    // bool lexicographical_compare(const signed char *first1, const signed char *last1, const signed char *first2,
+    // const signed char *last2): whether the first range orders before the second, byte by byte (the string class's
+    // compare instantiates it). A leaf (no calls).
+    // From TMB 0x1c11d0 lexicographical_compare__H2ZPCScZPCSc_X01X01X11X11_b.
+    SHARED_ROUTINE(lexicographical_compare__H2ZPCScZPCSc_X01X01X11X11_b, SHARED_SIG(0x54a28cb4c03ed53bull, 0x68), calls, v0, "")
+    {
+        auto &r = call.ctx->r;
+        switch (call.fromOffset())
+        {
+        case 0x18: goto L_0018;
+        case 0x30: goto L_0030;
+        case 0x40: goto L_0040;
+        case 0x50: goto L_0050;
+        case 0x60: goto L_0060;
+        default: break;
+        }
+        {
+            const bool c = r[4].ud[0] == r[5].ud[0];
+            if (c)
+            {
+                goto L_0050;
+            }
+        }
+        {
+            const bool c = r[6].ud[0] == r[7].ud[0];
+            if (c)
+            {
+                goto L_0050;
+            }
+        }
+        r[8].ud[0] = static_cast<uint64_t>(static_cast<int8_t>(ld<uint8_t>(call, r[4].uw[0])));
+    L_0018:
+        r[3].ud[0] = static_cast<uint64_t>(static_cast<int8_t>(ld<uint8_t>(call, r[6].uw[0])));
+        r[2].ud[0] = r[8].sd[0] < r[3].sd[0] ? 1u : 0u;
+        {
+            const bool c = r[2].ud[0] == r[0].ud[0];
+            r[2].ud[0] = r[3].sd[0] < r[8].sd[0] ? 1u : 0u;
+            if (c)
+            {
+                goto L_0030;
+            }
+        }
+        {
+            r[2].ud[0] = sx(r[0].uw[0] + 0x1u);
+            return;
+        }
+    L_0030:
+        {
+            const bool c = r[2].ud[0] == r[0].ud[0];
+            r[4].ud[0] = sx(r[4].uw[0] + 0x1u);
+            if (c)
+            {
+                goto L_0040;
+            }
+        }
+        {
+            r[2].ud[0] = r[0].ud[0] + r[0].ud[0];
+            return;
+        }
+    L_0040:
+        {
+            const bool c = r[4].ud[0] == r[5].ud[0];
+            r[6].ud[0] = sx(r[6].uw[0] + 0x1u);
+            if (c)
+            {
+                goto L_0050;
+            }
+        }
+        {
+            const bool c = r[6].ud[0] != r[7].ud[0];
+            if (c)
+            {
+                r[8].ud[0] = static_cast<uint64_t>(static_cast<int8_t>(ld<uint8_t>(call, r[4].uw[0])));
+                if (call.checkpoint(32, call.at(0x18)))
+                    return;
+                goto L_0018;
+            }
+        }
+    L_0050:
+        {
+            const bool c = r[4].ud[0] != r[5].ud[0];
+            r[2].ud[0] = r[0].ud[0] + r[0].ud[0];
+            if (c)
+            {
+                goto L_0060;
+            }
+        }
+        r[2].ud[0] = r[6].ud[0] ^ r[7].ud[0];
+        r[2].ud[0] = r[0].ud[0] < r[2].ud[0] ? 1u : 0u;
+    L_0060:
+        {
+            return;
+        }
+    }
+    SHARED_RESUMES(lexicographical_compare__H2ZPCScZPCSc_X01X01X11X11_b, 0x18, 0x30, 0x40, 0x50, 0x60);
+
+    // int __lexicographical_compare_3way(const signed char *first1, const signed char *last1, const signed char
+    // *first2, const signed char *last2): the two ranges compared byte by byte: negative, 0 or positive. A leaf (no
+    // calls).
+    // From TMB 0x1c1238 __lexicographical_compare_3way__H2ZPCScZPCSc_X01X01X11X11_i.
+    SHARED_ROUTINE(__lexicographical_compare_3way__H2ZPCScZPCSc_X01X01X11X11_i, SHARED_SIG(0x5c81bfdb6f68f68full, 0x68), calls, v0, "")
+    {
+        auto &r = call.ctx->r;
+        switch (call.fromOffset())
+        {
+        case 0x18: goto L_0018;
+        case 0x40: goto L_0040;
+        case 0x48: goto L_0048;
+        case 0x50: goto L_0050;
+        case 0x58: goto L_0058;
+        case 0x60: goto L_0060;
+        default: break;
+        }
+        {
+            const bool c = r[4].ud[0] == r[5].ud[0];
+            if (c)
+            {
+                goto L_0040;
+            }
+        }
+        {
+            const bool c = r[6].ud[0] == r[7].ud[0];
+            r[2].ud[0] = r[4].ud[0] ^ r[5].ud[0];
+            if (c)
+            {
+                goto L_0048;
+            }
+        }
+        r[8].ud[0] = static_cast<uint64_t>(static_cast<int8_t>(ld<uint8_t>(call, r[4].uw[0])));
+    L_0018:
+        r[3].ud[0] = static_cast<uint64_t>(static_cast<int8_t>(ld<uint8_t>(call, r[6].uw[0])));
+        r[2].ud[0] = r[8].sd[0] < r[3].sd[0] ? 1u : 0u;
+        {
+            const bool c = r[2].ud[0] != r[0].ud[0];
+            r[2].ud[0] = r[3].sd[0] < r[8].sd[0] ? 1u : 0u;
+            if (c)
+            {
+                goto L_0050;
+            }
+        }
+        {
+            const bool c = r[2].ud[0] != r[0].ud[0];
+            r[4].ud[0] = sx(r[4].uw[0] + 0x1u);
+            if (c)
+            {
+                goto L_0058;
+            }
+        }
+        {
+            const bool c = r[4].ud[0] == r[5].ud[0];
+            r[6].ud[0] = sx(r[6].uw[0] + 0x1u);
+            if (c)
+            {
+                goto L_0040;
+            }
+        }
+        {
+            const bool c = r[6].ud[0] != r[7].ud[0];
+            if (c)
+            {
+                r[8].ud[0] = static_cast<uint64_t>(static_cast<int8_t>(ld<uint8_t>(call, r[4].uw[0])));
+                if (call.checkpoint(32, call.at(0x18)))
+                    return;
+                goto L_0018;
+            }
+        }
+    L_0040:
+        {
+            const bool c = r[6].ud[0] != r[7].ud[0];
+            r[2].ud[0] = r[4].ud[0] ^ r[5].ud[0];
+            if (c)
+            {
+                goto L_0060;
+            }
+        }
+    L_0048:
+        {
+            r[2].ud[0] = r[0].ud[0] < r[2].ud[0] ? 1u : 0u;
+            return;
+        }
+    L_0050:
+        {
+            r[2].ud[0] = sx(r[0].uw[0] + 0xffffffffu);
+            return;
+        }
+    L_0058:
+        {
+            r[2].ud[0] = sx(r[0].uw[0] + 0x1u);
+            return;
+        }
+    L_0060:
+        {
+            r[2].ud[0] = sx(r[0].uw[0] + 0xffffffffu);
+            return;
+        }
+    }
+    SHARED_RESUMES(__lexicographical_compare_3way__H2ZPCScZPCSc_X01X01X11X11_i, 0x18, 0x40, 0x48, 0x50, 0x58, 0x60);
 }

@@ -2602,4 +2602,252 @@ namespace bozo::decomp::lib
     }
     SHARED_RESUMES(__builtin_delete, 0x18, 0x20, 0x28, 0x30, 0x34, 0x40, 0x48, 0x50, 0x58, 0x60, 0x68, 0x6c);
     SHARED_WAITS(__builtin_delete);
+
+    // bad_exception::bad_exception(): the constructor: the vtable word. A leaf (no calls).
+    // From TMB 0x218ea8 __13bad_exception. Also binds TMB 0x218f40 __9exception, 0x21b348 __10bad_typeid, 0x21b3e0
+    // __8bad_cast.
+    SHARED_ROUTINE(__13bad_exception, SHARED_SIG(0x3e0bf07d7eb25c3aull, 0x14), calls, v0, "g")
+    {
+        auto &r = call.ctx->r;
+        r[3].ud[0] = sx(call.hi(0));
+        r[2].ud[0] = r[4].ud[0] + r[0].ud[0];
+        r[3].ud[0] = sx(r[3].uw[0] + call.lo(0));
+        {
+            st<uint32_t>(call, r[4].uw[0], r[3].uw[0]);
+            return;
+        }
+    }
+
+    // __9exception (TMB 0x218f40): the same code as __13bad_exception (one shared routine binds both).
+    // void __rtti_class(void *addr, const char *name, const __class_type_info::base_info *bl, size_t bn):
+    // placement-constructs a __class_type_info at addr (nothing when addr is 0): its vtable, the name n, its base list
+    // and count. A leaf (no calls).
+    // From TMB 0x21ae68 __rtti_class.
+    SHARED_ROUTINE(__rtti_class, SHARED_SIG(0xb46783c1c70fcea0ull, 0x24), calls, v0, "g")
+    {
+        auto &r = call.ctx->r;
+        switch (call.fromOffset())
+        {
+        case 0x1c: goto L_001c;
+        default: break;
+        }
+        {
+            const bool c = r[4].ud[0] == r[0].ud[0];
+            r[2].ud[0] = sx(call.hi(0));
+            if (c)
+            {
+                goto L_001c;
+            }
+        }
+        st<uint32_t>(call, (r[4].uw[0] + 0xcu), r[7].uw[0]);
+        r[2].ud[0] = sx(r[2].uw[0] + call.lo(0));
+        st<uint32_t>(call, r[4].uw[0], r[5].uw[0]);
+        st<uint32_t>(call, (r[4].uw[0] + 0x4u), r[2].uw[0]);
+        st<uint32_t>(call, (r[4].uw[0] + 0x8u), r[6].uw[0]);
+    L_001c:
+        {
+            return;
+        }
+    }
+    SHARED_RESUMES(__rtti_class, 0x1c);
+
+    // void __rtti_si(void *addr, const char *n, const type_info *ti): placement-constructs a __si_type_info at addr
+    // (nothing when addr is 0): its vtable, the name n and its single base. A leaf (no calls).
+    // From TMB 0x21ae90 __rtti_si. Also binds TMB 0x21ba08 __rtti_ptr.
+    SHARED_ROUTINE(__rtti_si, SHARED_SIG(0xed1f2f170cea3668ull, 0x20), calls, v0, "g")
+    {
+        auto &r = call.ctx->r;
+        switch (call.fromOffset())
+        {
+        case 0x18: goto L_0018;
+        default: break;
+        }
+        {
+            const bool c = r[4].ud[0] == r[0].ud[0];
+            r[2].ud[0] = sx(call.hi(0));
+            if (c)
+            {
+                goto L_0018;
+            }
+        }
+        st<uint32_t>(call, (r[4].uw[0] + 0x8u), r[6].uw[0]);
+        r[2].ud[0] = sx(r[2].uw[0] + call.lo(0));
+        st<uint32_t>(call, r[4].uw[0], r[5].uw[0]);
+        st<uint32_t>(call, (r[4].uw[0] + 0x4u), r[2].uw[0]);
+    L_0018:
+        {
+            return;
+        }
+    }
+    SHARED_RESUMES(__rtti_si, 0x18);
+
+    // void __rtti_user(void *addr, const char *name): placement-constructs a __user_type_info at addr (nothing when
+    // addr is 0): its vtable, the name n. A leaf (no calls).
+    // From TMB 0x21aeb0 __rtti_user. Also binds TMB 0x21ba50 __rtti_func, 0x21ba70 __rtti_ptmf, 0x21ba90 __rtti_ptmd,
+    // 0x21bab0 __rtti_array.
+    SHARED_ROUTINE(__rtti_user, SHARED_SIG(0x02190efc1514740bull, 0x1c), calls, v0, "g")
+    {
+        auto &r = call.ctx->r;
+        switch (call.fromOffset())
+        {
+        case 0x14: goto L_0014;
+        default: break;
+        }
+        {
+            const bool c = r[4].ud[0] == r[0].ud[0];
+            r[2].ud[0] = sx(call.hi(0));
+            if (c)
+            {
+                goto L_0014;
+            }
+        }
+        st<uint32_t>(call, r[4].uw[0], r[5].uw[0]);
+        r[2].ud[0] = sx(r[2].uw[0] + call.lo(0));
+        st<uint32_t>(call, (r[4].uw[0] + 0x4u), r[2].uw[0]);
+    L_0014:
+        {
+            return;
+        }
+    }
+    SHARED_RESUMES(__rtti_user, 0x14);
+
+    // __si_type_info::__si_type_info(const char *n, const __user_type_info &b): the constructor: the vtable, the name
+    // and the base. A leaf (no calls).
+    // From TMB 0x21b200 __14__si_type_infoPCcRC16__user_type_info.
+    SHARED_ROUTINE(__14__si_type_infoPCcRC16__user_type_info, SHARED_SIG(0xde328e0451354d6cull, 0x1c), calls, v0, "g")
+    {
+        auto &r = call.ctx->r;
+        r[2].ud[0] = sx(call.hi(0));
+        st<uint32_t>(call, r[4].uw[0], r[5].uw[0]);
+        r[2].ud[0] = sx(r[2].uw[0] + call.lo(0));
+        st<uint32_t>(call, (r[4].uw[0] + 0x8u), r[6].uw[0]);
+        st<uint32_t>(call, (r[4].uw[0] + 0x4u), r[2].uw[0]);
+        {
+            r[2].ud[0] = r[4].ud[0] + r[0].ud[0];
+            return;
+        }
+    }
+
+    // __10bad_typeid (TMB 0x21b348): the same code as __13bad_exception (one shared routine binds both).
+    // __8bad_cast (TMB 0x21b3e0): the same code as __13bad_exception (one shared routine binds both).
+    // const char *type_info::name() const: the type's name (its word 0). A leaf (no calls).
+    // From TMB 0x21b468 name__C9type_info.
+    SHARED_ROUTINE(name__C9type_info, SHARED_SIG(0x5a5fcf61b11d0c12ull, 0x8), calls, v0, "")
+    {
+        auto &r = call.ctx->r;
+        {
+            r[2].ud[0] = sx(ld<uint32_t>(call, r[4].uw[0]));
+            return;
+        }
+    }
+
+    // __rtti_ptr (TMB 0x21ba08): the same code as __rtti_si (one shared routine binds both).
+    // void __rtti_attr(void *addr, const char *n, int attrval, const type_info *ti): placement-constructs a
+    // __attr_type_info at addr (nothing when addr is 0): its vtable, the name n, the qualifiers and the type. A leaf
+    // (no calls).
+    // From TMB 0x21ba28 __rtti_attr.
+    SHARED_ROUTINE(__rtti_attr, SHARED_SIG(0x370585eec71c2b10ull, 0x24), calls, v0, "g")
+    {
+        auto &r = call.ctx->r;
+        switch (call.fromOffset())
+        {
+        case 0x1c: goto L_001c;
+        default: break;
+        }
+        {
+            const bool c = r[4].ud[0] == r[0].ud[0];
+            r[2].ud[0] = sx(call.hi(0));
+            if (c)
+            {
+                goto L_001c;
+            }
+        }
+        st<uint32_t>(call, (r[4].uw[0] + 0xcu), r[6].uw[0]);
+        r[2].ud[0] = sx(r[2].uw[0] + call.lo(0));
+        st<uint32_t>(call, r[4].uw[0], r[5].uw[0]);
+        st<uint32_t>(call, (r[4].uw[0] + 0x4u), r[2].uw[0]);
+        st<uint32_t>(call, (r[4].uw[0] + 0x8u), r[7].uw[0]);
+    L_001c:
+        {
+            return;
+        }
+    }
+    SHARED_RESUMES(__rtti_attr, 0x1c);
+
+    // __rtti_func (TMB 0x21ba50): the same code as __rtti_user (one shared routine binds both).
+    // __rtti_ptmf (TMB 0x21ba70): the same code as __rtti_user (one shared routine binds both).
+    // __rtti_ptmd (TMB 0x21ba90): the same code as __rtti_user (one shared routine binds both).
+    // __rtti_array (TMB 0x21bab0): the same code as __rtti_user (one shared routine binds both).
+    // const type_info &__tfv(): the type_info of a builtin type (void), built in its static on the first call (the
+    // vtable word set, the name). A leaf (no calls).
+    // From TMB 0x21bb80 __tfv. Also binds TMB 0x21bbb8 __tfx, 0x21bbf0 __tfl, 0x21bc28 __tfi, 0x21bc60 __tfs and 12
+    // more.
+    SHARED_ROUTINE(__tfv, SHARED_SIG(0x28b4549aad652476ull, 0x34), calls, v0, "gggggg")
+    {
+        auto &r = call.ctx->r;
+        switch (call.fromOffset())
+        {
+        case 0x2c: goto L_002c;
+        default: break;
+        }
+        r[4].ud[0] = sx(call.hi(0));
+        r[2].ud[0] = sx(ld<uint32_t>(call, (r[4].uw[0] + call.lo(0))));
+        {
+            const bool c = r[2].ud[0] != r[0].ud[0];
+            r[5].ud[0] = sx(r[4].uw[0] + call.lo(1));
+            if (c)
+            {
+                goto L_002c;
+            }
+        }
+        {
+            const bool c = r[5].ud[0] == r[0].ud[0];
+            r[3].ud[0] = sx(call.hi(2));
+            if (c)
+            {
+                goto L_002c;
+            }
+        }
+        r[2].ud[0] = sx(call.hi(3));
+        r[3].ud[0] = sx(r[3].uw[0] + call.lo(2));
+        r[2].ud[0] = sx(r[2].uw[0] + call.lo(3));
+        st<uint32_t>(call, (r[5].uw[0] + 0x4u), r[2].uw[0]);
+        st<uint32_t>(call, (r[4].uw[0] + call.lo(4)), r[3].uw[0]);
+    L_002c:
+        {
+            r[2].ud[0] = sx(r[4].uw[0] + call.lo(5));
+            return;
+        }
+    }
+    SHARED_RESUMES(__tfv, 0x2c);
+
+    // __tfx (TMB 0x21bbb8): the same code as __tfv (one shared routine binds both).
+    // __tfl (TMB 0x21bbf0): the same code as __tfv (one shared routine binds both).
+    // __tfi (TMB 0x21bc28): the same code as __tfv (one shared routine binds both).
+    // __tfs (TMB 0x21bc60): the same code as __tfv (one shared routine binds both).
+    // __tfb (TMB 0x21bc98): the same code as __tfv (one shared routine binds both).
+    // __tfc (TMB 0x21bcd0): the same code as __tfv (one shared routine binds both).
+    // __tfw (TMB 0x21bd08): the same code as __tfv (one shared routine binds both).
+    // __tfr (TMB 0x21bd40): the same code as __tfv (one shared routine binds both).
+    // __tfd (TMB 0x21bd78): the same code as __tfv (one shared routine binds both).
+    // __tff (TMB 0x21bdb0): the same code as __tfv (one shared routine binds both).
+    // __tfUi (TMB 0x21bde8): the same code as __tfv (one shared routine binds both).
+    // __tfUl (TMB 0x21be20): the same code as __tfv (one shared routine binds both).
+    // __tfUx (TMB 0x21be58): the same code as __tfv (one shared routine binds both).
+    // __tfUs (TMB 0x21be90): the same code as __tfv (one shared routine binds both).
+    // __tfUc (TMB 0x21bec8): the same code as __tfv (one shared routine binds both).
+    // __tfSc (TMB 0x21bf00): the same code as __tfv (one shared routine binds both).
+    // void *operator new[](size_t, void *place): placement new[]: place. A leaf (no calls).
+    // From TMB 0x21abb8 __vn__FUiPv. Also binds TMB 0x21abc0 __nw__FUiPv. Matches VP2S 0x1266d0 fn_1266d0, 0x127398
+    // fn_127398, 0x133388 fn_133388.
+    SHARED_ROUTINE(__vn__FUiPv, SHARED_SIG(0xc2a4f98e0d416011ull, 0x8), calls, v0, "")
+    {
+        auto &r = call.ctx->r;
+        {
+            r[2].ud[0] = r[5].ud[0] + r[0].ud[0];
+            return;
+        }
+    }
+
+    // __nw__FUiPv (TMB 0x21abc0): the same code as __vn__FUiPv (one shared routine binds both).
 }

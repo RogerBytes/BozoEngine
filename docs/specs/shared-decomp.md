@@ -1,6 +1,6 @@
 # Spec: shared library decomps (`bozo::decomp`)
 
-Status: steps 1 and 2 implemented, 2026-12-18; step 3 (TMB's remaining library functions), 2026-12-19. Owners: the TMB, DC (Dark Cloud, SDK 2.1.x) and VP2S (Silmeria USA, SDK 3.0.x) decomps.
+Status: steps 1 and 2 implemented, 2026-12-18; step 3 (TMB's remaining library functions), 2026-12-19; step 4 (the library functions TMB had written by hand), 2026-12-20. Owners: the TMB, DC (Dark Cloud, SDK 2.1.x) and VP2S (Silmeria USA, SDK 3.0.x) decomps.
 
 ## 1. Why
 

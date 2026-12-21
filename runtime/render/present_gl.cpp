@@ -1027,6 +1027,7 @@ void main()
             size_t bytes = 0;
             int users = 0;
             std::list<const Texture *>::iterator idle;
+            bool generated = false; // its levels made from level 0 (texture smoothing), kept for the next slot to take it
         };
         std::unordered_map<const Texture *, SharedCopy> sharedCopies;
         std::list<const Texture *> idleCopies; // users 0, most recent first
@@ -1308,6 +1309,7 @@ void main()
             slot.id = 0;
             slot.bytes = 0;
             slot.shared = nullptr;
+            slot.anisotropy = 0; // unknown for the GPU texture it takes next (another slot's shared copy may have set it)
         }
 
         gl::GLuint texture(uint64_t key, const std::shared_ptr<const Texture> &source, TextureUpscale upscale, bool wrapU, bool wrapV)
@@ -1323,9 +1325,16 @@ void main()
             if (stale(slot, source, upscale, wrapU, wrapV, scaled))
             {
                 release(slot);
-                if (scaled)
+                // With texture smoothing, the texture as it is is a shared copy too (by the texture): a slot whose key
+                // takes turns between textures (a game reusing its VRAM every frame) takes each one's GPU texture back,
+                // its generated levels with it, instead of sending it and making its levels again (Shinobido_WOTN_Recomp
+                // issue #26: about 800 levels made a second, the GPU's time a frame 4 ms to 14 ms, spikes past 100 ms).
+                const bool shareSource = !scaled && Renderer::instance().textureSmoothing() > 0 && source->levels.empty() &&
+                                         source->compressedFormat == 0u;
+                const Texture *const shareKey = scaled ? scaled.get() : shareSource ? source.get() : nullptr;
+                if (shareKey)
                 {
-                    const auto found = sharedCopies.find(scaled.get());
+                    const auto found = sharedCopies.find(shareKey);
                     if (found != sharedCopies.end())
                     {
                         SharedCopy &c = found->second;
@@ -1335,11 +1344,11 @@ void main()
                             idleBytes -= c.bytes;
                         }
                         slot.id = c.id;
-                        slot.shared = scaled.get();
+                        slot.shared = shareKey;
                         slot.source = source;
                         slot.levels = c.levels;
-                        slot.compressed = scaled->compressedFormat != 0u;
-                        slot.generated = slot.compressed;
+                        slot.compressed = shareKey->compressedFormat != 0u;
+                        slot.generated = slot.compressed || c.generated;
                         return slot.id;
                     }
                 }
@@ -1378,11 +1387,11 @@ void main()
                         break;
                 }
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMaxLevel, slot.levels);
-                if (scaled) // the slot's texture becomes a shared copy
+                if (shareKey) // the slot's texture becomes a shared copy
                 {
-                    SharedCopy &c = sharedCopies[scaled.get()];
-                    c = SharedCopy{slot.id, scaled, slot.levels, slot.bytes, 1, {}};
-                    slot.shared = scaled.get();
+                    SharedCopy &c = sharedCopies[shareKey];
+                    c = SharedCopy{slot.id, scaled ? scaled : source, slot.levels, slot.bytes, 1, {}};
+                    slot.shared = shareKey;
                 }
             }
             return slot.id;
@@ -1405,6 +1414,9 @@ void main()
             while (size > 1u)
                 size >>= 1, ++slot.levels;
             slot.generated = true;
+            if (slot.shared) // the shared copy keeps them, for the next slot to take it
+                if (const auto it = sharedCopies.find(slot.shared); it != sharedCopies.end())
+                    it->second.levels = slot.levels, it->second.generated = true;
         }
         void setAnisotropy(GpuTexture &slot, int anisotropy)
         {
