@@ -6921,9 +6921,16 @@ def main():
         pcsx2_changes = transitions(sorted(set(pad_trace)))
         port_changes = [c for c in transitions(port_pad)]
         if getattr(args, '_padreads', None):
-            with open(os.path.join(out_dir, 'padreads.txt'), 'w', encoding='utf-8') as fh:
-                fh.write('PCSX2 frame, pad seen by the game, the stub\'s read count, the game\'s logic count (padlogic)\n')
-                fh.write('\n'.join(f'{f} {v:08x} {c} {r}' for f, v, c, r in args._padreads) + '\n')
+            # (21/12) also in PCSX2's run folder: each run's own, a bad run's kept beside a good one's
+            for d_ in (out_dir, run_p):
+                with open(os.path.join(d_, 'padreads.txt'), 'w', encoding='utf-8') as fh:
+                    fh.write('PCSX2 frame, pad seen by the game, the stub\'s read count, the game\'s logic count '
+                             '(padlogic)\n')
+                    fh.write('\n'.join(f'{f} {v:08x} {c} {r}' for f, v, c, r in args._padreads) + '\n')
+                    rc_ = getattr(args, '_readcheck', [])
+                    if rc_:
+                        fh.write('reads checked (PCSX2 frame, read, the port\'s frame, right):\n'
+                                 + '\n'.join(f'{f} {i} {g} {ok}' for f, i, g, ok in rc_) + '\n')
             rc = getattr(args, '_readcheck', [])
             if rc:
                 wrong = [x for x in rc if x[3] is False]
