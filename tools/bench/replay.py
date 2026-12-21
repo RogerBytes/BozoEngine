@@ -1964,7 +1964,8 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         except OSError:
             return False
     skipped_ = []
-    while GIVEN_DIFFS and GIVEN_DIFFS[0][0] < lo and _has_chain(GIVEN_DIFFS[0][1]):
+    # (21/12, Harry: no filter hides a difference) an earlier difference is always traced first, chain or not
+    while False and GIVEN_DIFFS and GIVEN_DIFFS[0][0] < lo and _has_chain(GIVEN_DIFFS[0][1]):
         skipped_.append(GIVEN_DIFFS.pop(0))
     if skipped_:
         words_ = sorted({a_ for _, a_ in skipped_})
