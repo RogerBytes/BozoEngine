@@ -1520,6 +1520,12 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         # its divergence dump, the window up to 1424 the same on both sides) the frame where the word is apart
         lines.append(f'CAUSE: 0x{addr:x} apart after the port\'s frame {frame} (the run stopped there): traced at {frame + 1}')
         frame += 1
+    if (frame, addr) in DIFF_SEEN and not (dv and dv[1] <= frame):
+        # (21/12) apart after the frame asked, given from the port and the run gone on: its memory at the start of the
+        # next frame (the dumps' own frame numbering) is where it shows
+        lines.append(f'CAUSE: 0x{addr:x} apart after the port\'s frame {frame} (given, the run went on): traced at '
+                     f'{frame + 1}')
+        frame += 1
     lost = getattr(args, '_lost_place', None)
     if lost is not None and lost <= frame:
         # (20/12, self-check, A054) PCSX2 lost its place before the frame: no step concluded, nothing queued from it
@@ -6312,9 +6318,11 @@ def main():
     if args.cause:
         # --cause ADDR@FRAME: the window's frames dumped on both sides, the run up to FRAME
         c_frame = int(args.cause.partition('@')[2])
-        args.dump_frames = sorted(set(args.dump_frames) | set(range(c_frame - args.cause_window, c_frame + 1)))
-        if not args.until or args.until < c_frame + 1:
-            args.until = c_frame + 1
+        # (21/12, A101/A102: a difference given "after the port's frame 1898" shows in the memory at the start of 1899;
+        # the window's dumps stopped at 1898, the word "not apart in this pass at all") one frame more each way
+        args.dump_frames = sorted(set(args.dump_frames) | set(range(c_frame - args.cause_window, c_frame + 2)))
+        if not args.until or args.until < c_frame + 2:
+            args.until = c_frame + 2
     args.resync_frames, args.resync_dir = [], ''
     game = bench_game.load(args.game)
     prune_runs(game['runs'])
