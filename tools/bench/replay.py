@@ -147,6 +147,10 @@ class Desync(Exception):
     """PCSX2 no longer on the recording's way (a screen that never came)."""
 
 
+class BadResume(Exception):
+    """(21/12) words apart within 5 frames of the checkpoint resumed from: that checkpoint not to be trusted."""
+
+
 class Stuck(Exception):
     """PCSX2's frame counter standing still (16/12, test 591: the run hung 30 min at the port's frame ~1660, no line
     written): the run stopped and said, not left waiting."""
@@ -4224,9 +4228,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     del noted[a]
                 kept['frames'].append(port_frame)
                 r_at0 = getattr(args, '_resumed_at', None)
-                if r_at0 is not None and 0 <= port_frame - r_at0 <= 5 and not args.__dict__.get('_bad_resume'):
-                    # (21/12, A096-A099: resumed at 1514, words apart at once where the run played through had none)
-                    args._bad_resume = r_at0
+                if (r_at0 is not None and 0 <= port_frame - r_at0 <= 5
+                        and int(os.environ.get('BENCH_CP_RETRY', '0')) < 3):
+                    # (21/12, A096-A100: resumed at 1514, words apart at once where the run played through had none)
+                    raise BadResume(r_at0)
                 # the values on both sides (16/12, test 606: the same words apart every frame, each time given)
                 values = ' '.join(f'0x{d_address + i:x} {mine[d_address][i:i + 4][::-1].hex()}/'
                                   f'{theirs_all[d_address][i:i + 4][::-1].hex()}'
@@ -5313,25 +5318,6 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     print('\n' + lines[-1], flush=True)
                     break
                 moment_n = n
-                bad = args.__dict__.get('_bad_resume')
-                tries_r = int(os.environ.get('BENCH_CP_RETRY', '0'))
-                if bad is not None and tries_r < 3:
-                    # a checkpoint a resume from which is apart at once: dropped, the test made again from an earlier
-                    for ext in ('p2s', 'ram', 'pickle'):
-                        try:
-                            os.remove(os.path.join(cp_dir, f'{bad}.{ext}'))
-                        except OSError:
-                            pass
-                    print(f'  (words apart within 5 frames of the checkpoint at {bad}: that checkpoint dropped, the '
-                          'test made again from an earlier one)', flush=True)
-                    try:
-                        pcsx2.terminate()
-                    except Exception:
-                        pass
-                    if probe.APPIMAGE == probe.BENCH_APPIMAGE:
-                        end_bench_pcsx2()
-                    os.environ['BENCH_CP_RETRY'] = str(tries_r + 1)
-                    os.execv(sys.executable, [sys.executable] + sys.argv)
                 if CHECKPOINTS and n > resume_n and not getattr(args, 'no_checkpoints', False):
                     k_now = locate(anchors, port_frame)[0]
                     # (21/12, A092: a cause pass wrote over the checkpoint at 1514 with PCSX2 11 frames elsewhere, the
@@ -5905,6 +5891,23 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     end_bench_pcsx2()
                 os.environ['BENCH_CP_RETRY'] = str(tries + 1)
                 os.execv(sys.executable, [sys.executable] + sys.argv)
+        except BadResume as e:
+            bad = e.args[0]
+            for ext in ('p2s', 'ram', 'pickle'):
+                try:
+                    os.remove(os.path.join(cp_dir, f'{bad}.{ext}'))
+                except OSError:
+                    pass
+            print(f'  (words apart within 5 frames of the checkpoint at {bad}: that checkpoint dropped, the test made '
+                  'again from an earlier one)', flush=True)
+            try:
+                pcsx2.terminate()
+            except Exception:
+                pass
+            if probe.APPIMAGE == probe.BENCH_APPIMAGE:
+                end_bench_pcsx2()
+            os.environ['BENCH_CP_RETRY'] = str(int(os.environ.get('BENCH_CP_RETRY', '0')) + 1)
+            os.execv(sys.executable, [sys.executable] + sys.argv)
         except Stuck as e:
             message = f'STOPPED: {e} -- PCSX2 hung or paused'
             try:  # what it was doing: its memory, its screen word, a picture
