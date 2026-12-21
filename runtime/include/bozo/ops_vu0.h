@@ -16,6 +16,7 @@
 
 #if !defined(BOZO_PS2F_EXACT_ONLY) && (defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64))
 #include <emmintrin.h>
+#include <cmath>
 #endif
 
 namespace bozo::vu0
@@ -59,6 +60,20 @@ namespace bozo::vu0
         float fa, fb;
         std::memcpy(&fa, &a, 4);
         std::memcpy(&fb, &b, 4);
+        if (op == '*')
+        {
+            // (22/12) the product without touching MXCSR: exact in a double (24 x 24 bits), rounded to the float
+            // nearest it, then one step toward zero when that rounding went away from zero
+            const double p = static_cast<double>(fa) * static_cast<double>(fb);
+            float n = static_cast<float>(p);
+            uint32_t u;
+            std::memcpy(&u, &n, 4);
+            if (std::fabs(static_cast<double>(n)) > std::fabs(p))
+                u -= 1;
+            r = u;
+            const uint32_t er = (r >> 23) & 0xFFu;
+            return er != 0 && er != 0xFFu;
+        }
         volatile float va = fa, vb = fb;
         volatile float vr;
         const unsigned saved = _mm_getcsr();
@@ -213,10 +228,23 @@ namespace bozo::vu0
         template <Op op>
         BOZO_INLINE bool fmac(R5900Context *ctx, Vec &d, const Vec &acc, const Vec &s, const Vec &t, uint32_t dest)
         {
-            if ((op != Op::Mul && kAddTruncate) || kChop) // field by field (addf / subf / mulf)
+            if (op != Op::Mul && kAddTruncate && !kChop) // field by field (addf / subf)
                 return false;
-            const __m128i S = load(s), T = load(t), on = lanes(dest);
+            __m128i S = load(s), T = load(t), A = load(acc);
+            const __m128i on = lanes(dest);
             __m128i bad = _mm_setzero_si128(), R;
+            // (22/12) rounded toward zero (kChop, the default): the four fields at once with MXCSR's rounding set to
+            // zero, as chopOp does field by field; the cases it leaves to the exact path (an operand or a result not
+            // a normal number) are the ones flagged bad here, done field by field as before. The barriers keep the
+            // compiler from moving the arithmetic across the MXCSR writes.
+            const unsigned savedCsr = _mm_getcsr();
+            if (kChop)
+            {
+                _mm_setcsr((savedCsr & ~0x6000u) | 0x6000u);
+#if defined(__GNUC__)
+                asm volatile("" : "+x"(S), "+x"(T), "+x"(A));
+#endif
+            }
             if constexpr (op == Op::Add)
                 R = add(S, T, bad);
             else if constexpr (op == Op::Sub)
@@ -227,7 +255,14 @@ namespace bozo::vu0
             {
                 // The product rounded first, then the sum (Q6), as the field-by-field madd / msub.
                 const __m128i P = mul(S, T, bad);
-                R = add(load(acc), op == Op::Madd ? P : _mm_xor_si128(P, signBits()), bad);
+                R = add(A, op == Op::Madd ? P : _mm_xor_si128(P, signBits()), bad);
+            }
+            if (kChop)
+            {
+#if defined(__GNUC__)
+                asm volatile("" : "+x"(R), "+x"(bad));
+#endif
+                _mm_setcsr(savedCsr);
             }
             if (_mm_movemask_epi8(_mm_and_si128(bad, on)) != 0)
                 return false;
