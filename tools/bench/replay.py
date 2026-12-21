@@ -4300,6 +4300,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     (d_a + i) in LOADED_WORDS or (lambda u, v: (u == 0 and isptr_(v)) or (v == 0 and isptr_(u)))(
                         int.from_bytes(mine[d_a][i:i + 4], 'little'), int.from_bytes(checks[1][port_frame][d_a][i:i + 4], 'little'))
                     for d_a, d_w in differ for i in d_w)
+                if load_only and not near_phase and not any(0 <= port_frame - pf <= 120 for pf in (args._press_frames or [])):
+                    # (21/12, Harry: the exceptions watched) a load's timing far from any press or phase change (where
+                    # loads happen): not one, said
+                    lines.append(f'CHECK: after the port\'s frame {port_frame}: a difference made of load words, far from '
+                                 f'any press or phase change: not a load\'s timing, to look at')
+                    load_only = False
                 if load_only:
                     # (21/12, A114: 0x4ba418 0 in PCSX2, 0x1293000 in the port at 1168, the port's load done sooner, traced
                     # first) a pointer set on one side only: a load's timing, said, not a cause to trace first
@@ -6987,6 +6993,7 @@ def main():
 
     pad_trace = []
     print('PCSX2 ...', flush=True)
+    args._press_frames = sorted({f for f, _, _ in presses})  # (21/12) loads happen after presses: the load check
     run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(reference, 'shots'),
                                       random_at, cursors, random_anchor, random_draw, random_frames, clocks,
                                       match_words, (match_clock, clock_values, match_screens), pad_word,
