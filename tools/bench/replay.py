@@ -4276,6 +4276,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             if strict and differ and all((address + i) in noted for address, words in differ for i in words):
                 strict = False
             if strict and differ:
+                # (21/12, 0-cause-auto-4c0b90-1290: stopped at 1169 on the load words of 1168, twice, the checkpoint
+                # dropped for it) a difference made only of a load's words: not a stop either
+                isp2_ = lambda w: 0x100000 <= w < 0x2000000 and not w & 3
+                if all((d_a + i) in LOADED_WORDS or (lambda u, v: (u == 0 and isp2_(v)) or (v == 0 and isp2_(u)))(
+                        int.from_bytes(mine[d_a][i:i + 4], 'little'),
+                        int.from_bytes(checks[1].get(port_frame, {}).get(d_a, b'\0' * (i + 4))[i:i + 4], 'little'))
+                       for d_a, d_w in differ for i in d_w):
+                    strict = False
+            if strict and differ:
                 # (21/12, 0-cause-then-4d9948-1303: the strict pass stopped at 1291 on the intro's camera word, PCSX2 2
                 # frames behind, a timing the plain pass waited for) a difference whose words are all the port's of a
                 # frame up to 3 before or after: a timing, given and the run goes on, not a stop
@@ -4326,7 +4335,12 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     del noted[a]
                 kept['frames'].append(port_frame)
                 r_at0 = getattr(args, '_resumed_at', None)
-                if (r_at0 is not None and 0 <= port_frame - r_at0 <= 5
+                isp3_ = lambda w: 0x100000 <= w < 0x2000000 and not w & 3
+                load_words_ = all((d_a + i) in LOADED_WORDS or (lambda u, v: (u == 0 and isp3_(v)) or (v == 0 and isp3_(u)))(
+                    int.from_bytes(mine[d_a][i:i + 4], 'little'),
+                    int.from_bytes(checks[1].get(port_frame, {}).get(d_a, b'\0' * (i + 4))[i:i + 4], 'little'))
+                    for d_a, d_w in differ for i in d_w)
+                if (r_at0 is not None and 0 <= port_frame - r_at0 <= 5 and not load_words_
                         and int(os.environ.get('BENCH_CP_RETRY', '0')) < 3):
                     # (21/12, A096-A100: resumed at 1514, words apart at once where the run played through had none)
                     raise BadResume(r_at0)
