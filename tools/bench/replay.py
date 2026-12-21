@@ -78,7 +78,7 @@ PHASE_WAIT_MAX = 900  # frames PCSX2 is played on alone at most to reach the por
 # before the next fight's intro at 4096 longer than 30 frames in PCSX2, the rest of the recording a few frames apart)
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 15  # raised by hand: every checkpoint dropped (20/12, 14: saved by A010, PCSX2 from the boot beside the port's passes from a state, out of step at the character select; 19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
+CP_VERSION = 16  # (21/12, 16: saved by passes that gave float words or their port values, resumed by others: out of step at once at 1514, 1809); raised by hand: every checkpoint dropped (20/12, 14: saved by A010, PCSX2 from the boot beside the port's passes from a state, out of step at the character select; 19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -4834,11 +4834,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
         _vals = ('--trace', '--trace-fn', '--cause', '--cause-window', '--cause-depth', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
-                 '--float-drift', '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version', '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole', '--auto-need', '--auto-lo', '--auto-hi', '--auto-mid')
+                 '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version', '--auto-check')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin', '--events', '--pcsx2-version', '--give-words', '--auto-check', '--auto-timer', '--auto-bisect', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole', '--auto-need', '--auto-lo', '--auto-hi', '--auto-mid')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin', '--events', '--pcsx2-version', '--auto-check', '--auto-timer', '--auto-bisect', )) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -4858,6 +4858,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     'padtab': padtab}
 
         def checkpoint(n, port_frame, k, gate_ref, follow_until, last_down, skip_checked):
+            if GIVEN_DIFFS:
+                # (21/12, 0-cause-auto-4ba010-1885: resumed at 1809 from a pass that had given the port's values from
+                # 1530 on, apart at once) after a difference given from the port, PCSX2's state is no longer its own
+                # run's: no checkpoint
+                return
             if phase_seen.get('taint') is not None:  # (20/12, A019) after a long wait for a phase: none kept
                 # (21/12, Harry: the whole fight then had no checkpoint, every step of a tracing replayed hundreds of
                 # frames) kept again once the run is in place: no place lost, no difference given in the last 30
