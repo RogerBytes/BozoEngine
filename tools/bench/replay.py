@@ -5303,6 +5303,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 moment_n = n
                 if CHECKPOINTS and n > resume_n and not getattr(args, 'no_checkpoints', False):
                     k_now = locate(anchors, port_frame)[0]
+                    # (21/12, A092: a cause pass wrote over the checkpoint at 1514 with PCSX2 11 frames elsewhere, the
+                    # next steps resumed from it and saw differences the plain runs never had) a cause pass writes no
+                    # checkpoint but its window's lead-in, and never over one there
                     # (21/12, Harry: a tracing's steps resumed hundreds of frames before their window) a cause run
                     # keeps one at the first compared frame of its window's lead-in too, for the next steps
                     c_lo = None
@@ -5311,9 +5314,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             c_lo = int(args.cause.partition('@')[2]) - args.cause_window - 20
                         except ValueError:
                             c_lo = None
-                    if k_now != cp_last['k'] or (port_frame - cp_last['frame'] >= CHECKPOINT_EVERY
-                                                and k_now in logic['done']) or (
-                            c_lo is not None and port_frame >= c_lo and cp_last['frame'] < c_lo):
+                    if c_lo is not None:
+                        want = (port_frame >= c_lo and cp_last['frame'] < c_lo
+                                and not any(os.path.exists(os.path.join(cp_dir, f'{g}.pickle'))
+                                            for g in range(c_lo - 150, port_frame + 1)))
+                    else:
+                        want = k_now != cp_last['k'] or (port_frame - cp_last['frame'] >= CHECKPOINT_EVERY
+                                                         and k_now in logic['done'])
+                    if want:
                         checkpoint(n, port_frame, k_now, gate_ref, follow_until, last_down, skip_checked)
                 downs = any(kind == 'down' for kind, _ in todo[port_frame])
                 k, delta = locate(anchors, port_frame, strict=downs)
