@@ -1532,6 +1532,20 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         lines.append(f'CAUSE: CHECK: the run lost its place at the port\'s frame {lost} (PCSX2 far past a press), before '
                      f'{frame}: not traced; to make again')
         return
+    # (21/12, A093-A104: 5 pad reads wrong at 1381-1387 after a resume, 41 from 1812 in a slow reads pass whose
+    # difference came at 1895 instead of 1898) the inputs checked before the frame: wrong in the window, not traced;
+    # wrong before it, said with the result
+    bad = [(f_, g) for f_, i_, g, ok in (getattr(args, '_readcheck', None) or []) if ok is False and g <= frame]
+    if bad:
+        in_win = [g for _, g in bad if g >= frame - args.cause_window]
+        shown = ', '.join(str(g) for _, g in bad[:12])
+        if in_win:
+            lines.append(f'CAUSE: CHECK: {len(bad)} pad read(s) of PCSX2 with the wrong frame\'s bytes before {frame}, '
+                         f'{len(in_win)} in the window (the port\'s frames {shown}): the inputs not the port\'s, not '
+                         f'traced; to make again')
+            return
+        lines.append(f'CAUSE: CHECK: {len(bad)} pad read(s) of PCSX2 with the wrong frame\'s bytes before the window '
+                     f'(the port\'s frames {shown}), none in it: traced, the result to confirm by a run without them')
     addr0 = addr  # the word asked (its PCSX2 address: --cause-twin)
     lo = frame - args.cause_window
     mem_p, mem_q = {}, {}
