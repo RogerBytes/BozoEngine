@@ -48,7 +48,7 @@ PAD_LATER = False  # pad changes a frame later in a lined-up match: tried 14/12 
 PRESS_RETRY_FRAMES = 4
 UNTIL_TAKEN_TRIES = 60
 CHECKPOINTS = True     # C1: PCSX2's state kept at each new screen and every CHECKPOINT_EVERY frames of a match
-CHECKPOINT_EVERY = 150  # (21/12: 300, too far apart for a tracing's steps)
+CHECKPOINT_EVERY = 300  # (21/12, Harry: denser ones cost disk and time for nothing; a tracing gets its own at its window, made when needed)
 DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-per-frame',), ('--no-press-retry',),
                    ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',),
                    ('--pcsx2-shot-later', '1'))
