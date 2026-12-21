@@ -48,7 +48,7 @@ PAD_LATER = False  # pad changes a frame later in a lined-up match: tried 14/12 
 PRESS_RETRY_FRAMES = 4
 UNTIL_TAKEN_TRIES = 60
 CHECKPOINTS = True     # C1: PCSX2's state kept at each new screen and every CHECKPOINT_EVERY frames of a match
-CHECKPOINT_EVERY = 300
+CHECKPOINT_EVERY = 150  # (21/12: 300, too far apart for a tracing's steps)
 DEFAULT_OPTIONS = (('--follow-all',), ('--stop-on-divergence', '20'), ('--field-per-frame',), ('--no-press-retry',),
                    ('--press-until-taken',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',),
                    ('--pcsx2-shot-later', '1'))
@@ -4773,6 +4773,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
         cp_last = {'k': None, 'frame': -10 ** 9}
         cp_written = []  # this run's checkpoints (the port's frames)
+        cp_clean = set()  # (21/12) those saved in place: no place lost, no difference given in the 30 frames before
 
         def cp_state():
             return {'anchor_at': anchor_at, 'draw_ref': draw_ref, 'logic': logic, 'cursor_start': cursor_start,
@@ -4820,6 +4821,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             cp_last['k'], cp_last['frame'] = k, port_frame
             cp_last['pcsx2'] = f_before  # (19/12, 974) the state just saved, loaded again if PCSX2 then plays past a press
             cp_written.append(port_frame)
+            if getattr(args, '_lost_place', None) is None and not (kept['frames'] and
+                                                                   port_frame - kept['frames'][-1] < 30):
+                cp_clean.add(port_frame)
             lines.append(f'checkpoint at the port\'s frame {port_frame} (PCSX2 frame {frame_now()}): {cp_dir}')
 
         resume_n, gate_ref = 0, None
@@ -5299,8 +5303,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 moment_n = n
                 if CHECKPOINTS and n > resume_n and not getattr(args, 'no_checkpoints', False):
                     k_now = locate(anchors, port_frame)[0]
+                    # (21/12, Harry: a tracing's steps resumed hundreds of frames before their window) a cause run
+                    # keeps one at the first compared frame of its window's lead-in too, for the next steps
+                    c_lo = None
+                    if getattr(args, 'cause', None):
+                        try:
+                            c_lo = int(args.cause.partition('@')[2]) - args.cause_window - 20
+                        except ValueError:
+                            c_lo = None
                     if k_now != cp_last['k'] or (port_frame - cp_last['frame'] >= CHECKPOINT_EVERY
-                                                and k_now in logic['done']):
+                                                and k_now in logic['done']) or (
+                            c_lo is not None and port_frame >= c_lo and cp_last['frame'] < c_lo):
                         checkpoint(n, port_frame, k_now, gate_ref, follow_until, last_down, skip_checked)
                 downs = any(kind == 'down' for kind, _ in todo[port_frame])
                 k, delta = locate(anchors, port_frame, strict=downs)
@@ -5819,7 +5832,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                     if int(x, 16) >= 0x100000][1:13]  # the block's address first, then its words
             taint = phase_seen.get('taint')
             # (20/12, A019) also those of the last CP_SUSPECT frames before it and after a long wait for a phase
-            dropped = [f for f in cp_written if f >= at - CP_SUSPECT or (taint is not None and f >= taint)]
+            # (21/12) a checkpoint saved in place (cp_clean) kept when the divergence is words apart, not the
+            # clock: a tracing's later steps resume from it, the difference reproduced after it
+            dropped = [f for f in cp_written if (f >= at - CP_SUSPECT or (taint is not None and f >= taint))
+                       and not (f in cp_clean and f < at and 'clock' not in d)]
             for f in dropped:  # written past the divergence: not a state to resume from
                 for ext in ('p2s', 'ram', 'pickle'):
                     try:
