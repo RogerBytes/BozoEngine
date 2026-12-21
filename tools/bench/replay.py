@@ -1312,12 +1312,31 @@ def auto_after_cause(args, game, lines):
         return
     ended = any('the start found' in l or 'steps back already waiting' in l or 'start not reached' in l
                 for l in lines)
-    floats = sorted(a for a, f in TOLERATED_WORDS.items() if f is not None and f <= frame)
+    floats = sorted(a for a, (f, _) in TOLERATED_WORDS.items() if f is not None and f <= frame)
     if not ended or not floats:
         return
-    floats = floats[:96]
+    # (21/12, Harry: the fewest runs, nothing left out) the likeliest first, none taken away: a word read by the
+    # functions of the chain (named in its lines), a sign apart or a zero on one side, apart the earliest. The
+    # suspects given alone first; if they are not enough, the halving goes on with the others, and the last check
+    # falls back to the whole set: the order saves runs, the search stays whole.
+    named = {int(x, 16) for l in lines if l.startswith('CAUSE') or l.startswith('    ')
+             for x in re.findall(r'0x([0-9a-f]{5,8})', l)}
+    def score(a):
+        f, sign = TOLERATED_WORDS[a]
+        return (-(3 * (a in named) + 4 * sign), f, a)
+    floats = sorted(floats, key=score)[:96]
+    suspects = [a for a in floats[:3] if score(a)[0] < 0]
+    words = ','.join(f'{a:x}' for a in floats)
+    if suspects:
+        _auto_queue(f'0-auto-give-{addr:x}-{frame}-suspects.cmd',
+                    base + ['--until', str(frame + 1), '--give-words', ','.join(f'{a:x}' for a in suspects),
+                            '--auto-check', f'{addr:x}@{frame}', '--auto-bisect', '--auto-fast', words,
+                            '--auto-whole', words], lines,
+                    f'{len(floats)} float word(s) left out as a drift before {frame}: the {len(suspects)} likeliest '
+                    f'given first (' + ' '.join(f'0x{a:x}' for a in suspects) + ')')
+        return
     _auto_queue(f'0-auto-give-{addr:x}-{frame}.cmd',
-                base + ['--until', str(frame + 1), '--give-words', ','.join(f'{a:x}' for a in floats),
+                base + ['--until', str(frame + 1), '--give-words', words,
                         '--auto-check', f'{addr:x}@{frame}', '--auto-bisect'], lines,
                 f'{len(floats)} float word(s) left out as a drift before {frame}: given in a short run, to see if '
                 f'0x{addr:x} then stays the same')
@@ -1364,7 +1383,7 @@ def auto_check(args, game, lines):
     # needed; ADDR apart again, it holds a needed word and is kept; no piece left to take away, the pieces cut finer
     # until single words. The end: the smallest set that keeps ADDR the same, one word or several together.
     full = [w for w in (getattr(args, 'auto_set', None) or '').split(',') if w]
-    n = int(getattr(args, 'auto_n', None) or 2)
+    n = int(getattr(args, 'auto_n', None) or 2) if getattr(args, 'auto_n', None) != '0' else 0
     k = int(getattr(args, 'auto_i', None) or 0)
     # (21/12, Harry: the cheapest way first) a single word assumed: one half given, kept if it is enough, else the
     # other half taken without a run; at one word, a run with it alone checks it. Only if that check fails (words
@@ -1383,10 +1402,13 @@ def auto_check(args, game, lines):
         if len(given) == 1 and len(fast) == 1:  # the check of the single word
             if not apart:
                 return auto_found(args, base, addr, frame, given, lines)
-            lines.append(f'AUTO: 0x{given[0]} alone not enough: words together, the pieces way from the whole set')
-            full, n, k = whole, 2, 0
-            cand = None
-            fresh = True
+            lines.append(f'AUTO: 0x{given[0]} alone not enough: words together, the pieces way from the whole set '
+                         '(the whole set checked first)')
+            _auto_queue(f'0-auto-give-{addr:x}-{frame}-whole-{len(whole)}.cmd',
+                        base + ['--until', str(frame + 1), '--give-words', ','.join(whole), '--auto-check',
+                                f'{addr:x}@{frame}', '--auto-bisect', '--auto-set', ','.join(whole), '--auto-n', '0'],
+                        lines, f'the {len(whole)} word(s) given together')
+            return
         else:
             cand = given if not apart else [w for w in fast if w not in given]
     else:
@@ -1407,6 +1429,12 @@ def auto_check(args, game, lines):
         return
     if not full:
         return
+    elif n == 0:  # the whole set's check before the pieces way
+        if apart:
+            lines.append(f'AUTO: CHECK: giving the {len(given)} float word(s) left out does not keep 0x{addr:x} the '
+                         'same: none of them is the cause, the tracing goes on elsewhere')
+            return
+        n, k = 2, 0
     elif fresh:
         pass
     elif apart:  # this piece holds a needed word: kept, the next piece tried
@@ -2161,7 +2189,11 @@ def same_but_float_bits(a, b, tally=None, base=0, frame=None):
             # (16/12, decided: nothing left out unseen) counted for the report when asked (the frame's own check)
             if tally is not None:
                 if 'float' in kind or 'zero' in kind or '-0' in kind:
-                    TOLERATED_WORDS.setdefault(base + i, frame)  # (21/12) each float word left out: its first frame
+                    # (21/12) each float word left out: its first frame, and whether its sign ever differed or one side
+                    # was a zero (the camera's 0x4bc158: +5e-10 in PCSX2, 0 in the port: the sign decided the inputs)
+                    rec = TOLERATED_WORDS.setdefault(base + i, [frame, False])
+                    if (u ^ v) & 0x80000000 or not (u & 0x7FFFFFFF) or not (v & 0x7FFFFFFF):
+                        rec[1] = True
                 t = tally.setdefault(kind, {'words': 0, 'frames': set(), 'examples': []})
                 t['words'] += 1
                 t['frames'].add(frame)
