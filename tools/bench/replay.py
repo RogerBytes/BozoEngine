@@ -1857,10 +1857,13 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             return any(n.endswith('.done') and f'-{a_:x}-' in n for n in os.listdir(qdir_))
         except OSError:
             return False
+    skipped_ = []
     while GIVEN_DIFFS and GIVEN_DIFFS[0][0] < lo and _has_chain(GIVEN_DIFFS[0][1]):
-        f_, a_ = GIVEN_DIFFS.pop(0)
-        lines.append(f'CAUSE: the earlier difference 0x{a_:x} at {f_} has a chain of its own already: not traced '
-                     f'first again')
+        skipped_.append(GIVEN_DIFFS.pop(0))
+    if skipped_:
+        words_ = sorted({a_ for _, a_ in skipped_})
+        lines.append(f'CAUSE: {len(skipped_)} earlier difference(s) ({", ".join(f"0x{a_:x}" for a_ in words_[:8])}, from '
+                     f'{skipped_[0][0]}) with a chain of their own already: not traced first again')
     if GIVEN_DIFFS and GIVEN_DIFFS[0][0] < lo:
         # (20/12, A020: 2347 differences given from the port from 1419 on, the asked 3936 far downstream of them)
         lines.append(f'CAUSE: the run apart from the port well before {frame} ({len(GIVEN_DIFFS)} difference(s) given '
