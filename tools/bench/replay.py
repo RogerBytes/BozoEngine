@@ -6372,6 +6372,8 @@ def main():
     parser.add_argument('--pad-anchor-keep', type=int, default=None, metavar='N',
                         help="--pad-key read: at a phase change, the old anchor kept when its read for the frame is within "
                              "N reads of a new one (no load between); a test option")
+    parser.add_argument('--no-sync-timers', action='store_true',
+                        help='the game\'s time counters not given either (by default they are, like the random state)')
     parser.add_argument('--sync-timers', action='store_true',
                         help='without tolerance, the game\'s time counters (state.txt timers) still given: its time '
                              'the same on both sides, every float compared exactly')
@@ -6836,7 +6838,10 @@ def main():
             _m = re.match(r'loaded\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', _l)
             if _m:
                 LOADED_WORDS.update(range(int(_m.group(1), 16), int(_m.group(1), 16) + int(_m.group(2), 16), 4))
-    if NO_TOLERANCE and getattr(args, 'sync_timers', False):
+    # (21/12, A118: without them, the fighters' time counters apart from 1382, after the 8 frames PCSX2 played on to
+    # the phase of 1377, the camera then) the game's time counters given by default, like the random state: a sync of
+    # the time the loads took, not a tolerance; --no-sync-timers to see them apart
+    if NO_TOLERANCE and not getattr(args, 'no_sync_timers', False):
         # (21/12, 0-cause-then-4c0b90-1290: a float of the intro's animation apart by many last bits, its changes at
         # other frames: the game's time (its count of vertical blanks, PCSX2's loads longer) rather than a computation?)
         # the time counters given like the random state, every float compared exactly
