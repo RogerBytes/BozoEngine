@@ -114,6 +114,12 @@ def analyze(path, limit=12):
             continue
         got = nxt[3] if name.endswith('a.s') else nxt[4][fd]
         n_, c_ = nearest(x), chop(x)
+        if name.startswith(('madd', 'msub')):
+            # (22/12, A146: 198 "neither" at 0x103030/0x10304c, each acc + the product both cut toward zero) the
+            # console's madd: the product rounded toward zero, then the FPU's add (one guard bit, cut)
+            p_ = ps2_add(acc, chop(a * b) ^ (0x80000000 if name.startswith('msub') else 0))
+            if p_ is not None:
+                c_ = p_
         if name in ('add.s', 'sub.s', 'adda.s', 'suba.s'):
             p_ = ps2_add(fpr[fs], fpr[ft] ^ (0x80000000 if name.startswith('sub') else 0))
             if p_ is not None:
