@@ -13,7 +13,9 @@ import urllib.request
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LISTING = 'https://nightly.link/RogerBytes/pcsx2/workflows/linux_build_matrix.yml/bench-pine'
+# (21/12) its own repository, not a fork: GitHub stopped a fork's workflows by itself ("to reduce wasted compute")
+REPO = 'RogerBytes/pcsx2-bench'
+LISTING = f'https://nightly.link/{REPO}/workflows/linux_build_matrix.yml/bench-pine'
 
 
 def get(url):
@@ -21,7 +23,7 @@ def get(url):
         return r.read()
 
 
-RELEASE = 'https://github.com/RogerBytes/pcsx2/releases/latest/download/'  # the newest build's release (20/12)
+RELEASE = f'https://github.com/{REPO}/releases/latest/download/'  # the newest build's release (20/12)
 
 
 def update_release(tag=None):
@@ -29,7 +31,7 @@ def update_release(tag=None):
     (CI publishes each bench-pine AppImage there): its commit read from pcsx2-bench.sha, the AppImage downloaded when
     it is a new one. A line for the report, or None when the release is not reachable."""
     try:
-        base = RELEASE if tag is None else f'https://github.com/RogerBytes/pcsx2/releases/download/{tag}/'
+        base = RELEASE if tag is None else f'https://github.com/{REPO}/releases/download/{tag}/'
         sha_now = get(base + 'pcsx2-bench.sha').decode().strip()
     except OSError:
         return None
@@ -64,7 +66,7 @@ def update(run=None, sha=None):
         line = update_release(f'bench-{sha[:9]}' if sha else None)
         if line is not None:
             return line
-    listing = f'https://nightly.link/RogerBytes/pcsx2/actions/runs/{run}' if run else LISTING
+    listing = f'https://nightly.link/{REPO}/actions/runs/{run}' if run else LISTING
     page, err = None, None
     for attempt in range(4):  # (20/12, 999990: nightly.link answered 500 once, the old AppImage kept) tried again
         try:
@@ -107,9 +109,9 @@ def update(run=None, sha=None):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--sha', help='a commit of bench-pine (its first 7 characters)')
-    p.add_argument('--run', help="a build's run id (its page: github.com/RogerBytes/pcsx2/actions/runs/ID)")
+    p.add_argument('--run', help="a build's run id (its page: github.com/RogerBytes/pcsx2-bench/actions/runs/ID)")
     args = p.parse_args()
-    listing = f'https://nightly.link/RogerBytes/pcsx2/actions/runs/{args.run}' if args.run else LISTING
+    listing = f'https://nightly.link/{REPO}/actions/runs/{args.run}' if args.run else LISTING
     page = get(listing).decode(errors='replace')
     links = re.findall(r'href="(https://nightly\.link/[^"]*appimage[^"]*\.zip)"', page, re.I)
     if args.sha:
