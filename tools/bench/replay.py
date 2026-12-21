@@ -4787,9 +4787,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 # (21/12, Harry: the whole fight then had no checkpoint, every step of a tracing replayed hundreds of
                 # frames) kept again once the run is in place: no place lost, no difference given in the last 30
                 # frames; the phase's own state saved with it (phase_seen, the A019 resume out of step without it)
-                if getattr(args, '_lost_place', None) is not None or (kept['frames'] and
-                                                                      port_frame - kept['frames'][-1] < 30):
-                    return
+                # (21/12, A096: resumed from the checkpoint at 1514, saved after the wait, 27 words apart at once,
+                # where the same run played through had none) still none after a long wait: a resume from there is
+                # not the same run (something of the wait not in the saved state)
+                return
             pause()
             f_before = frame_now()
             if not save_state():
@@ -4857,6 +4858,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 with open(os.path.join(cp_dir, f'{f}.pickle'), 'rb') as fh:
                     cp = pickle.load(fh)
                 if cp['key'] == cp_key:
+                    # (21/12) those saved after a long phase wait (A086-A096, a resume from them out of step) never used
+                    if (cp.get('vars') or {}).get('phase_seen', {}).get('taint') is not None:
+                        continue
                     chosen = (f, cp)
                     break
             p_at = getattr(args, '_port_plan_at', None)
