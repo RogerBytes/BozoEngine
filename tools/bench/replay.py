@@ -126,6 +126,7 @@ ANCHOR_STEPS = 600  # frames PCSX2 is taken one by one to a screen whose first f
 CURSOR_LARGEST = 4096  # a cursor's word stays below this
 CURSOR_STEP = 16    # and moves by at most this much a direction
 PAD_SETTLE = 0.25   # seconds between a change of the virtual pad and the next frame let go (PCSX2 paused)
+NO_TOLERANCE = False  # (21/12, Harry: the tolerances hid real errors) --no-tolerance: nothing left out, nothing given
 FLOAT_DRIFT = None  # --float-drift REL: floats of one sign at most REL apart (relative), left out as drift
 FLOAT_DRIFT_STEP = 1e-3  # with it: two floats at most this far apart (absolute)
 FLOAT_DRIFT_ABS = 1e-4  # with it: two floats both this close to zero, whatever their signs (751: 0x4d9930 at 1536,
@@ -2271,6 +2272,13 @@ def same_but_float_bits(a, b, tally=None, base=0, frame=None):
                 t['frames'].add(frame)
                 if len(t['examples']) < 8:
                     t['examples'].append((frame, base + i, u, v))
+        if NO_TOLERANCE:
+            # (21/12) only two heap pointers left out (each side's own allocations), said in the report
+            if 0x100000 <= u < 0x2000000 and 0x100000 <= v < 0x2000000 and not (u | v) & 3:
+                left_out('pointers elsewhere (heaps laid out otherwise)')
+                continue
+            out.append(i)
+            continue
         if (u | v) & 0x7FFFFFFF == 0:  # +0 and -0
             left_out('+0 and -0')
             continue
@@ -4235,7 +4243,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                  f'0x{address + i:x}' for address, words in differ for i in words) + ')')
                 give_timers(port_frame)
                 return 0
-            if total <= NOTE_WORDS and len(noted) + total <= 2 * NOTE_WORDS:
+            if total <= NOTE_WORDS and len(noted) + total <= 2 * NOTE_WORDS and not NO_TOLERANCE:
                 for address, words in differ:
                     for i in words:
                         a = address + i
@@ -6248,6 +6256,9 @@ def main():
     parser.add_argument('--pad-anchor-keep', type=int, default=None, metavar='N',
                         help="--pad-key read: at a phase change, the old anchor kept when its read for the frame is within "
                              "N reads of a new one (no load between); a test option")
+    parser.add_argument('--no-tolerance', action='store_true',
+                        help='nothing left out (floats exact, no timer or load flag given, no float drift): every '
+                             'difference seen; only two heap pointers of each side\'s allocations left out')
     parser.add_argument('--float-drift', type=float, default=None, metavar='REL',
                         help="floats of one sign at most REL apart (relative, e.g. 0.01) left out of the comparison as "
                              "drift, counted in the report: the differences left are the game's logic")
@@ -6359,8 +6370,11 @@ def main():
         # (18/12, 867/868: 16 of 18 checks the same, 2 a frame off, the poke at 1600 found at 1619) the fast mode's
         # settings by default: the port's frame by the match's clock, one frame advance after each pause
         args.fast_by_clock = args.fast_settle = True
-    global FLOAT_DRIFT
+    global FLOAT_DRIFT, NO_TOLERANCE
     FLOAT_DRIFT = args.float_drift
+    NO_TOLERANCE = bool(getattr(args, 'no_tolerance', False))
+    if NO_TOLERANCE:
+        FLOAT_DRIFT = None
     PADREAD_FORCE[0] = bool(getattr(args, 'padread', False))
     if args.save_elf:  # the disc's executable written to results/<game>/<its name> (to read the game's code)
         game = bench_game.load(args.game)
@@ -6681,9 +6695,15 @@ def main():
     observe_watch = [(a, n) for a, n, _ in OBSERVE_BLOCKS]
     check_values = {}
     timer_blocks = load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    if NO_TOLERANCE:
+        # (21/12) no timer, no load flag given: each one's difference seen and traced like any other
+        lines.append(f'--no-tolerance: {len(timer_blocks)} timer(s) of state.txt and the bench\'s own not given, no '
+                     f'float left out, nothing noted (only two heap pointers of each side\'s allocations left out)')
+        timer_blocks = []
     # (21/12) the time counters the bench found by itself (auto_timers, written by --auto-timer when giving the word
     # made the difference go): kept apart from state.txt, which the bench's updates replace
-    timer_blocks += load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'auto_timers.txt'))
+    if not NO_TOLERANCE:
+        timer_blocks += load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'auto_timers.txt'))
     for w in (getattr(args, 'give_words', None) or '').split(','):
         # (21/12) --give-words ADDR[:BYTES],...: words given from the port at each compared frame, as the timers, for one
         # run (a test of whether a word apart is the cause of a later difference)
