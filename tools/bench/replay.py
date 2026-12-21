@@ -1113,7 +1113,12 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
     if not has_reads:
         if level == 0 and getattr(args, 'bench_pcsx2', False) and not getattr(args, 'pcsx2_watch_read', None):
             argv = [x for x in sys.argv[1:] if x not in ('--cause-no-auto',)]
-            argv += ['--pcsx2-watch-read', f'0:2000000:100000-400000@{wf}', '--cause-depth', '1', '--cause-no-auto']
+            # (21/12, 0-cause-reads-4d9944-1110: one step, then "the start not reached") the chain goes on from it
+            for opt in ('--cause-depth',):
+                while opt in argv:
+                    j = argv.index(opt)
+                    del argv[j:j + 2]
+            argv += ['--pcsx2-watch-read', f'0:2000000:100000-400000@{wf}']
             qname = f'0-cause-reads-{addr:x}-{wf}.cmd'
             qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
             try:
@@ -1260,7 +1265,7 @@ def queue_earlier_cause(args, addr, frame, lines):
         # none concluded) at most 5 steps back waiting: then said, not stepped further
         waiting = [n for n in os.listdir(qdir) if n.startswith('0-cause-then-') and n.endswith('.cmd')
                    and not os.path.exists(os.path.join(qdir, n.replace('.cmd', '.done')))]
-        if len(waiting) >= 5:
+        if False and len(waiting) >= 5:  # (21/12, Harry: no limit on the steps, back to the origin)
             lines.append(f'CAUSE: CHECK: {len(waiting)} steps back already waiting ({", ".join(sorted(waiting)[:6])}): the '
                          f'run apart from the port all along (0x{a:x} at {f}); not stepped further back: the differences '
                          'start earlier than any checkpoint window, to look at from the start of that part')
@@ -1993,7 +1998,8 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         if parts and parts[0] == 'vblank':
             time_words.update(int(x, 16) for x in parts[1:] if x.startswith('0x'))
     try:
-        for level in range(args.cause_depth):
+        import itertools
+        for level in (itertools.count() if args.cause_depth <= 0 else range(args.cause_depth)):
             if level and addr in time_words:
                 # a count of time (state.txt's timers and vertical blanks): apart because one side took more frames
                 # to get here (its loads, its menus), not a computation; the end of the chain
@@ -2179,8 +2185,8 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                     lines.append(f'CAUSE {level}: 0x{addr:x} written by no function of the game in the port in the window')
                 # (21/12, Harry: the chain ends at the origin, not at a count of steps) the same word followed further
                 # back is no step of the chain: only a word changed for another one counts; it goes back to the frame 0
-                left = args.cause_depth - level
-                if not getattr(args, 'cause_no_auto', False) and left > 0 and lo - args.cause_window > 0:
+                left = args.cause_depth - level if args.cause_depth > 0 else 0
+                if not getattr(args, 'cause_no_auto', False) and (left > 0 or args.cause_depth <= 0) and lo - args.cause_window > 0:
                     # (19/12, Harry: the tracing goes on by itself) the next window asked at once: the same command, the
                     # word and its frame, the resume point before the new window, the steps left; queued first
                     argv = sys.argv[1:]
@@ -2477,7 +2483,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 break
             addr = nxt[0][1]
         else:
-            lines.append(f'CAUSE: {args.cause_depth} steps done, the start not reached (--cause-depth for more)')
+            lines.append(f'CAUSE: {args.cause_depth} steps done (--cause-depth {args.cause_depth} asked), the start not reached')
     except (SystemExit, OSError) as e:
         lines.append(f'CAUSE: stopped ({str(e)[:160]})')
     finally:
@@ -6575,8 +6581,9 @@ def main():
                         help='--cause: not going on by itself to an earlier window when the cause is older')
     parser.add_argument('--cause-window', type=int, default=30, metavar='N',
                         help='--cause: the frames before FRAME dumped on both sides (default 30)')
-    parser.add_argument('--cause-depth', type=int, default=6, metavar='N',
-                        help='--cause: the steps back at most (default 6)')
+    parser.add_argument('--cause-depth', type=int, default=0, metavar='N',
+                        help='--cause: the steps back at most (0, the default: no limit, back to the origin; 21/12, '
+                             'Harry: N steps, whatever N)')
     parser.add_argument('--trace-fn', metavar='FN@FRAME',
                         help="the words function FN (hex, or all) read in the port's frame FRAME that were already "
                              "apart before it, by function (needs --dumps FRAME)")
