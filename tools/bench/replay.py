@@ -1321,7 +1321,10 @@ def auto_after_cause(args, game, lines):
         return
     ended = any('the start found' in l or 'steps back already waiting' in l or 'start not reached' in l
                 for l in lines)
-    floats = sorted(a for a, (f, _) in TOLERATED_WORDS.items() if f is not None and f <= frame)
+    # (21/12, 0-auto-give-4d9944-1386: the word asked was among the words given, so given it was "the same": a result
+    # that says nothing) the word asked and its 16 bytes left out of the words to give
+    floats = sorted(a for a, (f, _) in TOLERATED_WORDS.items() if f is not None and f <= frame
+                    and (a & ~0xF) != (addr & ~0xF))
     if not ended or not floats:
         return
     # (21/12, Harry: the fewest runs, nothing left out) the likeliest first, none taken away: a word read by the
