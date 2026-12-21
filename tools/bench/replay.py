@@ -1543,6 +1543,12 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 if not os.path.isfile(at_f):  # (20/12) the frame where the run stopped: its divergence dump
                     at_f = os.path.join(pcsx2_run, 'ram', f'pcsx2_diverged_{f}.bin')
                 mem_p[f] = open(at_f, 'rb').read()
+                put = [(a, v) for (gf, a), v in GIVEN_PCSX2.items() if gf == f and a + 4 <= len(mem_p[f])]
+                if put:  # (21/12) the words given just before this dump: PCSX2's own values back
+                    b = bytearray(mem_p[f])
+                    for a, v in put:
+                        b[a:a + 4] = v
+                    mem_p[f] = bytes(b)
                 mem_q[f] = open(os.path.join(port_run, 'ram', f'ram_{f - 1}.bin'), 'rb').read()
             except OSError:
                 mem_p[f] = mem_q[f] = None
@@ -2190,6 +2196,7 @@ def apart_words(a, b):
 
 TOLERATED = {}  # kind -> {'words': n, 'frames': set(), 'examples': [...]}: what the comparison left out, in the report
 TOLERATED_WORDS = {}  # (21/12) address -> the first frame a float word was left out (drift, last bits, +0/-0)
+GIVEN_PCSX2 = {}  # (21/12) (PCSX2's dump frame, address) -> its 4 bytes before the port's value was given
 DIFF_SEEN = set()  # (21/12) (the port's frame, address) of every word found apart and given, for --auto-check
 
 
@@ -4219,6 +4226,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 for d_address, d_words in differ:
                     for i in d_words:
                         DIFF_SEEN.add((port_frame, d_address + i))
+                        # (21/12, A103: the word given before PCSX2's next dump, its memory there the port's value: the
+                        # trace found it "not apart") PCSX2's own value kept, put back in that dump by the trace
+                        GIVEN_PCSX2[(port_frame + 1, d_address + i)] = bytes(mine[d_address][i:i + 4])
                 if differ and not near_phase:  # (20/12, A020) the run's differences given: the first, for the cause
                     GIVEN_DIFFS.append((port_frame, differ[0][0] + differ[0][1][0]))
                 theirs_all = checks[1][port_frame]
