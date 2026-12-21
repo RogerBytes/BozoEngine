@@ -1504,7 +1504,7 @@ def auto_found(args, base, addr, frame, words, lines):
                           str(frame + 1), '--port-full'], lines, f'the cause of 0x{w:x}, the drift not tolerated')
 
 
-def spr_writes(args, game, lines, pcsx2_run, port_run):
+def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
     """(21/12) --spr-writes ADDR@FRAME: the stores of a scratchpad word during the port's frame FRAME, PCSX2's (its
     write watch, at its own frame number for that port's frame) and the port's (PS2X_WRITE_WATCH, its port.log), in
     order; the first store apart is the computation to look at: its function in the port, its pc in PCSX2. The
@@ -1525,6 +1525,15 @@ def spr_writes(args, game, lines, pcsx2_run, port_run):
             # the frame's stores: those logged with PCSX2's frame number of the dump (taken at the frame's start) less 1
             if m and int(m.group(1)) == their - 1 and int(m.group(4), 16) <= addr < int(m.group(4), 16) + int(m.group(5)):
                 mine_st.append((int(m.group(2), 16), int(m.group(3), 16), int(m.group(6), 16)))
+    saved = list(getattr(args, 'port_env', None) or [])
+    try:
+        args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4']
+        port_run, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-spr')
+    except (SystemExit, OSError) as e:
+        lines.append(f'SPR: the port\'s watched pass failed ({str(e)[:120]})')
+        return
+    finally:
+        args.port_env = saved
     plog = os.path.join(port_run, 'port.log')
     if os.path.isfile(plog):
         for ln in open(plog, errors='replace'):
@@ -6474,7 +6483,8 @@ def main():
         # watched on both sides, the frame dumped in PCSX2 (its own frame number), the run up to the frame after it
         _a, _, _f = args.spr_writes.partition('@')
         args.pcsx2_watch = f'{int(_a, 16):x}:4'
-        args.port_env = list(getattr(args, 'port_env', None) or []) + [f'PS2X_WRITE_WATCH={int(_a, 16):x}:4']
+        # (21/12, 0-cause-spr-700021a0-1220: the watch on every port pass, each made again over the whole recording,
+        # 30 min) the port's watch only in a pass of its own, up to the frame (spr_writes)
         args.dumps = ','.join(x for x in [args.dumps or '', _f] if x)
         if not args.until or args.until < int(_f) + 1:
             args.until = int(_f) + 1
@@ -7117,7 +7127,7 @@ def main():
     if getattr(args, 'trace_fn', None):
         trace_reads(args, game, script_path, lines, run_p, run2)
     if getattr(args, 'spr_writes', None):
-        spr_writes(args, game, lines, run_p, run2)
+        spr_writes(args, game, script_path, lines, run_p, run2)
     if getattr(args, 'cause', None):
         trace_cause(args, game, script_path, lines, run_p, run2, timer_blocks)
         auto_after_cause(args, game, lines)
