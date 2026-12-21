@@ -1629,6 +1629,8 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             return pairs[i][1] + (a - pairs[i][0])
         return a
 
+    layout_said = set()
+
     def apart(f, a):
         p, q = mems(f)
         if p is None or a + 4 > len(p):
@@ -1641,7 +1643,25 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             # (19/12, 926/927: the camera reading an object, the same in both, from the same inputs another result: a
             # pointer, left out as "the heap laid out otherwise", may point to ANOTHER object) a pointer apart when the
             # port's object's twin is not the one PCSX2's points to
-            return twin(f, qv) != pv
+            if twin(f, qv) == pv:
+                return False
+            # (21/12, A104: 0x4ba010 PCSX2 008b2750, the port 008a5ed0, written once at the boot, no pointer pair
+            # through it) the objects pointed to compared: the same 16 words (pointers aside, not mostly zero) on both
+            # sides, the same object laid out elsewhere, not followed; said in the report
+            po, qo = p[pv:pv + 64], q[qv:qv + 64]
+            if len(po) == 64 and len(qo) == 64:
+                pw = [int.from_bytes(po[i:i + 4], 'little') for i in range(0, 64, 4)]
+                qw = [int.from_bytes(qo[i:i + 4], 'little') for i in range(0, 64, 4)]
+                isp = lambda v: 0x100000 <= v < 0x2000000 and not v & 3
+                same = all(x == y or (isp(x) and isp(y)) for x, y in zip(pw, qw))
+                if same and sum(1 for y in qw if y and not isp(y)) >= 4:
+                    if a not in layout_said:
+                        layout_said.add(a)
+                        lines.append(f'CAUSE: 0x{a:x} a pointer apart (PCSX2 {pv:08x}, the port {qv:08x}) to the same '
+                                     f'object (its first 16 words the same, pointers aside): laid out elsewhere, not '
+                                     f'followed')
+                    return None
+            return True
         ptr = lambda v: 0x100000 <= v < 0x2000000 and not v & 3
         if a >= static_end and ptr(pv) != ptr(qv) and (pv and qv):
             # (19/12, 952: 0x8e2e00 a pointer in PCSX2, a float in the port, the chain then on it to the window's
