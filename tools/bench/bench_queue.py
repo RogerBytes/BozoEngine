@@ -53,6 +53,7 @@ def run(name):
     running = base + '.running'
     try:
         os.rename(base + '.cmd', running)
+        write_status({'idle': None})
     except OSError:
         return
     line = open(running, encoding='utf-8').read().strip().splitlines()
@@ -104,6 +105,35 @@ def run(name):
     say(f'{name}: exit {code} after {seconds:.0f} s')
 
 
+def write_status(state):
+    """(21/12) queue/status.txt: what runs, what waits, the last ones done, and since when the queue is idle: read in one
+    small file (a folder listing stops at 2000 names, the queue holds more: an idle queue looked busy or empty)."""
+    try:
+        names = os.listdir(QUEUE)
+        waiting = sorted(f[:-4] for f in names if f.endswith('.cmd'))
+        running = sorted(f[:-8] for f in names if f.endswith('.running'))
+        done = sorted(((os.path.getmtime(os.path.join(QUEUE, f)), f[:-5]) for f in names if f.endswith('.done')),
+                      reverse=True)[:15]
+        now = time.time()
+        lines = [f'updated {time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now))} UTC',
+                 f'running: {" ".join(running) or "-"}',
+                 f'waiting ({len(waiting)}): {" ".join(waiting) or "-"}',
+                 'idle since: ' + (time.strftime('%H:%M:%S UTC', time.gmtime(state['idle'])) if state.get('idle') else '-'),
+                 'last done:']
+        for t, n in done:
+            try:
+                code = open(os.path.join(QUEUE, n + '.done'), encoding='utf-8').readline().strip()
+            except OSError:
+                code = '?'
+            lines.append(f'  {time.strftime("%H:%M", time.gmtime(t))} {n}  ({code})')
+        tmp = os.path.join(QUEUE, '.status.tmp')
+        with open(tmp, 'w', encoding='utf-8') as fh:
+            fh.write('\n'.join(lines) + '\n')
+        os.replace(tmp, os.path.join(QUEUE, 'status.txt'))
+    except OSError:
+        pass
+
+
 def main():
     os.makedirs(QUEUE, exist_ok=True)
     # One queue at a time (16/12: started at the session's opening as well as by its icon): a second one leaves at once
@@ -127,12 +157,20 @@ def main():
                 done.write('exit interrupted (the queue stopped)\n')
             os.remove(os.path.join(QUEUE, f))
     say(f'waiting for requests in {QUEUE} (Ctrl+C to stop)')
+    status = {'idle': None, 'written': 0}
     try:
         while True:
             names = sorted(f[:-len('.cmd')] for f in os.listdir(QUEUE) if f.endswith('.cmd'))
             if names:  # one at a time, the folder read again after each (a request added meanwhile keeps its order)
+                status['idle'] = None
                 run(names[0])
+                write_status(status)
             else:
+                if status['idle'] is None:
+                    status['idle'] = time.time()
+                if time.time() - status['written'] > 60:
+                    write_status(status)
+                    status['written'] = time.time()
                 time.sleep(POLL)
     except KeyboardInterrupt:
         say('stopped')
