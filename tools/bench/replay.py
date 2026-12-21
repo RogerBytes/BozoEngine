@@ -1568,6 +1568,30 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                                  f'state.txt as a timer)')
                     args._cause_time_root = addr
                     break
+                # (21/12, 0-cause-first-4bc120-1399: 0x4d6050 cycling 0, 1, 2 each frame, PCSX2 a step ahead all
+                # along) the same sequence on both sides a few frames shifted: a cycle or count started at another
+                # moment (a timing), not a computation
+                vals = []
+                for g in range(lo, min(lo + 12, frame + 1)):
+                    pg, qg = mems(g)
+                    if pg is None or qg is None:
+                        break
+                    vals.append((word(pg, twin(g, addr)), word(qg, addr)))
+                shift = None
+                if len(vals) >= 6 and len({v for _, v in vals}) > 1:
+                    for k in (1, -1, 2, -2, 3, -3):
+                        pairs = [(vals[i][0], vals[i + k][1]) for i in range(len(vals)) if 0 <= i + k < len(vals)]
+                        if len(pairs) >= 5 and all(x == y for x, y in pairs):
+                            shift = k
+                            break
+                if shift is not None:
+                    lines.append(f'CAUSE {level}: 0x{addr:x} the same sequence on both sides, PCSX2 {abs(shift)} frame(s) '
+                                 + ('ahead' if shift > 0 else 'behind') + ' all along (' + ', '.join(
+                                     f'{x:x}/{y:x}' for x, y in vals[:6]) + '): a cycle or count started at another '
+                                 'moment, a timing, not a computation: stopped (to give it as a timer, state.txt, or to '
+                                 'trace when it started)')
+                    args._cause_time_root = addr
+                    break
                 lines.append(f'CAUSE {level}: 0x{addr:x} already apart at the window\'s start ({lo}: PCSX2 '
                              f'{word(p, addr):08x}, the port {word(q, addr):08x}): older than the window, to trace again '
                              f'with --cause 0x{addr:x}@{lo} from an earlier checkpoint')
