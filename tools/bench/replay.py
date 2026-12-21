@@ -2177,7 +2177,9 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                         for (fn, ca), fr in ws.items()))
                 elif level == 0:
                     lines.append(f'CAUSE {level}: 0x{addr:x} written by no function of the game in the port in the window')
-                left = args.cause_depth - level - 1  # (19/12: a window more is a step, the chain ends)
+                # (21/12, Harry: the chain ends at the origin, not at a count of steps) the same word followed further
+                # back is no step of the chain: only a word changed for another one counts; it goes back to the frame 0
+                left = args.cause_depth - level
                 if not getattr(args, 'cause_no_auto', False) and left > 0 and lo - args.cause_window > 0:
                     # (19/12, Harry: the tracing goes on by itself) the next window asked at once: the same command, the
                     # word and its frame, the resume point before the new window, the steps left; queued first
