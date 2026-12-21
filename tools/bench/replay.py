@@ -20,6 +20,7 @@ determinism.txt (the port's two runs compared: pictures and screens), and for ea
 picture beside the port's.
 """
 import datetime
+import glob
 import hashlib
 import json
 import pickle
@@ -1236,7 +1237,15 @@ def queue_earlier_cause(args, addr, frame, lines):
     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
     # (21/12, 0-cause-auto-4bc158-1424: the step at 0x4bc120 done before with the drift tolerated, not made again
     # without it: the chain stopped) the run's own options in the names: the same step with other options made too
-    tag = hashlib.sha1(' '.join(x for x in base if x != '--port-full').encode()).hexdigest()[:6]
+    # (21/12, 0-cause-auto-4bc158-1424-withtimer: the step before done without the timer found since, not made
+    # again) the timers the bench found by itself in the names too
+    found_timers = ''
+    for g in glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'games', '*', 'auto_timers.txt')):
+        try:
+            found_timers += open(g, encoding='utf-8').read()
+        except OSError:
+            pass
+    tag = hashlib.sha1((' '.join(x for x in base if x != '--port-full') + found_timers).encode()).hexdigest()[:6]
     first_name = f'0-cause-first-{a:x}-{f}-{tag}.cmd'
     then_name = f'0-cause-then-{addr:x}-{frame}-{tag}.cmd'
     try:
