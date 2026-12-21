@@ -1293,7 +1293,7 @@ def _auto_queue(name, argv, lines, said):
 def _auto_base(drop=()):
     """The run's own arguments without the cause's and the automatic steps' own."""
     base = list(sys.argv[1:])
-    for opt in ('--cause', '--cause-window', '--cause-depth', '--cause-twin', '--pcsx2-trace', '--pcsx2-watch-read',
+    for opt in ('--cause', '--cause-window', '--cause-depth', '--cause-twin', '--pcsx2-trace', '--pcsx2-watch-read', '--store-regs',
                 '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole', '--auto-need', '--auto-lo', '--auto-hi', '--auto-mid', '--until') + tuple(drop):
         while opt in base:
             j = base.index(opt)
@@ -1574,6 +1574,95 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
     lines.append(f'SPR: {same} store(s) the same on both sides in order' + ('' if told else ': none apart'))
     lines.append('SPR: PCSX2 ' + ' '.join(f'{v:08x}' for _, _, v in mine_st[:12]))
     lines.append('SPR: port  ' + ' '.join(f'{v:08x}' for _, _, v in port_st[:12]))
+
+
+def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
+    """(21/12) --store-regs ADDR@FRAME:FN-END: the float registers at each store of a word during the port's frame
+    FRAME, PCSX2's (its instruction trace of FN-END: a store's line logs the registers before it runs) and the port's
+    (PS2X_WRITE_WATCH with PS2X_WRITE_WATCH_REGS=1: the engine's float registers and accumulator at the write), the
+    stores set side by side by their values; at the first store apart, the registers apart named. A value computed
+    from other inputs shows them there: the inputs the memory never held (passed in registers)."""
+    a_s, _, rest = args.store_regs.partition('@')
+    f_s, _, _r = rest.partition(':')
+    addr, frame = int(a_s, 16), int(f_s)
+    tpath = (getattr(args, '_trace_state', None) or {}).get('path')
+    mine = []
+    if tpath and os.path.isfile(tpath):
+        rx = re.compile(r'f (\d+) pc ([0-9a-f]{8}) code ([0-9a-f]{8}) rs ([0-9a-f]{16}) rt ([0-9a-f]{16}) acc '
+                        r'([0-9a-f]{8}) fpr((?: [0-9a-f]{8}){32})')
+        for ln in open(tpath, errors='replace'):
+            m = rx.match(ln)
+            if not m:
+                continue
+            code = int(m.group(3), 16)
+            op = code >> 26
+            if op not in (0x39, 0x2b):  # swc1, sw
+                continue
+            imm = code & 0xFFFF
+            ea = (int(m.group(4), 16) + (imm - 0x10000 if imm & 0x8000 else imm)) & 0xFFFFFFFF
+            if ea & 0x1FFFFFFF != addr & 0x1FFFFFFF and ea != addr:
+                continue
+            fpr = [int(x, 16) for x in m.group(7).split()]
+            ft = (code >> 16) & 31
+            val = fpr[ft] if op == 0x39 else int(m.group(5), 16) & 0xFFFFFFFF
+            mine.append((int(m.group(1)), int(m.group(2), 16), val, int(m.group(6), 16), fpr))
+    saved = list(getattr(args, 'port_env', None) or [])
+    port_st = []
+    try:
+        args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4', 'PS2X_WRITE_WATCH_REGS=1']
+        run_r, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-regs')
+    except (SystemExit, OSError) as e:
+        lines.append(f'REGS: the port\'s watched pass failed ({str(e)[:120]})')
+        return
+    finally:
+        args.port_env = saved
+    plog = os.path.join(run_r, 'port.log')
+    regs_seen = False
+    if os.path.isfile(plog):
+        last = None
+        for ln in open(plog, errors='replace'):
+            m = re.search(r'\[bench\] write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function 0x([0-9a-f]+) '
+                          r'from 0x([0-9a-f]+) frame (\d+)', ln)
+            if m:
+                last = None
+                if frame - 2 <= int(m.group(6)) <= frame + 1 and int(m.group(1), 16) == addr:
+                    last = [int(m.group(6)), int(m.group(4), 16), int(m.group(3), 16) & 0xFFFFFFFF, None, None]
+                    port_st.append(last)
+                continue
+            r = re.search(r'\[bench\] write regs acc ([0-9a-f]{8}) fpr((?: [0-9a-f]{8}){32})', ln)
+            if r:
+                regs_seen = True
+                if last is not None:
+                    last[3], last[4] = int(r.group(1), 16), [int(x, 16) for x in r.group(2).split()]
+                last = None
+    lines.append(f'REGS: 0x{addr:x} around the port\'s frame {frame}: {len(mine)} store(s) in PCSX2\'s trace, '
+                 f'{len(port_st)} in the port')
+    if not regs_seen:
+        lines.append('REGS: CHECK: the port logged no registers (a port built before PS2X_WRITE_WATCH_REGS: build.py)')
+        return
+    if not mine or not port_st:
+        lines.append('REGS: CHECK: the stores of one side missing: nothing concluded')
+        return
+    import difflib
+    sm = difflib.SequenceMatcher(None, [v for _, _, v, _, _ in mine], [v for _, _, v, _, _ in port_st], autojunk=False)
+    told = 0
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag != 'replace' or told >= 3:
+            continue
+        told += 1
+        pm, pp = mine[i1], port_st[j1]
+        lines.append(f'REGS: store apart: PCSX2 {pm[2]:08x} (pc 0x{pm[1]:x}, its frame {pm[0]}), the port '
+                     f'{pp[2]:08x} (function 0x{pp[1]:x}, frame {pp[0]})')
+        if pp[4] is None:
+            continue
+        apart = [f'f{k} {pm[4][k]:08x}/{pp[4][k]:08x}' for k in range(32) if pm[4][k] != pp[4][k]]
+        if pm[3] != pp[3]:
+            apart.insert(0, f'acc {pm[3]:08x}/{pp[3]:08x}')
+        lines.append('REGS: registers apart (PCSX2/the port): ' + (', '.join(apart) if apart else 'none'))
+        lines.append('REGS: PCSX2 fpr ' + ' '.join(f'{x:08x}' for x in pm[4]))
+        lines.append('REGS: port  fpr ' + ' '.join(f'{x:08x}' for x in pp[4]))
+    if not told:
+        lines.append('REGS: the stores the same on both sides in order: none apart in this window')
 
 
 def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
@@ -2357,13 +2446,17 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                         and not getattr(args, 'pcsx2_trace', None)):
                     t_fn = callee if callee is not None else fn
                     nxt_cmd = [x for x in sys.argv[1:]]
-                    for opt in ('--pcsx2-trace', '--pcsx2-watch-read', '--cause-depth'):
+                    for opt in ('--pcsx2-trace', '--pcsx2-watch-read', '--cause-depth', '--store-regs'):
                         while opt in nxt_cmd:
                             j = nxt_cmd.index(opt)
                             del nxt_cmd[j:j + 2]
                     nxt_cmd = [x for x in nxt_cmd if x != '--cause-no-auto']
                     nxt_cmd += ['--cause-depth', '1', '--cause-no-auto',
                                 '--pcsx2-trace', f'{t_fn:x}-{t_fn + 0x400:x}@{wf}',
+                                # (21/12) with the registers at the word's stores on both sides (the inputs passed in
+                                # registers, never in memory) when the writer is the function traced
+                                ] + (['--store-regs', f'{addr:x}@{wf}:{t_fn:x}-{t_fn + 0x400:x}'] if callee is None
+                                     else []) + [
                                 '--pcsx2-watch-read', f'0:2000000:100000-400000@{wf}']
                     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
                     qname = f'0-cause-trace-{t_fn:x}-{wf}.cmd'
@@ -6466,6 +6559,10 @@ def main():
                         help="PCSX2's screenshots asked once the frame is played, PCSX2 paused (its picture standing still)")
     parser.add_argument('--chain-origin', metavar='ADDR@FRAME',
                         help='(set by the bench) the word and frame a cause chain started from')
+    parser.add_argument('--store-regs', metavar='ADDR@FRAME:FN-END',
+                        help='(21/12) the float registers at each store of a word around the port\'s frame FRAME, '
+                             'PCSX2\'s (its trace of FN-END) and the port\'s (PS2X_WRITE_WATCH_REGS), the first store '
+                             'apart named with its registers apart')
     parser.add_argument('--spr-writes', metavar='ADDR@FRAME',
                         help='(21/12) a scratchpad word written on both sides during the port\'s frame FRAME: its '
                              'stores in order, PCSX2\'s and the port\'s, set side by side; the first one apart named')
@@ -6599,6 +6696,12 @@ def main():
         # (21/12) the word a chain started from, carried by every step it queues (sys.argv is their base)
         args.chain_origin = args.cause
         sys.argv += ['--chain-origin', args.cause]
+    if getattr(args, 'store_regs', None):
+        _a, _, _rest = args.store_regs.partition('@')
+        _f, _, _r = _rest.partition(':')
+        args.pcsx2_trace = f'{_r}@{_f}'
+        if not args.until or args.until < int(_f) + 4:
+            args.until = int(_f) + 4
     if getattr(args, 'spr_writes', None):
         # (21/12, 0x4c0b90: copied by DMA from the scratchpad, written there by the VU0's code) the scratchpad word
         # watched on both sides, the frame dumped in PCSX2 (its own frame number), the run up to the frame after it
@@ -7251,6 +7354,8 @@ def main():
         trace_reads(args, game, script_path, lines, run_p, run2)
     if getattr(args, 'spr_writes', None):
         spr_writes(args, game, script_path, lines, run_p, run2)
+    if getattr(args, 'store_regs', None):
+        store_regs(args, game, script_path, lines, run_p, run2)
     if getattr(args, 'cause', None):
         trace_cause(args, game, script_path, lines, run_p, run2, timer_blocks)
         auto_after_cause(args, game, lines)
