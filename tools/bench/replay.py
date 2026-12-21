@@ -1277,7 +1277,7 @@ def _auto_base(drop=()):
     """The run's own arguments without the cause's and the automatic steps' own."""
     base = list(sys.argv[1:])
     for opt in ('--cause', '--cause-window', '--cause-depth', '--cause-twin', '--pcsx2-trace', '--pcsx2-watch-read',
-                '--give-words', '--auto-check', '--auto-rest', '--until') + tuple(drop):
+                '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--until') + tuple(drop):
         while opt in base:
             j = base.index(opt)
             del base[j:j + 2]
@@ -1356,36 +1356,58 @@ def auto_check(args, game, lines):
         return
     if not getattr(args, 'auto_bisect', False):
         return
-    rest = [w for w in (getattr(args, 'auto_rest', None) or '').split(',') if w]
-    if not apart:
-        if len(given) == 1:
-            w = int(given[0], 16)
-            lines.append(f'AUTO: RESULT: the float word 0x{w:x} (left out as a drift) makes 0x{addr:x} at {frame} '
-                         f'go apart: its own cause traced, without the drift tolerance')
-            nb = [x for x in base]
-            for opt in ('--float-drift',):
-                while opt in nb:
-                    j = nb.index(opt)
-                    del nb[j:j + 2]
-            nb = [x for x in nb if x != '--resume-at'] if False else nb
-            _auto_queue(f'0-cause-auto-{w:x}-{frame}.cmd',
-                        nb + ['--cause', f'{w:x}@{frame}', '--cause-window', '14', '--cause-depth', '3', '--until',
-                              str(frame + 1), '--port-full'], lines, f'the cause of 0x{w:x}, the drift not tolerated')
+    # (21/12, Harry: two words that matter only together must be found too) the words that matter found by taking
+    # pieces away from a set that keeps ADDR the same: a piece taken away and ADDR still the same, the piece is not
+    # needed; ADDR apart again, it holds a needed word and is kept; no piece left to take away, the pieces cut finer
+    # until single words. The end: the smallest set that keeps ADDR the same, one word or several together.
+    full = [w for w in (getattr(args, 'auto_set', None) or '').split(',') if w]
+    n = int(getattr(args, 'auto_n', None) or 2)
+    k = int(getattr(args, 'auto_i', None) or 0)
+    if not full:  # the first run: every float word left out, given
+        if apart:
+            lines.append(f'AUTO: CHECK: giving the {len(given)} float word(s) left out does not keep 0x{addr:x} the '
+                         'same: none of them is the cause, the tracing goes on elsewhere')
             return
-        half = given[:len(given) // 2]
-        _auto_queue(f'0-auto-give-{addr:x}-{frame}-{half[0]}-{len(half)}.cmd',
-                    base + ['--until', str(frame + 1), '--give-words', ','.join(half), '--auto-check',
-                            f'{addr:x}@{frame}', '--auto-bisect', '--auto-rest', ','.join(given[len(half):])], lines,
-                    f'{len(given)} word(s) given made 0x{addr:x} the same: halved, {len(half)} first')
-        return
-    if rest:
-        _auto_queue(f'0-auto-give-{addr:x}-{frame}-{rest[0]}-{len(rest)}.cmd',
-                    base + ['--until', str(frame + 1), '--give-words', ','.join(rest), '--auto-check',
-                            f'{addr:x}@{frame}', '--auto-bisect'], lines,
-                    f'the first half not enough: the other {len(rest)} word(s) given')
-        return
-    lines.append(f'AUTO: CHECK: giving the {len(given)} word(s) does not keep 0x{addr:x} the same: the cause is not '
-                 'among them (or needs words of both halves)')
+        full, n, k = given, 2, 0
+    elif apart:  # this piece holds a needed word: kept, the next piece tried
+        k += 1
+        if k >= n:
+            if n >= len(full):
+                return auto_found(args, base, addr, frame, full, lines)
+            n, k = min(2 * n, len(full)), 0
+    else:  # not needed: taken away for good
+        full = given
+        n, k = max(n - 1, 2), 0
+    if len(full) == 1:
+        return auto_found(args, base, addr, frame, full, lines)
+    n = min(n, len(full))
+    size = -(-len(full) // n)
+    pieces = [full[x:x + size] for x in range(0, len(full), size)]
+    n = len(pieces)
+    if k >= n:
+        k = 0
+    test = [w for x, piece in enumerate(pieces) if x != k for w in piece]
+    _auto_queue(f'0-auto-give-{addr:x}-{frame}-{len(full)}-{n}-{k}.cmd',
+                base + ['--until', str(frame + 1), '--give-words', ','.join(test), '--auto-check', f'{addr:x}@{frame}',
+                        '--auto-bisect', '--auto-set', ','.join(full), '--auto-n', str(n), '--auto-i', str(k)], lines,
+                f'{len(full)} word(s) keep 0x{addr:x} the same: piece {k + 1} of {n} ({len(pieces[k])} word(s)) taken away')
+
+
+def auto_found(args, base, addr, frame, words, lines):
+    """(21/12) the smallest set of float words left out that keeps ADDR the same: said, each one's cause traced
+    without the drift tolerance."""
+    lines.append(f'AUTO: RESULT: the float word(s) left out as a drift that make 0x{addr:x} at {frame} go apart: '
+                 + ' '.join(f'0x{w}' for w in words) + (' (together)' if len(words) > 1 else '')
+                 + ': their cause traced, without the drift tolerance')
+    nb = list(base)
+    while '--float-drift' in nb:
+        j = nb.index('--float-drift')
+        del nb[j:j + 2]
+    for w in words[:4]:
+        w = int(w, 16)
+        _auto_queue(f'0-cause-auto-{w:x}-{frame}.cmd',
+                    nb + ['--cause', f'{w:x}@{frame}', '--cause-window', '14', '--cause-depth', '3', '--until',
+                          str(frame + 1), '--port-full'], lines, f'the cause of 0x{w:x}, the drift not tolerated')
 
 
 def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
@@ -4648,11 +4670,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
         _vals = ('--trace', '--trace-fn', '--cause', '--cause-window', '--cause-depth', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
-                 '--float-drift', '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version', '--give-words', '--auto-check', '--auto-rest')
+                 '--float-drift', '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version', '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
             a for a in _argv if not a.startswith(('--resume-at', '--dumps', '--no-cache', '--state-dumps',
-                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin', '--events', '--pcsx2-version', '--give-words', '--auto-check', '--auto-timer', '--auto-bisect', '--auto-rest')) and not a.replace(',', '').lstrip('-').isdigit())
+                                                          '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--give-floats', '--float-drift', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin', '--events', '--pcsx2-version', '--give-words', '--auto-check', '--auto-timer', '--auto-bisect', '--auto-set', '--auto-n', '--auto-i')) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
         cp_dir = os.path.join(game['runs'], 'checkpoints', args.name, cp_key)
@@ -6007,7 +6029,9 @@ def main():
     parser.add_argument('--auto-check', metavar='ADDR@FRAME', help='(the bench\'s own steps) was ADDR apart up to FRAME')
     parser.add_argument('--auto-timer', action='store_true', help='(the bench\'s own steps) the given word kept as a timer if it helps')
     parser.add_argument('--auto-bisect', action='store_true', help='(the bench\'s own steps) the given words halved')
-    parser.add_argument('--auto-rest', help='(the bench\'s own steps) the other half, tried if the first is not enough')
+    parser.add_argument('--auto-set', help='(the bench\'s own steps) the words known to keep the word the same')
+    parser.add_argument('--auto-n', help='(the bench\'s own steps) the pieces the set is cut into')
+    parser.add_argument('--auto-i', help='(the bench\'s own steps) the piece taken away')
     parser.add_argument('--give-words', metavar='ADDR[:BYTES],...',
                         help='words given from the port at each compared frame, as the timers (a test of a cause)')
     parser.add_argument('--give-floats', action='store_true',
