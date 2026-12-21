@@ -4223,9 +4223,25 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # port's; the frames it took counted as its lag, then compared with the timers left out as above.
             if transition:
                 waited = 0
+                still = {'sig': None, 'since': 0}
                 while waited < PHASE_WAIT_MAX and phase_behind(port_frame):
                     advance()
                     waited += 1
+                    # (21/12, A110 at 1294 and A130 at 4096: 900 frames played on, PCSX2 never reaching the port's
+                    # phase, then 854 frames past a press: the run lost) PCSX2's game standing still (its compared
+                    # memory the same over 120 frames: waiting for something the bench does not give, not loading):
+                    # the wait stopped, said; the phase's state is given from the port below
+                    if waited % 30 == 0:
+                        sig = hashlib.sha1(b''.join(pine.read_block(a_, n_) for a_, n_ in checks[0])).digest()
+                        if sig == still['sig']:
+                            still['since'] += 30
+                        else:
+                            still['sig'], still['since'] = sig, 0
+                        if still['since'] >= 120:
+                            lines.append(f'CHECK: after the port\'s frame {port_frame}: PCSX2 standing still {waited} '
+                                         f'frames short of the port\'s phase (its memory the same for 120 frames): the '
+                                         f'wait stopped, the phase\'s state given from the port')
+                            break
                 if waited:
                     phase_seen['waited_at'] = port_frame
                     lagged['frames'] += waited
