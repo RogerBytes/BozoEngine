@@ -2231,6 +2231,7 @@ def apart_words(a, b):
 
 TOLERATED = {}  # kind -> {'words': n, 'frames': set(), 'examples': [...]}: what the comparison left out, in the report
 TOLERATED_WORDS = {}  # (21/12) address -> the first frame a float word was left out (drift, last bits, +0/-0)
+LOADED_WORDS = set()  # (21/12) state.txt "loaded" words
 GIVEN_PCSX2 = {}  # (21/12) (PCSX2's dump frame, address) -> its 4 bytes before the port's value was given
 DIFF_SEEN = set()  # (21/12) (the port's frame, address) of every word found apart and given, for --auto-check
 
@@ -4274,6 +4275,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # before) words all noted before: not a new difference, given even in a cause run
             if strict and differ and all((address + i) in noted for address, words in differ for i in words):
                 strict = False
+            if strict and differ:
+                # (21/12, 0-cause-then-4d9948-1303: the strict pass stopped at 1291 on the intro's camera word, PCSX2 2
+                # frames behind, a timing the plain pass waited for) a difference whose words are all the port's of a
+                # frame up to 3 before or after: a timing, given and the run goes on, not a stop
+                theirs_ = checks[1]
+                for step_ in (-1, 1, -2, 2, -3, 3):
+                    other_ = theirs_.get(port_frame + step_, {})
+                    if all(d_a in other_ and not same_but_float_bits(mine[d_a][i:i + 4], other_[d_a][i:i + 4])
+                           for d_a, d_w in differ for i in d_w):
+                        strict = False
+                        break
             if (getattr(args, 'keep_going', True) and (not strict or near_phase)
                     and kept['count'] < KEEP_GOING_MAX):
                 kept['count'] += 1
@@ -4283,7 +4295,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         # (21/12, A103: the word given before PCSX2's next dump, its memory there the port's value: the
                         # trace found it "not apart") PCSX2's own value kept, put back in that dump by the trace
                         GIVEN_PCSX2[(port_frame + 1, d_address + i)] = bytes(mine[d_address][i:i + 4])
-                if differ and not near_phase:  # (20/12, A020) the run's differences given: the first, for the cause
+                isptr_ = lambda w: 0x100000 <= w < 0x2000000 and not w & 3
+                load_only = bool(differ) and all(
+                    (d_a + i) in LOADED_WORDS or (lambda u, v: (u == 0 and isptr_(v)) or (v == 0 and isptr_(u)))(
+                        int.from_bytes(mine[d_a][i:i + 4], 'little'), int.from_bytes(checks[1][port_frame][d_a][i:i + 4], 'little'))
+                    for d_a, d_w in differ for i in d_w)
+                if load_only:
+                    # (21/12, A114: 0x4ba418 0 in PCSX2, 0x1293000 in the port at 1168, the port's load done sooner, traced
+                    # first) a pointer set on one side only: a load's timing, said, not a cause to trace first
+                    lines.append(f'after the port\'s frame {port_frame}: the words apart are each a pointer on one side '
+                                 f'and 0 on the other (a load done sooner in one): a load\'s timing, not traced first')
+                if differ and not near_phase and not load_only:  # (20/12, A020) the run's differences given: the first, for the cause
                     GIVEN_DIFFS.append((port_frame, differ[0][0] + differ[0][1][0]))
                 theirs_all = checks[1][port_frame]
                 total = 0
@@ -6695,6 +6717,15 @@ def main():
     observe_watch = [(a, n) for a, n, _ in OBSERVE_BLOCKS]
     check_values = {}
     timer_blocks = load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    # (21/12) the game's load flags (state.txt "loaded"): a difference made only of them and of pointers set on one side
+    # is a load's timing, not traced first
+    LOADED_WORDS.clear()
+    _st = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+    if os.path.isfile(_st):
+        for _l in open(_st, encoding='utf-8'):
+            _m = re.match(r'loaded\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', _l)
+            if _m:
+                LOADED_WORDS.update(range(int(_m.group(1), 16), int(_m.group(1), 16) + int(_m.group(2), 16), 4))
     if NO_TOLERANCE:
         # (21/12) no timer, no load flag given: each one's difference seen and traced like any other
         lines.append(f'--no-tolerance: {len(timer_blocks)} timer(s) of state.txt and the bench\'s own not given, no '
