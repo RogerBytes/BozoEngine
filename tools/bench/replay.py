@@ -1748,7 +1748,10 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
             lines.append('REGS: PCSX2 fpr ' + ' '.join(f'{x:08x}' for x in best[3]))
             lines.append('REGS: port  fpr ' + ' '.join(f'{x:08x}' for x in pp[4]))
             if apart:
-                args._regs_apart = ([x.split()[0] for x in apart], pp[5], frame, pp[1])
+                # (22/12, 0-cause-trace-102fd0-1303: f12 0.6 / 0.3, two calls of the same function set side by side)
+                # the nearest line is a guess: nothing followed from it (PCSX2 from 20302f5 logs the delay slot's store)
+                lines.append('REGS: CHECK: the call set beside the port\'s by its registers only (a guess, the store not '
+                             'in PCSX2\'s trace: a PCSX2 of the bench before 20302f5): not followed')
             return
     if not mine or not port_st:
         lines.append('REGS: CHECK: the stores of one side missing: nothing concluded')
