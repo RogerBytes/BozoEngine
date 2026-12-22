@@ -139,6 +139,7 @@ namespace bozo::net
         void attach(std::shared_ptr<Session> s);
         void enter(Session &s);        // lockstep mode on: the host's switches, the pad source, the cards
         void teardown(const std::string &why);
+        bool finished(Session &s, uint64_t frame) const; // ended, with no frame left to play
         void hostGiveState(Session &s);
         void guestTakeState(Session &s);
         void startEpoch(Session &s, uint32_t frame);

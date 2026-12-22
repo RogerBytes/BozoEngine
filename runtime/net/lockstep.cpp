@@ -583,13 +583,20 @@ namespace bozo::net
         startEpoch(s, static_cast<uint32_t>(host_.framesEnded()));
     }
 
+    bool Lockstep::finished(Session &s, uint64_t frame) const
+    {
+        // The other player left: the frames whose inputs arrived still play in lockstep, so both machines end on the same
+        // bytes. A session that ended before it was on (a refused join, a host that never answered) has no such frames, and
+        // its input queue, with no player in it, is always ready: it is over at once.
+        return s.ended() && (!live_.load() || !s.inputs().ready(static_cast<uint32_t>(frame)));
+    }
+
     void Lockstep::safePoint()
     {
         auto s = session();
         if (!s)
             return;
-        // The other player left: the frames whose inputs arrived still play in lockstep, so both machines end on the same bytes.
-        if (s->ended() && !s->inputs().ready(static_cast<uint32_t>(host_.framesEnded())))
+        if (finished(*s, host_.framesEnded()))
         {
             teardown("");
             return;
@@ -658,7 +665,7 @@ namespace bozo::net
         auto s = session();
         if (!s)
             return;
-        if (s->ended() && !s->inputs().ready(static_cast<uint32_t>(frames)))
+        if (finished(*s, frames))
         {
             host_.requestSafePoint();
             return;
