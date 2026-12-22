@@ -79,11 +79,19 @@ uniform float uDepthMax;
 uniform vec4 uUvMap;
 centroid out vec3 vUvQ; // (u, v, 1) x Q: the fragment shader's vUv is xy / z (uUseQ)
 // Vertex colours are screen-space Gouraud values; only ST needs perspective.
+#ifdef SCREEN_BLEND_IN_SHADER // Mesa's software drivers (screenBlendInShader below): each value times w, and w
+out vec4 wCol;
+out float vFog;
+out float wFogScreen;
+out float wQ;
+out float vW;
+#else
 noperspective out vec4 vCol;
 out float vFog;
 noperspective out vec4 vColScreen;
 noperspective out float vFogScreen;
 noperspective out float vQ;
+#endif
 void main()
 {
     vec4 c = uM[0] * aPos.x + uM[1] * aPos.y + uM[2] * aPos.z + uM[3];
@@ -97,11 +105,18 @@ void main()
     gl_Position = vec4(ndc * w, (1.0 - 2.0 * z) * w, w);
     float q = uUseQ != 0 && aQ > 0.0 ? aQ : 1.0;
     vUvQ = vec3(vec2(aUv.x * uUvMap.x + uUvMap.y, aUv.y * uUvMap.z + uUvMap.w) * q, q);
-    vCol = aCol;
     vFog = aFog;
+#ifdef SCREEN_BLEND_IN_SHADER
+    vW = w;
+    wCol = aCol * w;
+    wFogScreen = aFog * w;
+    wQ = uUseQ != 0 && aQ > 0.0 ? aQ * w : 1.0;
+#else
+    vCol = aCol;
     vColScreen = aCol;
     vFogScreen = aFog;
     vQ = uUseQ != 0 && aQ > 0.0 ? aQ : 1.0 / c.w;
+#endif
 }
 )";
 
@@ -162,11 +177,23 @@ void main()
         const char *kFragmentShader = R"(
 centroid in vec3 vUvQ;
 vec2 vUv; // the texture coordinates at this pixel (main: vUvQ divided by its Q)
+#ifdef SCREEN_BLEND_IN_SHADER
+in vec4 wCol;
+in float vFog;
+in float wFogScreen;
+in float wQ;
+in float vW;
+#define vCol (wCol / vW)
+#define vColScreen (wCol / vW)
+#define vFogScreen (wFogScreen / vW)
+#define vQ (wQ / vW)
+#else
 noperspective in vec4 vCol;
 in float vFog;
 noperspective in vec4 vColScreen;
 noperspective in float vFogScreen;
 noperspective in float vQ;
+#endif
 uniform int uUseQ;
 uniform sampler2D uTex;
 #ifdef SIMPLE_DRAW
@@ -573,6 +600,16 @@ void main()
                 return 0;
             }
             return shader;
+        }
+
+        // Mesa's software drivers (llvmpipe, softpipe: no graphics card) get the noperspective values of a triangle that
+        // reaches the camera wrong where they clip it: Twisted Metal: Black's ground, next to the camera, came out black.
+        // There the shaders blend in screen space themselves: a value times w and w itself, both in perspective, whose
+        // quotient is the value linear on the screen. Every other driver keeps noperspective.
+        bool screenBlendInShader()
+        {
+            const char *renderer = reinterpret_cast<const char *>(gl::api().GetString(gl::kRenderer));
+            return renderer && (std::strstr(renderer, "llvmpipe") || std::strstr(renderer, "softpipe"));
         }
 
         gl::GLuint linkProgram(const char *vertex, const char *fragment)
@@ -1479,9 +1516,15 @@ void main()
         bool init()
         {
             const gl::Api &g = gl::api();
-            const std::string version = "#version 330\n";
-            draw.shader = linkProgram(kVertexShader, (version + kFragmentShader).c_str());
-            simple.shader = linkProgram(kVertexShader, (version + "#define SIMPLE_DRAW\n" + kFragmentShader).c_str());
+            std::string version = "#version 330\n", vertex = kVertexShader; // (its first line is the same)
+            if (screenBlendInShader())
+            {
+                const char *define = "#define SCREEN_BLEND_IN_SHADER\n";
+                vertex.insert(version.size(), define);
+                version += define;
+            }
+            draw.shader = linkProgram(vertex.c_str(), (version + kFragmentShader).c_str());
+            simple.shader = linkProgram(vertex.c_str(), (version + "#define SIMPLE_DRAW\n" + kFragmentShader).c_str());
             flatShader = linkProgram(kFlatVertexShader, kFlatFragmentShader);
             depthImageShader = linkProgram(kVertexShader, kDepthImageFragmentShader);
             if (draw.shader == 0 || flatShader == 0 || depthImageShader == 0)
