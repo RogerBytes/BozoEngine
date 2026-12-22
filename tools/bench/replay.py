@@ -1082,11 +1082,12 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
     if wlog and os.path.isfile(wlog):
         for ln in open(wlog, errors='replace'):
             m = re.match(r'frame (\d+) (store|load) 0x([0-9a-f]+) ra 0x[0-9a-f]+ watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) '
-                         r'size (\d+) value 0x([0-9a-f]+)', ln)
+                         r'size (\d+) value 0x([0-9a-f]+)((?: [0-9a-f]{8})*)', ln)
             if not m:
                 continue
             vs, kind, pc, a, size, v = int(m.group(1)), m.group(2), int(m.group(3), 16), int(m.group(4), 16), \
                 int(m.group(5)), int(m.group(6), 16)
+            words = [v] + [int(x, 16) for x in m.group(7).split()]
             if kind == 'store' and not fn <= pc < fn + 0x1000:
                 continue
             if kind == 'load':
@@ -1099,7 +1100,11 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
                     # holding the load: its own bytes taken
                     v = (v >> (8 * (a & 3))) & ((1 << (8 * size)) - 1)
                 cur.append((a & 0x1FFFFFF, size, v, vs))
-            elif p_addr <= (a & 0x1FFFFFF) < p_addr + 4:
+            elif (a & 0x1FFFFFF) <= (p_addr & 0x1FFFFFF) < (a & 0x1FFFFFF) + max(size, 4):
+                # (22/12, 0-cause-reads-4d9948-1303: "no store of 0x4d9948" — the sqc2 logged at its 16-byte start,
+                # 0x4d9940) a store of 16 or 8 bytes holding the word: the word's own value taken
+                k = ((p_addr & 0x1FFFFFF) - (a & 0x1FFFFFF)) // 4
+                v = words[k] if k < len(words) else v
                 # (20/12, A046: PCSX2 writes the word's value every frame, the first such store taken was the frame
                 # before the one asked, its loads before the watch began) the store of the asked frame by its vsync
                 v0 = getattr(args, '_read_vsync0', None)
