@@ -1900,11 +1900,18 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                     if qd is not None and word(qd, a) == pv:
                         return True
             return False
-        for f in range(lo, upto + 1):
-            r = apart(f, a)
-            if r and not timing_only(f):
-                return f
-        return None
+        # (22/12, 0-cause-auto-4c0b90-1378: apart at 1348-1350, the same at 1351-1353, apart again before 1378; the
+        # earliest frame apart taken, the chain sent back window after window to the menus, an SPR step queued at
+        # each) the start of the run of frames apart that reaches the frame asked: the latest frame the word went
+        # apart from the same value
+        f = upto
+        while f >= lo and not (apart(f, a) and not timing_only(f)):
+            f -= 1
+        if f < lo:
+            return None
+        while f - 1 >= lo and apart(f - 1, a) and not timing_only(f - 1):
+            f -= 1
+        return f
 
     wlog = getattr(args, '_pcsx2_watch_log', None)
     if wlog and os.path.isfile(wlog):
