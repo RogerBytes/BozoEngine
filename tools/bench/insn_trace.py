@@ -117,7 +117,10 @@ def analyze(path, limit=12):
         if name.startswith(('madd', 'msub')):
             # (22/12, A146: 198 "neither" at 0x103030/0x10304c, each acc + the product both cut toward zero) the
             # console's madd: the product rounded toward zero, then the FPU's add (one guard bit, cut)
-            p_ = ps2_add(acc, chop(a * b) ^ (0x80000000 if name.startswith('msub') else 0))
+            prod = chop(a * b) ^ (0x80000000 if name.startswith('msub') else 0)
+            # (22/12, 0-cause-trace-102fd0-1405: 4 "neither" with ACC 0, PCSX2 the product cut toward zero) ACC zero:
+            # the product itself
+            p_ = prod if acc & 0x7FFFFFFF == 0 else ps2_add(acc, prod)
             if p_ is not None:
                 c_ = p_
         if name in ('add.s', 'sub.s', 'adda.s', 'suba.s'):
@@ -150,7 +153,66 @@ def analyze(path, limit=12):
         out.append(f'PCSX2 TRACE: {len(vu)} VU0 instruction(s) with their registers (fd, fs, ft, ACC, Q), first: '
                    + ' | '.join(ln.split(' pc ', 1)[1].split(' rs ')[0] + ' ' + ln.split(' vu0 ', 1)[1].strip()[:120]
                                 for ln in vu[:3]))
-    return out + odd
+    return out + vu0_check(path) + odd
+
+
+def vu0_check(path):
+    """(22/12) VU0's ACC-writing macro operations (VMULA, VMADDA, VMSUBA, field by field) beside the console's way:
+    the product cut toward zero, then the sum cut toward zero; their result read as the ACC of the next instruction
+    when it is the next one in the code (pc + 4). A line: how many fields match, the first ones that do not."""
+    vline = re.compile(r'f (\d+) pc ([0-9a-f]{8}) code ([0-9a-f]{8}) .* vu0 (.*)$')
+    rows = []
+    for ln in open(path, errors='replace'):
+        m = vline.match(ln.strip())
+        if m:
+            t = m.group(4).split()
+            rows.append((int(m.group(1)), int(m.group(2), 16), int(m.group(3), 16),
+                         [(t[i], t[i + 1]) for i in range(0, len(t) - 1, 2)]))
+    def vec(h):
+        return [int(h[24:32], 16), int(h[16:24], 16), int(h[8:16], 16), int(h[0:8], 16)]
+    def normal(u):
+        return 0 < (u >> 23) & 0xFF < 255
+    s2 = {0x08: 'madda', 0x09: 'madda', 0x0a: 'madda', 0x0b: 'madda', 0x0c: 'msuba', 0x0d: 'msuba', 0x0e: 'msuba',
+          0x0f: 'msuba', 0x18: 'mula', 0x19: 'mula', 0x1a: 'mula', 0x1b: 'mula'}
+    ok = bad = 0
+    odd = []
+    for i, (f, pc, code, regs) in enumerate(rows[:-1]):
+        if code >> 26 != 0x12 or not (code >> 25) & 1 or code & 0x3f < 0x3c:
+            continue
+        op = s2.get(((code >> 4) & 0x7c) | (code & 3))
+        nf, npc, _, nregs = rows[i + 1]
+        if not op or nf != f or npc != pc + 4:
+            continue
+        vals = [v for k, v in regs if k.startswith('vf')]
+        acc_b, acc_a = dict(regs).get('acc'), dict(nregs).get('acc')
+        if len(vals) < 3 or not acc_b or not acc_a:
+            continue
+        fs, ft, acc, res = vec(vals[1]), vec(vals[2]), vec(acc_b), vec(acc_a)
+        dest, bc = (code >> 21) & 0xF, code & 3
+        for c in range(4):
+            if not (dest >> (3 - c)) & 1:
+                continue
+            a, b = fs[c], ft[bc]
+            if not (normal(a) and normal(b)):
+                continue
+            prod = chop(f32(a) * f32(b))
+            if op == 'mula':
+                want = prod
+            else:
+                x = f32(acc[c]) + (f32(prod) if op == 'madda' else -f32(prod))
+                if x == 0:
+                    continue
+                want = chop(x)
+            if res[c] == want:
+                ok += 1
+            else:
+                bad += 1
+                if len(odd) < 4:
+                    odd.append(f'{op} at 0x{pc:x} field {"xyzw"[c]}: PCSX2 {res[c]:08x}, the console\'s way {want:08x}')
+    if not ok and not bad:
+        return []
+    return [f'PCSX2 TRACE: VU0 ACC operations {ok + bad} field(s) checked: {ok} the console\'s way (cut toward zero), '
+            f'{bad} not' + (': ' + '; '.join(odd) if odd else '')]
 
 
 if __name__ == '__main__':
