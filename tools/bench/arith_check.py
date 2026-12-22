@@ -47,7 +47,8 @@ def rows_of(path):
         vf = {int(n): vec(h) for n, h in re.findall(r'vf(\d+) ([0-9a-f]{32})', vu)}
         acc = re.search(r' acc ([0-9a-f]{32})', vu)
         q = re.search(r' q ([0-9a-f]{8})', vu)
-        rows.append({'f': int(m.group(1)), 'pc': int(m.group(2), 16), 'code': int(m.group(3), 16),
+        rows.append({'ds': ln.rstrip().endswith(' ds'),
+                     'f': int(m.group(1)), 'pc': int(m.group(2), 16), 'code': int(m.group(3), 16),
                      'facc': int(m.group(4), 16), 'fpr': [int(x, 16) for x in m.group(5).split()], 'vf': vf,
                      'acc': vec(acc.group(1)) if acc else None, 'q': int(q.group(1), 16) if q else None})
     return rows
@@ -75,8 +76,13 @@ def cases(rows):
     out = []
     for i, r in enumerate(rows):
         code, pc = r['code'], r['pc']
+        if r['ds']:
+            # (22/12, 0-cause-trace-102fd0-1405: a sqrt.s in jr's delay slot "apart", its result read in the next
+            # function's first line, pc + 4 by chance) a delay slot's line (PCSX2 from 20302f5): its registers are the
+            # branch's, the line after it is the branch's target: no result seen, not checked
+            continue
         nxt = rows[i + 1] if i + 1 < len(rows) else None
-        adjacent = nxt is not None and nxt['f'] == r['f'] and nxt['pc'] == pc + 4
+        adjacent = nxt is not None and nxt['f'] == r['f'] and nxt['pc'] == pc + 4 and not nxt['ds']
         op = code >> 26
         if op == 0x11 and adjacent:
             fmt, fn = (code >> 21) & 31, code & 63
@@ -108,7 +114,7 @@ def cases(rows):
                 # Q's new value: the first later line (no jump between) where Q changed
                 want = None
                 for j in range(i + 1, min(len(rows), i + 24)):
-                    if rows[j]['f'] != r['f'] or rows[j]['pc'] != rows[j - 1]['pc'] + 4:
+                    if rows[j]['f'] != r['f'] or rows[j]['pc'] != rows[j - 1]['pc'] + 4 or rows[j - 1]['ds']:
                         break
                     if rows[j]['q'] is not None and rows[j]['q'] != r['q']:
                         want = rows[j]['q']
@@ -141,7 +147,7 @@ def cases(rows):
                 want = nxt['acc']
         elif fd != 0:
             for j in range(i + 1, min(len(rows), i + 64)):
-                if rows[j]['f'] != r['f'] or rows[j]['pc'] != rows[j - 1]['pc'] + 4:
+                if rows[j]['f'] != r['f'] or rows[j]['pc'] != rows[j - 1]['pc'] + 4 or rows[j - 1]['ds']:
                     break
                 if fd in rows[j]['vf']:
                     want = rows[j]['vf'][fd]

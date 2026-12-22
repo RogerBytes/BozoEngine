@@ -94,7 +94,7 @@ def analyze(path, limit=12):
     rows = []
     for ln in open(path, errors='replace'):
         m = LINE.match(ln)
-        if m:
+        if m and not ln.rstrip().endswith(' ds'):  # (22/12) a delay slot's line: its result not seen after it
             rows.append((int(m.group(1)), int(m.group(2), 16), int(m.group(3), 16), int(m.group(6), 16),
                          [int(x, 16) for x in m.group(7).split()]))
     if not rows:
@@ -164,7 +164,7 @@ def vu0_check(path):
     rows = []
     for ln in open(path, errors='replace'):
         m = vline.match(ln.strip())
-        if m:
+        if m and not ln.rstrip().endswith(' ds'):
             t = m.group(4).split()
             rows.append((int(m.group(1)), int(m.group(2), 16), int(m.group(3), 16),
                          [(t[i], t[i + 1]) for i in range(0, len(t) - 1, 2)]))
