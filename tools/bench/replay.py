@@ -22,6 +22,7 @@ picture beside the port's.
 import datetime
 import glob
 import hashlib
+import collections
 import json
 import pickle
 import os
@@ -819,6 +820,7 @@ def trace_reads(args, game, script_path, lines, pcsx2_run, port_run):
     try:
         args.port_env = saved + [f'PS2X_READ_WATCH_FN={spec}:{frame}-{frame}']
         run_r, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-trace-fn')
+        args._trace_fn_log = os.path.join(run_r, 'port.log')
         by_fn, seen = {}, set()
         for l in open(os.path.join(run_r, 'port.log'), encoding='utf-8', errors='replace'):
             m = re.search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
@@ -1668,7 +1670,9 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
         base = _auto_base(drop=('--spr-writes', '--trace-fn', '--dumps', '--cause-writer'))
         _auto_queue(f'0-cause-writer-{writer:x}-{frame}.cmd',
                     base + ['--cause-writer', f'{writer:x}@{frame}', '--trace-fn', f'{writer:x}-{writer + 0x400:x}@{frame}',
-                            '--pcsx2-trace', f'{writer:x}-{writer + 0x400:x}@{frame}', '--dumps',
+                            '--pcsx2-trace', f'{writer:x}-{writer + 0x400:x}@{frame}',
+                            # (22/12) its scratchpad loads in PCSX2 (the port's: its read watch)
+                            '--pcsx2-watch-read', f'70000000:4000:{writer:x}-{writer + 0x400:x}@{frame}', '--dumps',
                             f'{frame},{frame + 1}', '--until', str(frame + 1)], lines,
                     f'the scratchpad\'s writer 0x{writer:x} at {frame}: the words it read apart, its operations')
 
@@ -1873,6 +1877,58 @@ def writer_inputs(codes, lo, hi):
     return {'f': reads - writes, 'acc': acc_read}
 
 
+def spr_loads_beside(args, fn, frame, lines):
+    """(22/12, 0x1c56ac at 1389: its inputs in the scratchpad) the scratchpad loads of FN during the port's frame FRAME,
+    PCSX2's (its read watch of 0x70000000, the frame by the vsync taken when the watch was set; the neighbour vsyncs
+    tried for the one with as many loads) beside the port's (its read watch, port.log), in order: the first load whose
+    value differs named, and that scratchpad word's stores in the frame queued (--spr-writes)."""
+    wlog, plog = getattr(args, '_pcsx2_watch_log', None), getattr(args, '_trace_fn_log', None)
+    v0 = getattr(args, '_read_vsync0', None)
+    if not (wlog and os.path.isfile(wlog) and plog and os.path.isfile(plog) and v0):
+        lines.append('CAUSE: CHECK: the scratchpad loads not set side by side (a watch log missing)')
+        return
+    mine = collections.defaultdict(list)
+    for ln in open(wlog, errors='replace'):
+        m = re.match(r'frame (\d+) load 0x([0-9a-f]+) ra 0x[0-9a-f]+ watch 0x[0-9a-f]+ addr 0x(70[0-9a-f]{6}) size (\d+) '
+                     r'value 0x([0-9a-f]+)((?: [0-9a-f]{8})*)', ln)
+        if m and fn <= int(m.group(2), 16) < fn + 0x400:
+            mine[int(m.group(1))].append((int(m.group(3), 16), int(m.group(4)),
+                                          tuple([int(m.group(5), 16)] + [int(x, 16) for x in m.group(6).split()])))
+    port = []
+    for ln in open(plog, errors='replace'):
+        m = re.search(r'read 0x(70[0-9a-f]{6}) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
+                      r'frame (\d+) by function 0x([0-9a-f]+)', ln)
+        if m and int(m.group(8), 16) == fn:
+            port.append((int(m.group(1), 16), int(m.group(2)), tuple(int(m.group(k), 16) for k in (3, 4, 5, 6))))
+    want = v0[1] + (frame - v0[0])
+    cands = [want + d for d in (0, -1, 1, -2, 2) if mine.get(want + d)]
+    if not port or not cands:
+        lines.append(f'CAUSE: CHECK: scratchpad loads of 0x{fn:x}: PCSX2 {sum(len(v) for v in mine.values())} '
+                     f'(vsyncs {sorted(mine)[:6]}), the port {len(port)}: nothing set side by side')
+        return
+    vs = next((c for c in cands if len(mine[c]) == len(port)), cands[0])
+    pl = mine[vs]
+    lines.append(f'CAUSE: scratchpad loads of 0x{fn:x} at {frame}: PCSX2 {len(pl)} (its vsync {vs}), the port '
+                 f'{len(port)}')
+    for i, (a, b) in enumerate(zip(pl, port)):
+        if a[0] != b[0]:
+            lines.append(f'CAUSE: the loads part at {i + 1}: PCSX2 0x{a[0]:x}, the port 0x{b[0]:x} (another path)')
+            return
+        n = max(1, min(4, a[1] // 4))
+        if a[2][:n] != b[2][:n]:
+            lines.append(f'CAUSE: the scratchpad word 0x{a[0]:x} read apart by 0x{fn:x} (load {i + 1}): PCSX2 '
+                         + ' '.join(f'{x:08x}' for x in a[2][:n]) + ' / the port ' + ' '.join(f'{x:08x}' for x in b[2][:n])
+                         + ': its stores in the frame followed')
+            k = next(j for j in range(n) if a[2][j] != b[2][j])
+            base = _auto_base(drop=('--cause-writer', '--trace-fn', '--dumps', '--spr-writes'))
+            _auto_queue(f'0-cause-spr-{a[0] + 4 * k:x}-{frame}.cmd',
+                        base + ['--spr-writes', f'{a[0] + 4 * k:x}@{frame}', '--resume-at', str(max(0, frame - 90))],
+                        lines, f'the scratchpad word 0x{a[0] + 4 * k:x}\'s stores at {frame}')
+            return
+    lines.append(f'CAUSE: the scratchpad loads of 0x{fn:x} the same on both sides ({min(len(pl), len(port))} compared): '
+                 f'its registers then (VU0 ones not compared yet); the place to look')
+
+
 CALLER_SPAN = 0x400  # --cause-reg: the caller's code before the call traced (its computation of the register)
 
 
@@ -1897,8 +1953,9 @@ def follow_register(args, lines):
             lines.append('CAUSE: CHECK: the writer\'s reads not known (--trace-fn not run): not concluded')
             return
         if not words:
-            lines.append(f'CAUSE: the scratchpad\'s writer 0x{fn:x} read no word apart at {frame} and computes as PCSX2 '
-                         f'(ARITH): its registers or the scratchpad itself (another of its words) differ; the place to look')
+            lines.append(f'CAUSE: the scratchpad\'s writer 0x{fn:x} read no word of the main memory apart at {frame} and '
+                         f'computes as PCSX2 (ARITH): its scratchpad loads set side by side')
+            spr_loads_beside(args, fn, frame, lines)
             return
         base = _auto_base(drop=('--cause-writer', '--trace-fn', '--dumps'))
         lines.append(f'CAUSE: the scratchpad\'s writer 0x{fn:x} read {len(words)} word(s) apart at {frame}: '

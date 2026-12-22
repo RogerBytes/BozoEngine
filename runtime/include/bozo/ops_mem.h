@@ -93,6 +93,8 @@ namespace bozo
             T v{};
             if (addr <= kRamSize - sizeof(T))
                 v = loadRaw<T>(rdram + addr);
+            else if (addr - kScratchpadAt <= kScratchpadSize - sizeof(T)) // (22/12) the scratchpad's value too
+                v = loadRaw<T>(rdram + kScratchpadInFlat + (addr - kScratchpadAt));
             readWatched(ctx, addr, sizeof(T), &v);
         }
         if (BOZO_LIKELY(addr <= kRamSize - sizeof(T)))
@@ -128,8 +130,14 @@ namespace bozo
     inline void load128(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, void *out)
     {
         addr &= ~15u;
-        if (BOZO_UNLIKELY(g_readWatchFn != 0 && (ctx->pc == g_readWatchFn || g_readWatchFn == 0xFFFFFFFFu)) && addr < kRamSize)
-            readWatched(ctx, addr, 16u, rdram + addr);
+        if (BOZO_UNLIKELY(g_readWatchFn != 0 && (ctx->pc == g_readWatchFn || g_readWatchFn == 0xFFFFFFFFu)))
+        {
+            // (22/12, 0x1c56ac: its inputs loaded from the scratchpad by lqc2, not logged) the scratchpad's quadwords too
+            if (addr < kRamSize)
+                readWatched(ctx, addr, 16u, rdram + addr);
+            else if (addr - kScratchpadAt < kScratchpadSize)
+                readWatched(ctx, addr, 16u, rdram + kScratchpadInFlat + (addr - kScratchpadAt));
+        }
         if (BOZO_LIKELY(addr < kRamSize))
         {
             std::memcpy(out, rdram + addr, 16);
