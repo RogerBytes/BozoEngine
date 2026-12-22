@@ -2305,6 +2305,11 @@ namespace bozo::native::irx
             throw std::runtime_error("the block transfer status policy must be installed before execution");
         p.libsd.setStatusBlockAhead(true);
     }
+    void CompiledLibraries::useBlockTransFetchAhead()
+    {
+        useBlockTransStatusAhead();
+        impl_->mixer.setInputFetchAhead(true);
+    }
     void CompiledLibraries::useNativeDiscFiles()
     {
         auto &p=*impl_;
