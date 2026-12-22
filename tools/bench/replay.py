@@ -1618,7 +1618,7 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
     f_s, _, _r = rest.partition(':')
     addr, frame = int(a_s, 16), int(f_s)
     tpath = (getattr(args, '_trace_state', None) or {}).get('path')
-    mine, jumps, jr_ra = [], [], set()
+    mine, jumps, jr_ra, codes = [], [], set(), {}
 
     def is_jump(c):
         o = c >> 26
@@ -1635,6 +1635,7 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
             code = int(m.group(3), 16)
             op = code >> 26
             fpr = [int(x, 16) for x in m.group(7).split()]
+            codes[int(m.group(2), 16)] = code
             if is_jump(code):
                 # (22/12, A165: 0x4d9940 stored by an sqc2 in jr's delay slot at 0x102ff8, a line PCSX2's trace never
                 # logs) the jump's line: the registers just before its delay slot runs
@@ -1707,9 +1708,15 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
             jumps = own
             best = max(jumps, key=lambda j: sum(a == b for a, b in zip(j[3], pp[4])) + (j[2] == pp[3]))
             n_same = sum(a == b for a, b in zip(best[3], pp[4]))
-            apart = [f'f{k} {best[3][k]:08x}/{pp[4][k]:08x}' for k in range(32) if best[3][k] != pp[4][k]]
-            if best[2] != pp[3]:
+            # (22/12, 0-cause-trace-102fd0-1405: f16 "apart", a register 0x102fd0 never reads: another call's leftover)
+            # only the writer's inputs compared: the float registers its code reads and never writes (still the
+            # values passed in at its jump), and the accumulator if it reads it first
+            ins = writer_inputs(codes, pp[1], ends[0] if ends else pp[1] + 0x400)
+            apart = [f'f{k} {best[3][k]:08x}/{pp[4][k]:08x}' for k in sorted(ins['f']) if best[3][k] != pp[4][k]]
+            if ins['acc'] and best[2] != pp[3]:
                 apart.insert(0, f'acc {best[2]:08x}/{pp[3]:08x}')
+            lines.append(f'REGS: the float inputs of 0x{pp[1]:x} (read, never written by it): '
+                         + (', '.join(f'f{k}' for k in sorted(ins['f'])) + (', acc' if ins['acc'] else '') or 'none'))
             lines.append(f'REGS: no store of 0x{addr:x} in PCSX2\'s trace (a jump\'s delay slot, never logged): the '
                          f'port\'s store at {frame} ({pp[2]:08x}) set beside the nearest of PCSX2\'s {len(jumps)} jump '
                          f'line(s) (pc 0x{best[1]:x}, its frame {best[0]}: {n_same} of 32 float registers the same)')
@@ -1738,12 +1745,64 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
         if pm[3] != pp[3]:
             apart.insert(0, f'acc {pm[3]:08x}/{pp[3]:08x}')
         lines.append('REGS: registers apart (PCSX2/the port): ' + (', '.join(apart) if apart else 'none'))
-        if apart and not getattr(args, '_regs_apart', None):
-            args._regs_apart = ([x.split()[0] for x in apart], pp[5], pp[0], pp[1])
+        ins = writer_inputs(codes, pp[1], min([pc for pc in jr_ra if pc >= pp[1]] or [pp[1] + 0x400]))
+        inputs_apart = [x for x in apart if x.split()[0] in {f'f{k}' for k in ins['f']}
+                        or (x.startswith('acc') and ins['acc'])]
+        lines.append('REGS: of them the inputs of 0x%x (read, never written by it): %s'
+                     % (pp[1], ', '.join(inputs_apart) or 'none'))
+        if inputs_apart and not getattr(args, '_regs_apart', None):
+            args._regs_apart = ([x.split()[0] for x in inputs_apart], pp[5], pp[0], pp[1])
         lines.append('REGS: PCSX2 fpr ' + ' '.join(f'{x:08x}' for x in pm[4]))
         lines.append('REGS: port  fpr ' + ' '.join(f'{x:08x}' for x in pp[4]))
     if not told:
         lines.append('REGS: the stores the same on both sides in order: none apart in this window')
+
+
+def writer_inputs(codes, lo, hi):
+    """(22/12) the float registers a function's code (its traced instructions, lo..hi) reads before it writes them, in
+    the order of its code, and never writes: its inputs passed in registers; and whether it reads the FPU accumulator
+    first (madd, msub, madda, msuba before any adda/suba/mula)."""
+    reads, writes, acc_read, acc_written = set(), set(), False, False
+    for pc in sorted(c for c in codes if lo <= c <= hi):
+        c = codes[pc]
+        op, fmt = c >> 26, (c >> 21) & 31
+        fs, ft, fd, fn = (c >> 11) & 31, (c >> 16) & 31, (c >> 6) & 31, c & 63
+        r, w = [], []
+        if op == 0x11 and fmt == 0:  # mfc1
+            r = [fs]
+        elif op == 0x11 and fmt == 4:  # mtc1
+            w = [fs]
+        elif op == 0x31:  # lwc1
+            w = [ft]
+        elif op == 0x39:  # swc1
+            r = [ft]
+        elif op == 0x11 and fmt == 0x10:
+            if fn == 0x04:  # sqrt
+                r, w = [ft], [fd]
+            elif fn in (0x05, 0x06, 0x07, 0x24):  # abs, mov, neg, cvt.w
+                r, w = [fs], [fd]
+            elif fn in (0x18, 0x19, 0x1a):  # adda, suba, mula
+                r = [fs, ft]
+                acc_written = True
+            elif fn in (0x1c, 0x1d, 0x1e, 0x1f):  # madd, msub, madda, msuba
+                r = [fs, ft]
+                if not acc_written:
+                    acc_read = True
+                if fn in (0x1e, 0x1f):
+                    acc_written = True
+                else:
+                    w = [fd]
+            elif fn >= 0x30:  # compares
+                r = [fs, ft]
+            else:
+                r, w = [fs, ft], [fd]
+        elif op == 0x11 and fmt == 0x14:  # cvt.s.w
+            r, w = [fs], [fd]
+        for x in r:
+            if x not in writes:
+                reads.add(x)
+        writes.update(w)
+    return {'f': reads - writes, 'acc': acc_read}
 
 
 CALLER_SPAN = 0x400  # --cause-reg: the caller's code before the call traced (its computation of the register)
@@ -1785,6 +1844,11 @@ def follow_register(args, lines):
         return
     found = getattr(args, '_regs_apart', None)
     if not found or arith is None:
+        return
+    if getattr(args, '_cause_inputs_apart', 0):
+        # (22/12) words the writer read were already apart: those are followed by the chain, not the registers
+        lines.append(f'CAUSE: registers apart ({", ".join(found[0])}) but {args._cause_inputs_apart} word(s) the '
+                     f'writer read were already apart: those followed first, not the registers')
         return
     regs, ra, frame, fn = found
     if not ra:
@@ -2652,6 +2716,8 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                          f'0x{fn:x} (called from 0x{caller}), {len(writes)} write(s) then ({before}); the function read '
                          f'{len(reads)} word(s) then, {len(inputs)} already apart before the frame'
                          + (':' if inputs else ''))
+            if level == 0:
+                args._cause_inputs_apart = len(inputs)
             for f_in, a, x, y in sorted(inputs)[:12]:
                 lines.append(f'    0x{a:x}: PCSX2 {x:08x} / the port {y:08x} (apart since the port\'s frame {f_in})')
             if not inputs and last_v:
@@ -7677,10 +7743,10 @@ def main():
         lines.extend(got)
         m_ = re.search(r'(\d+) apart', got[0]) if got and got[0].startswith('ARITH: the port') else None
         args._arith_apart = int(m_.group(1)) if m_ else None
-    follow_register(args, lines)
     if getattr(args, 'cause', None):
         trace_cause(args, game, script_path, lines, run_p, run2, timer_blocks)
         auto_after_cause(args, game, lines)
+    follow_register(args, lines)
     if getattr(args, 'auto_check', None):
         auto_check(args, game, lines)
     if getattr(args, 'events', False):
