@@ -199,11 +199,18 @@ namespace bozo
             return fchop('-', a, b, ps2f::sub(a, b, f));
         return ps2f::sub(a, b, f);
     }
+    // (22/12) the product toward zero, the exact path only for the cases chopOp leaves (an operand or the result not a
+    // normal number): not both computed each time
+    BOZO_INLINE uint32_t fmulChop(uint32_t a, uint32_t b)
+    {
+        uint32_t r, f = 0;
+        return vu0::chopOp('*', a, b, r) ? r : ps2f::mul(a, b, f);
+    }
     BOZO_INLINE uint32_t fmul(R5900Context *, uint32_t a, uint32_t b)
     {
         uint32_t f = 0;
         if (kFpuChop || kFpuMulChop)
-            return fchop('*', a, b, ps2f::mul(a, b, f));
+            return fmulChop(a, b);
         return ps2f::mul(a, b, f);
     }
     // Division by zero (x/0 and 0/0) sets FCR31 bit 20, which the reference keeps (Q7); nothing else touches it.
@@ -229,7 +236,7 @@ namespace bozo
             return fchop('+', acc, p, ps2f::add(acc, p, f));
         }
         if (kFpuMulChop)
-            return ps2f::add(acc, fchop('*', a, b, ps2f::mul(a, b, f)), f);
+            return ps2f::add(acc, fmulChop(a, b), f);
         return ps2f::add(acc, ps2f::mul(a, b, f), f);
     }
     BOZO_INLINE uint32_t fmsub(R5900Context *, uint32_t acc, uint32_t a, uint32_t b)
@@ -241,7 +248,7 @@ namespace bozo
             return fchop('-', acc, p, ps2f::sub(acc, p, f));
         }
         if (kFpuMulChop)
-            return ps2f::sub(acc, fchop('*', a, b, ps2f::mul(a, b, f)), f);
+            return ps2f::sub(acc, fmulChop(a, b), f);
         return ps2f::sub(acc, ps2f::mul(a, b, f), f);
     }
     BOZO_INLINE void fcompare(R5900Context *ctx, bool c)
