@@ -5099,7 +5099,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         padtab['k'] = pine.read32(args._padlogic) + 1 - at
                     padtab['anchor'] = (padtab['k'] - 1 + at, at)  # entry of g: k + g
                 r0, g0 = padtab['anchor']
-                for g in range(at - PADTABLE_WINDOW, at + PADTABLE_WINDOW + 1):
+                # (22/12, B-A163: PCSX2's reads 201674044-54 got the port's bytes of 1214-1224, 63 frames before the
+                # frames asked, 1277-1287: the 64-entry ring's old entries, only `at` +-3 rewritten while PCSX2 ran
+                # several frames between two updates) the whole ring written ahead: each entry the frame it stands for
+                # from at - PADTABLE_WINDOW on, never one 64 frames old
+                for g in range(at - PADTABLE_WINDOW, at - PADTABLE_WINDOW + PADTABLE_MASK + 1):
                     data = pr_bytes.get(g + shift)
                     if data is not None:
                         wanted[(r0 + 1 + g - g0) & PADTABLE_MASK] = data
@@ -5107,7 +5111,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 # padtick: the entry of PCSX2's frame counter when it plays the port's frame g, its counter now taken
                 # for `at` (PCSX2 ahead or behind: the entries moved with it at the next call)
                 now = pine.read32(tick)
-                for g in range(at - PADTABLE_WINDOW, at + PADTABLE_WINDOW + 1):
+                for g in range(at - PADTABLE_WINDOW, at - PADTABLE_WINDOW + PADTABLE_MASK + 1):  # (22/12) the whole ring
                     data = pr_bytes.get(g + shift)
                     if data is not None:
                         wanted[(now + g - at) & PADTABLE_MASK] = data
