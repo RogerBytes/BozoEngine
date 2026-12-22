@@ -1075,7 +1075,7 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
     wlog = getattr(args, '_pcsx2_watch_log', None)
     p_addr = int(args.cause_twin, 16) if getattr(args, 'cause_twin', None) else addr  # PCSX2's own address of it
     has_reads = False
-    seq, cur, found = [], [], None
+    seq, cur, found, first_any = [], [], None, None
     if wlog and os.path.isfile(wlog):
         for ln in open(wlog, errors='replace'):
             m = re.match(r'frame (\d+) (store|load) 0x([0-9a-f]+) ra 0x[0-9a-f]+ watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) '
@@ -1105,6 +1105,8 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
                     continue
                 # (20/12, A001: the first such store at vsync 5213, before the loads' window: none paired) only a store
                 # with loads logged before it
+                if first_any is None and cur:
+                    first_any = (vs, list(cur))
                 if found is None and cur and (pcsx2_after is None or v == pcsx2_after):
                     # (20/12, 999994: the last such store taken, frames later) the first store giving the value PCSX2
                     # has after the frame: the one that set it apart
@@ -1130,9 +1132,13 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
             except OSError:
                 pass
         return None
+    if not found and first_any:
+        # (22/12, 0-cause-trace-102fd0-1405: the word rewritten by later code in the frame, PCSX2's value at the frame's
+        # end not one 0x102fd0 stored) the first store of the frame with its loads set beside the port's
+        found = first_any
     if not found:
-        return [f'CAUSE {level}: PCSX2\'s loads by 0x{fn:x} logged, but no store of 0x{addr:x} by it with its value '
-                'after the frame: not set beside the port\'s']
+        return [f'CAUSE {level}: PCSX2\'s loads by 0x{fn:x} logged, but no store of 0x{addr:x} by it in the frame: '
+                'not set beside the port\'s']
     vs, pl = found
     # (20/12, A002: the pairs parted at the 9th load, a stack read in PCSX2 beside the port's read of the kernel's 0x24)
     # the kernel's memory and the stack left out on both sides: the BIOS's code and the stacks are not the same calls
