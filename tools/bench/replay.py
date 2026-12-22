@@ -1695,6 +1695,32 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
         lines.append('REGS: the stores the same on both sides in order: none apart in this window')
 
 
+def queue_spr_step(args, addr, frame, lines):
+    """(22/12) the scratchpad's stores of the word a DMA copied into addr, compared at the frame it went apart."""
+    pend = getattr(args, '_spr_pending', None)
+    if not pend:
+        return
+    src, n, total = pend
+    base = [x for x in sys.argv[1:] if x != '--cause-no-auto']
+    for opt in ('--pcsx2-watch-read', '--pcsx2-watch', '--cause-twin', '--cause', '--resume-at', '--until',
+                '--cause-window', '--cause-depth', '--pcsx2-trace', '--store-regs', '--spr-writes'):
+        while opt in base:
+            j = base.index(opt)
+            del base[j:j + 2]
+    qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
+    name = f'0-cause-spr-{src:x}-{frame}.cmd'
+    if os.path.exists(os.path.join(qdir, name.replace('.cmd', '.done'))):
+        return
+    try:
+        with open(os.path.join(qdir, name), 'w') as fh:
+            fh.write(' '.join(['replay.py'] + base + ['--spr-writes', f'{src:x}@{frame}', '--resume-at',
+                                                      str(max(0, frame - 90))]) + '\n')
+        lines.append(f'CAUSE: 0x{addr:x} copied from the scratchpad\'s 0x{src:x} ({n} of {total} copies): its stores '
+                     f'there compared at {frame}, the frame it went apart: queue/{name}')
+    except OSError:
+        pass
+
+
 def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
     """--cause ADDR@FRAME (19/12, A1: the automatic tracing of a difference's cause, for any game): from a word apart at
     the port's frame FRAME, back to where the difference began. PCSX2's whole memory and the port's at every frame of a
@@ -1963,25 +1989,10 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                     spr_src[int(ms.group(1), 16) + (t_addr & 3)] += 1  # the source of the watched word itself
         if spr_src and not getattr(args, 'cause_no_auto', False):
             # (21/12, 0x4c0b90: copied from the scratchpad, its writer there not seen) its stores there compared, by
-            # themselves: queued
+            # themselves: queued once the frame it went apart is known (22/12, A158: queued at the window's start,
+            # 1360, for a word that went apart at 1389)
             src = spr_src.most_common(1)[0][0]
-            base = [x for x in sys.argv[1:]]
-            for opt in ('--pcsx2-watch-read', '--pcsx2-watch', '--cause-twin', '--cause', '--resume-at', '--until',
-                        '--cause-window', '--cause-depth'):
-                while opt in base:
-                    j = base.index(opt)
-                    del base[j:j + 2]
-            qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
-            name = f'0-cause-spr-{src:x}-{lo}.cmd'
-            if not os.path.exists(os.path.join(qdir, name.replace('.cmd', '.done'))):
-                try:
-                    with open(os.path.join(qdir, name), 'w') as fh:
-                        fh.write(' '.join(['replay.py'] + base + ['--spr-writes', f'{src:x}@{lo}', '--resume-at',
-                                                                  str(max(0, lo - 90))]) + '\n')
-                    lines.append(f'CAUSE: 0x{addr:x} copied from the scratchpad\'s 0x{src:x} ({spr_src[src]} of '
-                                 f'{sum(spr_src.values())} copies): its stores there compared at {lo}: queue/{name}')
-                except OSError:
-                    pass
+            args._spr_pending = (src, spr_src[src], sum(spr_src.values()))
         if dmas:
             # (20/12) a copy by the hardware, not a store of the game: the IOP's data (SIF0: a file read, the pad, the
             # memory card, the sound), the scratchpad's
@@ -2368,6 +2379,8 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                                 f'out of phase (a frame skipped or run twice on a side: the frame\'s timing, not a '
                                 f'value): stopped' if late else
                                 ': a DMA, the IOP or a load wrote it in one of the two, or PCSX2 alone wrote it: stopped'))
+                if level == 0 and not late:
+                    queue_spr_step(args, addr, wf, lines)
                 if level > 0 and not late and not getattr(args, 'cause_no_auto', False) and '--bench-pcsx2' in sys.argv:
                     # (22/12, 0-cause-reads-4d9940-1405: an input of 0x102fd0, 0x4c4b90, written by no function at 1381
                     # (a DMA from the scratchpad), the chain stopped there) the input's own step queued at its frame:
