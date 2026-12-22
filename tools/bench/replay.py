@@ -1757,7 +1757,7 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
         lines.append('REGS: CHECK: the stores of one side missing: nothing concluded')
         return
     import difflib
-    sm = difflib.SequenceMatcher(None, [v for _, _, v, _, _ in mine], [v for _, _, v, _, _ in port_st], autojunk=False)
+    sm = difflib.SequenceMatcher(None, [m_[2] for m_ in mine], [p_[2] for p_ in port_st], autojunk=False)
     told = 0
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
         if tag != 'replace' or told >= 3:
