@@ -1228,7 +1228,9 @@ def queue_earlier_cause(args, addr, frame, lines):
         return
     # (20/12, A029: 0x4bc124 noted at 1290 picked before the divergence at 1420, a word the run had gone on with)
     # the order: a difference given from the port, then the divergence, then a noted word
-    first = GIVEN_DIFFS[0] if GIVEN_DIFFS and GIVEN_DIFFS[0][0] < frame else None
+    # (22/12, 0-cause-reads-4d9940-1396: 0x4f2eec at 1393 picked, a word the chain had found a timing) the timing words
+    # left out
+    first = next((g for g in GIVEN_DIFFS if g[0] < frame and g[1] not in TIMING_WORDS), None)
     diverged = getattr(args, '_diverged', None)
     if first is None and diverged and diverged[1] < frame and getattr(args, '_diverged_words', None):
         first = (diverged[1] - 1, args._diverged_words[0])
