@@ -828,6 +828,10 @@ def trace_reads(args, game, script_path, lines, pcsx2_run, port_run):
             if not m:
                 continue
             a0, size, fn = int(m.group(1), 16), int(m.group(2)), int(m.group(7), 16)
+            if a0 >= 0x2000000 and a0 & 0x1FFFFFFF >= 0x2000000:
+                # (22/12, 0-cause-writer-1c56ac-1389: 0x70000330 masked to 0x330, compared with the main memory and
+                # "followed") the scratchpad and the hardware: not in the dumps; the scratchpad set side by side apart
+                continue
             for k in range(0, max(size, 4), 4):
                 a = (a0 + k) & 0x1FFFFFF
                 if k >= 16 or (a, fn) in seen or a + 4 > len(port_mem) or a >= STACK_FROM:
@@ -854,6 +858,8 @@ def trace_reads(args, game, script_path, lines, pcsx2_run, port_run):
                 if not m:
                     continue
                 a0, size, fn = int(m.group(1), 16), int(m.group(2)), int(m.group(7), 16)
+                if a0 >= 0x2000000 and a0 & 0x1FFFFFFF >= 0x2000000:
+                    continue
                 for k in range(0, min(max(size, 4), 16), 4):
                     a = (a0 + k) & 0x1FFFFFF
                     if a >= STACK_FROM or a + 4 > len(after[1]) or (a, fn) in when_read:
