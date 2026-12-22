@@ -2493,6 +2493,19 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                          + (':' if inputs else ''))
             for f_in, a, x, y in sorted(inputs)[:12]:
                 lines.append(f'    0x{a:x}: PCSX2 {x:08x} / the port {y:08x} (apart since the port\'s frame {f_in})')
+            if not inputs and last_v:
+                # (22/12, 0-2-cause-trace-1e3d18-1353-b: 0x1e3d18 "wrote another value from the same inputs", its trace
+                # with no float operation at all: 0x4d9980 stored by an sq at 0x1e3dd8 of 16 bytes just read by an lq,
+                # a copy) the value written is one the function read in the frame: a copy, its source followed (read
+                # then, it may hold another value at the frame's end: its own window then tells)
+                src = next((a for a, v in reads.items() if v == last_v and a != addr and a < STACK_FROM
+                            and a not in seen), None)
+                if src is not None:
+                    lines.append(f'CAUSE {level}: 0x{addr:x}\'s value {last_v:08x} is the one 0x{fn:x} read at 0x{src:x} '
+                                 f'in the frame: a copy, not a computation; its source followed')
+                    seen.add(src)
+                    addr = src
+                    continue
             if not inputs and getattr(args, '_pairing_invalid', False):
                 lines.append(f'CAUSE: CHECK: PCSX2\'s loads not set beside the port\'s (not the same code): 0x{fn:x} '
                              f'not concluded; the step made again with all the game\'s code watched')
@@ -5396,6 +5409,24 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     elif isinstance(target_obj, list):
                         target_obj[:] = value
                 state['paused'] = True
+                def _bad_resume(bad):
+                    # (22/12, step 4) a checkpoint found wrong at its load: dropped, the test made again (the resume is
+                    # before the run's try: the same as its BadResume handler)
+                    for ext in ('p2s', 'ram', 'pickle'):
+                        try:
+                            os.remove(os.path.join(cp_dir, f'{bad}.{ext}'))
+                        except OSError:
+                            pass
+                    print(f'  (the checkpoint at {bad} wrong at its load: dropped, the test made again from an '
+                          'earlier one)', flush=True)
+                    try:
+                        pcsx2.terminate()
+                    except Exception:
+                        pass
+                    if probe.APPIMAGE == probe.BENCH_APPIMAGE:
+                        end_bench_pcsx2()
+                    os.environ['BENCH_CP_RETRY'] = str(int(os.environ.get('BENCH_CP_RETRY', '0')) + 1)
+                    os.execv(sys.executable, [sys.executable] + sys.argv)
                 saved_ram = os.path.join(cp_dir, f'{f}.ram')
                 if os.path.isfile(saved_ram):  # PCSX2 loaded as it was saved: its memory the same, word for word
                     now_ram = pine.read_block(0, 32 * 1024 * 1024)
@@ -5408,6 +5439,21 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                                       f'{int.from_bytes(then_ram[i:i + 4], "little"):08x}'
                                                       for i in apart[:24]) if apart else ''))
                     print(lines[-1], flush=True)
+                    if apart and int(os.environ.get('BENCH_CP_RETRY', '0')) < 3:
+                        # (22/12, step 4) PCSX2 not as it was saved: the load failed, the checkpoint not used
+                        _bad_resume(int(f))
+                # (22/12, step 4) the game's phase words (state.txt "phase") at the resume the port's at that frame: a
+                # checkpoint saved in another phase than the port's is not used
+                if PHASES and checks and checks[1].get(int(f)) and int(os.environ.get('BENCH_CP_RETRY', '0')) < 3:
+                    for p_address, p_size in PHASES:
+                        for address, data in checks[1][int(f)].items():
+                            if address <= p_address < address + len(data):
+                                have = b''.join(pine.read32(p_address + i).to_bytes(4, 'little')
+                                                for i in range(0, p_size, 4))
+                                if have != data[p_address - address:p_address - address + p_size]:
+                                    lines.append(f'resume: the phase word 0x{p_address:x} at the checkpoint of {f} '
+                                                 f'not the port\'s: the checkpoint not used')
+                                    _bad_resume(int(f))
                 resume_n, gate_ref = cp['n'], cp['gate_ref']
                 # (19/12, 922: --cause's window frames 3690-3705 never dumped: the checkpoint's n an index in its own
                 # run's list of moments, this run's list longer by the dumps) the index found again by the frame
