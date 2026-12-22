@@ -2072,12 +2072,25 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             f0 = first_apart(addr, frame)
             if f0 is None:
                 p_f, q_f = mems(frame)
+                timing_ = p_f is not None and level == 0
                 why = ('the dumps missing' if p_f is None else
                        'not apart in this pass at all, even at its frame: the difference did not happen here (PCSX2 '
                        'slower in a trace pass, its memory copied at every frame: a difference that depends on its '
                        'timing, sounds and reads, not on a computation)' if level == 0 and not apart(frame, addr) else
-                       'a float\'s last bits only')
+                       'apart only by a timing: a neighbour frame\'s value, or set on one side only' if level == 0
+                       else 'a float\'s last bits only')
                 lines.append(f'CAUSE {level}: 0x{addr:x} not apart in the window ({why}): stopped')
+                if timing_ and TIMING_FILE and addr not in TIMING_WORDS:
+                    # (22/12, 0-0-cause-trace-1e3d18-1353: the strict pass stopped at 1351 on 0x4f2eec, found a timing
+                    # by the chain an hour before) a word found apart by a timing only: kept, a strict pass gives it
+                    try:
+                        with open(TIMING_FILE, 'a', encoding='utf-8') as fh:
+                            fh.write(f'0x{addr:x}  # {time.strftime("%d/%m %H:%M")}, found at the port\'s frame {frame}\n')
+                        TIMING_WORDS.add(addr)
+                        lines.append(f'CAUSE: 0x{addr:x} kept as a timing word (timing_words.txt): a cause pass gives '
+                                     f'it, listed, and does not stop on it')
+                    except OSError:
+                        pass
                 if level == 0 and p_f is None:
                     queue_earlier_cause(args, addr, frame, lines)
                 elif level == 0 and not getattr(args, 'port_full', False) and getattr(args, 'resume_at', None):
@@ -2549,6 +2562,8 @@ def apart_words(a, b):
 TOLERATED = {}  # kind -> {'words': n, 'frames': set(), 'examples': [...]}: what the comparison left out, in the report
 TOLERATED_WORDS = {}  # (21/12) address -> the first frame a float word was left out (drift, last bits, +0/-0)
 LOADED_WORDS = set()  # (21/12) state.txt "loaded" words
+TIMING_WORDS = set()  # (22/12) words the chain found apart by a timing only (games/<game>/timing_words.txt)
+TIMING_FILE = None
 GIVEN_PCSX2 = {}  # (21/12) (PCSX2's dump frame, address) -> its 4 bytes before the port's value was given
 DIFF_SEEN = set()  # (21/12) (the port's frame, address) of every word found apart and given, for --auto-check
 
@@ -4608,6 +4623,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # before) words all noted before: not a new difference, given even in a cause run
             if strict and differ and all((address + i) in noted for address, words in differ for i in words):
                 strict = False
+            if strict and differ and all((d_a + i) in TIMING_WORDS for d_a, d_w in differ for i in d_w):
+                # (22/12) words all found a timing by the chain before (timing_words.txt): given, listed, not a stop
+                strict = False
             if strict and differ and all((d_a + i) in {a for _, a in DIFF_SEEN} for d_a, d_w in differ for i in d_w):
                 # (21/12, A131: stopped at 2223 on the float words given since 1303, the run's own known differences)
                 # words all given before in this run: not a new difference, given again
@@ -4632,6 +4650,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                            for d_a, d_w in differ for i in d_w):
                         strict = False
                         break
+            if phase_seen.get('at') == port_frame and phase_seen.get('held_at') != port_frame:
+                # (22/12, A145/A147 partie3 1292: the intro's phase changed on one side, 78 words of the port's given
+                # to PCSX2 at that very frame, its phase machine then half the port's: at 1294 it waited 900 frames for
+                # a phase it never reached; the plain pass A141 found PCSX2 2 frames ahead and waited) at the frame a
+                # phase changes on one side, nothing given: compared again at the next frames, where PCSX2 is lined up
+                # (ahead or behind) or the difference is given as before
+                phase_seen['held_at'] = port_frame
+                lines.append(f'after the port\'s frame {port_frame}: a phase change on one side: '
+                             f'{sum(len(w) for _, w in differ)} word(s) apart not given at its frame, compared again '
+                             f'at the next')
+                return 0
             if (getattr(args, 'keep_going', True) and (not strict or near_phase)
                     and kept['count'] < KEEP_GOING_MAX):
                 kept['count'] += 1
@@ -7125,6 +7154,14 @@ def main():
     # (21/12) the game's load flags (state.txt "loaded"): a difference made only of them and of pointers set on one side
     # is a load's timing, not traced first
     LOADED_WORDS.clear()
+    global TIMING_FILE
+    TIMING_FILE = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'timing_words.txt')
+    TIMING_WORDS.clear()
+    if os.path.isfile(TIMING_FILE):
+        for _l in open(TIMING_FILE, encoding='utf-8'):
+            _m = re.match(r'0x([0-9a-fA-F]+)', _l.strip())
+            if _m:
+                TIMING_WORDS.add(int(_m.group(1), 16))
     _st = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
     if os.path.isfile(_st):
         for _l in open(_st, encoding='utf-8'):
