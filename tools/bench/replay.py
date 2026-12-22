@@ -1878,9 +1878,27 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
     def first_apart(a, upto):
         """The first frame of the window whose start has the word apart (it went apart in the frame before), None if
         never apart up to upto; lo if already apart at the window's start."""
+        def timing_only(f):
+            # (22/12, 0x4c4b90 followed back from 1292 to the menus, 947, one SPR comparison after another: a word
+            # rewritten each frame, 1 ulp apart in the match, before that set a frame sooner in the port) PCSX2's value
+            # the port's of a frame up to 3 before or after, or set on one side only (0 on the other): a timing, not
+            # the frame its value went apart; the search goes on to the frame a value really apart starts
+            p, q = mems(f)
+            if p is None or q is None:
+                return False
+            b = twin(f, a)
+            pv, qv = word(p, b), word(q, a)
+            if pv == 0 or qv == 0:
+                return True
+            for d in (-1, 1, -2, 2, -3, 3):
+                if lo <= f + d <= upto:
+                    _, qd = mems(f + d)
+                    if qd is not None and word(qd, a) == pv:
+                        return True
+            return False
         for f in range(lo, upto + 1):
             r = apart(f, a)
-            if r:
+            if r and not timing_only(f):
                 return f
         return None
 
