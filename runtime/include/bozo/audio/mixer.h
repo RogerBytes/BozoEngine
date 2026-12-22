@@ -146,6 +146,12 @@ namespace bozo::audio
         // output position (the ring the output write-back and its IRQ follow). A driver that writes its own mix there
         // by ordinary transfers is then heard (Amplitude's softFX: the song previews). Off by default.
         void setMemoryInput(bool on);
+        // The input's DMA as the SPU2 runs it: two 1 KB blocks held, the next one fetched as a block starts playing, so
+        // a half ends (its callback) when its last block is fetched, a block before that block plays; a pass that does
+        // not loop ends once, at its last fetch. A driver may then refill the half that plays next (Irem's IREMSND
+        // does, once its semaphore is one signal ahead). Off: each sample is read as it plays and a half ends when it
+        // has played, so such a refill lands just after the half began. Set by the port before execution.
+        void setInputFetchAhead(bool on);
 
         // Free-running: the audio device asks for frames stereo 16-bit samples and they are mixed then.
         // Clocked (setClocked(true)): render() only takes the samples advanceTo made from a queue (silence when it
@@ -230,6 +236,10 @@ namespace bozo::audio
             uint32_t samples = 0, position = 0; // in stereo samples
             bool playing = false, loop = false;
             int16_t volume[2] = {0x7FFF, 0x7FFF};
+            // setInputFetchAhead: the blocks held, the one playing at held[playing block & 1]. Not in save states: they
+            // are fetched again after a load.
+            uint8_t held[2][1024] = {};
+            uint32_t heldPlaying = 0;
         };
         struct Group
         {
@@ -268,6 +278,9 @@ namespace bozo::audio
         // at most one ring (about 11 ms) early or late.
         uint32_t m_outputPosition = 0;
         bool m_memoryInput = false; // setMemoryInput
+        bool m_inputFetchAhead = false; // setInputFetchAhead
+        void fetchInput(int group, uint32_t block, uint32_t slot); // a block into held[slot], ending its half
+        void holdInput(Input &input);                              // both held blocks, from the position
         uint32_t m_captureFirst = 0x400u, m_captureEnd = 0x2000u; // setCaptureAreas (halfwords)
         std::function<void(int group, int half)> m_inputHalf;
         std::function<void(int group)> m_irq;
