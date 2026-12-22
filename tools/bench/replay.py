@@ -1359,7 +1359,7 @@ def auto_after_cause(args, game, lines):
                             '--auto-timer', '--auto-base-diffs', ','.join(f'{a:x}' for a in before) or 'none'], lines,
                     f'0x{root:x} a time root: given as a timer in a short run, kept if 0x{addr:x} then stays the same')
         return
-    ended = any('the start found' in l or 'steps back already waiting' in l or 'start not reached' in l
+    ended = any('the start found' in l or 'from inputs the same before the frame' in l or 'steps back already waiting' in l or 'start not reached' in l
                 for l in lines)
     # (21/12, 0-auto-give-4d9944-1386: the word asked was among the words given, so given it was "the same": a result
     # that says nothing) the word asked and its 16 bytes left out of the words to give
@@ -2763,9 +2763,11 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 break
             if not inputs:
                 where = f'0x{callee:x} (called before 0x{fn:x})' if callee is not None else f'0x{fn:x}'
-                lines.append(f'CAUSE: the start found: function {where} wrote another value at the port\'s frame {wf} '
-                             f'from the same inputs it read (a computation that differs, or a word read by a function it '
-                             f'called: --trace-fn {fn:x}-<end>@{wf}); the place to look')
+                # (22/12, A184: "the same inputs" said of 0x102fd0 at 1405, its input 0x4d9950 rewritten earlier in the
+                # frame and apart when read: the words are compared as they were before the frame, not when read)
+                lines.append(f'CAUSE: function {where} wrote another value at the port\'s frame {wf} from inputs the '
+                             f'same before the frame: a computation that differs, an input written earlier in the frame '
+                             f'and apart when read (its read watch step tells), or a register (its trace step tells)')
                 # (20/12, Harry: the tracing does it, not by hand) the next step queued by itself: the same cause with
                 # PCSX2's trace of the function (its instructions, registers, VU0) at that frame, its loads watched
                 if (not getattr(args, 'cause_no_auto', False) and '--bench-pcsx2' in sys.argv
