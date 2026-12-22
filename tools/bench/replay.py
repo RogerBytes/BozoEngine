@@ -3639,6 +3639,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         todo.setdefault(f, []).append(('resync', f))
     for f, check in (cursors or {}).items():  # a menu's cursor checked after each direction
         todo.setdefault(check['at'], []).append(('cursor', f))
+    # (22/12, A186/A189: a read watch @1303 set at 1253, the fast mode's moment before it: 50 frames of every load
+    # logged, 6.6 GB) a moment 3 frames before a watch's or a trace's frame: they are set there, not earlier
+    for spec in (getattr(args, 'pcsx2_watch_read', None), getattr(args, 'pcsx2_trace', None)):
+        if spec and '@' in spec:
+            try:
+                todo.setdefault(max(0, int(spec.rpartition('@')[2]) - 3), []).append(('mark', None))
+            except ValueError:
+                pass
     order = sorted(todo)
     triggers = screen_triggers(anchors, presses)
     # the random state held from the last moment before each of the port's draws (13/12: PCSX2 drew before its screen
@@ -6428,7 +6436,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if pad_moment:
                     spacing['port'], spacing['pcsx2'] = port_frame, frame_now()
                 for kind, what in todo[port_frame]:
-                    if kind in ('shot', 'cursor', 'dump', 'resync'):
+                    if kind in ('shot', 'cursor', 'dump', 'resync', 'mark'):
                         continue
                     if kind == 'down' and late_moment == port_frame:
                         skipped_late.add(what)
