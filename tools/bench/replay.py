@@ -5493,11 +5493,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             _argv = _kept
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
-        _vals = ('--chain-origin', '--trace', '--trace-fn', '--cause', '--cause-window', '--cause-depth', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
+        _vals = ('--chain-origin', '--without-timer', '--trace', '--trace-fn', '--cause', '--cause-window', '--cause-depth', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
                  '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version', '--auto-check', '--store-regs', '--cause-reg', '--spr-writes')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
-            a for a in _argv if not a.startswith(('--chain-origin', '--resume-at', '--store-regs', '--cause-reg', '--spr-writes', '--dumps', '--no-cache', '--state-dumps',
+            a for a in _argv if not a.startswith(('--chain-origin', '--without-timer', '--resume-at', '--store-regs', '--cause-reg', '--spr-writes', '--dumps', '--no-cache', '--state-dumps',
                                                           '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin', '--events', '--pcsx2-version', '--auto-check', '--auto-timer', '--auto-bisect', )) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
@@ -6914,6 +6914,8 @@ def main():
                         help="PCSX2's screenshots asked once the frame is played, PCSX2 paused (its picture standing still)")
     parser.add_argument('--chain-origin', metavar='ADDR@FRAME',
                         help='(set by the bench) the word and frame a cause chain started from')
+    parser.add_argument('--without-timer', metavar='ADDR[,ADDR...]',
+                        help='(22/12) timers (state.txt, auto_timers.txt) not given in this run')
     parser.add_argument('--cause-reg', metavar='REGS@FRAME:RA',
                         help='(22/12) the chain on a value passed in registers: the caller\'s code before RA (with '
                              '--pcsx2-trace and --trace-fn of it), the words it read apart followed')
@@ -7468,6 +7470,12 @@ def main():
         # (21/12, A125: the timers found by the bench left out of the runs without tolerance, the chain finding them
         # again and again) given with the others
         timer_blocks += load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'auto_timers.txt'))
+    if getattr(args, 'without_timer', None):
+        # (22/12) --without-timer ADDR,...: timers not given in this run (a test of whether a timer the bench kept
+        # changes PCSX2's game: a word of its logic, not a time counter)
+        drop = {int(x, 16) for x in args.without_timer.split(',') if x.strip()}
+        timer_blocks = [t for t in timer_blocks if t[0] not in drop]
+        lines.append(f'--without-timer: ' + ', '.join(f'0x{a:x}' for a in sorted(drop)) + ' not given in this run')
     for w in (getattr(args, 'give_words', None) or '').split(','):
         # (21/12) --give-words ADDR[:BYTES],...: words given from the port at each compared frame, as the timers, for one
         # run (a test of whether a word apart is the cause of a later difference)
