@@ -6072,10 +6072,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                 plo, _, phi = parts[2].partition('-')
                                 pine.watch_pc(int(plo, 16), int(phi, 16))
                             pine.watch_read(int(parts[0], 16), int(parts[1], 16), args._pcsx2_watch_log)
-                            try:  # (20/12) the hardware registers' reads too (timers...)
-                                pine.watch_read(HW_LO, 0x2000, args._pcsx2_watch_log)
-                            except RuntimeError:
-                                pass
+                            if not getattr(args, 'watch_read_no_hw', False):
+                                try:  # (20/12) the hardware registers' reads too (timers...)
+                                    pine.watch_read(HW_LO, 0x2000, args._pcsx2_watch_log)
+                                except RuntimeError:
+                                    pass
                             rstate['on'] = True
                             try:  # (20/12, A046) the vsync of this port frame: the store of the asked frame found by it
                                 args._read_vsync0 = (port_frame, pine.frame_count())
@@ -6940,6 +6941,8 @@ def main():
     parser.add_argument('--auto-base-diffs', metavar='ADDR,...',
                         help='(22/12) with --auto-timer: the words apart in the run without the timer given (a timer '
                              'that makes another word go apart is not kept)')
+    parser.add_argument('--watch-read-no-hw', action='store_true',
+                        help='(22/12) --pcsx2-watch-read without the hardware registers\' reads (a test)')
     parser.add_argument('--without-timer', metavar='ADDR[,ADDR...]',
                         help='(22/12) timers (state.txt, auto_timers.txt) not given in this run')
     parser.add_argument('--cause-reg', metavar='REGS@FRAME:RA',
