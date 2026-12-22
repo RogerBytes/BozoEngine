@@ -1356,6 +1356,25 @@ def auto_after_cause(args, game, lines):
             lines.append(f'AUTO: 0x{root:x} a time root, but no other word to check it on: not tried')
             root = None
     if root is not None:
+        # (22/12, 0x4c0b90 at 1398: 0x46ee90, 0x5bc7b8, 0x473380, 0x473dbc, 0x4d5a60 kept one after the other, each
+        # "the same once given", the camera at 1405 still apart: the chain looping, one more word given each time) a
+        # word already made the same at that frame by a kept timer: no other timer for it; the phase itself followed,
+        # those timers not given, from where it first went apart
+        path_t = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'auto_timers.txt')
+        try:
+            kept = [ln.split()[1] for ln in open(path_t, encoding='utf-8')
+                    if f'(0x{addr:x} at {frame} the same' in ln] if os.path.isfile(path_t) else []
+        except OSError:
+            kept = []
+        if kept:
+            without = ','.join(k.replace('0x', '') for k in kept + [f'0x{root:x}'])
+            lines.append(f'AUTO: 0x{addr:x} at {frame} already the same once {", ".join(kept)} given, and still the '
+                         f'chain came back to it: no other timer kept; the phase word 0x{root:x} followed itself, '
+                         f'those not given (when it first went apart, and why)')
+            _auto_queue(f'0-cause-phase-{root:x}-{frame}.cmd',
+                        base + ['--cause', f'{root:x}@{frame}', '--without-timer', without, '--cause-no-auto'], lines,
+                        f'the phase word 0x{root:x}: where it first went apart, timers {without} not given')
+            return
         # (22/12, Harry: no disguised tolerance) the words apart in this run up to the frame, for the timer's check:
         # a word given as a timer that makes any other word go apart is a value of the game, not a time counter
         before = sorted({a for f, a in DIFF_SEEN if f <= frame + 1})
