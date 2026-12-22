@@ -1114,7 +1114,7 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
         if level == 0 and getattr(args, 'bench_pcsx2', False) and not getattr(args, 'pcsx2_watch_read', None):
             argv = [x for x in sys.argv[1:] if x not in ('--cause-no-auto',)]
             # (21/12, 0-cause-reads-4d9944-1110: one step, then "the start not reached") the chain goes on from it
-            for opt in ('--cause-depth',):
+            for opt in ('--cause-depth', '--pcsx2-trace', '--store-regs', '--pcsx2-watch-read'):
                 while opt in argv:
                     j = argv.index(opt)
                     del argv[j:j + 2]
@@ -1238,8 +1238,10 @@ def queue_earlier_cause(args, addr, frame, lines):
     if first is None:
         return
     f, a = first
-    base = [x for x in sys.argv[1:]]
-    for opt in ('--pcsx2-watch-read', '--cause-twin', '--cause', '--resume-at', '--until'):
+    base = [x for x in sys.argv[1:] if x != '--cause-no-auto']
+    # (22/12) a trace step's own options (its trace, its registers, one step) not carried to the steps it queues
+    for opt in ('--pcsx2-watch-read', '--cause-twin', '--cause', '--resume-at', '--until', '--pcsx2-trace',
+                '--store-regs', '--cause-depth'):
         while opt in base:
             j = base.index(opt)
             del base[j:j + 2]
@@ -1274,7 +1276,12 @@ def queue_earlier_cause(args, addr, frame, lines):
             fh.write('replay.py ' + ' '.join(earlier) + '\n')
         if not os.path.exists(os.path.join(qdir, then_name.replace('.cmd', '.done'))):
             with open(os.path.join(qdir, then_name), 'w', encoding='utf-8') as fh:
-                fh.write('replay.py ' + ' '.join(sys.argv[1:]) + '\n')
+                then_argv = [x for x in sys.argv[1:] if x != '--cause-no-auto']
+                for opt in ('--pcsx2-trace', '--store-regs', '--pcsx2-watch-read', '--cause-depth'):
+                    while opt in then_argv:
+                        j = then_argv.index(opt)
+                        del then_argv[j:j + 2]
+                fh.write('replay.py ' + ' '.join(then_argv) + '\n')
         lines.append(f'CAUSE: PCSX2 apart from the port earlier than {frame} (0x{a:x} at {f}): that difference traced '
                      f'first, by itself (queue/{first_name}), then 0x{addr:x} again (queue/{then_name})')
     except OSError:
@@ -2196,10 +2203,15 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                         if skip:
                             skip = False
                             continue
-                        if x in ('--cause', '--resume-at', '--cause-depth', '--cause-window'):
+                        if x in ('--cause', '--resume-at', '--cause-depth', '--cause-window', '--pcsx2-trace',
+                                 '--store-regs', '--pcsx2-watch-read'):
                             skip = True
                             continue
                         if x.startswith(('--cause=', '--resume-at=', '--cause-depth=', '--cause-window=')):
+                            continue
+                        if x == '--cause-no-auto':
+                            # (22/12, 0-cause-auto-4d9980-1368: the trace step's own options carried to every next
+                            # window, its trace of 0x102fd0 made again each time and the next trace step never asked)
                             continue
                         out.append(x)
                     # (20/12, A037/A040: 0x4ba0d8 apart through 1410-1424, then 1396-1410, 14 frames a test) the next
