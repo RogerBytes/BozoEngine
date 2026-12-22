@@ -1124,7 +1124,7 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
             qname = f'0-cause-reads-{addr:x}-{wf}.cmd'
             qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
             try:
-                if not os.path.exists(os.path.join(qdir, qname.replace('.cmd', '.done'))):
+                if not step_done(qdir, qname):
                     with open(os.path.join(qdir, qname), 'w', encoding='utf-8') as fh:
                         fh.write('replay.py ' + ' '.join(argv) + '\n')
                     return [f'CAUSE {level}: the writer 0x{fn:x}\'s loads in PCSX2 asked: queue/{qname} (its read '
@@ -1194,7 +1194,7 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
                     qname = f'0-cause-next-{qa:x}-{wf}.cmd'
                     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
                     try:
-                        if not os.path.exists(os.path.join(qdir, qname.replace('.cmd', '.done'))):
+                        if not step_done(qdir, qname):
                             with open(os.path.join(qdir, qname), 'w', encoding='utf-8') as fh:
                                 fh.write('replay.py ' + ' '.join(next_cmd) + '\n')
                             out.append(f'    the next step queued by itself: queue/{qname} (who set the port\'s '
@@ -1269,7 +1269,7 @@ def queue_earlier_cause(args, addr, frame, lines):
     first_name = f'0-cause-first-{a:x}-{f}-{tag}.cmd'
     then_name = f'0-cause-then-{addr:x}-{frame}-{tag}.cmd'
     try:
-        if os.path.exists(os.path.join(qdir, first_name.replace('.cmd', '.done'))):
+        if step_done(qdir, first_name):
             return  # traced once already: not queued again
         # (20/12, self-check: partie3 3773, 3736, 3351, 3067, 2749, 2449... each step back to an earlier difference,
         # none concluded) at most 5 steps back waiting: then said, not stepped further
@@ -1282,7 +1282,7 @@ def queue_earlier_cause(args, addr, frame, lines):
             return
         with open(os.path.join(qdir, first_name), 'w', encoding='utf-8') as fh:
             fh.write('replay.py ' + ' '.join(earlier) + '\n')
-        if not os.path.exists(os.path.join(qdir, then_name.replace('.cmd', '.done'))):
+        if not step_done(qdir, then_name):
             with open(os.path.join(qdir, then_name), 'w', encoding='utf-8') as fh:
                 then_argv = [x for x in sys.argv[1:] if x != '--cause-no-auto']
                 for opt in ('--pcsx2-trace', '--store-regs', '--pcsx2-watch-read', '--cause-depth'):
@@ -1300,7 +1300,7 @@ def _auto_queue(name, argv, lines, said):
     """(21/12) a follow-up request queued by the bench itself (not again once done)."""
     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
     try:
-        if os.path.exists(os.path.join(qdir, name.replace('.cmd', '.done'))) or os.path.exists(os.path.join(qdir, name)):
+        if step_done(qdir, name) or os.path.exists(os.path.join(qdir, name)):
             return False
         with open(os.path.join(qdir, name), 'w', encoding='utf-8') as fh:
             fh.write('replay.py ' + ' '.join(argv) + '\n')
@@ -1695,6 +1695,16 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
         lines.append('REGS: the stores the same on both sides in order: none apart in this window')
 
 
+def step_done(qdir, name):
+    """(22/12, A161: the chain stopped silently at 0x4bcb90, its step done an hour before with the bench's older code)
+    a queued step is done only if it ran with the bench's present code (its .done newer than replay.py)."""
+    done = os.path.join(qdir, name.replace('.cmd', '.done'))
+    try:
+        return os.path.getmtime(done) >= os.path.getmtime(os.path.abspath(__file__))
+    except OSError:
+        return False
+
+
 def queue_spr_step(args, addr, frame, lines):
     """(22/12) the scratchpad's stores of the word a DMA copied into addr, compared at the frame it went apart."""
     pend = getattr(args, '_spr_pending', None)
@@ -1709,7 +1719,7 @@ def queue_spr_step(args, addr, frame, lines):
             del base[j:j + 2]
     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
     name = f'0-cause-spr-{src:x}-{frame}.cmd'
-    if os.path.exists(os.path.join(qdir, name.replace('.cmd', '.done'))):
+    if step_done(qdir, name):
         return
     try:
         with open(os.path.join(qdir, name), 'w') as fh:
@@ -2128,7 +2138,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
                     qname = f'0-cause-full-{addr:x}-{frame}.cmd'
                     try:
-                        if not os.path.exists(os.path.join(qdir, qname.replace('.cmd', '.done'))):
+                        if not step_done(qdir, qname):
                             with open(os.path.join(qdir, qname), 'w', encoding='utf-8') as fh:
                                 fh.write('replay.py ' + ' '.join(sys.argv[1:] + ['--port-full']) + '\n')
                             lines.append(f'CAUSE: the port\'s passes resumed from a state: made again with them whole '
@@ -2388,7 +2398,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
                     qname = f'0-cause-auto-{addr:x}-{wf + 1}.cmd'
                     try:
-                        if not os.path.exists(os.path.join(qdir, qname.replace('.cmd', '.done'))):
+                        if not step_done(qdir, qname):
                             with open(os.path.join(qdir, qname), 'w', encoding='utf-8') as fh:
                                 fh.write('replay.py ' + ' '.join(_auto_base() + ['--cause', f'{addr:x}@{wf + 1}',
                                                                                '--resume-at', str(max(1, wf - 120))])
@@ -2581,7 +2591,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
                     qname = f'0-cause-trace-{t_fn:x}-{wf}.cmd'
                     try:
-                        if not os.path.exists(os.path.join(qdir, qname.replace('.cmd', '.done'))):
+                        if not step_done(qdir, qname):
                             with open(os.path.join(qdir, qname), 'w', encoding='utf-8') as fh:
                                 fh.write('replay.py ' + ' '.join(nxt_cmd) + '\n')
                             lines.append(f'CAUSE: the next step queued by itself: queue/{qname} (PCSX2\'s trace of '
