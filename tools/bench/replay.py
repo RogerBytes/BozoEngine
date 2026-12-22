@@ -1616,7 +1616,13 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
     f_s, _, _r = rest.partition(':')
     addr, frame = int(a_s, 16), int(f_s)
     tpath = (getattr(args, '_trace_state', None) or {}).get('path')
-    mine = []
+    mine, jumps, jr_ra = [], [], set()
+
+    def is_jump(c):
+        o = c >> 26
+        return (o in (2, 3, 4, 5, 6, 7, 0x14, 0x15, 0x16, 0x17) or (o == 0 and c & 0x3f in (8, 9))
+                or (o == 1 and (c >> 16) & 0x1f in (0, 1, 2, 3, 0x10, 0x11, 0x12, 0x13))
+                or (o in (0x11, 0x12) and (c >> 21) & 31 == 8))
     if tpath and os.path.isfile(tpath):
         rx = re.compile(r'f (\d+) pc ([0-9a-f]{8}) code ([0-9a-f]{8}) rs ([0-9a-f]{16}) rt ([0-9a-f]{16}) acc '
                         r'([0-9a-f]{8}) fpr((?: [0-9a-f]{8}){32})')
@@ -1626,15 +1632,31 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
                 continue
             code = int(m.group(3), 16)
             op = code >> 26
-            if op not in (0x39, 0x2b):  # swc1, sw
+            fpr = [int(x, 16) for x in m.group(7).split()]
+            if is_jump(code):
+                # (22/12, A165: 0x4d9940 stored by an sqc2 in jr's delay slot at 0x102ff8, a line PCSX2's trace never
+                # logs) the jump's line: the registers just before its delay slot runs
+                jumps.append((int(m.group(1)), int(m.group(2), 16), int(m.group(6), 16), fpr))
+                if code == 0x03e00008:
+                    jr_ra.add(int(m.group(2), 16))
+            if op not in (0x39, 0x2b, 0x3e, 0x1f, 0x3f):  # swc1, sw, sqc2, sq, sd
                 continue
             imm = code & 0xFFFF
             ea = (int(m.group(4), 16) + (imm - 0x10000 if imm & 0x8000 else imm)) & 0xFFFFFFFF
-            if ea & 0x1FFFFFFF != addr & 0x1FFFFFFF and ea != addr:
+            size = {0x3e: 16, 0x1f: 16, 0x3f: 8}.get(op, 4)
+            if not (ea & 0x1FFFFFFF <= addr & 0x1FFFFFFF < (ea & 0x1FFFFFFF) + size):
                 continue
-            fpr = [int(x, 16) for x in m.group(7).split()]
             ft = (code >> 16) & 31
-            val = fpr[ft] if op == 0x39 else int(m.group(5), 16) & 0xFFFFFFFF
+            off = (addr - ea) & (size - 1)
+            if op == 0x39:
+                val = fpr[ft]
+            elif op == 0x3e:
+                # the VU0 register stored: the trace's vu0 part names the instruction's fields fd, fs, ft (ft last)
+                vu = re.findall(r'vf(\d+) ([0-9a-f]{32})', ln.split(' vu0 ', 1)[1]) if ' vu0 ' in ln else []
+                h = vu[2][1] if len(vu) >= 3 else None
+                val = int(h[24 - off * 2:32 - off * 2], 16) if h else None
+            else:
+                val = (int(m.group(5), 16) >> (8 * off if op != 0x2b else 0)) & 0xFFFFFFFF
             mine.append((int(m.group(1)), int(m.group(2), 16), val, int(m.group(6), 16), fpr))
     saved = list(getattr(args, 'port_env', None) or [])
     port_st = []
@@ -1670,6 +1692,28 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
     if not regs_seen:
         lines.append('REGS: CHECK: the port logged no registers (a port built before PS2X_WRITE_WATCH_REGS: build.py)')
         return
+    if not mine and port_st and jumps:
+        # (22/12, A165) no store of the word in PCSX2's trace (a store in a jump's delay slot): the port's store at the
+        # frame set beside the jump line of PCSX2 whose registers are the nearest (most registers the same): a call
+        # of the same code with the same inputs but the ones apart
+        pp = next((x for x in reversed(port_st) if x[0] == frame and x[4] is not None), None)
+        if pp is not None:
+            # the writer's own jumps: from its first instruction to its first jr ra
+            ends = sorted(pc for _, pc, _, _ in jumps if pc >= pp[1] and pc in jr_ra)
+            own = [j for j in jumps if pp[1] <= j[1] <= (ends[0] if ends else pp[1] + 0x400)] or jumps
+            jumps = own
+            best = max(jumps, key=lambda j: sum(a == b for a, b in zip(j[3], pp[4])) + (j[2] == pp[3]))
+            n_same = sum(a == b for a, b in zip(best[3], pp[4]))
+            apart = [f'f{k} {best[3][k]:08x}/{pp[4][k]:08x}' for k in range(32) if best[3][k] != pp[4][k]]
+            if best[2] != pp[3]:
+                apart.insert(0, f'acc {best[2]:08x}/{pp[3]:08x}')
+            lines.append(f'REGS: no store of 0x{addr:x} in PCSX2\'s trace (a jump\'s delay slot, never logged): the '
+                         f'port\'s store at {frame} ({pp[2]:08x}) set beside the nearest of PCSX2\'s {len(jumps)} jump '
+                         f'line(s) (pc 0x{best[1]:x}, its frame {best[0]}: {n_same} of 32 float registers the same)')
+            lines.append('REGS: registers apart (PCSX2/the port): ' + (', '.join(apart) if apart else 'none'))
+            lines.append('REGS: PCSX2 fpr ' + ' '.join(f'{x:08x}' for x in best[3]))
+            lines.append('REGS: port  fpr ' + ' '.join(f'{x:08x}' for x in pp[4]))
+            return
     if not mine or not port_st:
         lines.append('REGS: CHECK: the stores of one side missing: nothing concluded')
         return
