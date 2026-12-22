@@ -1896,8 +1896,12 @@ def step_done(qdir, name):
     """(22/12, A161: the chain stopped silently at 0x4bcb90, its step done an hour before with the bench's older code)
     a queued step is done only if it ran with the bench's present code (its .done newer than replay.py)."""
     done = os.path.join(qdir, name.replace('.cmd', '.done'))
+    here = os.path.dirname(os.path.abspath(__file__))
     try:
-        return os.path.getmtime(done) >= os.path.getmtime(os.path.abspath(__file__))
+        # (22/12) the bench's code that concludes a step: replay.py and the trace's checks (arith_check, insn_trace)
+        newest = max(os.path.getmtime(os.path.join(here, f)) for f in ('replay.py', 'arith_check.py', 'insn_trace.py')
+                     if os.path.isfile(os.path.join(here, f)))
+        return os.path.getmtime(done) >= newest
     except OSError:
         return False
 
