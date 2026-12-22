@@ -2335,11 +2335,13 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             f0 = first_apart(addr, frame)
             if f0 is None:
                 p_f, q_f = mems(frame)
-                timing_ = p_f is not None and level == 0
+                # (22/12, B-A198: 0x4d9950 asked at 1303 where it is not apart, kept as a "timing word"; the passes
+                # with watches now play the same game as the plain ones) a word not apart at its frame at all: nothing
+                # to follow, never a timing word; only a neighbour frame's value makes one
+                timing_ = p_f is not None and level == 0 and apart(frame, addr)
                 why = ('the dumps missing' if p_f is None else
-                       'not apart in this pass at all, even at its frame: the difference did not happen here (PCSX2 '
-                       'slower in a trace pass, its memory copied at every frame: a difference that depends on its '
-                       'timing, sounds and reads, not on a computation)' if level == 0 and not apart(frame, addr) else
+                       'not apart at its frame in this pass: nothing to follow (if another pass has it apart, the two '
+                       'passes differ: CHECK)' if level == 0 and not apart(frame, addr) else
                        'apart only by a timing: a neighbour frame\'s value, or set on one side only' if level == 0
                        else 'a float\'s last bits only')
                 lines.append(f'CAUSE {level}: 0x{addr:x} not apart in the window ({why}): stopped')
