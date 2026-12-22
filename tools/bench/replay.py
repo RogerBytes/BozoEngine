@@ -1564,6 +1564,16 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
                 port_st.append((int(m.group(4), 16), int(m.group(5), 16), int(m.group(3), 16)))
     lines.append(f'SPR: 0x{addr:x} at the port\'s frame {frame} (PCSX2\'s {their}): {len(mine_st)} store(s) in PCSX2, '
                  f'{len(port_st)} in the port')
+    if port_st and mine_st:
+        # (22/12, 0-cause-spr-700021a0-1356: 32 stores in PCSX2, 14 in the port, the scratchpad shared by other
+        # functions on one side's count) PCSX2's stores kept to those inside the port's writers of the word (a pc from
+        # the function's start up to 0x2000 past it), the same code on both sides set side by side
+        fns = sorted({fn for fn, _, _ in port_st})
+        kept = [m for m in mine_st if any(fn <= m[0] < fn + 0x2000 for fn in fns)]
+        if kept and len(kept) != len(mine_st):
+            lines.append(f'SPR: PCSX2\'s stores by the port\'s writers ({", ".join(f"0x{fn:x}" for fn in fns)}): '
+                         f'{len(kept)} of {len(mine_st)}')
+            mine_st = kept
     if their is None or not mine_st or not port_st:
         lines.append('SPR: CHECK: the stores of one side missing (its watch or its frame not found): nothing concluded')
         return
