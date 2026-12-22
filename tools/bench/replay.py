@@ -59,6 +59,7 @@ RAM_MINUTES = 30  # (19/12) the memories of PCSX2's runs and of the traces' pass
 KEEP_RUNS = 20  # (19/12: 40, the disk full: the trace runs hold 30 memories of 32 MB each) run folders kept at least (a test makes up to 9: the port's passes, PCSX2's, the analysis)
 KEEP_CP_KEYS = 2  # (19/12: 4, the disk full) checkpoint folders (one per set of options) kept per record, the most recently used
 KEEP_RESULTS = 3  # a record's results kept: the newest and the 2 before (replay_<record>.<date>)
+HELD_WAIT = 900  # (22/12) seconds a frame may take in PCSX2 (its watches over all the RAM) before the run stops
 PADTABLE_WINDOW = 3  # padtable: the frames each way whose entries are kept written
 # The table's size (16/12, test 601: the stub and table at 0x1d7fe00, thought free, overwritten by the game at the
 # fight's first hit, its call then into garbage: PCSX2 hung; now in the dead body of the skipped 0x153ef0, 784 bytes:
@@ -3914,6 +3915,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             t0 = time.monotonic()
             if bench_ops['lockstep']:
                 # (20/12) one frame let through the lockstep hold (the VM never paused nor resumed)
+                vs0 = pine.frame_count()
                 pine.step(1)
             elif bench_ops['advance']:
                 # (20/12) the bench's PCSX2: exactly one frame through PINE (no hotkey held, so never two)
@@ -3921,6 +3923,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             else:
                 control.tap('CIRCLE', getattr(args, 'advance_press', None) or 0.02)  # (18/12, 801/802: 0.02 s, was 0.05)
             t1 = time.monotonic()
+            if bench_ops['lockstep']:
+                # (22/12, A173-A181: a read watch over all the RAM, PCSX2 seconds a frame, the 3 s below ran out, PCSX2
+                # then let run on its own: frames more than the port's, the game's "late frame" word 0x4f2eec set,
+                # PCSX2 apart from 1253; a small watch the same as without) the frame waited for until the lockstep
+                # holds PCSX2 again, however long it takes: the frame done, never a frame more
+                # (PCSX2's vsync count past the one before the step, and held again: "held" alone is still true for
+                # a moment after the step)
+                hold_limit = time.monotonic() + HELD_WAIT
+                while not (pine.frame_count() != vs0 and pine.held()) and time.monotonic() < hold_limit:
+                    time.sleep(0.0005)
+                if not (pine.frame_count() != vs0 and pine.held()):
+                    raise Stuck(f'PCSX2 not held again {HELD_WAIT} s after a frame let through its lockstep')
             deadline = time.monotonic() + 3
             after = before
             while after == before and time.monotonic() < deadline:
