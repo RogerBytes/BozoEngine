@@ -2355,6 +2355,21 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                                 f'out of phase (a frame skipped or run twice on a side: the frame\'s timing, not a '
                                 f'value): stopped' if late else
                                 ': a DMA, the IOP or a load wrote it in one of the two, or PCSX2 alone wrote it: stopped'))
+                if level > 0 and not late and not getattr(args, 'cause_no_auto', False) and '--bench-pcsx2' in sys.argv:
+                    # (22/12, 0-cause-reads-4d9940-1405: an input of 0x102fd0, 0x4c4b90, written by no function at 1381
+                    # (a DMA from the scratchpad), the chain stopped there) the input's own step queued at its frame:
+                    # the first step of a cause looks for a DMA copy from the scratchpad and compares its stores there
+                    qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
+                    qname = f'0-cause-auto-{addr:x}-{wf + 1}.cmd'
+                    try:
+                        if not os.path.exists(os.path.join(qdir, qname.replace('.cmd', '.done'))):
+                            with open(os.path.join(qdir, qname), 'w', encoding='utf-8') as fh:
+                                fh.write('replay.py ' + ' '.join(_auto_base() + ['--cause', f'{addr:x}@{wf + 1}',
+                                                                               '--resume-at', str(max(1, wf - 120))])
+                                         + '\n')
+                            lines.append(f'CAUSE: the input 0x{addr:x} followed by a step of its own: queue/{qname}')
+                    except OSError:
+                        pass
                 break
             # (20/12, A041: 0x4ba0d8's byte 0x4ba0da set to 1 by 0x1b2160 from 0x1d6028, then byte 0x4ba0db written 0:
             # the last write taken as the word's value, "changed by no function") byte writes laid over the word as the
