@@ -5066,11 +5066,6 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 menu_stats['last_apart'] = None
                 menu_stats['same'] += 1
                 return
-            r_at_m = getattr(args, '_resumed_at', None)
-            if (r_at_m is not None and 0 <= at - r_at_m <= 5 and int(os.environ.get('BENCH_CP_RETRY', '0')) < 3):
-                # (21/12, 0-cause-trace-102fd0-1376-again: resumed at 920, the menu's cursor one step off at once and
-                # all along, the match chosen otherwise) a menu apart just after a resume: a bad checkpoint
-                raise BadResume(r_at_m)
             menu_stats['apart'] += 1
             per = menu_stats.setdefault('per_screen', {})
             per[k] = per.get(k, 0) + 1
