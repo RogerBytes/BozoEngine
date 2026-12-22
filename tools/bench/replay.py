@@ -1890,8 +1890,10 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             pv, qv = word(p, b), word(q, a)
             if pv == 0 or qv == 0:
                 return True
-            for d in (-1, 1, -2, 2, -3, 3):
-                if lo <= f + d <= upto:
+            # (22/12, 0-cause-auto-4c4b90-1292: the intro's animation value of PCSX2 at 1173 the port's of some
+            # frames later, an update every 3 frames out of phase) up to 10 frames either way, the value exactly
+            for d in sorted(range(-10, 11), key=abs):
+                if d and lo <= f + d <= upto:
                     _, qd = mems(f + d)
                     if qd is not None and word(qd, a) == pv:
                         return True
