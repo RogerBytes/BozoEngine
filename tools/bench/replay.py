@@ -860,6 +860,8 @@ def trace_reads(args, game, script_path, lines, pcsx2_run, port_run):
                     if v == y and x != y:
                         when_read[(a, fn)] = (x, v)
         total = sum(len(v) for v in by_fn.values())
+        args._trace_fn_apart = sorted({a for items in by_fn.values() for a, _, _ in items}
+                                      | {a for (a, _) in when_read})
         lines.append(f'TRACE-FN {spec} at the port\'s frame {frame}: {len(seen)} (word, function) read(s), {total} of the '
                      f'words already apart before the frame (PCSX2 / the port), by function:')
         for fn, items in sorted(by_fn.items(), key=lambda kv: -len(kv[1]))[:40]:
@@ -1116,7 +1118,7 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
         if level == 0 and getattr(args, 'bench_pcsx2', False) and not getattr(args, 'pcsx2_watch_read', None):
             argv = [x for x in sys.argv[1:] if x not in ('--cause-no-auto',)]
             # (21/12, 0-cause-reads-4d9944-1110: one step, then "the start not reached") the chain goes on from it
-            for opt in ('--cause-depth', '--pcsx2-trace', '--store-regs', '--pcsx2-watch-read'):
+            for opt in ('--cause-depth', '--pcsx2-trace', '--store-regs', '--cause-reg', '--pcsx2-watch-read'):
                 while opt in argv:
                     j = argv.index(opt)
                     del argv[j:j + 2]
@@ -1249,7 +1251,7 @@ def queue_earlier_cause(args, addr, frame, lines):
     base = [x for x in sys.argv[1:] if x != '--cause-no-auto']
     # (22/12) a trace step's own options (its trace, its registers, one step) not carried to the steps it queues
     for opt in ('--pcsx2-watch-read', '--cause-twin', '--cause', '--resume-at', '--until', '--pcsx2-trace',
-                '--store-regs', '--cause-depth'):
+                '--store-regs', '--cause-reg', '--cause-depth'):
         while opt in base:
             j = base.index(opt)
             del base[j:j + 2]
@@ -1285,7 +1287,7 @@ def queue_earlier_cause(args, addr, frame, lines):
         if not step_done(qdir, then_name):
             with open(os.path.join(qdir, then_name), 'w', encoding='utf-8') as fh:
                 then_argv = [x for x in sys.argv[1:] if x != '--cause-no-auto']
-                for opt in ('--pcsx2-trace', '--store-regs', '--pcsx2-watch-read', '--cause-depth'):
+                for opt in ('--pcsx2-trace', '--store-regs', '--cause-reg', '--pcsx2-watch-read', '--cause-depth'):
                     while opt in then_argv:
                         j = then_argv.index(opt)
                         del then_argv[j:j + 2]
@@ -1313,7 +1315,7 @@ def _auto_queue(name, argv, lines, said):
 def _auto_base(drop=()):
     """The run's own arguments without the cause's and the automatic steps' own."""
     base = list(sys.argv[1:])
-    for opt in ('--cause', '--cause-window', '--cause-depth', '--cause-twin', '--pcsx2-trace', '--pcsx2-watch-read', '--store-regs',
+    for opt in ('--cause', '--cause-window', '--cause-depth', '--cause-twin', '--pcsx2-trace', '--pcsx2-watch-read', '--store-regs', '--cause-reg',
                 '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole', '--auto-need', '--auto-lo', '--auto-hi', '--auto-mid', '--until') + tuple(drop):
         while opt in base:
             j = base.index(opt)
@@ -1678,7 +1680,8 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
             if m:
                 last = None
                 if frame - 2 <= int(m.group(6)) <= frame + 1 and int(m.group(1), 16) == addr:
-                    last = [int(m.group(6)), int(m.group(4), 16), int(m.group(3), 16) & 0xFFFFFFFF, None, None]
+                    last = [int(m.group(6)), int(m.group(4), 16), int(m.group(3), 16) & 0xFFFFFFFF, None, None,
+                            int(m.group(5), 16)]
                     port_st.append(last)
                 continue
             r = re.search(r'\[bench\] write regs acc ([0-9a-f]{8}) fpr((?: [0-9a-f]{8}){32})', ln)
@@ -1713,6 +1716,8 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
             lines.append('REGS: registers apart (PCSX2/the port): ' + (', '.join(apart) if apart else 'none'))
             lines.append('REGS: PCSX2 fpr ' + ' '.join(f'{x:08x}' for x in best[3]))
             lines.append('REGS: port  fpr ' + ' '.join(f'{x:08x}' for x in pp[4]))
+            if apart:
+                args._regs_apart = ([x.split()[0] for x in apart], pp[5], frame, pp[1])
             return
     if not mine or not port_st:
         lines.append('REGS: CHECK: the stores of one side missing: nothing concluded')
@@ -1733,10 +1738,67 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
         if pm[3] != pp[3]:
             apart.insert(0, f'acc {pm[3]:08x}/{pp[3]:08x}')
         lines.append('REGS: registers apart (PCSX2/the port): ' + (', '.join(apart) if apart else 'none'))
+        if apart and not getattr(args, '_regs_apart', None):
+            args._regs_apart = ([x.split()[0] for x in apart], pp[5], pp[0], pp[1])
         lines.append('REGS: PCSX2 fpr ' + ' '.join(f'{x:08x}' for x in pm[4]))
         lines.append('REGS: port  fpr ' + ' '.join(f'{x:08x}' for x in pp[4]))
     if not told:
         lines.append('REGS: the stores the same on both sides in order: none apart in this window')
+
+
+CALLER_SPAN = 0x400  # --cause-reg: the caller's code before the call traced (its computation of the register)
+
+
+def follow_register(args, lines):
+    """(22/12, A165: 0x102fd0 wrote another value from the same memory, its t passed in f12; Harry: the chain follows
+    it by itself) a value apart passed in a register: with the port's arithmetic the same as PCSX2's on the traced
+    operations (ARITH), the register's value comes from the caller. Step 1 (a trace step's REGS): the caller's code
+    before the call queued: PCSX2's trace of it (its operations checked the same way) and the words it read in the
+    frame already apart (--trace-fn). Step 2 (that step, --cause-reg): each word apart it read followed as any word
+    (--cause); none: said, the place to look (the caller's own register inputs, its caller)."""
+    arith = getattr(args, '_arith_apart', None)
+    if arith:
+        lines.append(f'CAUSE: the start found: the port\'s arithmetic differs from PCSX2\'s on {arith} traced '
+                     f'result(s) (ARITH above): the engine\'s operation to fix')
+        return
+    reg = getattr(args, 'cause_reg', None)
+    if reg:
+        _, _, rest = reg.partition('@')
+        f_s, _, ra_s = rest.partition(':')
+        frame, ra = int(f_s), int(ra_s, 16)
+        words = getattr(args, '_trace_fn_apart', None)
+        if words is None:
+            lines.append('CAUSE: CHECK: the caller\'s reads not known (--trace-fn not run): not concluded')
+            return
+        if not words:
+            lines.append(f'CAUSE: the caller before 0x{ra:x} read no word apart in the frame {frame} and computes as '
+                         f'PCSX2 (ARITH): the register comes from its own register inputs (its caller); the place to '
+                         f'look')
+            return
+        base = _auto_base(drop=('--cause-reg', '--trace-fn', '--dumps'))
+        lines.append(f'CAUSE: the caller before 0x{ra:x} read {len(words)} word(s) apart in the frame {frame}: '
+                     + ' '.join(f'0x{a:x}' for a in words[:8]) + ': each followed')
+        for a in words[:4]:
+            _auto_queue(f'0-cause-auto-{a:x}-{frame}.cmd', base + ['--cause', f'{a:x}@{frame}', '--until',
+                                                                  str(frame + 1)], lines,
+                        f'0x{a:x}, read apart by the caller, followed')
+        return
+    found = getattr(args, '_regs_apart', None)
+    if not found or arith is None:
+        return
+    regs, ra, frame, fn = found
+    if not ra:
+        lines.append('CAUSE: CHECK: registers apart, the caller not known (the port\'s write line): not followed')
+        return
+    lo = max(0, ra - CALLER_SPAN)
+    base = _auto_base(drop=('--cause-reg', '--trace-fn', '--dumps', '--spr-writes'))
+    lines.append(f'CAUSE: 0x{fn:x} computes as PCSX2 (ARITH) but its register input(s) {", ".join(regs)} are apart: '
+                 f'passed by its caller (the call returns to 0x{ra:x}); the caller\'s code before the call followed')
+    _auto_queue(f'0-cause-reg-{ra:x}-{frame}.cmd',
+                base + ['--cause-reg', f'{",".join(regs)}@{frame}:{ra:x}', '--cause-no-auto',
+                        '--pcsx2-trace', f'{lo:x}-{ra:x}@{frame}', '--trace-fn', f'{lo:x}-{ra:x}@{frame}',
+                        '--dumps', f'{frame},{frame + 1}', '--until', str(frame + 1)], lines,
+                f'the caller of 0x{fn:x} before 0x{ra:x}: its trace and its reads apart at {frame}')
 
 
 def step_done(qdir, name):
@@ -1757,7 +1819,7 @@ def queue_spr_step(args, addr, frame, lines):
     src, n, total = pend
     base = [x for x in sys.argv[1:] if x != '--cause-no-auto']
     for opt in ('--pcsx2-watch-read', '--pcsx2-watch', '--cause-twin', '--cause', '--resume-at', '--until',
-                '--cause-window', '--cause-depth', '--pcsx2-trace', '--store-regs', '--spr-writes'):
+                '--cause-window', '--cause-depth', '--pcsx2-trace', '--store-regs', '--cause-reg', '--spr-writes'):
         while opt in base:
             j = base.index(opt)
             del base[j:j + 2]
@@ -2327,7 +2389,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                             skip = False
                             continue
                         if x in ('--cause', '--resume-at', '--cause-depth', '--cause-window', '--pcsx2-trace',
-                                 '--store-regs', '--pcsx2-watch-read'):
+                                 '--store-regs', '--cause-reg', '--pcsx2-watch-read'):
                             skip = True
                             continue
                         if x.startswith(('--cause=', '--resume-at=', '--cause-depth=', '--cause-window=')):
@@ -2620,7 +2682,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                         and not getattr(args, 'pcsx2_trace', None)):
                     t_fn = callee if callee is not None else fn
                     nxt_cmd = [x for x in sys.argv[1:]]
-                    for opt in ('--pcsx2-trace', '--pcsx2-watch-read', '--cause-depth', '--store-regs'):
+                    for opt in ('--pcsx2-trace', '--pcsx2-watch-read', '--cause-depth', '--store-regs', '--cause-reg'):
                         while opt in nxt_cmd:
                             j = nxt_cmd.index(opt)
                             del nxt_cmd[j:j + 2]
@@ -5366,10 +5428,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
         _vals = ('--chain-origin', '--trace', '--trace-fn', '--cause', '--cause-window', '--cause-depth', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
-                 '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version', '--auto-check', '--store-regs', '--spr-writes')
+                 '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version', '--auto-check', '--store-regs', '--cause-reg', '--spr-writes')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
-            a for a in _argv if not a.startswith(('--chain-origin', '--resume-at', '--store-regs', '--spr-writes', '--dumps', '--no-cache', '--state-dumps',
+            a for a in _argv if not a.startswith(('--chain-origin', '--resume-at', '--store-regs', '--cause-reg', '--spr-writes', '--dumps', '--no-cache', '--state-dumps',
                                                           '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin', '--events', '--pcsx2-version', '--auto-check', '--auto-timer', '--auto-bisect', )) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
@@ -6786,6 +6848,9 @@ def main():
                         help="PCSX2's screenshots asked once the frame is played, PCSX2 paused (its picture standing still)")
     parser.add_argument('--chain-origin', metavar='ADDR@FRAME',
                         help='(set by the bench) the word and frame a cause chain started from')
+    parser.add_argument('--cause-reg', metavar='REGS@FRAME:RA',
+                        help='(22/12) the chain on a value passed in registers: the caller\'s code before RA (with '
+                             '--pcsx2-trace and --trace-fn of it), the words it read apart followed')
     parser.add_argument('--store-regs', metavar='ADDR@FRAME:FN-END',
                         help='(21/12) the float registers at each store of a word around the port\'s frame FRAME, '
                              'PCSX2\'s (its trace of FN-END) and the port\'s (PS2X_WRITE_WATCH_REGS), the first store '
@@ -7604,6 +7669,15 @@ def main():
         spr_writes(args, game, script_path, lines, run_p, run2)
     if getattr(args, 'store_regs', None):
         store_regs(args, game, script_path, lines, run_p, run2)
+    tpath_ = (getattr(args, '_trace_state', None) or {}).get('path')
+    if tpath_ and os.path.isfile(tpath_):
+        # (22/12, Harry: done by the bench, not by hand) the port's own arithmetic on PCSX2's traced operands
+        import arith_check
+        got = arith_check.check(tpath_, getattr(args, 'game', None))
+        lines.extend(got)
+        m_ = re.search(r'(\d+) apart', got[0]) if got and got[0].startswith('ARITH: the port') else None
+        args._arith_apart = int(m_.group(1)) if m_ else None
+    follow_register(args, lines)
     if getattr(args, 'cause', None):
         trace_cause(args, game, script_path, lines, run_p, run2, timer_blocks)
         auto_after_cause(args, game, lines)
