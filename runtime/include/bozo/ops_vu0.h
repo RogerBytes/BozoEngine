@@ -74,6 +74,20 @@ namespace bozo::vu0
             const uint32_t er = (r >> 23) & 0xFFu;
             return er != 0 && er != 0xFFu;
         }
+        if (op == '+' || op == '-')
+        {
+            // (22/12) the sum to nearest, one step toward zero when its exact error (two-sum) has the other sign: no
+            // MXCSR write
+            const float b2 = op == '+' ? fb : -fb;
+            const float sum = fa + b2, bv = sum - fa, av = sum - bv, err = (fa - av) + (b2 - bv);
+            uint32_t u;
+            std::memcpy(&u, &sum, 4);
+            if (err != 0.0f && (std::signbit(err) != std::signbit(sum)))
+                u -= 1;
+            r = u;
+            const uint32_t er = (r >> 23) & 0xFFu;
+            return er != 0 && er != 0xFFu;
+        }
         volatile float va = fa, vb = fb;
         volatile float vr;
         const unsigned saved = _mm_getcsr();
