@@ -747,7 +747,9 @@ namespace bozo::host
         if (lastSoundNs_ != 0)
         {
             soundBudget_ += static_cast<double>(now - lastSoundNs_) * 48e-6;
-            soundBudget_ = std::clamp(soundBudget_, -double(kFieldFrames), 3.0 * kFieldFrames);
+            // With hostTimeClock a stall's sound comes over the next frames, up to HostClock::kMostOwed fields of it.
+            soundBudget_ = std::clamp(soundBudget_, -double(kFieldFrames),
+                                      (opt_.hostTimeClock ? HostClock::kMostOwed + 1.0 : 3.0) * kFieldFrames);
             const double room = soundBudget_ + kFieldFrames / 4.0;
             const size_t allowed = room > 0.0 ? static_cast<size_t>(room) : 0u;
             if (n > allowed)
@@ -857,22 +859,15 @@ namespace bozo::host
             port::accountCycles(&d_->runtime(),ctx,opt_.framePeriodCycles-(d_->now(ctx)-lastFrameCycle_));
         if (opt_.hostTimeClock && opt_.realTime && !lockstep_.load(std::memory_order_relaxed) && ctx && d_->currentDepth() == 0)
         {
-            // The EE clock's lag behind the host's time, over frames: a frame's own share is not charged (a game that
-            // draws every other frame takes 24 ms then 1 ms and keeps its pace over the pair; charging the 24 ms broke
-            // that cadence). Only a lag beyond two fields is charged, all but one field of it, at most four fields at a
-            // time: a sustained slowdown or a long stall. An EE clock ahead (fast forward) counts at most two fields.
+            // The EE clock's lag behind the host's time, over frames, paid back a little each frame (host_clock.h).
             const int64_t nowNs = steadyNs();
             const double field = static_cast<double>(d_->kernel().field());
             if (lastHostClockNs_ != 0 && nowNs > lastHostClockNs_)
             {
                 const double host = static_cast<double>(nowNs - lastHostClockNs_) * 1e-9 * static_cast<double>(port::kEeClockHz);
-                hostClockLag_ = std::max(hostClockLag_ + host - static_cast<double>(d_->now(ctx) - lastFrameCycle_), -2.0 * field);
-                if (hostClockLag_ > 2.0 * field)
-                {
-                    const double charge = std::min(hostClockLag_ - field, 4.0 * field);
-                    port::accountCycles(&d_->runtime(), ctx, static_cast<uint64_t>(charge));
-                    hostClockLag_ -= charge;
-                }
+                const double owed = hostClock_.frame(host / field, static_cast<double>(d_->now(ctx) - lastFrameCycle_) / field);
+                if (owed > 0.0)
+                    port::accountCycles(&d_->runtime(), ctx, static_cast<uint64_t>(owed * field));
             }
             lastHostClockNs_ = nowNs;
         }
