@@ -2251,7 +2251,7 @@ void main()
         m.kind.assign(n, kUnmatched);
         m.cut.assign(n, 0u);
         m.cutViews.clear();
-        // A teleport: the origin moved more than 30% of the screen's width, or, in the camera's space, by more than half
+        // A teleport: the object moved more than 30% of the screen's width, or, in the camera's space, by more than half
         // its distance (a respawn, the next of several alike objects). A cut: in a view (a split screen's: its clip),
         // 60% or more of the matched objects teleported or moved over 7.5% of the width (the camera cut away).
         const float jumpPixels = 0.3f * to.screen.width, cutPixels = 0.075f * to.screen.width;
@@ -2261,6 +2261,42 @@ void main()
         };
         std::unordered_map<uint64_t, View> views;
         std::unordered_map<uint32_t, bool> used; // the older frame's objects (first batches) taken
+        // Without the parts: the least that the object's corners on the screen (some of them: up to 16, in either frame)
+        // move from the older matrix to its own; negative when none is. Its origin tells nothing there: a piece of
+        // scenery's lies anywhere (the map's centre), and beside or behind the camera it crosses the screen when the
+        // camera turns, so the piece was taken for teleported and drawn up to a whole game frame's turn away from its
+        // neighbours. A corner off the screen, near the camera's plane, does the same. A teleport moves every corner.
+        const auto leastMove = [](const Frame &frame, const Batch &batch, const float *older)
+        {
+            constexpr uint32_t kCorners = 16u;
+            const Screen &screen = frame.screen;
+            const auto project = [](const float *m, const Vertex &v, float &x, float &y)
+            {
+                const float w = m[3] * v.x + m[7] * v.y + m[11] * v.z + m[15];
+                if (!(w > 1e-3f))
+                    return false;
+                x = (m[0] * v.x + m[4] * v.y + m[8] * v.z + m[12]) / w;
+                y = (m[1] * v.x + m[5] * v.y + m[9] * v.z + m[13]) / w;
+                return true;
+            };
+            const auto shown = [&screen](float x, float y)
+            {
+                return x >= screen.originX && x <= screen.originX + screen.width && y >= screen.originY && y <= screen.originY + screen.height;
+            };
+            float least = -1.0f;
+            const uint32_t corners = std::min(batch.count, kCorners);
+            for (uint32_t k = 0; k < corners; ++k)
+            {
+                const size_t at = batch.first + static_cast<size_t>(k) * batch.count / corners;
+                float ax, ay, bx, by;
+                if (at >= frame.vertices.size() || !project(older, frame.vertices[at], ax, ay) || !project(batch.matrix, frame.vertices[at], bx, by) ||
+                    !(shown(ax, ay) || shown(bx, by)))
+                    continue;
+                const float move = std::hypot(bx - ax, by - ay);
+                least = least < 0.0f ? move : std::min(least, move);
+            }
+            return least;
+        };
         const auto translation = [](const Batch &batch, float t[3])
         {
             if (batch.hasParts)
@@ -2292,11 +2328,13 @@ void main()
                 step = std::hypot(ta[0] - tb[0], ta[1] - tb[1], ta[2] - tb[2]);
                 distance = std::max(std::hypot(ta[0], ta[1], ta[2]), std::hypot(tb[0], tb[1], tb[2]));
             }
-            const float nearPlane = parts ? 0.2f * distance : 1e-3f;
-            if (p.matrix[15] > nearPlane && b.matrix[15] > nearPlane && originOnScreen(p.matrix, ax, ay) && originOnScreen(b.matrix, bx, by))
+            const float nearPlane = 0.2f * distance;
+            if (!parts)
+                moved = leastMove(to, b, p.matrix);
+            else if (p.matrix[15] > nearPlane && b.matrix[15] > nearPlane && originOnScreen(p.matrix, ax, ay) && originOnScreen(b.matrix, bx, by))
                 moved = std::hypot(bx - ax, by - ay);
             // With the parts, a teleport is told in the camera's space (a step over half the distance); without, on the
-            // screen.
+            // screen, by the object's corners.
             const bool teleport = parts ? step > 0.5f * distance + 1.0f : moved > jumpPixels;
             uint8_t kind = kLerp;
             if (parts && turnBetween(p.object, b.object) > 90.0f)
@@ -2306,7 +2344,7 @@ void main()
             m.previous[i] = match;
             m.kind[i] = kind;
             View &view = views[viewOf(b.clip)];
-            ++view.matched;
+            view.matched += moved >= 0.0f ? 1u : 0u; // negative: nothing of it on the screen to tell by
             view.moved += teleport || moved > cutPixels ? 1u : 0u;
         };
         // First the objects alone of their kind in their view (a split screen's: its clip): matched as they are. The
