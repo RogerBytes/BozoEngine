@@ -223,6 +223,35 @@ namespace bozo::vu0
             bad = _mm_or_si128(bad, top(r)); // the other operand of a zero, at exponent 255
             return r;
         }
+        // (22/12) R (a * b rounded to nearest) one step toward zero in the fields where |R| > |a * b|: the exact
+        // product of two floats fits a double.
+        BOZO_INLINE __m128i towardZeroMul(__m128i A, __m128i B, __m128i R)
+        {
+            const __m128 a = _mm_castsi128_ps(A), b = _mm_castsi128_ps(B), r = _mm_castsi128_ps(R);
+            const __m128d absMask = _mm_castsi128_pd(_mm_set1_epi64x(0x7FFFFFFFFFFFFFFFll));
+            const __m128d plo = _mm_mul_pd(_mm_cvtps_pd(a), _mm_cvtps_pd(b));
+            const __m128d phi = _mm_mul_pd(_mm_cvtps_pd(_mm_movehl_ps(a, a)), _mm_cvtps_pd(_mm_movehl_ps(b, b)));
+            const __m128d rlo = _mm_cvtps_pd(r), rhi = _mm_cvtps_pd(_mm_movehl_ps(r, r));
+            const __m128d glo = _mm_cmpgt_pd(_mm_and_pd(rlo, absMask), _mm_and_pd(plo, absMask));
+            const __m128d ghi = _mm_cmpgt_pd(_mm_and_pd(rhi, absMask), _mm_and_pd(phi, absMask));
+            const __m128 m = _mm_shuffle_ps(_mm_castpd_ps(glo), _mm_castpd_ps(ghi), _MM_SHUFFLE(2, 0, 2, 0));
+            return _mm_add_epi32(R, _mm_castps_si128(m)); // -1 on the bits: one step toward zero
+        }
+        // R (a + b rounded to nearest) one step toward zero in the fields where the sum's exact error has the other
+        // sign (the rounding went away from zero).
+        BOZO_INLINE __m128i towardZeroAdd(__m128i A, __m128i B, __m128i R)
+        {
+            const __m128 a = _mm_castsi128_ps(A), b = _mm_castsi128_ps(B);
+            const __m128 s = _mm_add_ps(a, b);
+            const __m128 bv = _mm_sub_ps(s, a), av = _mm_sub_ps(s, bv);
+            const __m128 e = _mm_add_ps(_mm_sub_ps(a, av), _mm_sub_ps(b, bv));
+            const __m128i signs = _mm_srai_epi32(_mm_xor_si128(_mm_castps_si128(e), _mm_castps_si128(s)), 31);
+            const __m128i nonzero = _mm_xor_si128(_mm_castps_si128(_mm_cmpeq_ps(e, _mm_setzero_ps())),
+                                                  _mm_set1_epi32(-1));
+            // not where an operand counts as zero (a zero or a denormal: R is then the other operand, chosen above)
+            const __m128i keep = _mm_andnot_si128(_mm_or_si128(zero(A), zero(B)), _mm_and_si128(signs, nonzero));
+            return _mm_add_epi32(R, keep);
+        }
         // d (op) on the enabled fields with the flags, when every enabled field is a case above; false (nothing
         // written) otherwise.
         template <Op op>
@@ -230,39 +259,42 @@ namespace bozo::vu0
         {
             if (op != Op::Mul && kAddTruncate && !kChop) // field by field (addf / subf)
                 return false;
-            __m128i S = load(s), T = load(t), A = load(acc);
+            const __m128i S = load(s), T = load(t);
             const __m128i on = lanes(dest);
             __m128i bad = _mm_setzero_si128(), R;
-            // (22/12) rounded toward zero (kChop, the default): the four fields at once with MXCSR's rounding set to
-            // zero, as chopOp does field by field; the cases it leaves to the exact path (an operand or a result not
-            // a normal number) are the ones flagged bad here, done field by field as before. The barriers keep the
-            // compiler from moving the arithmetic across the MXCSR writes.
-            const unsigned savedCsr = _mm_getcsr();
-            if (kChop)
-            {
-                _mm_setcsr((savedCsr & ~0x6000u) | 0x6000u);
-#if defined(__GNUC__)
-                asm volatile("" : "+x"(S), "+x"(T), "+x"(A));
-#endif
-            }
+            // (22/12) rounded toward zero (kChop, the default) without touching MXCSR (its writes stall the pipeline:
+            // the game 20 % slower): each result rounded to nearest as before, then taken one step toward zero where
+            // that rounding went away from zero (towardZeroMul: the exact product in a double; towardZeroAdd: the
+            // exact error of the sum, Knuth's two-sum). The cases left to the exact path are still the ones flagged.
             if constexpr (op == Op::Add)
+            {
                 R = add(S, T, bad);
+                if (kChop)
+                    R = towardZeroAdd(S, T, R);
+            }
             else if constexpr (op == Op::Sub)
-                R = add(S, _mm_xor_si128(T, signBits()), bad);
+            {
+                const __m128i Tn = _mm_xor_si128(T, signBits());
+                R = add(S, Tn, bad);
+                if (kChop)
+                    R = towardZeroAdd(S, Tn, R);
+            }
             else if constexpr (op == Op::Mul)
+            {
                 R = mul(S, T, bad);
+                if (kChop)
+                    R = towardZeroMul(S, T, R);
+            }
             else
             {
                 // The product rounded first, then the sum (Q6), as the field-by-field madd / msub.
-                const __m128i P = mul(S, T, bad);
-                R = add(A, op == Op::Madd ? P : _mm_xor_si128(P, signBits()), bad);
-            }
-            if (kChop)
-            {
-#if defined(__GNUC__)
-                asm volatile("" : "+x"(R), "+x"(bad));
-#endif
-                _mm_setcsr(savedCsr);
+                __m128i P = mul(S, T, bad);
+                if (kChop)
+                    P = towardZeroMul(S, T, P);
+                const __m128i A = load(acc), Ps = op == Op::Madd ? P : _mm_xor_si128(P, signBits());
+                R = add(A, Ps, bad);
+                if (kChop)
+                    R = towardZeroAdd(A, Ps, R);
             }
             if (_mm_movemask_epi8(_mm_and_si128(bad, on)) != 0)
                 return false;
