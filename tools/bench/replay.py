@@ -1330,7 +1330,7 @@ def _auto_base(drop=()):
     """The run's own arguments without the cause's and the automatic steps' own."""
     base = list(sys.argv[1:])
     for opt in ('--cause', '--cause-window', '--cause-depth', '--cause-twin', '--pcsx2-trace', '--pcsx2-watch-read', '--store-regs', '--cause-reg', '--cause-writer',
-                '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole', '--auto-need', '--auto-lo', '--auto-hi', '--auto-mid', '--until', '--auto-base-diffs') + tuple(drop):
+                '--spr-value', '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole', '--auto-need', '--auto-lo', '--auto-hi', '--auto-mid', '--until', '--auto-base-diffs') + tuple(drop):
         while opt in base:
             j = base.index(opt)
             del base[j:j + 2]
@@ -1591,6 +1591,14 @@ def auto_found(args, base, addr, frame, words, lines):
                           str(frame + 1), '--port-full'], lines, f'the cause of 0x{w:x}, the drift not tolerated')
 
 
+def _word_in(value, digits, off):
+    """(23/12) the 32-bit word at byte offset OFF of a store's value logged with DIGITS hex digits (a 64- or 128-bit
+    store holds the word watched at its offset), None if the log did not carry that part."""
+    if off < 0 or 8 * off + 32 > 4 * digits:
+        return None
+    return (value >> (8 * off)) & 0xFFFFFFFF
+
+
 def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
     """(21/12) --spr-writes ADDR@FRAME: the stores of a scratchpad word during the port's frame FRAME, PCSX2's (its
     write watch, at its own frame number for that port's frame) and the port's (PS2X_WRITE_WATCH, its port.log), in
@@ -1611,7 +1619,8 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
                          r'(\d+) value 0x([0-9a-f]+)', ln)
             # the frame's stores: those logged with PCSX2's frame number of the dump (taken at the frame's start) less 1
             if m and int(m.group(1)) == their - 1 and int(m.group(4), 16) <= addr < int(m.group(4), 16) + int(m.group(5)):
-                mine_st.append((int(m.group(2), 16), int(m.group(3), 16), int(m.group(6), 16)))
+                mine_st.append((int(m.group(2), 16), int(m.group(3), 16), int(m.group(6), 16),
+                                _word_in(int(m.group(6), 16), len(m.group(6)), addr - int(m.group(4), 16))))
     saved = list(getattr(args, 'port_env', None) or [])
     try:
         args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4']
@@ -1627,14 +1636,15 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
             m = re.search(r'\[bench\] write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function 0x([0-9a-f]+) '
                           r'from 0x([0-9a-f]+) frame (\d+)', ln)
             if m and int(m.group(6)) == frame and int(m.group(1), 16) <= addr < int(m.group(1), 16) + max(4, int(m.group(2))):
-                port_st.append((int(m.group(4), 16), int(m.group(5), 16), int(m.group(3), 16)))
+                port_st.append((int(m.group(4), 16), int(m.group(5), 16), int(m.group(3), 16),
+                                _word_in(int(m.group(3), 16), len(m.group(3)), addr - int(m.group(1), 16))))
     lines.append(f'SPR: 0x{addr:x} at the port\'s frame {frame} (PCSX2\'s {their}): {len(mine_st)} store(s) in PCSX2, '
                  f'{len(port_st)} in the port')
     if port_st and mine_st:
         # (22/12, 0-cause-spr-700021a0-1356: 32 stores in PCSX2, 14 in the port, the scratchpad shared by other
         # functions on one side's count) PCSX2's stores kept to those inside the port's writers of the word (a pc from
         # the function's start up to 0x2000 past it), the same code on both sides set side by side
-        fns = sorted({fn for fn, _, _ in port_st})
+        fns = sorted({x[0] for x in port_st})
         kept = [m for m in mine_st if any(fn <= m[0] < fn + 0x2000 for fn in fns)]
         if kept and len(kept) != len(mine_st):
             lines.append(f'SPR: PCSX2\'s stores by the port\'s writers ({", ".join(f"0x{fn:x}" for fn in fns)}): '
@@ -1646,7 +1656,7 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
     # (21/12) the scratchpad reused by several functions a frame, each side's stores not one for one: the two
     # sequences of values set side by side (longest common run), the first values replaced named with their writers
     import difflib
-    sm = difflib.SequenceMatcher(None, [v for _, _, v in mine_st], [v for _, _, v in port_st], autojunk=False)
+    sm = difflib.SequenceMatcher(None, [x[2] for x in mine_st], [x[2] for x in port_st], autojunk=False)
     same = sum(b.size for b in sm.get_matching_blocks())
     told = 0
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
@@ -1660,8 +1670,8 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
                      + ', ' + (f'the port {pp[2]:08x} (function 0x{pp[0]:x})' if pp else 'the port none')
                      + f' (store {i1 + 1} of {len(mine_st)} / {j1 + 1} of {len(port_st)})')
     lines.append(f'SPR: {same} store(s) the same on both sides in order' + ('' if told else ': none apart'))
-    lines.append('SPR: PCSX2 ' + ' '.join(f'{v:08x}' for _, _, v in mine_st[:12]))
-    lines.append('SPR: port  ' + ' '.join(f'{v:08x}' for _, _, v in port_st[:12]))
+    lines.append('SPR: PCSX2 ' + ' '.join(f'{x[2]:08x}' for x in mine_st[:12]))
+    lines.append('SPR: port  ' + ' '.join(f'{x[2]:08x}' for x in port_st[:12]))
     # (22/12, 0-cause-spr-700021a0-1389: 0x1c56ac stored 3abaa9c0 in the port, 3ab7d8c0 in PCSX2, and the chain
     # stopped there) the writer of the first value apart followed: the words it read in that frame already apart
     # (--trace-fn in the port), its operations checked (--pcsx2-trace, ARITH), each word apart followed as any word
@@ -1669,7 +1679,23 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
     # function, 0x10d588 followed instead of 0x102fa0) the first pair apart stored by the same function on both sides
     # (PCSX2's pc inside the port's writer)
     writer = None
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+    if getattr(args, 'spr_value', None):
+        # (23/12, 0-cause-spr-700000c4-981: 0x1c56ac loaded 3f375b57 / 3f3781a2, the stores set side by side by their
+        # order were heap pointers of another use of the word) the store that left the value loaded, on each side
+        pv_s, _, qv_s = args.spr_value.partition(':')
+        pv, qv = int(pv_s, 16), int(qv_s, 16)
+        pm_ = next((x for x in reversed(mine_st) if x[3] == pv), None)
+        pp_ = next((x for x in reversed(port_st) if x[3] == qv), None)
+        lines.append(f'SPR: the store of the value loaded ({pv:08x} / {qv:08x}): '
+                     + (f'PCSX2 pc 0x{pm_[0]:x} (ra 0x{pm_[1]:x})' if pm_ else 'PCSX2 none') + ', '
+                     + (f'the port function 0x{pp_[0]:x} (from 0x{pp_[1]:x})' if pp_ else 'the port none'))
+        if pm_ and pp_ and pp_[0] <= pm_[0] < pp_[0] + 0x2000:
+            writer = pp_[0]
+        else:
+            lines.append('SPR: CHECK: the store of the value loaded not found on both sides by the same function: '
+                         'not followed')
+            return
+    for tag, i1, i2, j1, j2 in (sm.get_opcodes() if writer is None else []):
         if tag != 'replace':
             continue
         for k in range(min(i2 - i1, j2 - j1)):
@@ -1940,8 +1966,10 @@ def spr_loads_beside(args, fn, frame, lines):
                          + ': its stores in the frame followed')
             k = next(j for j in range(n) if a[2][j] != b[2][j])
             base = _auto_base(drop=('--cause-writer', '--trace-fn', '--dumps', '--spr-writes'))
+            base = [x for i_, x in enumerate(base) if x != '--spr-value' and (i_ == 0 or base[i_ - 1] != '--spr-value')]
             _auto_queue(f'0-cause-spr-{a[0] + 4 * k:x}-{frame}.cmd',
-                        base + ['--spr-writes', f'{a[0] + 4 * k:x}@{frame}', '--resume-at', str(max(0, frame - 90))],
+                        base + ['--spr-writes', f'{a[0] + 4 * k:x}@{frame}', '--spr-value', f'{a[2][k]:08x}:{b[2][k]:08x}',
+                                '--resume-at', str(max(0, frame - 90))],
                         lines, f'the scratchpad word 0x{a[0] + 4 * k:x}\'s stores at {frame}')
             return
     lines.append(f'CAUSE: the scratchpad loads of 0x{fn:x} the same on both sides ({min(len(pl), len(port))} compared): '
@@ -5693,10 +5721,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
         _vals = ('--chain-origin', '--without-timer', '--auto-base-diffs', '--trace', '--trace-fn', '--cause', '--cause-window', '--cause-depth', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
-                 '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version', '--auto-check', '--store-regs', '--cause-reg', '--cause-writer', '--spr-writes')
+                 '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version', '--auto-check', '--store-regs', '--cause-reg', '--cause-writer', '--spr-writes', '--spr-value')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
-            a for a in _argv if not a.startswith(('--chain-origin', '--without-timer', '--auto-base-diffs', '--resume-at', '--store-regs', '--cause-reg', '--cause-writer', '--spr-writes', '--dumps', '--no-cache', '--state-dumps',
+            a for a in _argv if not a.startswith(('--chain-origin', '--without-timer', '--auto-base-diffs', '--resume-at', '--store-regs', '--cause-reg', '--cause-writer', '--spr-writes', '--spr-value', '--dumps', '--no-cache', '--state-dumps',
                                                           '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin', '--events', '--pcsx2-version', '--auto-check', '--auto-timer', '--auto-bisect', )) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
@@ -7134,6 +7162,9 @@ def main():
     parser.add_argument('--spr-writes', metavar='ADDR@FRAME',
                         help='(21/12) a scratchpad word written on both sides during the port\'s frame FRAME: its '
                              'stores in order, PCSX2\'s and the port\'s, set side by side; the first one apart named')
+    parser.add_argument('--spr-value', metavar='PCSX2:PORT',
+                        help='(23/12) with --spr-writes: the word\'s values the reader loaded (hex), PCSX2\'s and the '
+                             'port\'s: on each side the store that left that value is the one set beside the other')
     parser.add_argument('--cause', metavar='ADDR@FRAME',
                         help="the automatic tracing of a difference's cause: from the word ADDR (hex) apart at the port's "
                              "frame FRAME, back from writer to the inputs it read already apart, to where it began")
