@@ -16,6 +16,7 @@
 #include "bozo/app/input_bindings.h"
 #include "bozo/audio/meter.h"
 #include "bozo/app/live_debug.h"
+#include "bozo/app/observe.h"
 #include "bozo/app/settings_tabs.h"
 #include "bozo/app/video_settings.h"
 #include "bozo/app/window.h"
@@ -326,6 +327,7 @@ namespace bozo::app
         bool settings = false; // F2
         bool focusSettings = false; // just opened: the settings window takes the focus (gamepad navigation)
         bool overlay = false;  // F3
+        bool settingsSaid = false; // the settings window's state last reported (observe::event "settings")
         std::string openTab;   // PS2X_SETTINGS_OPEN's tab, selected once
         std::string iniPath;   // imgui.ini (ImGui keeps the pointer)
         std::string section;   // the settings window's section shown ("Video", "Controls", a port's tab)
@@ -348,6 +350,14 @@ namespace bozo::app
         int meterOut = 0, meterIn = 0; // the Debug tab's mixer level: the peaks of the last second (audio/meter.h)
         std::chrono::steady_clock::time_point meterSince{};
         void drawOverlay();
+        void saySettings()
+        {
+            if (settings != settingsSaid)
+            {
+                settingsSaid = settings;
+                observe::event("settings", settings ? "open" : "closed");
+            }
+        }
     };
 
     Panel::Panel() : impl_(new Impl) {}
@@ -418,6 +428,7 @@ namespace bozo::app
             if (event.key.scancode == SDL_SCANCODE_F3)
             {
                 m.overlay = !m.overlay;
+                observe::event("overlay", m.overlay ? "on" : "off");
                 return;
             }
         }
@@ -493,8 +504,10 @@ namespace bozo::app
         ImGui::NewFrame();
         drawLabels();
         drawWaiting();
+        m.saySettings();
         if (m.settings)
             m.drawSettings();
+        m.saySettings();
         if (m.overlay)
             m.drawOverlay();
         drawNotice();
@@ -563,9 +576,12 @@ namespace bozo::app
 
     void notify(const std::string &text)
     {
-        std::lock_guard lock(s_noticeMutex);
-        s_notice = text;
-        s_noticeAt = std::chrono::steady_clock::now();
+        {
+            std::lock_guard lock(s_noticeMutex);
+            s_notice = text;
+            s_noticeAt = std::chrono::steady_clock::now();
+        }
+        observe::event("notice", text);
     }
 
     std::string stateSlotPath(int slot)
@@ -690,12 +706,15 @@ namespace bozo::app
                     ImGui::Dummy(ImVec2(0.0f, (picture.y - ImGui::GetFrameHeight()) * 0.5f - ImGui::GetStyle().ItemSpacing.y));
                 if (ImGui::RadioButton(summary.c_str(), stateSlot() == slot))
                     setStateSlot(slot);
-                ImGui::SameLine(buttons - groupX);
+                ui::reportFocus(stateSlot() == slot ? "selected" : "radio", "", summary.c_str());
+                if (ImGui::GetItemRectSize().x + ImGui::GetStyle().ItemSpacing.x <= buttons - groupX)
+                    ImGui::SameLine(buttons - groupX);
                 if (ImGui::Button("Save"))
                 {
                     setStateSlot(slot);
                     save(slot);
                 }
+                ui::reportFocus("button", "Save", summary.c_str());
                 ImGui::SameLine();
                 ImGui::BeginDisabled(summary.ends_with(": empty"));
                 if (ImGui::Button("Load"))
@@ -703,6 +722,7 @@ namespace bozo::app
                     setStateSlot(slot);
                     load(slot);
                 }
+                ui::reportFocus("button", "Load", summary.c_str());
                 ImGui::EndDisabled();
                 ImGui::EndGroup();
                 ImGui::PopID();
@@ -857,18 +877,20 @@ namespace bozo::app
 
         // ---- The sections' list ----
         bool askQuit = false;
+        ui::setSection("");
         ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
         ImGui::BeginChild("##sections", ImVec2(navWidth, size.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
         {
             ImDrawList *draw = ImGui::GetWindowDrawList();
             std::string intoSection;
-            const auto item = [&](const char *name, bool selected, uint32_t colour)
+            const auto item = [&](const char *name, const char *part, bool selected, uint32_t colour)
             {
                 const ImVec2 at = ImGui::GetCursorScreenPos();
                 const ImVec2 box(navWidth - 20.0f * u, ImGui::GetFrameHeight() + 8.0f * u);
                 // EnableNav: ImGui leaves an InvisibleButton out of the keyboard's and the gamepad's moves (1.92); without it
                 // a controller moved neither through the sections nor into one (only LB / RB changed it).
                 const bool pressed = ImGui::InvisibleButton(name, box, ImGuiButtonFlags_EnableNav);
+                ui::reportFocus(part, "", name);
                 if (selected && focusSection) // (SetKeyboardFocusHere did not leave the section's settings)
                 {
                     ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
@@ -903,7 +925,7 @@ namespace bozo::app
             for (const std::string &name : sections)
             {
                 ImGui::SetCursorPosX(10.0f * u);
-                if (item(name.c_str(), name == section, p.dim))
+                if (item(name.c_str(), "section", name == section, p.dim))
                     select(name);
             }
             if (std::find(sections.begin(), sections.end(), intoSection) != sections.end())
@@ -912,7 +934,7 @@ namespace bozo::app
                 focusBody = true;
             }
             ImGui::SetCursorPos(ImVec2(10.0f * u, size.y - ImGui::GetFrameHeight() - 26.0f * u));
-            if (item("Quit game", false, IM_COL32(0xe0, 0x7a, 0x6e, 0xff)))
+            if (item("Quit game", "button", false, IM_COL32(0xe0, 0x7a, 0x6e, 0xff)))
                 askQuit = true;
         }
         ImGui::EndChild();
@@ -921,6 +943,7 @@ namespace bozo::app
         const float footerHeight = ImGui::GetFrameHeight() + 26.0f * u;
         const float contentX = navWidth + 24.0f * u;
         const float contentWidth = size.x - contentX - 16.0f * u;
+        ui::setSection(section.c_str());
         ImGui::SetCursorPos(ImVec2(contentX, 20.0f * u));
         ImGui::BeginGroup();
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.35f);
@@ -941,7 +964,7 @@ namespace bozo::app
             const float close = ImGui::GetFrameHeight() + 22.0f * u;
             ImGui::SetCursorScreenPos(ImVec2(origin.x + size.x - close - width, origin.y + 22.0f * u));
             int player = controlsPlayer;
-            if (ui::choice("##player", &player, kPlayers, input::kPlayers, width))
+            if (ui::choice("Player##player", &player, kPlayers, input::kPlayers, width))
             {
                 controlsPlayer = player;
                 bindingAction = -1;
@@ -956,6 +979,7 @@ namespace bozo::app
             const ImVec2 at = ImGui::GetCursorScreenPos();
             if (ImGui::InvisibleButton("##close", ImVec2(side, side), ImGuiButtonFlags_EnableNav))
                 settings = false;
+            ui::reportFocus("button", "", "Close");
             ImGui::SetItemTooltip("Close (F2)");
             const bool hovered = ImGui::IsItemHovered();
             if (hovered)
@@ -1036,11 +1060,13 @@ namespace bozo::app
             hint("F2", "Close", limit);
         ImGui::NewLine();
         ImGui::SetCursorScreenPos(ImVec2(footer.x, footer.y + (footerHeight - ImGui::GetFrameHeight()) * 0.5f));
+        ui::setSection(section.c_str());
         if (section == "Video")
             drawVideoFooter();
         else if (section == "Controls")
             drawControlsFooter();
 
+        ui::setSection("");
         if (askQuit)
             ImGui::OpenPopup("Quit the game?");
         ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f, viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
@@ -1066,9 +1092,11 @@ namespace bozo::app
                 SDL_PushEvent(&quit);
                 ImGui::CloseCurrentPopup();
             }
+            ui::reportFocus("button", "", "Quit");
             ImGui::PopStyleColor(2);
             ImGui::EndPopup();
         }
+        ui::endFocusFrame();
         ImGui::PopStyleVar();
         ImGui::End();
     }
@@ -1248,19 +1276,47 @@ namespace bozo::app
         }
         ui::toggleRow("Sharp pixels", withEnv("The HUD's and menus' pixels all one size, their edges sharp.", "PS2X_SHARP_PIXELS").c_str(),
                       &edited.sharpPixels);
-        if (video::widescreenOffered() && video::widescreen16x10Offered())
+        if (video::widescreenOffered() && (video::widescreen16x10Offered() || video::widescreenUltrawideOffered()))
         {
-            static const char *kShapes[] = {"Off", "16:9", "16:10"};
-            int shape = !edited.widescreen ? 0 : edited.widescreen16x10 ? 2 : 1;
+            // Off, 16:9, (16:10), (21:9, 32:9, 48:9): the shapes the port offers
+            const bool tall = video::widescreen16x10Offered(), ultra = video::widescreenUltrawideOffered();
+            const char *shapes[6] = {"Off", "16:9"};
+            int count = 2, tallAt = -1, ultraAt = -1;
+            if (tall)
+                tallAt = count, shapes[count++] = "16:10";
+            if (ultra)
+            {
+                ultraAt = count;
+                for (int u = 1; u <= 3; ++u)
+                    shapes[count++] = video::ultrawideName(u);
+            }
+            int shape = !edited.widescreen                                             ? 0
+                        : ultra && video::ultrawideName(edited.widescreenUltrawide) ? ultraAt + edited.widescreenUltrawide - 1
+                        : tall && edited.widescreen16x10                              ? tallAt
+                                                                                      : 1;
             if (ui::choiceRow("Widescreen",
                               withEnv("More of the scene at the sides where the game can show it, in your screen's shape.",
                                       "PS2X_WIDESCREEN")
                                   .c_str(),
-                              &shape, kShapes, IM_ARRAYSIZE(kShapes)))
+                              &shape, shapes, count))
             {
                 edited.widescreen = shape != 0;
                 if (shape != 0)
-                    edited.widescreen16x10 = shape == 2;
+                {
+                    edited.widescreenUltrawide = ultraAt >= 0 && shape >= ultraAt ? shape - ultraAt + 1 : 0;
+                    if (edited.widescreenUltrawide == 0)
+                        edited.widescreen16x10 = shape == tallAt;
+                }
+            }
+            if (ultra)
+            {
+                static const char *kPlaces[] = {"Screen edges", "16:9"};
+                int place = edited.widescreenHud16x9 ? 1 : 0;
+                ImGui::BeginDisabled(!edited.widescreen || !video::ultrawideName(edited.widescreenUltrawide));
+                if (ui::choiceRow("HUD (ultrawide)", "In 21:9, 32:9 and 48:9: the HUD at the screen's edges, or within a 16:9 area in the middle.",
+                                  &place, kPlaces, 2))
+                    edited.widescreenHud16x9 = place == 1;
+                ImGui::EndDisabled();
             }
         }
         else if (video::widescreenOffered())
@@ -1487,6 +1543,7 @@ namespace bozo::app
                 }
                 ImGui::PopID();
                 const bool selected = controlsKeyboard == (i == 1);
+                ui::reportFocus(selected ? "selected" : "choice", names[i]);
                 const bool hovered = ImGui::IsItemHovered();
                 if (selected || hovered)
                     draw->AddRectFilled(min, max, selected ? (hovered ? p.accentHover : p.accent) : p.cardHover, 8.0f * u);
@@ -1520,11 +1577,14 @@ namespace bozo::app
                 const float test = ImGui::CalcTextSize("Test").x + ImGui::GetStyle().FramePadding.x * 2.0f;
                 ImGui::SetNextItemWidth(ui::rowWidth() - test - ImGui::GetStyle().ItemSpacing.x);
                 bool focused;
+                std::string shown;
                 {
                     std::lock_guard<std::mutex> lock(mutex);
                     ImGui::SliderInt("##rumble", &profile.rumble, 0, 100, profile.rumble ? "%d%%" : "Off", ImGuiSliderFlags_AlwaysClamp);
                     focused = ImGui::IsItemFocused();
+                    shown = profile.rumble ? std::to_string(profile.rumble) + "%" : "Off";
                 }
+                ui::reportFocus("slider", shown.c_str());
                 ImGui::SameLine();
                 if (ui::button("Test"))
                     input::testRumble(controlsPlayer);
@@ -1592,13 +1652,18 @@ namespace bozo::app
         group("Sticks", input::LeftStickLeft, input::kFirstWindowAction);
         group("Window", input::kFirstWindowAction, input::ActionCount);
 
+        if (!controlsKeyboard)
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            ui::toggleRow("Hold Select + R3 for the settings", "A second opens or closes this window, for when Steam keeps the controller's middle button for itself.", &config.holdSettings);
+        }
         if (controlsKeyboard)
         {
             ui::heading("Mouse");
             std::lock_guard<std::mutex> lock(mutex);
             ui::sliderRow("Sensitivity", "How far the mouse's speed pushes a stick it is bound to.", &config.mouse.sensitivity, 0.1f, 5.0f, "%.2f");
             ui::toggleRow("Invert Y", nullptr, &config.mouse.invertY);
-            ui::toggleRow("Capture the cursor while playing", "Hidden and held in the window; F2 gives it back.", &config.mouse.capture);
+            ui::toggleRow("Capture the cursor while playing", "Hidden and held in the window; F2 gives it back. Always while a binding uses the mouse's movement.", &config.mouse.capture);
         }
     }
 

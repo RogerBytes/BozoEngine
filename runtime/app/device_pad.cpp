@@ -8,6 +8,7 @@
 
 #include "bozo/app/app.h"
 #include "bozo/app/input_bindings.h"
+#include "bozo/app/observe.h"
 
 #include <SDL3/SDL.h>
 
@@ -212,6 +213,7 @@ namespace bozo::app
         input::Config &config = input::config(); // input.ini, loaded at the first update
         input::MouseSettings mouse;
         std::array<int, input::kPlayers> chosen{}, strength{};
+        bool mouseMoves = false; // a binding reads the mouse's movement (mousemove:)
         {
             std::lock_guard<std::mutex> lock(input::configMutex());
             mouse = config.mouse;
@@ -219,12 +221,17 @@ namespace bozo::app
             {
                 chosen[static_cast<size_t>(player)] = config.players[player].gamepad;
                 strength[static_cast<size_t>(player)] = std::clamp(config.players[player].rumble, 0, 100);
+                for (const auto &bindings : config.players[player].actions)
+                    for (const input::Binding &b : bindings)
+                        mouseMoves = mouseMoves || b.source == input::Source::MouseMove;
             }
         }
 
-        // Cursor capture while playing: the motion is then unbounded (no screen edge), and the cursor hidden.
+        // Cursor capture while playing: the motion is then unbounded (no screen edge), and the cursor hidden. Always
+        // while a binding reads the mouse's movement: free, the cursor stopped at the screen's edge, and the movement
+        // with it (a camera on the mouse turned only so far), the cursor shown over the game while it moved.
         const bool heldMouse = m.heldMouse || m.hostMouse.load(std::memory_order_relaxed);
-        const bool capture = mouse.capture && focused && !heldMouse;
+        const bool capture = (mouse.capture || mouseMoves) && focused && !heldMouse;
         if (capture != m.captured)
         {
             if (SDL_Window *w = SDL_GetKeyboardFocus())
@@ -268,7 +275,11 @@ namespace bozo::app
                 states[static_cast<size_t>(player)] = input::padState(player, devices, m.heldPads ? nullptr : g);
                 windowActions |= input::windowActions(player, devices, g);
             }
+            else
+                input::windowActionsAway(player);
             states[static_cast<size_t>(player)].connected = player == 0 || g != nullptr;
+            if (allowed && (player == 0 || g))
+                observe::filterPad(player, states[static_cast<size_t>(player)]);
         }
         {
             std::lock_guard<std::mutex> lock(m.mutex);

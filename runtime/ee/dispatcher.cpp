@@ -590,6 +590,11 @@ namespace bozo::ee
             const bool leaveNow = pinned ? host_.outcallLeave(*this, ctx) : mustStop(ctx, ctx->cycles);
             if (leaveNow)
             {
+                // The end of a time slice gives way as anywhere (below): the stop deferred to the override's end runs
+                // the next thread of its priority, not this one again (which would leave at its every checkpoint).
+                if (!pinned && current_ && current_->depth() == 0 && ctx->cycles >= sliceStart_ + kTimeSlice &&
+                    kernel_.sliceContender() && !eventDue(ctx, ctx->cycles))
+                    kernel_.deschedule(true);
                 leave(ctx, ctx->pc);
                 return;
             }
@@ -1353,7 +1358,7 @@ namespace bozo::ee
         // a 4 KB page (set: not all zero), then those pages; a state without it (an older one) leaves it zero.
         uint8_t *const flat = rt_.memory.flat();
         a.begin("memory");
-        a.raw(flat, kConsoleRamSize);
+        rt_.memory.visit(0, kConsoleRamSize, [&](uint8_t *p, uint32_t n) { a.raw(p, n); });
         a.raw(flat + kFlatScratchpadOffset, kFlatBytes - kFlatScratchpadOffset);
         a.end();
         if constexpr (kRamSize > kConsoleRamSize)

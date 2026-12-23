@@ -1497,7 +1497,11 @@ address + the byte played next, | 1 << 24 in the second half (989SND's 0x40, Get
 8). With `CompiledLibraries::useBlockTransStatusAhead` (Shinobido) it answers the input DMA's transfer address instead:
 the start of the 1 KB block after the one playing (the SPU2 holds the block it plays). A driver that keeps its ring
 full by that address (Shinobido's movie sound: free = address - 0x400 - written) needs it ahead: at the play position
-itself a ring just filled reads as empty and is overwritten before it is played. Parameters, switches, addresses and core attributes the mixer does not use are answered as set (0 before).
+itself a ring just filled reads as empty and is overwritten before it is played. With
+`CompiledLibraries::useBlockTransFetchAhead` (Steambot Chronicles; it implies the other) the input also holds two
+1 KB blocks, the next one fetched as a block starts playing, and a half ends when its last block is fetched (a pass
+that does not loop ends once): a driver that refills the half played next (IREMSND) is then in time.
+ Parameters, switches, addresses and core attributes the mixer does not use are answered as set (0 before).
 sceSdInit leaves the mixes as the SDK's init writes them (Fighting for One Piece's LIBSD.IRX, 0x1638): VMIXL, VMIXEL,
 VMIXR and VMIXER 0xFFFFFF on both cores, MMIX 0xFF0 on core 0 and 0xFFC on core 1, so a voice a driver keys on without
 writing its own VMIX bits is heard.

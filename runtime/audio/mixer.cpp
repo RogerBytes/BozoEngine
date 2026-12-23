@@ -529,6 +529,40 @@ namespace bozo::audio
         input.position = input.samples != 0u ? inputSampleAt(offset) % input.samples : 0u;
         input.loop = loop;
         input.playing = memory != nullptr && input.samples != 0u;
+        if (m_inputFetchAhead && input.playing)
+        {
+            const uint32_t blocks = input.samples / 256u, block = input.position / 256u;
+            input.heldPlaying = 0u;
+            fetchInput(group, block, 0u);
+            if (loop || block + 1u < blocks)
+                fetchInput(group, (block + 1u) % blocks, 1u);
+        }
+    }
+    void Mixer::fetchInput(int group, uint32_t block, uint32_t slot)
+    {
+        Input &input = m_groups[group].input;
+        std::memcpy(input.held[slot], input.memory + block * 1024u, 1024u);
+        const uint32_t blocks = input.samples / 256u;
+        const bool first = input.loop && block + 1u == blocks / 2u, last = block + 1u == blocks;
+        if (!first && !last)
+            return;
+        ++m_stats.halves;
+        if (m_inputHalf)
+            m_inputHalf(group, last ? 1 : 0);
+    }
+    void Mixer::holdInput(Input &input)
+    {
+        if (!input.playing || !input.memory || input.samples == 0u)
+            return;
+        const uint32_t blocks = input.samples / 256u, block = input.position / 256u;
+        input.heldPlaying = 0u;
+        std::memcpy(input.held[0], input.memory + block * 1024u, 1024u);
+        std::memcpy(input.held[1], input.memory + (block + 1u) % blocks * 1024u, 1024u);
+    }
+    void Mixer::setInputFetchAhead(bool on)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_inputFetchAhead = on;
     }
     void Mixer::stopInput(int group)
     {
@@ -568,7 +602,22 @@ namespace bozo::audio
             if (!in.playing || in.samples == 0u)
                 continue;
             const uint32_t half = in.samples / 2u;
-            const uint32_t left = in.position < half ? half - in.position : in.samples - in.position;
+            uint32_t left = in.position < half ? half - in.position : in.samples - in.position;
+            if (m_inputFetchAhead)
+            {
+                // A half's last block is fetched as the block before it starts playing.
+                const uint32_t blocks = in.samples / 256u;
+                const auto until = [&](uint32_t block)
+                {
+                    const uint32_t at = (block + blocks - 1u) % blocks * 256u;
+                    return at > in.position ? at - in.position : at + in.samples - in.position;
+                };
+                left = until(blocks - 1u);
+                if (in.loop && blocks >= 2u)
+                    left = std::min(left, until(blocks / 2u - 1u));
+                else if (!in.loop)
+                    left = std::min(left, in.samples - in.position); // the end of the pass
+            }
             const uint64_t at = (m_samplesMade + left) * kIopCyclesPerSample;
             if (next == 0u || at < next)
                 next = at;
@@ -884,13 +933,29 @@ namespace bozo::audio
                     const uint32_t at = inputOffsetOf(in.position);
                     for (int side = 0; side < 2; ++side)
                     {
-                        const uint8_t *p = in.memory + at + static_cast<uint32_t>(side) * 512u;
+                        const uint8_t *p = (m_inputFetchAhead ? in.held[in.heldPlaying] + at % 1024u : in.memory + at) +
+                                           static_cast<uint32_t>(side) * 512u;
                         input[side] = mul15(static_cast<int16_t>(static_cast<uint16_t>(p[0] | (p[1] << 8u))), in.volume[side]);
                         inputPeak = std::max(inputPeak, std::abs(static_cast<int>(input[side])));
                     }
                     ++in.position;
                     const uint32_t half = in.samples / 2u;
-                    if (in.position == half || in.position >= in.samples)
+                    if (m_inputFetchAhead)
+                    {
+                        if (in.position >= in.samples)
+                        {
+                            in.position = 0u;
+                            in.playing = in.loop;
+                        }
+                        if (in.playing && in.position % 256u == 0u)
+                        {
+                            const uint32_t blocks = in.samples / 256u, block = in.position / 256u;
+                            in.heldPlaying ^= 1u;
+                            if (in.loop || block + 1u < blocks)
+                                fetchInput(g, (block + 1u) % blocks, in.heldPlaying ^ 1u);
+                        }
+                    }
+                    else if (in.position == half || in.position >= in.samples)
                     {
                         const int which = in.position == half ? 0 : 1;
                         if (in.position >= in.samples)

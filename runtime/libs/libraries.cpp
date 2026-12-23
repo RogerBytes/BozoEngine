@@ -28,6 +28,8 @@ namespace bozo::libs
         const int64_t o = GuestMemory::flatOffset(address, bytes ? bytes : 1);
         if (o < 0)
             throw BadAccess{address, bytes};
+        if (uint8_t *p = rt_.memory.resolve(static_cast<uint32_t>(o), bytes ? bytes : 1))
+            return p;
         return rt_.memory.flat() + o;
     }
 
@@ -64,7 +66,9 @@ namespace bozo::libs
         const int64_t o = GuestMemory::flatOffset(address, bytes ? bytes : 1);
         if (o < 0)
             throw BadAccess{address, bytes};
-        uint8_t *p = rt_.memory.flat() + o;
+        uint8_t *p = rt_.memory.resolve(static_cast<uint32_t>(o), bytes ? bytes : 1);
+        if (!p)
+            p = rt_.memory.flat() + o;
         if (journal_ && bytes)
         {
             journal_->entries.push_back({static_cast<uint32_t>(o), bytes, journal_->old.size()});

@@ -75,6 +75,46 @@ if(MINGW)
   target_link_options(bozo-runtime-tests PRIVATE -static)
 endif()
 add_test(NAME runtime COMMAND bozo-runtime-tests)
+
+# Shared decomp signatures (runtime/decomp/bind.cpp): masking, references and binding on hand-made MIPS code. With
+# -DBOZO_TEST_ELF=<a game's executable>, also its known library functions (TMB's), and every function hashed by both
+# bind.cpp and tools/decomp_sig.py (the same hashes).
+add_executable(bozo-decomp-sig-tests decomp/decomp_sig_tests.cpp)
+target_link_libraries(bozo-decomp-sig-tests PRIVATE bozo_decomp)
+if(MINGW)
+  target_link_options(bozo-decomp-sig-tests PRIVATE -static)
+endif()
+add_test(NAME decomp_sig COMMAND bozo-decomp-sig-tests)
+if(BOZO_TEST_ELF)
+  add_test(NAME decomp_sig_elf COMMAND bozo-decomp-sig-tests ${BOZO_TEST_ELF})
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME decomp_sig_python
+      COMMAND ${CMAKE_COMMAND} -DPYTHON=${Python3_EXECUTABLE} -DTOOL=${PROJECT_SOURCE_DIR}/tools/decomp_sig.py
+              -DTEST=$<TARGET_FILE:bozo-decomp-sig-tests> -DELF=${BOZO_TEST_ELF} -DOUT=${CMAKE_CURRENT_BINARY_DIR}
+              -P ${CMAKE_CURRENT_SOURCE_DIR}/decomp/compare_sig.cmake)
+  endif()
+endif()
+# The shared decomp library (runtime/decomp/lib/): its registry; with -DBOZO_TEST_ELF=<TMB's SCUS_971.01>, every
+# routine written from TMB bound in TMB's ELF with its reference kinds and run through checkFollowsTable
+# (decomp/shared_check.h); with -DBOZO_TEST_ELF_DC=<DC's SCUS_971.11>, the same for the routines written from DC, and
+# the count bound in BOZO_TEST_ELF (TMB's).
+add_executable(bozo-decomp-lib-tests decomp/decomp_lib_tests.cpp $<TARGET_OBJECTS:bozo_decomp_lib>)
+target_link_libraries(bozo-decomp-lib-tests PRIVATE bozo_decomp)
+target_compile_options(bozo-decomp-lib-tests PRIVATE -fno-strict-aliasing)
+target_compile_definitions(bozo-decomp-lib-tests PRIVATE BOZO_DECOMP_LIB_DIR="${PROJECT_SOURCE_DIR}/runtime/decomp/lib")
+if(MINGW)
+  target_link_options(bozo-decomp-lib-tests PRIVATE -static)
+endif()
+add_test(NAME decomp_lib COMMAND bozo-decomp-lib-tests)
+if(BOZO_TEST_ELF)
+  add_test(NAME decomp_lib_tmb COMMAND bozo-decomp-lib-tests --tmb ${BOZO_TEST_ELF})
+  set_tests_properties(decomp_lib_tmb PROPERTIES TIMEOUT 3600)
+endif()
+if(BOZO_TEST_ELF_DC)
+  add_test(NAME decomp_lib_dc COMMAND bozo-decomp-lib-tests ${BOZO_TEST_ELF_DC} ${BOZO_TEST_ELF})
+  set_tests_properties(decomp_lib_dc PROPERTIES TIMEOUT 3600)
+endif()
 add_executable(bozo-vu0-simd-tests runtime/vu0_simd_tests.cpp)
 target_link_libraries(bozo-vu0-simd-tests PRIVATE bozo_runtime_core)
 if(MINGW)
@@ -157,6 +197,13 @@ if(MINGW)
 endif()
 add_test(NAME kept_stacks COMMAND bozo-kept-stack-tests)
 set_tests_properties(kept_stacks PROPERTIES TIMEOUT 10)
+add_executable(bozo-host-clock-tests runtime/host_clock_tests.cpp)
+target_link_libraries(bozo-host-clock-tests PRIVATE bozo_runtime_core)
+if(MINGW)
+  target_link_options(bozo-host-clock-tests PRIVATE -static)
+endif()
+add_test(NAME host_clock COMMAND bozo-host-clock-tests)
+
 add_executable(bozo-deadline-tests runtime/deadline_tests.cpp)
 target_link_libraries(bozo-deadline-tests PRIVATE bozo_runtime_core)
 if(MINGW)
@@ -367,6 +414,31 @@ if(BOZO_APP)
     target_link_options(bozo-settings-nav-tests PRIVATE -static)
   endif()
   add_test(NAME app_settings_nav COMMAND bozo-settings-nav-tests)
+  add_executable(bozo-settings-focus-tests app/settings_focus_tests.cpp)
+  target_link_libraries(bozo-settings-focus-tests PRIVATE bozo_app)
+  if(MINGW)
+    target_link_options(bozo-settings-focus-tests PRIVATE -static)
+  endif()
+  add_test(NAME app_settings_focus COMMAND bozo-settings-focus-tests)
+  add_executable(bozo-observe-tests app/observe_tests.cpp)
+  target_link_libraries(bozo-observe-tests PRIVATE bozo_observe)
+  if(MINGW)
+    target_link_options(bozo-observe-tests PRIVATE -static)
+  endif()
+  add_test(NAME app_observe COMMAND bozo-observe-tests)
+  add_executable(bozo-input-defaults-tests app/input_defaults_tests.cpp)
+  target_link_libraries(bozo-input-defaults-tests PRIVATE bozo_app)
+  if(MINGW)
+    target_link_options(bozo-input-defaults-tests PRIVATE -static)
+  endif()
+  add_test(NAME app_input_defaults COMMAND bozo-input-defaults-tests)
+  add_test(NAME app_input_defaults_existing COMMAND bozo-input-defaults-tests existing)
+  add_executable(bozo-input-hold-tests app/input_hold_tests.cpp)
+  target_link_libraries(bozo-input-hold-tests PRIVATE bozo_app SDL3::SDL3-static)
+  if(MINGW)
+    target_link_options(bozo-input-hold-tests PRIVATE -static)
+  endif()
+  add_test(NAME app_input_hold COMMAND bozo-input-hold-tests)
 
   add_executable(bozo-render-target-tests render/render_targets_tests.cpp)
   target_link_libraries(bozo-render-target-tests PRIVATE bozo_render SDL3::SDL3-static)
@@ -778,7 +850,8 @@ set_tests_properties(net PROPERTIES TIMEOUT 120)
 
 # Online co-op end to end: two headless instances of a tiny test program (net/loopback_fixture.py, recompiled here) on the
 # free host, one hosting and one joining over UDP on 127.0.0.1, each fed its own scripted pad, must end on identical EE RAM;
-# also over a lossy link, with a deliberate desync (found and repaired) and a guest of another build (refused).
+# also over a lossy link, with a deliberate desync (found and repaired) and a guest of another build (refused, told
+# why while its game runs, and free to join again).
 set(net_gen "${CMAKE_CURRENT_BINARY_DIR}/net_gen")
 add_custom_command(
   OUTPUT "${net_gen}/netguest_000.cpp" "${net_gen}/netguest_table.cpp" "${net_gen}/netguest_functions.h" "${net_gen}/guest.elf"

@@ -475,6 +475,84 @@ static void testPortStream()
     m.setPortStream(nullptr);
 }
 
+// A driver that refills its ring one half ahead (Irem's IREMSND, its semaphore one signal ahead), shortly after each
+// half's signal: with the input fetched ahead every sample it streams is heard in order; without, the first samples of
+// each half are the ring's old ones.
+static int staleInputSamples(bool ahead)
+{
+    constexpr uint32_t kRing = 4096u, kHalf = kRing / 2u, kDelay = 2000u, kFrames = 512u * 20u;
+    static uint8_t ring[kRing];
+    Mixer m;
+    m.setInputFetchAhead(ahead);
+    m.setMasterVolume(1, 0, 0x3FFF);
+    m.setMasterVolume(1, 1, 0x3FFF);
+    // Half n of the stream holds the value 100 + n everywhere: a stale sample is an earlier half's.
+    const auto fill = [&](uint32_t half, uint32_t n)
+    {
+        for (uint32_t i = 0; i < kHalf; i += 2u)
+        {
+            const uint32_t value = 2000u + 200u * n;
+            ring[half * kHalf + i] = static_cast<uint8_t>(value);
+            ring[half * kHalf + i + 1u] = static_cast<uint8_t>(value >> 8u);
+        }
+    };
+    std::vector<uint64_t> due;
+    uint64_t now = 0u;
+    m.setInputHalfCallback([&](int, int) { due.push_back(now + kDelay); });
+    m.setClocked(true);
+    m.advanceTo(0);
+    fill(0u, 0u);
+    fill(1u, 1u);
+    m.startInput(1, ring, kRing, 0u, true);
+    fill(0u, 2u); // the signal the driver was ahead by
+    uint32_t next = 3u;
+    std::vector<int16_t> heard;
+    int16_t out[2 * 512];
+    while (now < static_cast<uint64_t>(kFrames) * Mixer::kIopCyclesPerSample)
+    {
+        uint64_t to = m.nextInputHalfCycle();
+        if (!due.empty() && due.front() < to)
+            to = due.front();
+        now = to;
+        m.advanceTo(now);
+        for (size_t got; (got = m.take(out, 512)) != 0;)
+            heard.insert(heard.end(), out, out + got * 2u);
+        while (!due.empty() && due.front() <= now)
+        {
+            due.erase(due.begin());
+            fill(next % 2u, next);
+            ++next;
+        }
+    }
+    int stale = 0;
+    for (size_t i = 2u; i + 1u < heard.size(); i += 2u)
+        stale += heard[i] < heard[i - 2u];
+    return stale;
+}
+
+static void testInputFetchAhead()
+{
+    eq("input fetched ahead: a half refilled before it plays is heard whole", staleInputSamples(true), 0);
+    eq("input read as it plays: old samples at the halves", staleInputSamples(false) > 0, 1);
+    // One pass, not looping: one signal, at its end's fetch; it still plays to its last sample.
+    std::vector<uint8_t> memory(4096u);
+    Mixer m;
+    m.setInputFetchAhead(true);
+    int signals = 0;
+    m.setInputHalfCallback([&](int, int half) { signals += half == 1 ? 1 : 100; });
+    m.setClocked(true);
+    m.advanceTo(0);
+    m.startInput(0, memory.data(), 4096u, 0u, false);
+    m.advanceTo(512u * Mixer::kIopCyclesPerSample - 1u);
+    eq("one pass: no signal before its last fetch", signals, 0);
+    m.advanceTo(1023u * Mixer::kIopCyclesPerSample);
+    eq("one pass: one signal", signals, 1);
+    eq("one pass: still playing", m.inputPlaying(0), 1);
+    m.advanceTo(1024u * Mixer::kIopCyclesPerSample);
+    eq("one pass: over", m.inputPlaying(0), 0);
+    eq("one pass: no other signal", signals, 1);
+}
+
 static void testGaussian()
 {
     // Off unless a port asks; four samples of 0x7000 at the fraction 0: 4807, 22963, 4871 and -1 (the table's 0xFF,
@@ -498,6 +576,7 @@ static void testGaussian()
 int main()
 {
     testPortStream();
+    testInputFetchAhead();
     testAttack();
     testEnd(false);
     testEnd(true);

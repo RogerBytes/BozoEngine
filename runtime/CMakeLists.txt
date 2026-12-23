@@ -13,6 +13,34 @@ add_library(bozo_runtime_core STATIC
 target_link_libraries(bozo_runtime_core PUBLIC bozo_runtime_headers)
 target_compile_options(bozo_runtime_core PRIVATE -Wall -Wextra)
 
+# Shared decomp routines (bozo/decomp/, docs/specs/shared-decomp.md): masked signatures, the reference decoder and the
+# binder a port's decomp core uses. Header-only beyond bind.cpp; the routines themselves (decomp/lib/) are an OBJECT
+# library, so that their static registrations are linked in (a static library would drop them).
+add_library(bozo_decomp STATIC
+  decomp/bind.cpp)
+target_link_libraries(bozo_decomp PUBLIC bozo_runtime_headers)
+target_compile_options(bozo_decomp PRIVATE -Wall -Wextra)
+
+add_library(bozo_decomp_lib OBJECT
+  decomp/lib/clib.cpp
+  decomp/lib/sdk_2110.cpp
+  decomp/lib/cxxrt_cw.cpp
+  decomp/lib/libvu0.cpp
+  # step 3: written from TMB's code
+  decomp/lib/sdk_libmpeg.cpp
+  decomp/lib/sdk_libipu.cpp
+  decomp/lib/sdk_liblgdev.cpp
+  decomp/lib/sdk_libcdvd.cpp
+  decomp/lib/sdk_libpad.cpp
+  decomp/lib/sdk_libkernel.cpp
+  decomp/lib/cxxrt_gcc.cpp
+  decomp/lib/stl_gcc.cpp
+  decomp/lib/libgcc2.cpp
+  decomp/lib/newlib.cpp)
+target_link_libraries(bozo_decomp_lib PUBLIC bozo_decomp)
+target_compile_options(bozo_decomp_lib PRIVATE -Wall -Wextra -Wno-unused-label -Wno-unused-variable
+  -Wno-unused-function -ffp-contract=off -fno-strict-aliasing)
+
 # The native sound mixer and libsd at its API (bozo/audio/, docs/specs/libraries.md section 15.14). The interpolation
 # computes in single precision, never fused (the samples must stay the reference's).
 add_library(bozo_audio STATIC
@@ -23,7 +51,7 @@ add_library(bozo_audio STATIC
   audio/wav.cpp)
 target_include_directories(bozo_audio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(bozo_audio PUBLIC bozo_runtime_core) # save states' archive (audio_state.cpp)
-target_compile_options(bozo_audio PRIVATE -Wall -Wextra -ffp-contract=off)
+target_compile_options(bozo_audio PRIVATE -Wall -Wextra -ffp-contract=off -fno-strict-aliasing)
 
 # The native libraries (bozo/libs/, docs/specs/libraries.md): the game's library calls answered natively.
 add_library(bozo_libs STATIC
@@ -160,6 +188,13 @@ target_include_directories(bozo_profiler PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/incl
 target_compile_options(bozo_profiler PRIVATE -Wall -Wextra)
 target_link_libraries(bozo_profiler PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 
+# Mods' hooks (bozo/app/observe.h): the engine's events, the settings window's focus, the pads before the game reads
+# them. No SDL3: a port's runtime and a headless program link it too; bozo_ui and bozo_app bring it.
+add_library(bozo_observe STATIC app/observe.cpp)
+target_include_directories(bozo_observe PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_options(bozo_observe PRIVATE -Wall -Wextra)
+target_link_libraries(bozo_observe PUBLIC Threads::Threads)
+
 # The real-time platform layer (bozo/app/: window.h, device_pad.h, input_bindings.h, app.h, png.h) on SDL3, static,
 # pinned to release 3.4.20 (zlib licence). Downloaded at configure unless FETCHCONTENT_SOURCE_DIR_SDL3 names a source
 # tree of that release.
@@ -201,6 +236,7 @@ if(BOZO_APP)
     ${imgui_SOURCE_DIR}/imgui_demo.cpp)
   target_include_directories(bozo_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${imgui_SOURCE_DIR})
   target_compile_definitions(bozo_ui PUBLIC BOZO_SETTINGS_UI IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+  target_link_libraries(bozo_ui PUBLIC bozo_observe)
 
   add_library(bozo_app STATIC
     app/window.cpp
@@ -221,7 +257,7 @@ if(BOZO_APP)
   target_link_libraries(bozo_netplay_ui PUBLIC bozo_netplay bozo_ui)
   target_compile_options(bozo_netplay_ui PRIVATE -Wall -Wextra)
   target_include_directories(bozo_app PRIVATE ${imgui_SOURCE_DIR}/backends)
-  target_link_libraries(bozo_app PUBLIC bozo_render bozo_libs bozo_ui bozo_profiler SDL3::SDL3-static)
+  target_link_libraries(bozo_app PUBLIC bozo_render bozo_libs bozo_ui bozo_profiler bozo_observe SDL3::SDL3-static)
   target_compile_options(bozo_app PRIVATE -Wall -Wextra)
   set_source_files_properties(${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
                               ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp PROPERTIES COMPILE_OPTIONS "-w")

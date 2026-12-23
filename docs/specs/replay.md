@@ -62,7 +62,14 @@ What the replay runs on, split into what phase 2 keeps and what only the replay 
 - `GuestMemory`: one host block laid out as the capture's flat space: RAM (32 MB), the scratchpad (16 KB), VU0 data
   memory (4 KB). `bozo_memory_slow` maps RAM through KSEG0, KSEG1 and the EE's uncached views (0x20000000,
   0x30000000), the scratchpad (0x70000000) and VU0 data (0x11004000); any other address has no memory and goes to the
-  services as I/O.
+  services as I/O. A port may set a resolver (`setResolver`): for a flat offset and a size, where those bytes live
+  while its game's data is outside the block (a decompilation's native state), else nullptr. The libraries' guest
+  accessors (`libs::Guest`'s reads, writes and strings) ask it first, so an engine service (a SIF RPC's buffers, the
+  libc and libm results written through a pointer) reaches the data where it is, as does `hostPointer` (the kernel's
+  parameter blocks, the generated code's slow path, the IOP libraries' copies); a journal (`libs::Guest::Journal`)
+  still records flat offsets. What reads or writes all of memory goes through `visit` (a host page at a time, each
+  from where it lives): the records' RAM hash, netplay's memory hash and save states' memory section, so the bytes
+  hashed and saved are the same wherever they live (`hash::Xxh64` hashes them in pieces, to the same value).
 - `FunctionTable`: the generated table and the override table (sorted, looked up first). An override runs with
   `ctx->pc` = the address it was reached at, so one native function can serve several addresses.
 - COP0 Status: `ei`/`di` set and clear Status.EIE (bit 16); `mfc0`/`mtc0` 12 read and write it. Other COP0 registers

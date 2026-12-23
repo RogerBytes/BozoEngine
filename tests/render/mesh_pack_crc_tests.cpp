@@ -41,6 +41,17 @@ int main()
                 ++failures;
             }
         }
+    // In pieces: each piece continues the CRC of the ones before.
+    for (size_t split = 0; split <= sizeof(buffer); ++split)
+    {
+        const uint32_t got = bozo::render::packs::crc32(buffer + split, sizeof(buffer) - split, bozo::render::packs::crc32(buffer, split));
+        const uint32_t want = reference(buffer, sizeof(buffer));
+        if (got != want)
+        {
+            std::printf("FAIL split at %zu: 0x%08x, expected 0x%08x\n", split, got, want);
+            ++failures;
+        }
+    }
     if (failures)
         return 1;
     std::printf("mesh pack crc32: all tests passed\n");

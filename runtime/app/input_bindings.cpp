@@ -155,6 +155,12 @@ namespace bozo::app::input
         std::atomic<float> g_stickDeadZone{0.1f};
         Config g_config;
         bool g_loaded = false;
+        struct SettingsHold
+        {
+            uint64_t since = 0; // SDL_GetTicks + 1 when Select + R3 went down; 0: up
+            bool fired = false; // until both are up: no second time, and nothing of the gamepad to the game
+        };
+        SettingsHold g_settingsHold[kPlayers];
 
         Binding key(int code) { return {Source::Key, code, 1}; }
         Binding pad(int code) { return {Source::GamepadButton, code, 1}; }
@@ -228,7 +234,7 @@ namespace bozo::app::input
                 return;
             std::string line;
             int player = -1;
-            bool mouse = false;
+            bool mouse = false, window = false;
             bool cleared[kPlayers][ActionCount] = {};
             bool seen[kPlayers] = {};
             while (std::getline(file, line))
@@ -248,6 +254,7 @@ namespace bozo::app::input
                     if (player >= 0)
                         seen[player] = true;
                     mouse = section == "mouse";
+                    window = section == "window";
                     continue;
                 }
                 const size_t equal = line.find('=');
@@ -264,6 +271,8 @@ namespace bozo::app::input
                         g_config.mouse.capture = value == "true" || value == "1";
                     continue;
                 }
+                if (window && name == "hold_settings")
+                    g_config.holdSettings = value == "true" || value == "1";
                 if (player < 0)
                     continue;
                 Profile &profile = g_config.players[player];
@@ -313,12 +322,45 @@ namespace bozo::app::input
                 }
         }
 
+        bool writeConfig()
+        {
+            std::ofstream file(configPath(), std::ios::trunc);
+            if (!file)
+                return false;
+            file << "# PS2 pad bindings (the Controls window, F2, writes this file). One line per PS2 button or stick\n"
+                    "# direction, any number of bindings separated by commas: key:<KEY>, pad:<BUTTON>, axis:<AXIS>+ or -,\n"
+                    "# mouse:<BUTTON>, wheel:UP / wheel:DOWN, mousemove:X+ / X- / Y+ / Y-. An empty line unbinds.\n";
+            for (int player = 0; player < kPlayers; ++player)
+            {
+                const Profile &profile = g_config.players[player];
+                file << "\n[player" << (player + 1) << "]\ngamepad = "
+                     << (profile.gamepad < 0 ? std::string("auto") : std::to_string(profile.gamepad)) << "\nrumble = "
+                     << profile.rumble << "\n";
+                for (int action = 0; action < ActionCount; ++action)
+                {
+                    file << kActionNames[action] << " =";
+                    for (size_t i = 0; i < profile.actions[action].size(); ++i)
+                        file << (i ? ", " : " ") << bindingName(profile.actions[action][i]);
+                    file << "\n";
+                }
+            }
+            file << "\n[mouse]\nsensitivity = " << g_config.mouse.sensitivity << "\ninvert_y = "
+                 << (g_config.mouse.invertY ? "true" : "false") << "\ncapture = " << (g_config.mouse.capture ? "true" : "false") << "\n"
+                 << "\n[window]\nhold_settings = " << (g_config.holdSettings ? "true" : "false") << "\n";
+            return static_cast<bool>(file);
+        }
+
         void ensureLoaded()
         {
             if (!g_loaded)
             {
                 g_loaded = true;
+                const std::filesystem::path path = configPath();
+                std::error_code error;
+                const bool missing = !std::filesystem::exists(path, error) && !error;
                 load();
+                if (missing && path.has_parent_path() && writeConfig())
+                    std::fprintf(stderr, "[input] %s: the default bindings written\n", path.string().c_str());
             }
         }
 
@@ -414,29 +456,7 @@ namespace bozo::app::input
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         ensureLoaded();
-        std::ofstream file(configPath(), std::ios::trunc);
-        if (!file)
-            return false;
-        file << "# PS2 pad bindings (the Controls window, F2, writes this file). One line per PS2 button or stick\n"
-                "# direction, any number of bindings separated by commas: key:<KEY>, pad:<BUTTON>, axis:<AXIS>+ or -,\n"
-                "# mouse:<BUTTON>, wheel:UP / wheel:DOWN, mousemove:X+ / X- / Y+ / Y-. An empty line unbinds.\n";
-        for (int player = 0; player < kPlayers; ++player)
-        {
-            const Profile &profile = g_config.players[player];
-            file << "\n[player" << (player + 1) << "]\ngamepad = "
-                 << (profile.gamepad < 0 ? std::string("auto") : std::to_string(profile.gamepad)) << "\nrumble = "
-                 << profile.rumble << "\n";
-            for (int action = 0; action < ActionCount; ++action)
-            {
-                file << kActionNames[action] << " =";
-                for (size_t i = 0; i < profile.actions[action].size(); ++i)
-                    file << (i ? ", " : " ") << bindingName(profile.actions[action][i]);
-                file << "\n";
-            }
-        }
-        file << "\n[mouse]\nsensitivity = " << g_config.mouse.sensitivity << "\ninvert_y = "
-             << (g_config.mouse.invertY ? "true" : "false") << "\ncapture = " << (g_config.mouse.capture ? "true" : "false") << "\n";
-        return static_cast<bool>(file);
+        return writeConfig();
     }
 
     uint32_t windowActions(int player, const Devices &devices, SDL_Gamepad *gamepad)
@@ -450,7 +470,31 @@ namespace bozo::app::input
             for (const Binding &binding : profile.actions[action])
                 if (strength(binding, devices, gamepad) > 0.5f)
                     held |= 1u << (action - kFirstWindowAction);
+        SettingsHold &hold = g_settingsHold[player];
+        const bool select = gamepad && SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_BACK);
+        const bool r3 = gamepad && SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+        if (!select && !r3)
+            hold.fired = false;
+        if (g_config.holdSettings && select && r3 && !hold.fired)
+        {
+            const uint64_t now = SDL_GetTicks() + 1;
+            if (hold.since == 0)
+                hold.since = now;
+            if (now - hold.since >= kHoldSettingsMs)
+            {
+                hold = {0, true};
+                held |= 1u << (SettingsWindow - kFirstWindowAction);
+            }
+        }
+        else
+            hold.since = 0;
         return held;
+    }
+
+    void windowActionsAway(int player)
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_settingsHold[std::clamp(player, 0, kPlayers - 1)].since = 0;
     }
 
     libs::PadInputState padState(int player, const Devices &devices, SDL_Gamepad *gamepad)
@@ -460,6 +504,8 @@ namespace bozo::app::input
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             ensureLoaded();
+            if (g_settingsHold[player].fired)
+                gamepad = nullptr;
             const Profile &profile = g_config.players[player];
             for (int action = 0; action < ActionCount; ++action)
                 for (const Binding &binding : profile.actions[action])
