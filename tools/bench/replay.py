@@ -1383,8 +1383,13 @@ def auto_after_cause(args, game, lines):
                         base + ['--cause', f'{root:x}@{frame}', '--without-timer', without, '--cause-no-auto'], lines,
                         f'the phase word 0x{root:x}: where it first went apart, timers {without} not given')
             return
-        # (22/12, Harry: no disguised tolerance) the words apart in this run up to the frame, for the timer's check:
-        # a word given as a timer that makes any other word go apart is a value of the game, not a time counter
+        # (23/12, Harry: choice B, nothing given) a time root is never kept as a timer: when each side set it, and
+        # what made the port's writer run then, followed (--cause-when)
+        _auto_queue(f'0-cause-when-{root:x}-{frame}.cmd',
+                    _auto_base(drop=('--cause-when', '--dumps', '--resume-at')) +
+                    ['--cause-when', f'{root:x}@{frame}', '--resume-at', str(max(0, frame - 300))], lines,
+                    f'0x{root:x} a time root: when each side set it, and why (never given as a timer)')
+        return
         before = sorted({a for f, a in DIFF_SEEN if f <= frame + 1})
         _auto_queue(f'0-auto-timer-{root:x}-{frame}.cmd',
                     base + ['--until', str(frame + 1), '--give-words', f'{root:x}', '--auto-check', f'{addr:x}@{frame}',
@@ -1471,12 +1476,16 @@ def auto_check(args, game, lines):
         path = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'auto_timers.txt')
         try:
             have = open(path, encoding='utf-8').read() if os.path.isfile(path) else ''
-            if f'timer 0x{int(given[0], 16):x} ' not in have:
+            if False and f'timer 0x{int(given[0], 16):x} ' not in have:  # (23/12, Harry: choice B) never written
                 with open(path, 'a', encoding='utf-8') as fh:
                     fh.write(f'timer 0x{int(given[0], 16):x} 0x4 found-by-the-bench {datetime.date.today()} '
                              f'(0x{addr:x} at {frame} the same once given)\n')
-            lines.append(f'AUTO: RESULT: 0x{given[0]} a time counter (given, 0x{addr:x} at {frame} the same): kept '
-                         f'as a timer ({os.path.basename(path)})')
+            lines.append(f'AUTO: RESULT: 0x{given[0]} a time counter (given, 0x{addr:x} at {frame} the same): not kept '
+                         f'(nothing given), when each side set it followed')
+            _auto_queue(f'0-cause-when-{int(given[0], 16):x}-{frame}.cmd',
+                        _auto_base(drop=('--cause-when', '--dumps', '--resume-at', '--give-words', '--auto-base-diffs')) +
+                        ['--cause-when', f'{int(given[0], 16):x}@{frame}', '--resume-at', str(max(0, frame - 300))],
+                        lines, f'0x{given[0]}: when each side set it, and why')
         except OSError as e:
             lines.append(f'AUTO: auto_timers.txt not written ({e})')
         return
@@ -7830,7 +7839,8 @@ def main():
     if not NO_TOLERANCE or not getattr(args, 'no_sync_timers', False):
         # (21/12, A125: the timers found by the bench left out of the runs without tolerance, the chain finding them
         # again and again) given with the others
-        timer_blocks += load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'auto_timers.txt'))
+        # (23/12, Harry: choice B) the bench's own timers no longer given (auto_timers.txt emptied, never written)
+        pass
     if getattr(args, 'without_timer', None):
         # (22/12) --without-timer ADDR,...: timers not given in this run (a test of whether a timer the bench kept
         # changes PCSX2's game: a word of its logic, not a time counter)
