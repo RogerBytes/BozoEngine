@@ -1088,7 +1088,7 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
     has_reads = False
     seq, cur, found, first_any = [], [], None, None
     if wlog and os.path.isfile(wlog):
-        for ln in open(wlog, errors='replace'):
+        for ln in _watch_lines(wlog):
             m = re.match(r'frame (\d+) (store|load) 0x([0-9a-f]+) ra 0x[0-9a-f]+ watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) '
                          r'size (\d+) value 0x([0-9a-f]+)((?: [0-9a-f]{8})*)', ln)
             if not m:
@@ -1310,6 +1310,23 @@ def queue_earlier_cause(args, addr, frame, lines):
                      f'first, by itself (queue/{first_name}), then 0x{addr:x} again (queue/{then_name})')
     except OSError:
         pass
+
+
+def _watch_lines(path):
+    """(23/12) PCSX2's watch log line by line, its "frame F repeat N of the load at PC" lines (a load read again unchanged
+    by the same instruction in the frame, written once by the bench's PCSX2 since 56aa609) given back as the N lines."""
+    last = None
+    with open(path, errors='replace') as fh:
+        for ln in fh:
+            m = re.match(r'frame \d+ repeat (\d+) of the load at', ln)
+            if m:
+                if last is not None:
+                    for _ in range(int(m.group(1))):
+                        yield last
+                continue
+            if ' load 0x' in ln:
+                last = ln
+            yield ln
 
 
 def _one_per_block(words, gap=0x40):
@@ -1636,7 +1653,7 @@ def cause_when(args, game, script_path, lines, pcsx2_run, port_run):
     mine = []
     wlog = getattr(args, '_pcsx2_watch_log', None)
     if wlog and os.path.isfile(wlog):
-        for ln in open(wlog, errors='replace'):
+        for ln in _watch_lines(wlog):
             m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) size '
                          r'(\d+) value 0x([0-9a-f]+)((?: [0-9a-f]{8})*)', ln)
             if m and int(m.group(4), 16) <= a4 < int(m.group(4), 16) + int(m.group(5)):
@@ -1772,7 +1789,7 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
     vs_ = getattr(args, '_spr_vsync', None) or (getattr(args, '_vsync_at', None) or {}).get(frame)
     by_vs = collections.defaultdict(list)
     if wlog and os.path.isfile(wlog) and vs_ is not None:
-        for ln in open(wlog, errors='replace'):
+        for ln in _watch_lines(wlog):
             m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) size '
                          r'(\d+) value 0x([0-9a-f]+)((?: [0-9a-f]{8})*)', ln)
             if m and int(m.group(4), 16) <= addr < int(m.group(4), 16) + int(m.group(5)):
@@ -2104,7 +2121,7 @@ def spr_loads_beside(args, fn, frame, lines):
         lines.append('CAUSE: CHECK: the scratchpad loads not set side by side (a watch log missing)')
         return
     mine = collections.defaultdict(list)
-    for ln in open(wlog, errors='replace'):
+    for ln in _watch_lines(wlog):
         m = re.match(r'frame (\d+) load 0x([0-9a-f]+) ra 0x[0-9a-f]+ watch 0x[0-9a-f]+ addr 0x(70[0-9a-f]{6}) size (\d+) '
                      r'value 0x([0-9a-f]+)((?: [0-9a-f]{8})*)', ln)
         if m and fn <= int(m.group(2), 16) < fn + 0x400:
@@ -2504,7 +2521,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         import collections
         by = collections.Counter()
         last = {}
-        for ln in open(wlog, errors='replace'):
+        for ln in _watch_lines(wlog):
             m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+)', ln)
             if ' load 0x' in ln[:30]:
                 continue
@@ -2517,7 +2534,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 by[k] += 1
                 last[k] = int(m.group(1))
         at = collections.defaultdict(list)
-        for ln in open(wlog, errors='replace'):
+        for ln in _watch_lines(wlog):
             m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x[0-9a-f]+ watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) size (\d+)'
                          r' value 0x([0-9a-f]+)', ln)
             if m:
@@ -2532,7 +2549,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         dmas = collections.Counter()
         dma_last = {}
         spr_src = collections.Counter()
-        for ln in open(wlog, errors='replace'):
+        for ln in _watch_lines(wlog):
             m = re.match(r'frame (\d+) dma (\S+) addr 0x([0-9a-f]+) size (\d+)', ln)
             if m and int(m.group(3), 16) <= t_addr < int(m.group(3), 16) + int(m.group(4)):
                 dmas[m.group(2)] += 1
