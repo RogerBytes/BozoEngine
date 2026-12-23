@@ -7412,6 +7412,8 @@ def main():
                              "\"padkey read\" sets a game's default")
     parser.add_argument('--no-padtable', action='store_true', help="state.txt's padtable not used: the virtual pad (a test)")
     parser.add_argument('--no-phasestate', action='store_true', help="state.txt's phasestate not given (a test)")
+    parser.add_argument('--phasestate', action='store_true',
+                        help="(23/12) state.txt's phasestate given from the port at the fight's start (a test; off by default)")
     parser.add_argument('--phase-first', action='store_true',
                         help="the phase's state given also when PCSX2 got to a phase before the port (a test)")
     parser.add_argument('--no-keep-going', dest='keep_going', action='store_false',
@@ -8009,7 +8011,9 @@ def main():
                                                       'the clock'))
         # The port's whole memory at each frame a phase word changes in the match (state.txt "phasestate"): what
         # PCSX2 is given when it reaches that phase later (check_state)
-        args._phase_state = ([] if getattr(args, 'no_phasestate', False) else
+        # (23/12, Harry's choice B: nothing of the port's given to PCSX2) state.txt's phasestate given only on
+        # --phasestate (a test); by default PCSX2 keeps its own state at the fight's start
+        args._phase_state = ([] if getattr(args, 'no_phasestate', False) or not getattr(args, 'phasestate', False) else
                              load_phase_state(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')))
         args._phase_ram = {}
         phase_frames = set()
