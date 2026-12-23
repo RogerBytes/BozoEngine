@@ -180,6 +180,13 @@ namespace bozo
         const char *e = std::getenv("PS2X_FPU_MUL");
         return !(e && std::strcmp(e, "nearest") == 0);
     }();
+    // (23/12) The FPU's quotients, roots and reciprocal roots (div.s, sqrt.s, rsqrt.s) rounded toward zero, as PCSX2
+    // does with its EE rounding at "Chop / Zero" (the bench: rsqrt.s at 0x102f74, 317 results one unit apart). On by
+    // default; PS2X_FPU_DIV=nearest gives the former rounding to nearest even.
+    inline const bool kFpuDivChop = [] {
+        const char *e = std::getenv("PS2X_FPU_DIV");
+        return !(e && std::strcmp(e, "nearest") == 0);
+    }();
     BOZO_INLINE uint32_t fchop(char op, uint32_t a, uint32_t b, uint32_t fallback)
     {
         uint32_t r;
@@ -221,10 +228,18 @@ namespace bozo
             ctx->fcr31 |= ps2f::kFlagDivZeroSeen;
         if (BOZO_UNLIKELY(kFpuChop))
             return fchop('/', a, b, ps2f::div(a, b, f));
-        return ps2f::div(a, b, f);
+        return kFpuDivChop ? ps2f::divChop(a, b, f) : ps2f::div(a, b, f);
     }
-    BOZO_INLINE uint32_t fsqrt(R5900Context *, uint32_t b) { uint32_t f = 0; return ps2f::sqrt(b, f); }
-    BOZO_INLINE uint32_t frsqrt(R5900Context *, uint32_t a, uint32_t b) { uint32_t f = 0; return ps2f::rsqrt(a, b, f); }
+    BOZO_INLINE uint32_t fsqrt(R5900Context *, uint32_t b)
+    {
+        uint32_t f = 0;
+        return kFpuDivChop ? ps2f::sqrtChop(b, f) : ps2f::sqrt(b, f);
+    }
+    BOZO_INLINE uint32_t frsqrt(R5900Context *, uint32_t a, uint32_t b)
+    {
+        uint32_t f = 0;
+        return kFpuDivChop ? ps2f::rsqrtChop(a, b, f) : ps2f::rsqrt(a, b, f);
+    }
     // Accumulator forms: madd = acc + a*b, msub = acc - a*b: the product rounded first, then the FPU's sum (Q6; TMB
     // has none of them, unchecked).
     BOZO_INLINE uint32_t fmadd(R5900Context *, uint32_t acc, uint32_t a, uint32_t b)

@@ -8,6 +8,7 @@ the port computes these operations as PCSX2 does: a value apart then comes from 
 
 Run alone: arith_check.py TRACE [--game NAME] [--local INCLUDE_DIR] (--local: built here with g++, for a test)."""
 import os
+import collections
 import re
 import subprocess
 import sys
@@ -218,7 +219,13 @@ def check(path, game=None, local=None, limit=8):
              f'{n} result(s) checked, {k} apart'
              + (': the port computes these operations as PCSX2 does; a value apart comes from the inputs' if not k
                 else ': the port\'s arithmetic differs here (the engine to fix)')]
-    lines += ['    ' + x for x in out.splitlines() if x.startswith('APART')][:limit]
+    ap = [x for x in out.splitlines() if x.startswith('APART')]
+    if ap:
+        # (23/12, 0-cause-writer-102e40-1389: 317 apart, 8 shown, all rsqrt) every operation apart counted by its pc
+        # and kind, so none is left unseen behind the first lines
+        by = collections.Counter(' '.join(x.split()[2:4]) for x in ap)
+        lines.append('ARITH: apart by pc and operation: ' + ', '.join(f'{k} {n}' for k, n in by.most_common()))
+    lines += ['    ' + x for x in ap][:limit]
     return lines
 
 

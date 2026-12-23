@@ -293,6 +293,65 @@ namespace bozo::ps2f
         return div(a, root, flags);
     }
 
+    // (23/12) The quotient, root and reciprocal root rounded toward zero: PCSX2's way with its EE rounding at
+    // "Chop / Zero" (divss, sqrtss under that MXCSR mode). Found by the bench (0-cause-writer-102e40-1389): rsqrt.s at
+    // 0x102f74 one unit apart from PCSX2 on 317 results, PCSX2's matching a root and a quotient both cut toward zero.
+    inline uint32_t packChop(uint32_t sign, int32_t exp, uint64_t mant, uint32_t extra, uint32_t &flags)
+    {
+        return pack(sign, exp, static_cast<uint32_t>(mant >> extra), flags);
+    }
+    inline uint32_t divChop(uint32_t a, uint32_t b, uint32_t &flags)
+    {
+        const uint32_t sign = (a ^ b) & kSign;
+        if (isZero(b))
+        {
+            flags |= isZero(a) ? (kFlagI | kFlagSI) : (kFlagD | kFlagSD);
+            return sign | kMax;
+        }
+        if (isZero(a))
+            return sign;
+        const uint64_t n = static_cast<uint64_t>(mantOf(a)) << 26;
+        const uint64_t q = n / mantOf(b); // 2^25 < q < 2^27
+        const int32_t e = static_cast<int32_t>(expOf(a)) - static_cast<int32_t>(expOf(b)) + 127;
+        if (q >> 26)
+            return packChop(sign, e, q, 3, flags);
+        return packChop(sign, e - 1, q, 2, flags);
+    }
+    inline uint32_t sqrtChop(uint32_t x, uint32_t &flags)
+    {
+        if (isZero(x))
+            return 0;
+        if (x & kSign)
+            flags |= kFlagI | kFlagSI;
+        int32_t e = static_cast<int32_t>(expOf(x)) - 127;
+        uint64_t m = mantOf(x);
+        if (e & 1)
+        {
+            m <<= 1;
+            --e;
+        }
+        const uint64_t n = m << 25;
+        uint64_t s = static_cast<uint64_t>(std::sqrt(static_cast<double>(n)));
+        while (s * s > n)
+            --s;
+        while ((s + 1) * (s + 1) <= n)
+            ++s;
+        uint32_t ignored = 0;
+        return packChop(0, e / 2 + 127, s, 1, ignored);
+    }
+    inline uint32_t rsqrtChop(uint32_t a, uint32_t b, uint32_t &flags)
+    {
+        if (isZero(b))
+        {
+            flags |= kFlagD | kFlagSD;
+            return (a & kSign) | kMax;
+        }
+        if (b & kSign)
+            flags |= kFlagI | kFlagSI;
+        uint32_t ignored = 0;
+        return divChop(a, sqrtChop(b & kMax, ignored), flags);
+    }
+
     // Compare as values: zeros (and denormals) are all equal; otherwise sign-magnitude order.
     inline int32_t orderKey(uint32_t x)
     {
