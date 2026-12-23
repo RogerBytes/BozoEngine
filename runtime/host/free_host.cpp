@@ -384,6 +384,14 @@ namespace bozo::host
 
     // ---- Out-calls ---------------------------------------------------------------------------------------------
 
+    void FreeHost::stackSwitched(ee::Dispatcher &, uint64_t &word, bool leaving)
+    {
+        if (leaving)
+            word = std::exchange(insideDepth_, 0u);
+        else
+            insideDepth_ = static_cast<uint32_t>(word);
+    }
+
     void FreeHost::runOverride(R5900Context *ctx, uint32_t target, port::Function fn)
     {
         ++stats_.overrideCalls;
@@ -408,7 +416,7 @@ namespace bozo::host
         d_->markOutcallEnd(ctx);
         // It leaves to the dispatcher when it stopped, when its thread no longer runs, or when it goes on elsewhere than
         // its return address (abi.md section 3: the dispatcher runs the thread on from there).
-        if (deferred || d_->kernel().running() != selfId || pc != ra)
+        if (deferred || d_->kernel().running() != selfId || (pc != ra && !d_->stackKept()))
             d_->stop(ctx, pc);
     }
 
@@ -460,6 +468,8 @@ namespace bozo::host
                 d_->markOutcallEnd(ctx);
                 d_->stop(ctx, target);
             }
+            if (d_->stackKept())
+                libraryCall(*d_, ctx, target); // back on the kept stack: the call again, here
             return;
         }
         const bool blocked = d_->kernel().running() != selfId;

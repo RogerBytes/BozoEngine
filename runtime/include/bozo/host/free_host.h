@@ -169,6 +169,7 @@ namespace bozo::host
         std::function<void(bool ok, const std::string &message)> onStateMessage;
 
         // ee::Host
+        void stackSwitched(ee::Dispatcher &, uint64_t &word, bool leaving) override;
         void libraryCall(ee::Dispatcher &, R5900Context *ctx, uint32_t target) override;
         void vu0Microprogram(ee::Dispatcher &, R5900Context *ctx, uint32_t address) override;
         void ioRead(ee::Dispatcher &, R5900Context *ctx, uint32_t address, uint32_t size, uint64_t value[2]) override;

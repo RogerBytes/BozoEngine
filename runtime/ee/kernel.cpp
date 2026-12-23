@@ -126,6 +126,8 @@ namespace bozo::ee
             f.ctx = R5900Context();
             f.ctx.vu0_q_bits = kOne;
             f.status = kFreshStatus;
+            f.keep = 0;
+            f.stack.reset(); // what waited on it when the thread was ended is gone
             f.last.fill(0);
             f.ran = false;
             f.parkedStack = 0;

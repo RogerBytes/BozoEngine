@@ -299,6 +299,25 @@ A free host's library calls inside an override are made natively as anywhere; a 
 writes itself (`bozo::port::ioRead32` / `ioWrite32`: TMB's frame end restarting T0) is not one of the game's stores
 (it does not complete the IPU's transfer: match1p #14450438).
 
+## 3c. Native code that waits in the middle
+
+Guest code stops by unwinding to the dispatcher: what is under way has to be resumable from the guest context alone.
+Native code that keeps values in C++ locals over a guest call is not. With `Dispatcher::keepStacks` (off by default; set
+before `run()`), the dispatcher's loop runs on host stacks of its own (`bozo/host_stack.h`: fibers on Windows, ucontext
+elsewhere) and native code brackets a guest call with `keepStack(true)` / `keepStack(false)` (counted per frame). A stop
+between them, for any reason (a wait, a due event at a checkpoint, a library call made again), leaves the host stack as it
+is and goes on with the loop on another; when the thread is chosen again the first stack is switched back to and the
+call goes on. The clock, the choice of thread and the charged cycles are those of a stop by unwinding.
+
+- Inside the bracket guest code is as any guest code: it takes events and waits, also when the native code itself was
+  reached inside an out-call (section 3b).
+- `Host::stackSwitched` and `Dispatcher::stackSwitched` save and restore what the host and the port keep in globals about
+  the calls under way.
+- A save state cannot hold a host stack: while a thread waits on one `unsaveable()` says so and the state is taken at
+  the next safe point without one.
+- A thread ended while it waits drops its stack without unwinding it: no destructor of the native code runs.
+- A run ends by an exception (`EndRun`): thrown on any stack, it is handed to `run()`'s caller.
+
 ## 4. The dispatcher
 
 The loop: process the events due by now (vblank, origin events); choose; charge the dispatcher start (8); if an
