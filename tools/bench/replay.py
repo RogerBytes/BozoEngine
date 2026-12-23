@@ -1312,6 +1312,19 @@ def queue_earlier_cause(args, addr, frame, lines):
         pass
 
 
+def _one_per_block(words, gap=0x40):
+    """(23/12) [(first word, words in its block)]: the words apart grouped by neighbourhood (no more than GAP bytes
+    between two of a block), one followed for each block."""
+    out = []
+    for a in sorted(set(words)):
+        if out and a - out[-1][2] <= gap:
+            out[-1][1] += 1
+            out[-1][2] = a
+        else:
+            out.append([a, 1, a])
+    return [(a, n) for a, n, _ in out]
+
+
 def _auto_queue(name, argv, lines, said):
     """(21/12) a follow-up request queued by the bench itself (not again once done)."""
     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
@@ -2158,10 +2171,13 @@ def follow_register(args, lines):
         base = _auto_base(drop=('--cause-writer', '--trace-fn', '--dumps'))
         lines.append(f'CAUSE: the scratchpad\'s writer 0x{fn:x} read {len(words)} word(s) apart at {frame}: '
                      + ' '.join(f'0x{a:x}' for a in words[:8]) + ': each followed')
-        for a in words[:4]:
+        # (23/12, Harry: the same paths made again and again; 0x4750e0, 0x4750e4, 0x4750e8... each followed to the same
+        # writer at the same frame) one word followed for each block of neighbouring words (an object's fields are
+        # written by the same code at the same moment); every block followed, no cap
+        for a, n_ in _one_per_block(words):
             _auto_queue(f'0-cause-auto-{a:x}-{frame}.cmd', base + ['--cause', f'{a:x}@{frame}', '--until',
                                                                   str(frame + 1)], lines,
-                        f'0x{a:x}, read apart by 0x{fn:x}, followed')
+                        f'0x{a:x} (for {n_} neighbouring word(s)), read apart by 0x{fn:x}, followed')
         return
     reg = getattr(args, 'cause_reg', None)
     if reg:
@@ -2180,10 +2196,13 @@ def follow_register(args, lines):
         base = _auto_base(drop=('--cause-reg', '--trace-fn', '--dumps'))
         lines.append(f'CAUSE: the caller before 0x{ra:x} read {len(words)} word(s) apart in the frame {frame}: '
                      + ' '.join(f'0x{a:x}' for a in words[:8]) + ': each followed')
-        for a in words[:4]:
+        # (23/12, Harry: the same paths made again and again; 0x4750e0, 0x4750e4, 0x4750e8... each followed to the same
+        # writer at the same frame) one word followed for each block of neighbouring words (an object's fields are
+        # written by the same code at the same moment); every block followed, no cap
+        for a, n_ in _one_per_block(words):
             _auto_queue(f'0-cause-auto-{a:x}-{frame}.cmd', base + ['--cause', f'{a:x}@{frame}', '--until',
                                                                   str(frame + 1)], lines,
-                        f'0x{a:x}, read apart by the caller, followed')
+                        f'0x{a:x} (for {n_} neighbouring word(s)), read apart by the caller, followed')
         return
     found = getattr(args, '_regs_apart', None)
     if not found or arith is None:
