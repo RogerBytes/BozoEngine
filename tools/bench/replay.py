@@ -1690,7 +1690,9 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
                             '--pcsx2-trace', f'{writer:x}-{writer + 0x400:x}@{frame}',
                             # (22/12) its scratchpad loads in PCSX2 (the port's: its read watch)
                             '--pcsx2-watch-read', f'70000000:4000:{writer:x}-{writer + 0x400:x}@{frame}', '--dumps',
-                            f'{frame},{frame + 1}', '--until', str(frame + 1)], lines,
+                            # (23/12, 0-cause-writer-1c56ac-981: "ram_980.bin missing": --trace-fn reads the port's
+                            # memory at the end of the frame before)
+                            f'{frame - 1},{frame},{frame + 1}', '--until', str(frame + 1)], lines,
                     f'the scratchpad\'s writer 0x{writer:x} at {frame}: the words it read apart, its operations')
 
 
@@ -2023,7 +2025,7 @@ def follow_register(args, lines):
     _auto_queue(f'0-cause-reg-{ra:x}-{frame}.cmd',
                 base + ['--cause-reg', f'{",".join(regs)}@{frame}:{ra:x}', '--cause-no-auto',
                         '--pcsx2-trace', f'{lo:x}-{ra:x}@{frame}', '--trace-fn', f'{lo:x}-{ra:x}@{frame}',
-                        '--dumps', f'{frame},{frame + 1}', '--until', str(frame + 1)], lines,
+                        '--dumps', f'{frame - 1},{frame},{frame + 1}', '--until', str(frame + 1)], lines,
                 f'the caller of 0x{fn:x} before 0x{ra:x}: its trace and its reads apart at {frame}')
 
 
