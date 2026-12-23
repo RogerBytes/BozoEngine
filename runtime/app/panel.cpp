@@ -1652,6 +1652,11 @@ namespace bozo::app
         group("Sticks", input::LeftStickLeft, input::kFirstWindowAction);
         group("Window", input::kFirstWindowAction, input::ActionCount);
 
+        if (!controlsKeyboard)
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            ui::toggleRow("Hold Select + R3 for the settings", "A second opens or closes this window, for when Steam keeps the controller's middle button for itself.", &config.holdSettings);
+        }
         if (controlsKeyboard)
         {
             ui::heading("Mouse");

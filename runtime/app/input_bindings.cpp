@@ -155,6 +155,7 @@ namespace bozo::app::input
         std::atomic<float> g_stickDeadZone{0.1f};
         Config g_config;
         bool g_loaded = false;
+        uint64_t g_holdSettingsSince[kPlayers] = {}; // SDL_GetTicks + 1 when Select + R3 went down; 0: up
 
         Binding key(int code) { return {Source::Key, code, 1}; }
         Binding pad(int code) { return {Source::GamepadButton, code, 1}; }
@@ -228,7 +229,7 @@ namespace bozo::app::input
                 return;
             std::string line;
             int player = -1;
-            bool mouse = false;
+            bool mouse = false, window = false;
             bool cleared[kPlayers][ActionCount] = {};
             bool seen[kPlayers] = {};
             while (std::getline(file, line))
@@ -248,6 +249,7 @@ namespace bozo::app::input
                     if (player >= 0)
                         seen[player] = true;
                     mouse = section == "mouse";
+                    window = section == "window";
                     continue;
                 }
                 const size_t equal = line.find('=');
@@ -264,6 +266,8 @@ namespace bozo::app::input
                         g_config.mouse.capture = value == "true" || value == "1";
                     continue;
                 }
+                if (window && name == "hold_settings")
+                    g_config.holdSettings = value == "true" || value == "1";
                 if (player < 0)
                     continue;
                 Profile &profile = g_config.players[player];
@@ -336,7 +340,8 @@ namespace bozo::app::input
                 }
             }
             file << "\n[mouse]\nsensitivity = " << g_config.mouse.sensitivity << "\ninvert_y = "
-                 << (g_config.mouse.invertY ? "true" : "false") << "\ncapture = " << (g_config.mouse.capture ? "true" : "false") << "\n";
+                 << (g_config.mouse.invertY ? "true" : "false") << "\ncapture = " << (g_config.mouse.capture ? "true" : "false") << "\n"
+                 << "\n[window]\nhold_settings = " << (g_config.holdSettings ? "true" : "false") << "\n";
             return static_cast<bool>(file);
         }
 
@@ -460,6 +465,18 @@ namespace bozo::app::input
             for (const Binding &binding : profile.actions[action])
                 if (strength(binding, devices, gamepad) > 0.5f)
                     held |= 1u << (action - kFirstWindowAction);
+        uint64_t &since = g_holdSettingsSince[player];
+        if (g_config.holdSettings && gamepad && SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_BACK) &&
+            SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_RIGHT_STICK))
+        {
+            const uint64_t now = SDL_GetTicks() + 1;
+            if (since == 0)
+                since = now;
+            if (now - since >= kHoldSettingsMs)
+                held |= 1u << (SettingsWindow - kFirstWindowAction);
+        }
+        else
+            since = 0;
         return held;
     }
 
