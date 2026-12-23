@@ -1671,7 +1671,43 @@ def cause_when(args, game, script_path, lines, pcsx2_run, port_run):
     lines.append(f'WHEN: the port set {qv:08x} at its frame {fq} (function 0x{fn_q:x}, from 0x{from_q:x})')
     same_p = [x for x in mine if x[3] == qv]
     if v_at is not None and same_p:
-        # the port's frame fq's vsync: one vsync a port frame back from the frame dumped (counted the same way)
+        # (23/12, 13h-18h: 0x4750f8, 0x474c24... set by the port at 1383, by PCSX2 a vsync later, the writer followed at
+        # 1383, then 1382, then 1381: the chain walking the same one-frame shift back a frame per step) the shift over
+        # the word's whole history in the pass: each change of value on the port's side set beside PCSX2's same change,
+        # the first change of the run of changes shifted alike: where the shift began, the writer followed there
+        def changes(st):
+            out, last = [], None
+            for x in st:
+                if x[3] is not None and x[3] != last:
+                    out.append((x[0], x[3], x[1]))
+                    last = x[3]
+            return out
+        ch_q = changes(port_st)
+        ch_p = changes(mine)
+        shifts = []
+        for fq_, val_, fn_ in ch_q:
+            vq_ = v_at - (frame - fq_)
+            cand = [vp for vp, vv, _ in ch_p if vv == val_ and abs(vp - vq_) <= 60]
+            shifts.append((fq_, fn_, min(cand, key=lambda vp: abs(vp - vq_)) - vq_ if cand else None))
+        if shifts and shifts[-1][2]:
+            k_ = len(shifts) - 1
+            while k_ > 0 and shifts[k_ - 1][2] == shifts[-1][2]:
+                k_ -= 1
+            f_start, fn_start, sh_ = shifts[k_]
+            before_ = shifts[k_ - 1] if k_ > 0 else None
+            lines.append(f'WHEN: the word\'s changes of value: {len(shifts)} in the port\'s pass; the last '
+                         f'{len(shifts) - k_} shifted alike ({sh_:+d} vsync(s)), from the port\'s frame {f_start} '
+                         f'(function 0x{fn_start:x})' + (f'; the change before it at {before_[0]}: '
+                         + ('not found in PCSX2' if before_[2] is None else f'{before_[2]:+d}') if before_ else
+                         '; none before it in the pass'))
+            if k_ == 0 and getattr(args, 'resume_at', None) and not getattr(args, 'port_full', False) \
+                    and not getattr(args, 'cause_no_auto', False):
+                _auto_queue(f'0-cause-when-full-{a4:x}-{frame}.cmd',
+                            _auto_base(drop=('--cause-when', '--dumps', '--resume-at')) +
+                            ['--cause-when', f'{a4:x}@{frame}', '--port-full'], lines,
+                            f'0x{a4:x}: shifted since the pass\'s start, its history looked for from the boot')
+                return
+            fq, fn_q = f_start, fn_start
         v_q = v_at - (frame - fq)
         near = min(same_p, key=lambda x: abs(x[0] - v_q))
         lines.append(f'WHEN: PCSX2 stored the same value at its vsync {near[0]} (pc 0x{near[1]:x}, ra 0x{near[2]:x}), '
