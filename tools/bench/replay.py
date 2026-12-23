@@ -2661,6 +2661,11 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
                     qname = f'0-cause-auto-{addr:x}-{target}.cmd'
                     try:
+                        # (23/12, night: 0-cause-auto-4754c0-1359…-999 made twice, two chains reaching the same window)
+                        # a window already done with this bench not made again
+                        if step_done(qdir, qname):
+                            lines.append(f'CAUSE: the next window already done: queue/{qname.replace(".cmd", ".out")}')
+                            break
                         with open(os.path.join(qdir, qname), 'w', encoding='utf-8') as fh:
                             fh.write('replay.py ' + ' '.join(out) + '\n')
                         lines.append(f'CAUSE: going on by itself: queue/{qname} (the next window, {left} step(s) left)')
