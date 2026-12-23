@@ -8,6 +8,7 @@ add_library(bozo_runtime_core STATIC
   core/state.cpp
   ee/kernel.cpp
   ee/dispatcher.cpp
+  ee/host_stack.cpp
   harness/reference.cpp)
 target_link_libraries(bozo_runtime_core PUBLIC bozo_runtime_headers)
 target_compile_options(bozo_runtime_core PRIVATE -Wall -Wextra)
