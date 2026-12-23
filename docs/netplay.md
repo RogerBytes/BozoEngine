@@ -68,6 +68,7 @@ host's random number; stale or foreign packets are dropped), epoch (counts state
 | `StateFail` | guest to host | the state did not load, why |
 | `Resync` | guest to host | send the state again (a desync the guest found) |
 | `Bye` | both | the session ends, why |
+| `Alive` | both | an empty text: sent every 100 ms to a peer no inputs are exchanged with yet, so a machine that waits long for its safe moment (a movie, a load) is not taken for gone (10 s without a packet) |
 
 Every packet carries what the peer is missing, so a lost datagram costs the next 12 ms retransmission, not a protocol
 round trip. Reordered and duplicated packets are harmless (frames are keyed by number; duplicates are ignored). A bad
@@ -105,7 +106,8 @@ while playing first has its last inputs played (the host keeps relaying what it 
 frame it lacks, so every machine runs the same frames. A guest who joins or leaves while a state is on its way makes
 the host give it again (`Session::Delivery::Restart`). The host leaving ends the
 session for everyone; the last guest leaving ends it as with two players (the frames whose inputs arrived still play).
-Packets of an older epoch are ignored. The state is the whole save state of `docs/save-states.md`, so
+Packets of an older epoch are ignored. A machine that cannot save or load at a safe point (a movie is playing) plays on and
+asks again at every safe point, for as long as it takes. The state is the whole save state of `docs/save-states.md`, so
 it works for a guest that has only just started its process (a state loads in a new process).
 
 Start a session **before** the game's player selection: the second player's pad exists from the epoch's start, a game

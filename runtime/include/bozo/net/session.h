@@ -189,7 +189,7 @@ namespace bozo::net
             std::string name;
             uint8_t slot = 1;
             bool inEpoch = false;          // plays the current epoch (its state was delivered)
-            uint64_t lastHeard = 0, lastSent = 0, lastOffer = 0;
+            uint64_t lastHeard = 0, lastSent = 0, lastOffer = 0, lastAlive = 0;
             std::array<uint32_t, 4> ack{}; // per player: the first frame of that player it lacks
             Link link;
             uint64_t linkAt = 0;

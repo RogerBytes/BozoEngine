@@ -630,6 +630,61 @@ namespace
         check(h.host.players() == 0x3 && playTogether({&h.host, &h.guests[0]}, 301, 60), "two play on");
     }
 
+    // A machine may wait for its safe moment (a movie, a long load) far longer than the time a silent peer is given up
+    // after: nobody drops anybody meanwhile.
+    void longWaits()
+    {
+        const uint32_t timeout = 600;
+        const auto wait = [&] { std::this_thread::sleep_for(std::chrono::milliseconds(3 * timeout)); };
+        const std::vector<uint8_t> state(20000, 6);
+        Session host;
+        std::array<Session, 2> guests;
+        std::string error;
+        SessionConfig hc = hostConfig();
+        hc.maxPlayers = 4;
+        hc.timeoutMs = timeout;
+        check(host.start(hc, error), "waits: the host starts");
+        for (Session &g : guests)
+        {
+            SessionConfig gc = guestConfig(host.status().port);
+            gc.timeoutMs = timeout;
+            check(g.start(gc, error) && until([&] { return g.status().state == SessionState::Accepted; }, 5000), "waits: a guest is in");
+        }
+        const auto allIn = [&] { return !host.ended() && host.status().peers.size() == 2 && !guests[0].ended() && !guests[1].ended(); };
+        wait();
+        check(allIn(), "the host may take long to give its state");
+        check(host.offerState(state, 100), "waits: the state is offered");
+        const auto take = [&](Session &g)
+        {
+            std::vector<uint8_t> got;
+            uint32_t at = 0;
+            bool failed = false;
+            for (int i = 0; i < 100 && !g.takeState(got, at, 50, failed) && !failed && !g.ended(); ++i)
+            {
+            }
+            return got == state && at == 100;
+        };
+        check(take(guests[0]) && take(guests[1]), "waits: the state is there");
+        wait();
+        check(allIn(), "the guests may take long to load it");
+        guests[0].stateLoaded(true, "");
+        guests[0].beginEpoch(100);
+        wait();
+        check(allIn(), "a guest that loaded it waits for one that did not");
+        guests[1].stateLoaded(true, "");
+        guests[1].beginEpoch(100);
+        std::string why;
+        Session::Delivery d = Session::Delivery::Pending;
+        for (int i = 0; i < 100 && (d = host.delivery(why, 50)) == Session::Delivery::Pending; ++i)
+        {
+        }
+        check(d == Session::Delivery::Done, "waits: delivered");
+        if (d != Session::Delivery::Done || !allIn())
+            return;
+        host.beginEpoch(100);
+        check(playTogether({&host, &guests[0], &guests[1]}, 100, 60), "and all three play");
+    }
+
     void handshake()
     {
         {
@@ -921,6 +976,7 @@ int main()
         inputQueue();
         transfer();
         handshake();
+        longWaits();
         inputsOverLoss(0, 0, "a clean link");
         inputsOverLoss(25, 15, "a link losing 25% and reordering 15%");
         group(3, 0, 0, "three players on a clean link");

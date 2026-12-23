@@ -468,10 +468,12 @@ namespace bozo::net
         enter(s);
         if (const std::string why = host_.whyUnsaveable(); !why.empty())
         {
-            // Try again at the next frame end: a movie or a native call is running.
+            // A movie or a native call is running. Asked again at every safe point, not once a frame: a game may have
+            // something half-way at each frame's end.
             if (!waitingSafe_)
                 say("Waiting for a safe moment to send the state (" + why + ").");
             waitingSafe_ = true;
+            host_.requestSafePoint();
             return;
         }
         waitingSafe_ = false;
@@ -533,10 +535,11 @@ namespace bozo::net
         if (const std::string why = host_.whyUnsaveable(); !why.empty())
         {
             // A movie or a native call is running: the game goes on (not held to the other player) to a safe moment
-            // where it can take the state; its backup of itself needs one too.
+            // where it can take the state; its backup of itself needs one too. Asked again at every safe point.
             if (!waitingSafe_)
                 say("Waiting for a safe moment to load the host's state (" + why + ").");
             waitingSafe_ = true;
+            host_.requestSafePoint();
             live_ = false;
             return;
         }

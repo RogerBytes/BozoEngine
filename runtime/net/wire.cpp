@@ -156,7 +156,7 @@ namespace bozo::net
         if (r.u16() != kMagic || r.u8() != kProtocol)
             return false;
         const uint8_t type = r.u8();
-        if (type < static_cast<uint8_t>(Type::Hello) || type > static_cast<uint8_t>(Type::Bye))
+        if (type < static_cast<uint8_t>(Type::Hello) || type > static_cast<uint8_t>(Type::Alive))
             return false;
         h.type = static_cast<Type>(type);
         h.session = r.u32();
