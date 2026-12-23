@@ -7859,13 +7859,15 @@ def main():
     # (21/12, A118: without them, the fighters' time counters apart from 1382, after the 8 frames PCSX2 played on to
     # the phase of 1377, the camera then) the game's time counters given by default, like the random state: a sync of
     # the time the loads took, not a tolerance; --no-sync-timers to see them apart
-    if NO_TOLERANCE and not getattr(args, 'no_sync_timers', False):
+    if False and NO_TOLERANCE and not getattr(args, 'no_sync_timers', False):
+        # (23/12, Harry: the time counters of state.txt treated as the bench's own, choice B) never given: each one apart
+        # is followed (--cause-when: when each side set it, where the shift began)
         # (21/12, 0-cause-then-4c0b90-1290: a float of the intro's animation apart by many last bits, its changes at
         # other frames: the game's time (its count of vertical blanks, PCSX2's loads longer) rather than a computation?)
         # the time counters given like the random state, every float compared exactly
         lines.append(f'--sync-timers: {len(timer_blocks)} time counter(s) of state.txt given (the game\'s time made the '
                      f'same), nothing else left out')
-    elif NO_TOLERANCE:
+    else:
         # (21/12) no timer, no load flag given: each one's difference seen and traced like any other
         lines.append(f'--no-tolerance: {len(timer_blocks)} timer(s) of state.txt and the bench\'s own not given, no '
                      f'float left out, nothing noted (only two heap pointers of each side\'s allocations left out)')
