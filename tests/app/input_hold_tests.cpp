@@ -2,7 +2,8 @@
 // Copyright (c) 2026 The Bozos (boubou666 and Arzaroth). MIT licence (see LICENSE at the repository root).
 //
 // Select + R3 held a second is the settings window's binding (windowActions), on a virtual gamepad of this process:
-// not before the second, not with one of the two, not once released, not with input.ini's hold_settings off.
+// not before the second, not with one of the two, once a hold even across a loss of focus, not with input.ini's
+// hold_settings off; the game gets nothing of the gamepad from there until both are up.
 #include "bozo/app/input_bindings.h"
 
 #include <SDL3/SDL.h>
@@ -30,6 +31,12 @@ namespace
     {
         std::printf("%s: %s\n", ok ? "ok" : "FAILED", what);
         g_failed += ok ? 0 : 1;
+    }
+
+    uint32_t gameButtons(SDL_Gamepad *gamepad)
+    {
+        SDL_UpdateGamepads();
+        return input::padState(0, input::Devices{}, gamepad).buttons;
     }
 
     bool settingsHeld(SDL_Gamepad *gamepad)
@@ -75,15 +82,31 @@ int main()
     SDL_Delay(past);
     check(!settingsHeld(gamepad), "Select alone is not it");
     press(SDL_GAMEPAD_BUTTON_RIGHT_STICK, true);
+    const uint64_t down = SDL_GetTicks();
     check(!settingsHeld(gamepad), "nothing at the press");
     SDL_Delay(static_cast<uint32_t>(input::kHoldSettingsMs) / 2u);
-    check(!settingsHeld(gamepad), "nothing after half a second");
+    const bool early = settingsHeld(gamepad);
+    check(!early || SDL_GetTicks() - down >= input::kHoldSettingsMs, "nothing after half a second");
+    check(early || gameButtons(gamepad) != 0u, "the game has the buttons until then");
     SDL_Delay(past / 2u + 50u);
-    check(settingsHeld(gamepad), "the settings window after a second");
+    check(settingsHeld(gamepad) || early, "the settings window after a second");
+    check(gameButtons(gamepad) == 0u, "the game has nothing of it from there");
+    input::windowActionsAway(0);
+    settingsHeld(gamepad);
+    SDL_Delay(past);
+    check(!settingsHeld(gamepad), "once a hold, away and back included");
     press(SDL_GAMEPAD_BUTTON_RIGHT_STICK, false);
-    check(!settingsHeld(gamepad), "nothing once released");
+    check(!settingsHeld(gamepad) && gameButtons(gamepad) == 0u, "Select still down is not the game's");
+    press(SDL_GAMEPAD_BUTTON_BACK, false);
+    settingsHeld(gamepad);
+    press(SDL_GAMEPAD_BUTTON_BACK, true);
+    settingsHeld(gamepad);
+    check(gameButtons(gamepad) != 0u, "a new press is the game's again");
     press(SDL_GAMEPAD_BUTTON_RIGHT_STICK, true);
-    check(!settingsHeld(gamepad), "a new press starts over");
+    check(!settingsHeld(gamepad), "a new hold starts over");
+    SDL_Delay(past);
+    input::windowActionsAway(0);
+    check(!settingsHeld(gamepad), "the time away does not count");
 
     input::config().holdSettings = false;
     SDL_Delay(past);

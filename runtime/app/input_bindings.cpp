@@ -155,7 +155,12 @@ namespace bozo::app::input
         std::atomic<float> g_stickDeadZone{0.1f};
         Config g_config;
         bool g_loaded = false;
-        uint64_t g_holdSettingsSince[kPlayers] = {}; // SDL_GetTicks + 1 when Select + R3 went down; 0: up
+        struct SettingsHold
+        {
+            uint64_t since = 0; // SDL_GetTicks + 1 when Select + R3 went down; 0: up
+            bool fired = false; // until both are up: no second time, and nothing of the gamepad to the game
+        };
+        SettingsHold g_settingsHold[kPlayers];
 
         Binding key(int code) { return {Source::Key, code, 1}; }
         Binding pad(int code) { return {Source::GamepadButton, code, 1}; }
@@ -465,19 +470,31 @@ namespace bozo::app::input
             for (const Binding &binding : profile.actions[action])
                 if (strength(binding, devices, gamepad) > 0.5f)
                     held |= 1u << (action - kFirstWindowAction);
-        uint64_t &since = g_holdSettingsSince[player];
-        if (g_config.holdSettings && gamepad && SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_BACK) &&
-            SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_RIGHT_STICK))
+        SettingsHold &hold = g_settingsHold[player];
+        const bool select = gamepad && SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_BACK);
+        const bool r3 = gamepad && SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+        if (!select && !r3)
+            hold.fired = false;
+        if (g_config.holdSettings && select && r3 && !hold.fired)
         {
             const uint64_t now = SDL_GetTicks() + 1;
-            if (since == 0)
-                since = now;
-            if (now - since >= kHoldSettingsMs)
+            if (hold.since == 0)
+                hold.since = now;
+            if (now - hold.since >= kHoldSettingsMs)
+            {
+                hold = {0, true};
                 held |= 1u << (SettingsWindow - kFirstWindowAction);
+            }
         }
         else
-            since = 0;
+            hold.since = 0;
         return held;
+    }
+
+    void windowActionsAway(int player)
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_settingsHold[std::clamp(player, 0, kPlayers - 1)].since = 0;
     }
 
     libs::PadInputState padState(int player, const Devices &devices, SDL_Gamepad *gamepad)
@@ -487,6 +504,8 @@ namespace bozo::app::input
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             ensureLoaded();
+            if (g_settingsHold[player].fired)
+                gamepad = nullptr;
             const Profile &profile = g_config.players[player];
             for (int action = 0; action < ActionCount; ++action)
                 for (const Binding &binding : profile.actions[action])

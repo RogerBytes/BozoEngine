@@ -123,7 +123,10 @@ namespace bozo::app::input
     // pressures (how far each pressure button is pressed, 0..255). `gamepad`: the player's gamepad (null: none).
     libs::PadInputState padState(int player, const Devices &devices, SDL_Gamepad *gamepad);
     // The window's actions a player's bindings hold now (pressed past half way): bit (action - kFirstWindowAction).
+    // Select + R3's settings window is held for one call; padState then leaves the gamepad out until both are up.
     uint32_t windowActions(int player, const Devices &devices, SDL_Gamepad *gamepad);
+    // An update without windowActions (the window in the background): Select + R3's second starts over.
+    void windowActionsAway(int player);
 
     // Names (input.ini, a Controls window).
     const char *actionName(int action);   // "cross", "left_stick_up", ...
