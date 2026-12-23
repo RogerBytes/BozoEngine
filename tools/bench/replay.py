@@ -1345,6 +1345,20 @@ def _one_per_block(words, gap=0x40):
 def _auto_queue(name, argv, lines, said):
     """(21/12) a follow-up request queued by the bench itself (not again once done)."""
     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
+    # (23/12, 0x46e894, 0x473e10... read apart by the vsync handler 0x12e1c0 at 1197, then 1194, then 1193: the same
+    # words followed a few frames back per step, 15 minutes a frame) a word's step already made a few frames later:
+    # its history looked at instead (--cause-history: memories every 30 frames from the start, the first apart)
+    m_ = re.match(r'0-cause-(auto|when|reads)-([0-9a-f]+)-(\d+)\.cmd$', name)
+    if m_ and not any(x.startswith('--cause-history') for x in argv):
+        w_, f_ = m_.group(2), int(m_.group(3))
+        later = [f_ + k for k in range(1, 12) for kind in ('auto', 'when', 'reads')
+                 if step_done(qdir, f'0-cause-{kind}-{w_}-{f_ + k}.cmd')]
+        if later:
+            lines.append(f'AUTO: 0x{w_} already followed at {min(later)}: not a frame back again (a crawl)')
+            return _auto_queue(f'0-cause-history-{w_}.cmd',
+                               _auto_base(drop=('--cause-history', '--dumps', '--resume-at', '--cause-when')) +
+                               ['--cause-history', f'{w_}@{f_}'], lines,
+                               f'0x{w_}: where it went apart, looked for over the whole run')
     try:
         if step_done(qdir, name) or os.path.exists(os.path.join(qdir, name)):
             return False
@@ -1360,7 +1374,7 @@ def _auto_base(drop=()):
     """The run's own arguments without the cause's and the automatic steps' own."""
     base = list(sys.argv[1:])
     for opt in ('--cause', '--cause-window', '--cause-depth', '--cause-twin', '--pcsx2-trace', '--pcsx2-watch-read', '--store-regs', '--cause-reg', '--cause-writer',
-                '--spr-value', '--cause-when', '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole', '--auto-need', '--auto-lo', '--auto-hi', '--auto-mid', '--until', '--auto-base-diffs') + tuple(drop):
+                '--spr-value', '--cause-when', '--cause-history', '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole', '--auto-need', '--auto-lo', '--auto-hi', '--auto-mid', '--until', '--auto-base-diffs') + tuple(drop):
         while opt in base:
             j = base.index(opt)
             del base[j:j + 2]
@@ -1628,6 +1642,40 @@ def auto_found(args, base, addr, frame, words, lines):
         _auto_queue(f'0-cause-auto-{w:x}-{frame}.cmd',
                     nb + ['--cause', f'{w:x}@{frame}', '--cause-window', '14', '--cause-depth', '3', '--until',
                           str(frame + 1), '--port-full'], lines, f'the cause of 0x{w:x}, the drift not tolerated')
+
+
+def cause_history(args, lines, pcsx2_run, port_run):
+    """(23/12) --cause-history ADDR@FRAME: the word in PCSX2's and the port's memories every 30 frames; the first memory
+    it is apart in (after one it was the same in), and its cause looked for in the 30 frames before (--cause)."""
+    a_s, _, f_s = args.cause_history.partition('@')
+    a4 = int(a_s, 16) & ~3
+    seen, first, last_same = [], None, None
+    for d in getattr(args, '_history_frames', []):
+        try:
+            with open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{d}.bin'), 'rb') as fh:
+                fh.seek(a4)
+                pv = int.from_bytes(fh.read(4), 'little')
+            with open(os.path.join(port_run, 'ram', f'ram_{d - 1}.bin'), 'rb') as fh:
+                fh.seek(a4)
+                qv = int.from_bytes(fh.read(4), 'little')
+        except OSError:
+            continue
+        seen.append(f'{d}:{pv:x}/{qv:x}')
+        if pv == qv:
+            last_same, first = d, None
+        elif first is None:
+            first = d
+    lines.append(f'HISTORY: 0x{a4:x} (PCSX2/port) ' + ' '.join(seen[-40:]))
+    if first is None:
+        lines.append(f'HISTORY: 0x{a4:x} the same in the last memory: nothing to follow')
+        return
+    lines.append(f'HISTORY: 0x{a4:x} apart from the memory of {first} on (the same at '
+                 + (f'{last_same})' if last_same else 'none before: apart since the first memory)'))
+    if not getattr(args, 'cause_no_auto', False):
+        _auto_queue(f'0-cause-first-{a4:x}-{first}.cmd',
+                    [x for x in _auto_base(drop=('--cause-history', '--dumps', '--resume-at')) if x != '--no-keep-going'] +
+                    ['--cause', f'{a4:x}@{first}', '--cause-window', '30', '--until', str(first + 1)], lines,
+                    f'0x{a4:x}: its cause in the 30 frames before {first}')
 
 
 def cause_when(args, game, script_path, lines, pcsx2_run, port_run):
@@ -7355,6 +7403,9 @@ def main():
     parser.add_argument('--spr-writes', metavar='ADDR@FRAME',
                         help='(21/12) a scratchpad word written on both sides during the port\'s frame FRAME: its '
                              'stores in order, PCSX2\'s and the port\'s, set side by side; the first one apart named')
+    parser.add_argument('--cause-history', metavar='ADDR@FRAME',
+                        help='(23/12) the word in both memories every 30 frames from the start to FRAME: the first '
+                             'memory it is apart in, its cause then looked for there (--cause)')
     parser.add_argument('--cause-when', metavar='ADDR@FRAME',
                         help='(23/12) a word apart by a timing (set on one side, or a neighbour frame\'s value): the '
                              'frame the port wrote its value and the vsync PCSX2 wrote the same value, the shift '
@@ -7510,6 +7561,12 @@ def main():
         args.dumps = ','.join(x for x in [args.dumps or '', ','.join(str(int(_f) + k) for k in range(-3, 4))] if x)
         if not args.until or args.until < int(_f) + 4:
             args.until = int(_f) + 4
+    if getattr(args, 'cause_history', None):
+        _a, _, _f = args.cause_history.partition('@')
+        args._history_frames = list(range(60, int(_f) + 1, 30)) + [int(_f)]
+        args.dumps = ','.join(str(x) for x in args._history_frames)
+        args.until = int(_f) + 1
+        args.keep_going = False
     if getattr(args, 'cause_when', None):
         # (23/12) the word's stores in PCSX2 over the whole run (its write watch), its memory at the frame
         _a, _, _f = args.cause_when.partition('@')
@@ -8200,6 +8257,8 @@ def main():
         spr_writes(args, game, script_path, lines, run_p, run2)
     if getattr(args, 'cause_when', None):
         cause_when(args, game, script_path, lines, run_p, run2)
+    if getattr(args, 'cause_history', None):
+        cause_history(args, lines, run_p, run2)
     if getattr(args, 'store_regs', None):
         store_regs(args, game, script_path, lines, run_p, run2)
     tpath_ = (getattr(args, '_trace_state', None) or {}).get('path')
