@@ -1665,10 +1665,21 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
     # (22/12, 0-cause-spr-700021a0-1389: 0x1c56ac stored 3abaa9c0 in the port, 3ab7d8c0 in PCSX2, and the chain
     # stopped there) the writer of the first value apart followed: the words it read in that frame already apart
     # (--trace-fn in the port), its operations checked (--pcsx2-trace, ARITH), each word apart followed as any word
+    # (23/12, 0-cause-spr-700004e0-1389: the port's first stores [0 20000000] set beside PCSX2's 3da3f275 by another
+    # function, 0x10d588 followed instead of 0x102fa0) the first pair apart stored by the same function on both sides
+    # (PCSX2's pc inside the port's writer)
     writer = None
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
-        if tag == 'replace' and j1 < j2:
-            writer = port_st[j1][0]
+        if tag != 'replace':
+            continue
+        for k in range(min(i2 - i1, j2 - j1)):
+            pm_, pp_ = mine_st[i1 + k], port_st[j1 + k]
+            if pp_[0] <= pm_[0] < pp_[0] + 0x400 and pm_[2] != pp_[2]:
+                writer = pp_[0]
+                lines.append(f'SPR: the first value apart by the same function: PCSX2 {pm_[2]:08x} / the port '
+                             f'{pp_[2]:08x} (0x{writer:x})')
+                break
+        if writer is not None:
             break
     if writer is None:
         writer = next((port_st[j1][0] for tag, i1, i2, j1, j2 in sm.get_opcodes() if tag == 'insert' and j1 < j2), None)
