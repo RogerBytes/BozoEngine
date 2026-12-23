@@ -2980,6 +2980,7 @@ TOLERATED = {}  # kind -> {'words': n, 'frames': set(), 'examples': [...]}: what
 TOLERATED_WORDS = {}  # (21/12) address -> the first frame a float word was left out (drift, last bits, +0/-0)
 LOADED_WORDS = set()  # (21/12) state.txt "loaded" words
 TIMING_WORDS = set()  # (22/12) words the chain found apart by a timing only (games/<game>/timing_words.txt)
+KEEP_RAM = set()  # the port's memories asked with --dumps: never deleted
 TIMING_FILE = None
 GIVEN_PCSX2 = {}  # (21/12) (PCSX2's dump frame, address) -> its 4 bytes before the port's value was given
 DIFF_SEEN = set()  # (21/12) (the port's frame, address) of every word found apart and given, for --auto-check
@@ -7336,6 +7337,9 @@ def main():
         retime.retime(args, bench_game.load(args.game))
         return
     args.dump_frames = [int(x) for x in args.dumps.split(',')] if args.dumps else []
+    # (23/12, 0-cause-writer-1c56ac-981: "ram_980.bin missing" twice, deleted by the clean-ups below after the run) the
+    # port's memories of the frames asked with --dumps are never deleted
+    KEEP_RAM.update(g for d in args.dump_frames for g in (d - 2, d - 1, d))
     args._user_dumps = list(args.dump_frames)  # (19/12) the port's passes take these only, not --cause's window
     if args.cause:
         # --cause ADDR@FRAME: the window's frames dumped on both sides, the run up to FRAME
@@ -7537,7 +7541,8 @@ def main():
         del datas
     for g in match_ram - base_ram:
         try:
-            os.remove(os.path.join(run2, 'ram', f'ram_{g}.bin'))
+            if g not in KEEP_RAM:
+                os.remove(os.path.join(run2, 'ram', f'ram_{g}.bin'))
         except OSError:
             pass
     if match_moments:
@@ -7575,7 +7580,8 @@ def main():
                 random_draw[k] = (draws, state_parts(previous[0], random_state), values, previous[1], f)
                 lines.append(f'screen 0x{anchors[k][1]:x}: the port drew at its frame {f} ('
                              + ' '.join(v.hex() for v in previous[1]) + ' -> ' + ' '.join(v.hex() for v in values) + ')')
-            if previous is not None and previous[0] != path and not previous[0].endswith(f'ram_{anchors[k][0]}.bin'):
+            if previous is not None and previous[0] != path and not previous[0].endswith(f'ram_{anchors[k][0]}.bin') \
+                    and not any(previous[0].endswith(f'ram_{g}.bin') for g in KEEP_RAM):
                 try:
                     os.remove(previous[0])
                 except OSError:
@@ -7607,7 +7613,8 @@ def main():
             found_frames |= cursor_samples(ds)
     for f in found_frames - {f - 1 for f in sync}:
         try:
-            os.remove(os.path.join(run2, 'ram', f'ram_{f}.bin'))
+            if f not in KEEP_RAM:
+                os.remove(os.path.join(run2, 'ram', f'ram_{f}.bin'))
         except OSError:
             pass
     # The game's counters just before each press given the random state (3 frames in a row in the port): PCSX2 put
@@ -7623,7 +7630,8 @@ def main():
                 clocks[f] = found[:CLOCK_WORDS] if len(found) <= CLOCK_WORDS else found[::len(found) // CLOCK_WORDS + 1]
         for g in (f - 3, f - 2):
             try:
-                os.remove(os.path.join(run2, 'ram', f'ram_{g}.bin'))
+                if g not in KEEP_RAM:
+                    os.remove(os.path.join(run2, 'ram', f'ram_{g}.bin'))
             except OSError:
                 pass
     lines.append(f'the game\'s counters found before {len(clocks)} of {len(sync)} presses')
