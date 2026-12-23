@@ -1613,14 +1613,25 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
             their = int(m.group(2))
     wlog = getattr(args, '_pcsx2_watch_log', None)
     mine_st, port_st = [], []
-    if wlog and os.path.isfile(wlog) and their is not None:
+    # (23/12, A209: the stores taken at "frame 1812", the game's frame word at the dump, while the watch log counts
+    # PCSX2's vsyncs (1907-1915 there): the stores of another moment set beside the port's) the frame's vsync: the one
+    # the reader's loads were found at (its read watch), else the one counted at the dump
+    vs_ = getattr(args, '_spr_vsync', None) or (getattr(args, '_vsync_at', None) or {}).get(frame)
+    by_vs = collections.defaultdict(list)
+    if wlog and os.path.isfile(wlog) and vs_ is not None:
         for ln in open(wlog, errors='replace'):
             m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) size '
-                         r'(\d+) value 0x([0-9a-f]+)', ln)
-            # the frame's stores: those logged with PCSX2's frame number of the dump (taken at the frame's start) less 1
-            if m and int(m.group(1)) == their - 1 and int(m.group(4), 16) <= addr < int(m.group(4), 16) + int(m.group(5)):
-                mine_st.append((int(m.group(2), 16), int(m.group(3), 16), int(m.group(6), 16),
-                                _word_in(int(m.group(6), 16), len(m.group(6)), addr - int(m.group(4), 16))))
+                         r'(\d+) value 0x([0-9a-f]+)((?: [0-9a-f]{8})*)', ln)
+            if m and int(m.group(4), 16) <= addr < int(m.group(4), 16) + int(m.group(5)):
+                # a 128-bit store logs its words low first ("0xw0 w1 w2 w3"): the watched word by its offset
+                ws = [int(m.group(6), 16)] + [int(x, 16) for x in m.group(7).split()]
+                off = addr - int(m.group(4), 16)
+                w_ = ws[off // 4] if len(ws) > 1 and off // 4 < len(ws) else \
+                    _word_in(int(m.group(6), 16), len(m.group(6)), off)
+                by_vs[int(m.group(1))].append((int(m.group(2), 16), int(m.group(3), 16), w_ if len(ws) > 1 else
+                                               int(m.group(6), 16), w_))
+        mine_st = by_vs.get(vs_, [])
+    their = vs_
     saved = list(getattr(args, 'port_env', None) or [])
     try:
         args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4']
@@ -1686,6 +1697,13 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
         pv, qv = int(pv_s, 16), int(qv_s, 16)
         pm_ = next((x for x in reversed(mine_st) if x[3] == pv), None)
         pp_ = next((x for x in reversed(port_st) if x[3] == qv), None)
+        seen_q = sorted(v for v, st in by_vs.items() if any(x[3] == qv for x in st))
+        if seen_q and not any(x[3] == qv for x in mine_st):
+            # (23/12, A209: the port's 3f3781a2 stored by PCSX2 33 vsyncs later) the port's value in PCSX2 at another
+            # moment: the same computation at another time (a timing), said with the shift
+            near = min(seen_q, key=lambda v: abs(v - vs_))
+            lines.append(f'SPR: the port\'s value {qv:08x} stored by PCSX2 at its vsync {near} ({near - vs_:+d} from '
+                         f'{vs_}): the same value at another moment')
         lines.append(f'SPR: the store of the value loaded ({pv:08x} / {qv:08x}): '
                      + (f'PCSX2 pc 0x{pm_[0]:x} (ra 0x{pm_[1]:x})' if pm_ else 'PCSX2 none') + ', '
                      + (f'the port function 0x{pp_[0]:x} (from 0x{pp_[1]:x})' if pp_ else 'the port none'))
@@ -6545,8 +6563,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         pine.dump_scratch(os.path.join(run, 'ram', f'pcsx2_scratch_{port_frame}.bin'))
                     except (OSError, RuntimeError):
                         pass
-                    lines.append(f'PCSX2\'s memory at the port\'s frame {port_frame} (its {now}): '
-                                 f'ram/pcsx2_at_{port_frame}.bin, the port\'s: ram/ram_{port_frame - 1}.bin of run 2')
+                    try:  # (23/12, A209) PCSX2's vsync count then: its watch logs number their lines by it
+                        args.__dict__.setdefault('_vsync_at', {})[port_frame] = pine.frame_count()
+                    except RuntimeError:
+                        pass
+                    lines.append(f'PCSX2\'s memory at the port\'s frame {port_frame} (its {now}'
+                                 + (f', vsync {args._vsync_at[port_frame]}' if port_frame in getattr(args, '_vsync_at', {})
+                                    else '') + f'): ram/pcsx2_at_{port_frame}.bin, the port\'s: ram/ram_{port_frame - 1}.bin of run 2')
                     # its picture too only when asked (--dump-shots): shot() plays a frame (17/12, tests 683, 684, 694,
                     # 701: a memory at 1623 or 1624 put the AI's difference at 1625 or 1626, the same values, PCSX2 a
                     # frame on; at 1500 or 1700 nothing changed after the lining up)
