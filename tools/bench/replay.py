@@ -1330,7 +1330,7 @@ def _auto_base(drop=()):
     """The run's own arguments without the cause's and the automatic steps' own."""
     base = list(sys.argv[1:])
     for opt in ('--cause', '--cause-window', '--cause-depth', '--cause-twin', '--pcsx2-trace', '--pcsx2-watch-read', '--store-regs', '--cause-reg', '--cause-writer',
-                '--spr-value', '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole', '--auto-need', '--auto-lo', '--auto-hi', '--auto-mid', '--until', '--auto-base-diffs') + tuple(drop):
+                '--spr-value', '--cause-when', '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole', '--auto-need', '--auto-lo', '--auto-hi', '--auto-mid', '--until', '--auto-base-diffs') + tuple(drop):
         while opt in base:
             j = base.index(opt)
             del base[j:j + 2]
@@ -1589,6 +1589,93 @@ def auto_found(args, base, addr, frame, words, lines):
         _auto_queue(f'0-cause-auto-{w:x}-{frame}.cmd',
                     nb + ['--cause', f'{w:x}@{frame}', '--cause-window', '14', '--cause-depth', '3', '--until',
                           str(frame + 1), '--port-full'], lines, f'the cause of 0x{w:x}, the drift not tolerated')
+
+
+def cause_when(args, game, script_path, lines, pcsx2_run, port_run):
+    """(23/12) --cause-when ADDR@FRAME: a word apart only by a timing (PCSX2 0 or a neighbour frame's value). The port's
+    stores of the word (PS2X_WRITE_WATCH, from the resume point to FRAME) and PCSX2's (its write watch, the whole run):
+    the frame the port wrote the value it has at FRAME, the vsync PCSX2 wrote the same value, the shift. The port's
+    writer at that frame is then followed (--cause-writer: the words it read already apart, its operations): what made
+    it run then, or compute that value then."""
+    a_s, _, f_s = args.cause_when.partition('@')
+    addr, frame = int(a_s, 16), int(f_s)
+    a4 = addr & ~3
+    v_at = (getattr(args, '_vsync_at', None) or {}).get(frame)
+    try:
+        q_mem = open(os.path.join(port_run, 'ram', f'ram_{frame - 1}.bin'), 'rb').read()
+        p_mem = open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{frame}.bin'), 'rb').read()
+    except OSError as e:
+        lines.append(f'WHEN: CHECK: a memory missing ({e}): nothing concluded')
+        return
+    qv = int.from_bytes(q_mem[a4:a4 + 4], 'little')
+    pv = int.from_bytes(p_mem[a4:a4 + 4], 'little')
+    lines.append(f'WHEN: 0x{a4:x} at the port\'s frame {frame} (PCSX2\'s vsync {v_at}): PCSX2 {pv:08x}, the port {qv:08x}')
+    # PCSX2's stores (vsync, pc, ra, the word's value)
+    mine = []
+    wlog = getattr(args, '_pcsx2_watch_log', None)
+    if wlog and os.path.isfile(wlog):
+        for ln in open(wlog, errors='replace'):
+            m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) size '
+                         r'(\d+) value 0x([0-9a-f]+)((?: [0-9a-f]{8})*)', ln)
+            if m and int(m.group(4), 16) <= a4 < int(m.group(4), 16) + int(m.group(5)):
+                ws = [int(m.group(6), 16)] + [int(x, 16) for x in m.group(7).split()]
+                k = (a4 - int(m.group(4), 16)) // 4
+                if k < len(ws):
+                    mine.append((int(m.group(1)), int(m.group(2), 16), int(m.group(3), 16), ws[k]))
+    # the port's stores (frame, function, from, value)
+    saved = list(getattr(args, 'port_env', None) or [])
+    port_st = []
+    try:
+        args.port_env = saved + [f'PS2X_WRITE_WATCH={a4:x}:4']
+        run_w, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-when')
+    except (SystemExit, OSError) as e:
+        lines.append(f'WHEN: CHECK: the port\'s watched pass failed ({str(e)[:120]})')
+        return
+    finally:
+        args.port_env = saved
+    plog = os.path.join(run_w, 'port.log')
+    if os.path.isfile(plog):
+        for ln in open(plog, errors='replace'):
+            m = re.search(r'\[bench\] write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function 0x([0-9a-f]+) '
+                          r'from 0x([0-9a-f]+) frame (\d+)', ln)
+            if m and int(m.group(1), 16) <= a4 < int(m.group(1), 16) + max(4, int(m.group(2))) and int(m.group(6)) <= frame:
+                port_st.append((int(m.group(6)), int(m.group(4), 16), int(m.group(5), 16),
+                                _word_in(int(m.group(3), 16), len(m.group(3)), a4 - int(m.group(1), 16))))
+    lines.append(f'WHEN: stores of 0x{a4:x}: PCSX2 {len(mine)} (the whole run), the port {len(port_st)} (its pass up to '
+                 f'{frame})')
+    last_q = next((x for x in reversed(port_st) if x[3] == qv), None)
+    if last_q is None:
+        lines.append(f'WHEN: the port\'s value {qv:08x} not stored in its pass (written before its resume point, or by '
+                     f'a copy the watch does not see)')
+        if getattr(args, 'resume_at', None) and not getattr(args, 'port_full', False) \
+                and not getattr(args, 'cause_no_auto', False):
+            _auto_queue(f'0-cause-when-full-{a4:x}-{frame}.cmd',
+                        _auto_base(drop=('--cause-when', '--dumps', '--resume-at')) +
+                        ['--cause-when', f'{a4:x}@{frame}', '--port-full'], lines,
+                        f'0x{a4:x}\'s stores looked for from the boot')
+        return
+    # the first store of a run of stores leaving that value (the moment it was set, not a store of the same value again)
+    i_q = port_st.index(last_q)
+    while i_q > 0 and port_st[i_q - 1][3] == qv:
+        i_q -= 1
+    fq, fn_q, from_q = port_st[i_q][0], port_st[i_q][1], port_st[i_q][2]
+    lines.append(f'WHEN: the port set {qv:08x} at its frame {fq} (function 0x{fn_q:x}, from 0x{from_q:x})')
+    same_p = [x for x in mine if x[3] == qv]
+    if v_at is not None and same_p:
+        # the port's frame fq's vsync: one vsync a port frame back from the frame dumped (counted the same way)
+        v_q = v_at - (frame - fq)
+        near = min(same_p, key=lambda x: abs(x[0] - v_q))
+        lines.append(f'WHEN: PCSX2 stored the same value at its vsync {near[0]} (pc 0x{near[1]:x}, ra 0x{near[2]:x}), '
+                     f'the port\'s frame {fq} being its vsync {v_q}: {near[0] - v_q:+d} vsync(s)')
+    else:
+        lines.append(f'WHEN: PCSX2 never stored {qv:08x} there in the whole run: a value of its own, not only a timing')
+    if not getattr(args, 'cause_no_auto', False):
+        base = _auto_base(drop=('--cause-when', '--trace-fn', '--dumps', '--cause-writer', '--spr-writes', '--resume-at'))
+        _auto_queue(f'0-cause-writer-{fn_q:x}-{fq}.cmd',
+                    base + ['--cause-writer', f'{fn_q:x}@{fq}', '--trace-fn', f'{fn_q:x}-{fn_q + 0x400:x}@{fq}',
+                            '--pcsx2-trace', f'{fn_q:x}-{fn_q + 0x400:x}@{fq}', '--dumps',
+                            f'{fq - 1},{fq},{fq + 1}', '--until', str(fq + 1), '--resume-at', str(max(0, fq - 90))],
+                    lines, f'the port\'s writer 0x{fn_q:x} of 0x{a4:x} at {fq}: the words it read apart, its operations')
 
 
 def _word_in(value, digits, off):
@@ -2504,17 +2591,14 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                        'apart only by a timing: a neighbour frame\'s value, or set on one side only' if level == 0
                        else 'a float\'s last bits only')
                 lines.append(f'CAUSE {level}: 0x{addr:x} not apart in the window ({why}): stopped')
-                if timing_ and TIMING_FILE and addr not in TIMING_WORDS:
-                    # (22/12, 0-0-cause-trace-1e3d18-1353: the strict pass stopped at 1351 on 0x4f2eec, found a timing
-                    # by the chain an hour before) a word found apart by a timing only: kept, a strict pass gives it
-                    try:
-                        with open(TIMING_FILE, 'a', encoding='utf-8') as fh:
-                            fh.write(f'0x{addr:x}  # {time.strftime("%d/%m %H:%M")}, found at the port\'s frame {frame}\n')
-                        TIMING_WORDS.add(addr)
-                        lines.append(f'CAUSE: 0x{addr:x} kept as a timing word (timing_words.txt): a cause pass gives '
-                                     f'it, listed, and does not stop on it')
-                    except OSError:
-                        pass
+                if timing_ and not getattr(args, 'cause_no_auto', False):
+                    # (23/12, Harry: no tolerance; 13 words had been listed as "timing words" and given to PCSX2 in the
+                    # cause passes) a word apart by a timing is followed like any other: when each side wrote the
+                    # port's value, and why the port's writer ran then (--cause-when)
+                    _auto_queue(f'0-cause-when-{addr:x}-{frame}.cmd',
+                                _auto_base(drop=('--cause-when', '--dumps', '--resume-at')) +
+                                ['--cause-when', f'{addr:x}@{frame}', '--resume-at', str(max(0, frame - 300))],
+                                lines, f'0x{addr:x} apart by a timing at {frame}: when each side wrote it, and why')
                 if level == 0 and p_f is None:
                     queue_earlier_cause(args, addr, frame, lines)
                 elif level == 0 and not getattr(args, 'port_full', False) and getattr(args, 'resume_at', None):
@@ -5108,9 +5192,6 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # before) words all noted before: not a new difference, given even in a cause run
             if strict and differ and all((address + i) in noted for address, words in differ for i in words):
                 strict = False
-            if strict and differ and all((d_a + i) in TIMING_WORDS for d_a, d_w in differ for i in d_w):
-                # (22/12) words all found a timing by the chain before (timing_words.txt): given, listed, not a stop
-                strict = False
             if strict and differ and all((d_a + i) in {a for _, a in DIFF_SEEN} for d_a, d_w in differ for i in d_w):
                 # (21/12, A131: stopped at 2223 on the float words given since 1303, the run's own known differences)
                 # words all given before in this run: not a new difference, given again
@@ -5739,10 +5820,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         # (17/12, tests 675-682: --trace-fn's value, not a number, kept in the key: every trace a run from the boot,
         # its difference at 1626 for 1624) the values of the options left out are left out with them
         _vals = ('--chain-origin', '--without-timer', '--auto-base-diffs', '--trace', '--trace-fn', '--cause', '--cause-window', '--cause-depth', '--why-word', '--freerun', '--fast', '--dumps', '--state-dumps', '--resume-at', '--until',
-                 '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version', '--auto-check', '--store-regs', '--cause-reg', '--cause-writer', '--spr-writes', '--spr-value')
+                 '--pad-anchor-keep', '--advance-press', '--clock-drift', '--pcsx2-watch', '--pcsx2-watch-read', '--pcsx2-trace', '--cause-twin', '--pcsx2-version', '--auto-check', '--store-regs', '--cause-reg', '--cause-writer', '--spr-writes', '--spr-value', '--cause-when')
         _argv = [a for i, a in enumerate(_argv) if not (i > 0 and _argv[i - 1] in _vals)]
         cp_key = hashlib.sha1(json.dumps([port_build_stamp(game), CP_VERSION, sorted(
-            a for a in _argv if not a.startswith(('--chain-origin', '--without-timer', '--auto-base-diffs', '--resume-at', '--store-regs', '--cause-reg', '--cause-writer', '--spr-writes', '--spr-value', '--dumps', '--no-cache', '--state-dumps',
+            a for a in _argv if not a.startswith(('--chain-origin', '--without-timer', '--auto-base-diffs', '--resume-at', '--store-regs', '--cause-reg', '--cause-writer', '--spr-writes', '--spr-value', '--cause-when', '--dumps', '--no-cache', '--state-dumps',
                                                           '--visible', '--auto-resume', '--full', '--padread-shift', '--padread', '--padtable-shift', '--no-sync-test', '--no-why', '--why-word', '--cause', '--trace', '--until', '--freerun', '--freerun-advance', '--fast', '--no-mtvu', '--shot-paused', '--pad-anchor-keep', '--advance-wait-pause', '--advance-fixed-wait', '--advance-press', '--no-vsync', '--no-limiter', '--clock-check', '--clock-drift', '--cp-any-port-env', '--no-keep-going', '--no-phasestate', '--no-padtable', '--no-undo-overshoot', '--phase-first', '--serial-port', '--bench-pcsx2', '--bench-hotkeys', '--bench-vpad', '--pcsx2-watch', '--pcsx2-watch-read', '--port-full', '--bench-snapshot', '--bench-no-lockstep', '--bench-hotkey-shots', '--pcsx2-trace', '--cause-twin', '--events', '--pcsx2-version', '--auto-check', '--auto-timer', '--auto-bisect', )) and not a.replace(',', '').lstrip('-').isdigit())
         ]).encode()).hexdigest()[:12]
         # one folder per key (15/12: a run with other options wrote its checkpoints over these, a resume found none)
@@ -7185,6 +7266,10 @@ def main():
     parser.add_argument('--spr-writes', metavar='ADDR@FRAME',
                         help='(21/12) a scratchpad word written on both sides during the port\'s frame FRAME: its '
                              'stores in order, PCSX2\'s and the port\'s, set side by side; the first one apart named')
+    parser.add_argument('--cause-when', metavar='ADDR@FRAME',
+                        help='(23/12) a word apart by a timing (set on one side, or a neighbour frame\'s value): the '
+                             'frame the port wrote its value and the vsync PCSX2 wrote the same value, the shift '
+                             'between them, and the port\'s writer then followed (the words it read apart)')
     parser.add_argument('--spr-value', metavar='PCSX2:PORT',
                         help='(23/12) with --spr-writes: the word\'s values the reader loaded (hex), PCSX2\'s and the '
                              'port\'s: on each side the store that left that value is the one set beside the other')
@@ -7334,6 +7419,13 @@ def main():
         args.dumps = ','.join(x for x in [args.dumps or '', ','.join(str(int(_f) + k) for k in range(-3, 4))] if x)
         if not args.until or args.until < int(_f) + 4:
             args.until = int(_f) + 4
+    if getattr(args, 'cause_when', None):
+        # (23/12) the word's stores in PCSX2 over the whole run (its write watch), its memory at the frame
+        _a, _, _f = args.cause_when.partition('@')
+        args.pcsx2_watch = f'{int(_a, 16) & ~3:x}:4'
+        args.dumps = ','.join(x for x in [args.dumps or '', _f] if x)
+        if not args.until or args.until < int(_f) + 1:
+            args.until = int(_f) + 1
     if getattr(args, 'spr_writes', None):
         # (21/12, 0x4c0b90: copied by DMA from the scratchpad, written there by the VU0's code) the scratchpad word
         # watched on both sides, the frame dumped in PCSX2 (its own frame number), the run up to the frame after it
@@ -8010,6 +8102,8 @@ def main():
         trace_reads(args, game, script_path, lines, run_p, run2)
     if getattr(args, 'spr_writes', None):
         spr_writes(args, game, script_path, lines, run_p, run2)
+    if getattr(args, 'cause_when', None):
+        cause_when(args, game, script_path, lines, run_p, run2)
     if getattr(args, 'store_regs', None):
         store_regs(args, game, script_path, lines, run_p, run2)
     tpath_ = (getattr(args, '_trace_state', None) or {}).get('path')
