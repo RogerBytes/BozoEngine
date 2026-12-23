@@ -1649,7 +1649,7 @@ def cause_when(args, game, script_path, lines, pcsx2_run, port_run):
                           r'from 0x([0-9a-f]+) frame (\d+)', ln)
             if m and int(m.group(1), 16) <= a4 < int(m.group(1), 16) + max(4, int(m.group(2))) and int(m.group(6)) <= frame:
                 port_st.append((int(m.group(6)), int(m.group(4), 16), int(m.group(5), 16),
-                                _word_in(int(m.group(3), 16), len(m.group(3)), a4 - int(m.group(1), 16))))
+                                _word_in(int(m.group(3), 16), 2 * min(8, int(m.group(2))), a4 - int(m.group(1), 16))))
     lines.append(f'WHEN: stores of 0x{a4:x}: PCSX2 {len(mine)} (the whole run), the port {len(port_st)} (its pass up to '
                  f'{frame})')
     last_q = next((x for x in reversed(port_st) if x[3] == qv), None)
@@ -1724,7 +1724,8 @@ def cause_when(args, game, script_path, lines, pcsx2_run, port_run):
 
 
 def _word_in(value, digits, off):
-    """(23/12) the 32-bit word at byte offset OFF of a store's value logged with DIGITS hex digits (a 64- or 128-bit
+    """(23/12, 0-cause-when-474c24-1381: the port logs its values without leading zeros, "0x6" read as no word at all: the
+    callers give the digits from the store's size) the 32-bit word at byte offset OFF of a store's value logged with DIGITS hex digits (a 64- or 128-bit
     store holds the word watched at its offset), None if the log did not carry that part."""
     if off < 0 or 8 * off + 32 > 4 * digits:
         return None
@@ -1780,7 +1781,7 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
                           r'from 0x([0-9a-f]+) frame (\d+)', ln)
             if m and int(m.group(6)) == frame and int(m.group(1), 16) <= addr < int(m.group(1), 16) + max(4, int(m.group(2))):
                 port_st.append((int(m.group(4), 16), int(m.group(5), 16), int(m.group(3), 16),
-                                _word_in(int(m.group(3), 16), len(m.group(3)), addr - int(m.group(1), 16))))
+                                _word_in(int(m.group(3), 16), 2 * min(8, int(m.group(2))), addr - int(m.group(1), 16))))
     lines.append(f'SPR: 0x{addr:x} at the port\'s frame {frame} (PCSX2\'s {their}): {len(mine_st)} store(s) in PCSX2, '
                  f'{len(port_st)} in the port')
     if port_st and mine_st:
