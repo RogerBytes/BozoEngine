@@ -1701,15 +1701,21 @@ def cause_when(args, game, script_path, lines, pcsx2_run, port_run):
         for fq_, val_, fn_ in ch_q:
             vq_ = v_at - (frame - fq_)
             cand = [vp for vp, vv, _ in ch_p if vv == val_ and abs(vp - vq_) <= 60]
-            shifts.append((fq_, fn_, min(cand, key=lambda vp: abs(vp - vq_)) - vq_ if cand else None))
+            # (23/12, 0-cause-when-4750ec-1338: "+0" while PCSX2 still had 0 at the frame) a port store logged at its
+            # frame F is in the memory compared at F; PCSX2's logged at vsync V is in the one dumped at V + 1 (dumped
+            # at the vsync's start): the shift counted so, in frames
+            shifts.append((fq_, fn_, min(cand, key=lambda vp: abs(vp - vq_)) + 1 - vq_ if cand else None))
         if shifts and shifts[-1][2]:
+            # (23/12, 0x4750f8 at 1384 +2, 0x4750ec at 1338 +1: the shift not constant, a cycle) the run of changes
+            # shifted at all, back to the last one in step (0) or not found
             k_ = len(shifts) - 1
-            while k_ > 0 and shifts[k_ - 1][2] == shifts[-1][2]:
+            while k_ > 0 and shifts[k_ - 1][2]:
                 k_ -= 1
             f_start, fn_start, sh_ = shifts[k_]
             before_ = shifts[k_ - 1] if k_ > 0 else None
             lines.append(f'WHEN: the word\'s changes of value: {len(shifts)} in the port\'s pass; the last '
-                         f'{len(shifts) - k_} shifted alike ({sh_:+d} vsync(s)), from the port\'s frame {f_start} '
+                         f'{len(shifts) - k_} shifted (' + ' '.join(f'{x[2]:+d}' for x in shifts[k_:][-12:])
+                         + f' frame(s), the last ones), from the port\'s frame {f_start} '
                          f'(function 0x{fn_start:x})' + (f'; the change before it at {before_[0]}: '
                          + ('not found in PCSX2' if before_[2] is None else f'{before_[2]:+d}') if before_ else
                          '; none before it in the pass'))
@@ -1724,7 +1730,8 @@ def cause_when(args, game, script_path, lines, pcsx2_run, port_run):
         v_q = v_at - (frame - fq)
         near = min(same_p, key=lambda x: abs(x[0] - v_q))
         lines.append(f'WHEN: PCSX2 stored the same value at its vsync {near[0]} (pc 0x{near[1]:x}, ra 0x{near[2]:x}), '
-                     f'the port\'s frame {fq} being its vsync {v_q}: {near[0] - v_q:+d} vsync(s)')
+                     f'in its memory from the vsync {near[0] + 1}; the port\'s store at {fq} in its memory compared at '
+                     f'{fq} (vsync {v_q}): {near[0] + 1 - v_q:+d} frame(s)')
     else:
         lines.append(f'WHEN: PCSX2 never stored {qv:08x} there in the whole run: a value of its own, not only a timing')
     if not getattr(args, 'cause_no_auto', False):
