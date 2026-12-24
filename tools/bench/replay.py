@@ -78,6 +78,7 @@ KEEP_GOING_MAX = 100000  # differences given from the port before the run is sto
 PHASE_WAIT = 30  # check_state: frames looked back for the phase word's value before the port's change
 PHASE_WAIT_MAX = 900  # frames PCSX2 is played on alone at most to reach the port's phase (16/12, test 605: the load
 # before the next fight's intro at 4096 longer than 30 frames in PCSX2, the rest of the recording a few frames apart)
+PHASE_RUNNING = 60  # (25/12, A303) frames of PCSX2's match clock moving by one that end a phase wait: its fight goes on
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
 CP_VERSION = 16  # (21/12, 16: saved by passes that gave float words or their port values, resumed by others: out of step at once at 1514, 1809); raised by hand: every checkpoint dropped (20/12, 14: saved by A010, PCSX2 from the boot beside the port's passes from a state, out of step at the character select; 19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
@@ -5170,9 +5171,27 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             if transition:
                 waited = 0
                 still = {'sig': None, 'since': 0}
+                running = {'last': None, 'steps': 0}
                 while waited < PHASE_WAIT_MAX and phase_behind(port_frame):
                     advance()
                     waited += 1
+                    # (25/12, A303 at 2072: the port's round over, PCSX2's fight going on, 900 frames played on, 816
+                    # past a press: the run lost) PCSX2's match clock moving by one at every frame of the wait: its
+                    # fight is played, not loading toward the port's phase: the runs went apart before; the wait
+                    # stopped after PHASE_RUNNING frames, said
+                    if counters and counters[0]:
+                        (ca, csize) = counters[0]
+                        cnow = (pine.read32(ca & ~3) >> (8 * (ca & 3))) & ((1 << (8 * csize)) - 1)
+                        running['steps'] = running['steps'] + 1 if running['last'] is not None and \
+                            cnow == running['last'] + 1 else 0
+                        running['last'] = cnow
+                        if running['steps'] >= PHASE_RUNNING:
+                            lines.append(f'CHECK: after the port\'s frame {port_frame}: PCSX2\'s match going on '
+                                         f'({PHASE_RUNNING} frames of its clock moving, {waited} frames played on) '
+                                         f'without the port\'s phase change: the two went apart before it; the wait '
+                                         f'stopped')
+                            phase_seen['diverged'] = port_frame
+                            break
                     # (21/12, A110 at 1294 and A130 at 4096: 900 frames played on, PCSX2 never reaching the port's
                     # phase, then 854 frames past a press: the run lost) PCSX2's game standing still (its compared
                     # memory the same over 120 frames: waiting for something the bench does not give, not loading):
