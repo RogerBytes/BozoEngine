@@ -4632,12 +4632,16 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     had = b''.join(pine.read32(address + i).to_bytes(4, 'little') for i in range(0, len(data), 4))
                 for i in range(0, len(data), 4):
                     if had[i:i + 4] != data[i:i + 4]:
-                        pine.write32(address + i, int.from_bytes(data[i:i + 4], 'little'))
+                        # (24/12, audit) --no-random-give: counted and said, not written (does the random state go
+                        # apart by itself?)
+                        if not getattr(args, 'no_random_give', False):
+                            pine.write32(address + i, int.from_bytes(data[i:i + 4], 'little'))
                         given += 1
                         if where is not None and len(where) < 12:
                             where.append(f'0x{address + i:x} {had[i:i + 4][::-1].hex()}/{data[i:i + 4][::-1].hex()}')
             if given and label:
-                lines.append(f'{label}: random state given ({given} words differed)')
+                lines.append(f'{label}: random state ' + ('NOT given (--no-random-give)' if getattr(
+                    args, 'no_random_give', False) else 'given') + f' ({given} words differed)')
 
         def draw_values(words):
             return [pine.read_block(a - a % 8, ((a % 8 + n + 7) // 8) * 8)[a % 8:a % 8 + n] for a, n in words]
@@ -4675,7 +4679,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                      v.hex() for v in port_drawn) + '), the port\'s written over it so that the rest '
                                      'can be compared (the draw itself differs: to look into)'))
                     draw_count['same' if same else 'other'] += 1
-                    if not same:
+                    if not same and not getattr(args, 'no_random_give', False):
                         for (a, n), v in zip(words, port_drawn):
                             for i in range(0, n, 4):
                                 pine.write32(a + i, int.from_bytes(v[i:i + 4], 'little'))
@@ -7490,6 +7494,9 @@ def main():
     parser.add_argument('--auto-set', help='(the bench\'s own steps) the words known to keep the word the same')
     parser.add_argument('--auto-n', help='(the bench\'s own steps) the pieces the set is cut into')
     parser.add_argument('--auto-i', help='(the bench\'s own steps) the piece taken away')
+    parser.add_argument('--no-random-give', action='store_true',
+                        help="(audit, 24/12) the port's random state and drawn opponent not written into PCSX2, only "
+                             "the words apart counted: does the random state go apart by itself?")
     parser.add_argument('--give-words', metavar='ADDR[:BYTES],...',
                         help='words given from the port at each compared frame, as the timers (a test of a cause)')
     parser.add_argument('--give-floats', action='store_true',
