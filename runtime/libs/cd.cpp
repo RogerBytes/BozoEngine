@@ -344,6 +344,10 @@ namespace bozo::libs
         uint64_t seekCycles(const CdState &cd, uint32_t lbn)
         {
             const uint32_t distance = lbn > cd.head ? lbn - cd.head : cd.head - lbn;
+            // (24/12, bench: PS2X_CD_PCSX2_SEEK=1) PCSX2's seeks for a DVD: 100 ms from 14,764 sectors away, 30 ms from 16
+            static const bool pcsx2Seek = [] { const char *e = std::getenv("PS2X_CD_PCSX2_SEEK"); return e && *e == '1'; }();
+            if (pcsx2Seek && cd.driveTime)
+                return distance >= 14764u ? 29491200u : distance >= 16u ? 8847360u : 0u;
             return cd.seekTime && distance >= kLongSeekSectors ? kLongSeekCycles : 0;
         }
 
@@ -355,7 +359,7 @@ namespace bozo::libs
             // The sectors' time is charged to the caller (timedCompletion: it runs after the call); a seek before them
             // is the drive's own wait either way: the read ends that much later (sceCdSync busy, the callback after it).
             const uint64_t seek = cd.driveTime ? seekCycles(cd, lbn) : 0;
-            const uint64_t transfer = cd.driveTime ? static_cast<uint64_t>(n) * kSectorCycles : 0;
+            const uint64_t transfer = cd.driveTime ? static_cast<uint64_t>(n) * kSectorCyclesNow : 0;
             cd.head = lbn + n;
             g.cycles = l.callCycles(cd.timedCompletion ? 0 : transfer);
             cd.readEnd = l.now(g) + g.cycles + seek + (cd.timedCompletion ? transfer : 0);

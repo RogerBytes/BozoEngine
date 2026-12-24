@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <cstdlib>
 #include <map>
 #include <utility>
 #include <vector>
@@ -17,6 +18,13 @@ namespace bozo::libs
     // EE cycles a sector takes on a PS2 drive (DVD at 4x; the reference's deterministic mode charges the same:
     // reference/tmb/README.md, the Midtown Suburbs freeze).
     constexpr uint64_t kSectorCycles = 114400;
+    // (24/12, bench: PS2X_CD_SECTOR_CYCLES=<cycles>) a sector's time set from a measure of PCSX2's drive (A262: about 17
+    // to 18 sectors a field at the disc's middle, where 114,400 gives 43): the default kSectorCycles without it
+    inline const uint64_t kSectorCyclesNow = [] {
+        const char *e = std::getenv("PS2X_CD_SECTOR_CYCLES");
+        const unsigned long long v = e && *e ? std::strtoull(e, nullptr, 10) : 0ull;
+        return v ? static_cast<uint64_t>(v) : kSectorCycles;
+    }();
     constexpr uint64_t kSeekCycles = 29491200; // 100 ms
     // A read's seek, when CdState::seekTime is on: a read that starts kLongSeekSectors or more from the drive's position
     // (either way) waits kLongSeekCycles before its sectors come; a nearer one does not. Measured on PCSX2 with Dragon
@@ -127,7 +135,7 @@ namespace bozo::libs
                 return;
             }
             const uint64_t room = delivered + ringSectors > produced ? delivered + ringSectors - produced : 0;
-            const uint64_t n = (cycle - producedAt) / kSectorCycles;
+            const uint64_t n = (cycle - producedAt) / kSectorCyclesNow;
             if (n >= room)
             {
                 produced += room;
@@ -136,14 +144,14 @@ namespace bozo::libs
             else
             {
                 produced += n;
-                producedAt += n * kSectorCycles;
+                producedAt += n * kSectorCyclesNow;
             }
         }
         // The cycle by which the ring holds `sectors` past those delivered (the drive keeps reading meanwhile).
         uint64_t readyAt(uint32_t sectors) const
         {
             const uint64_t want = delivered + sectors;
-            return want <= produced ? producedAt : producedAt + (want - produced) * kSectorCycles;
+            return want <= produced ? producedAt : producedAt + (want - produced) * kSectorCyclesNow;
         }
     };
 }
