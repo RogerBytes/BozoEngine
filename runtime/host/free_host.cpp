@@ -244,6 +244,10 @@ namespace bozo::host
         libs_.attach(d);
         libs_.printOutput = opt_.printGameOutput;
         libs_.sndNative = true;
+        // (24/12, bench: PS2X_SYNCV_WAIT=1) sceGsSyncV waits for the next vblank as the console's does (a frame whose
+        // work overruns a field then takes two, as in PCSX2), with the console time model (PS2X_CONSOLE_TIMING)
+        if (const char *e = std::getenv("PS2X_SYNCV_WAIT"); e && *e && std::strcmp(e, "0") != 0)
+            libs_.syncVWaitsForVblank = true;
         // Free mode's IOP time (libraries.md 15.13c): the IOP reset where the game makes it, nothing pinned.
         libs_.snd.freeTiming = true;
         libs_.snd.timing = libs::snd989::Timing::freeRun(0);
@@ -885,6 +889,13 @@ namespace bozo::host
     void FreeHost::endFrame(R5900Context *ctx)
     {
         const uint64_t frame = stats_.frames;
+        {
+            // (24/12, bench: PS2X_CYCLE_LOG) the EE cycles the frame took before its end (the period's hold aside)
+            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+            if (cycleLog && ctx && d_->currentDepth() == 0)
+                std::fprintf(stderr, "[bench] frame %llu cycles %llu\n", static_cast<unsigned long long>(frame + 1),
+                             static_cast<unsigned long long>(d_->now(ctx) - lastFrameCycle_));
+        }
         if (ctx && d_->currentDepth() == 0 && opt_.framePeriodCycles && d_->now(ctx)-lastFrameCycle_ < opt_.framePeriodCycles)
             port::accountCycles(&d_->runtime(),ctx,opt_.framePeriodCycles-(d_->now(ctx)-lastFrameCycle_));
         if (opt_.hostTimeClock && opt_.realTime && !lockstep_.load(std::memory_order_relaxed) && ctx && d_->currentDepth() == 0)

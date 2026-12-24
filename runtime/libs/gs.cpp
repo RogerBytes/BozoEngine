@@ -1,6 +1,8 @@
 // Native libgraph ABI compatibility. SetDef functions write the SDK's output structures because
 // recompiled callers can use those bytes. Nothing consumes the resulting graphics packets:
 // draws, textures and readbacks belong to the port's native renderer, with no GS register state.
+#include <cstdlib>
+#include <cstdio>
 #include "bozo/libs/libraries.h"
 
 #include "bozo/ee/dispatcher.h"
@@ -312,6 +314,13 @@ namespace bozo::libs
                     next += field;
                     ++vblanks;
                 }
+                // (24/12, bench: PS2X_CYCLE_LOG) the frame's end: its cycle and the wait to the next vblank (the field's
+                // rest the game did not use), to set beside PCSX2's busy and idle cycles a vsync
+                static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+                if (cycleLog)
+                    std::fprintf(stderr, "[bench] syncv cycle %llu wait %llu vblanks %u\n",
+                                 static_cast<unsigned long long>(now),
+                                 static_cast<unsigned long long>(next > now ? next - now : 0), vblanks);
                 if (next > now)
                     g.cycles += next - now;
                 g.ret(static_cast<int32_t>((k.vblankCount() + vblanks) & 1u));
