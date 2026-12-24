@@ -359,7 +359,16 @@ namespace bozo::libs
             // The sectors' time is charged to the caller (timedCompletion: it runs after the call); a seek before them
             // is the drive's own wait either way: the read ends that much later (sceCdSync busy, the callback after it).
             const uint64_t seek = cd.driveTime ? seekCycles(cd, lbn) : 0;
-            const uint64_t transfer = cd.driveTime ? static_cast<uint64_t>(n) * kSectorCyclesNow : 0;
+            uint64_t transfer = cd.driveTime ? static_cast<uint64_t>(n) * kSectorCyclesNow : 0;
+            {
+                // (24/12, bench: PS2X_CD_PCSX2_MODEL=1) PCSX2's drive as measured on its reads (A278, partie4: 709 reads
+                // of its IOP in 64-sector blocks): 3.3 fields a contiguous 64-sector block (253,900 cycles a sector),
+                // a read of 16 sectors or fewer right after the one before served from its read-ahead (0.2 field),
+                // and its seeks (PS2X_CD_PCSX2_SEEK: 6 fields far, 1.7 near, as measured)
+                static const bool model = [] { const char *e = std::getenv("PS2X_CD_PCSX2_MODEL"); return e && *e == '1'; }();
+                if (model && cd.driveTime)
+                    transfer = (lbn == cd.head && n <= 16u) ? 984000u : static_cast<uint64_t>(n) * 253900u;
+            }
             cd.head = lbn + n;
             g.cycles = l.callCycles(cd.timedCompletion ? 0 : transfer);
             cd.readEnd = l.now(g) + g.cycles + seek + (cd.timedCompletion ? transfer : 0);
