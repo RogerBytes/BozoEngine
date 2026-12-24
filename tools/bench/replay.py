@@ -4668,7 +4668,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             resynced['moments'] += 1
             resynced['words'] += written
 
-        random_once = {'done': False, 'held': 0}
+        random_once = {'done': False, 'held': 0, 'said': 0}
 
         def give_random(parts, label, where=None):
             """The port's random state written into PCSX2 (only the words that differ). (25/12, decided with Harry: the
@@ -4696,6 +4696,17 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 random_once['done'] = True
             if given and hold:
                 random_once['held'] += given
+            if given and hold and label and random_once['said'] < 3:
+                # (25/12, A307: 32 words apart at 1477, given once at 784) which ones, the first times
+                random_once['said'] += 1
+                where_h = []
+                for part, data in parts:
+                    address = part['address'] + (pine.read32(part['pointer']) if part['pointer'] is not None else 0)
+                    for i in range(0, len(data), 4):
+                        v = pine.read32(address + i)
+                        if v != int.from_bytes(data[i:i + 4], 'little') and len(where_h) < 16:
+                            where_h.append(f'0x{address + i:x} {v:08x}/{int.from_bytes(data[i:i + 4], "little"):08x}')
+                lines.append(f'{label}: random words apart (PCSX2/the port): ' + ', '.join(where_h))
             if given and label:
                 lines.append(f'{label}: random state ' + ('NOT given (--no-random-give)' if getattr(
                     args, 'no_random_give', False) else 'NOT given (a starting condition only, given once)' if hold
