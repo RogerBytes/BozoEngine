@@ -21,7 +21,7 @@ sys.path.insert(0, HERE)
 import bench_game  # noqa: E402
 import replay  # noqa: E402
 
-TRIES = 40
+TRIES = 80
 
 
 def write_script(path, presses):
@@ -60,8 +60,11 @@ def retime(args, game):
     placed = [frame for frame, _ in target]  # where each screen is expected in the port's new runs
     end = max([f + h for f, _, h in presses] + [screens[-1][0]]) + 120
     script = os.path.join(game['runs'], f'retime-{out_name}.txt')
+    # (24/12, A264: with a slower disc the character select's presses came before it took them, the screen after it
+    # another one) a screen whose presses lead elsewhere: its presses waited for, 10 frames more each try
+    extra = [0] * len(placed)
     for attempt in range(1, TRIES + 1):
-        moved = [(placed[k] + since, button, held) for (k, since), button, held in where]
+        moved = [(placed[k] + extra[k] + since, button, held) for (k, since), button, held in where]
         write_script(script, moved)
         run, got = replay.port_replay_run(args, game, script, end + (placed[-1] - target[-1][0]), [], f'retime-{out_name}')
         anchors = replay.anchors_of(got)
@@ -97,6 +100,14 @@ def retime(args, game):
                   f'replay.py {out_name} with the same options', flush=True)
             return
         if bad:
+            k_bad = bad[0]
+            if k_bad > 0 and extra[k_bad - 1] < 300:
+                extra[k_bad - 1] += 10
+                for j in range(k_bad, len(placed)):
+                    placed[j] += 10
+                print(f'try {attempt}: {bad[1]}: the presses of the screen before (0x{target[k_bad - 1][1]:x}) '
+                      f'{extra[k_bad - 1]} frames later', flush=True)
+                continue
             raise SystemExit(f'try {attempt}: {bad[1]}: a press no longer leads where it did (the record cannot be '
                              'moved by screens alone)')
     raise SystemExit(f'not settled after {TRIES} tries')
