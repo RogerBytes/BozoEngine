@@ -4268,6 +4268,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             return False
 
         def pause():
+            if state.get('stepping'):
+                # (24/12) stepping (resume() under the lockstep): PCSX2 already held at a vsync
+                state['stepping'] = False
+                state['paused'] = True
+                return
             if not state['paused']:
                 if bench_ops['lockstep']:
                     # (20/12) the bench's PCSX2 held at its next vsync, still running (no pause each frame)
@@ -4339,6 +4344,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             return False
 
         def resume():
+            if state['paused'] and bench_ops['lockstep'] and not getattr(args, 'free_run', False):
+                # (24/12, audit, A261/A266: two runs of the same command, PCSX2's game 11 frames apart at the port's
+                # 1100) PCSX2 never let run on its own: "running" is stepped a vsync at a time by tick(), so where it
+                # stops never depends on the PC's speed
+                state['paused'] = False
+                state['stepping'] = True
+                return
             if state['paused'] and bench_ops['lockstep']:
                 pine.lockstep(False)
                 state['paused'] = False
@@ -4348,6 +4360,19 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if not status_is(0):
                     raise SystemExit('PCSX2 did not run again')
                 state['paused'] = False
+
+        def tick(wait=0.002):
+            """(24/12) one vsync more while stepping (resume() under the lockstep), else a short wait."""
+            if not state.get('stepping'):
+                time.sleep(wait)
+                return
+            vs0 = pine.frame_count()
+            pine.step(1)
+            hold_limit = time.monotonic() + HELD_WAIT
+            while not (pine.frame_count() != vs0 and pine.held()) and time.monotonic() < hold_limit:
+                time.sleep(0.0005)
+            if not (pine.frame_count() != vs0 and pine.held()):
+                raise Stuck(f'PCSX2 not held again {HELD_WAIT} s after a vsync let through its lockstep')
 
         pad_cur = {'f': None}  # padread: the port's frame whose pad bytes the next frame PCSX2 plays gets
 
@@ -4399,7 +4424,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 start = time.monotonic()
                 resume()
                 while after == before and time.monotonic() - start < STUCK_SECONDS:
-                    time.sleep(0.001)
+                    tick(0.001)
                     after = pine.read32(frame_word)
                 pause()
                 waited_s = time.monotonic() - start
@@ -4740,7 +4765,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         continue
                 if now > limit + RETRY_AFTER * tries:
                     raise Desync(k, now)
-                time.sleep(0.002)
+                tick()
 
         def memory_state(port_frame):
             """For a screenshot (PCSX2 having just played the port's frame port_frame): the words of the check blocks
@@ -5488,7 +5513,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 last, since = frame_now(), time.monotonic()
                 while frame_now() < frame:
                     note_scene()
-                    time.sleep(0.002)
+                    tick()
                     now = frame_now()
                     if now != last:
                         last, since = now, time.monotonic()
@@ -5508,6 +5533,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 lights = []
                 first_frame = frame_now()
                 while time.monotonic() < deadline and frame_now() - first_frame <= GATE_FRAMES:
+                    tick()
                     picture = live_picture()
                     if picture is None:
                         continue
@@ -5563,6 +5589,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     lines.append(f'press at the port\'s frame {port_frame}: PCSX2\'s picture not the port\'s after '
                                  f'{GATE_FRAMES} frames, pressed anyway (closest {min(history) if history else "none"})')
                     break
+                tick()
                 picture = live_picture()
                 note_scene()
                 if seen and seen[-1][1] != anchors[k][1]:  # the screen went on: waiting longer would miss it
@@ -5888,7 +5915,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     values, since, waited = now_values, now_frame, True
                 elif now_frame - since >= SETTLED_FRAMES:
                     break
-                time.sleep(0.005)
+                tick(0.005)
             else:
                 lines.append(f'direction at the port\'s frame {press_frame}: PCSX2\'s menu never stood still')
             pause()
@@ -6223,6 +6250,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             rc = pine.read32(table - 16) if table else 0
                             log.append((round(time.monotonic() - t0, 4), fw, rc))
                     else:
+                        args.free_run = True  # (24/12) --freerun: PCSX2 let run on its own, as asked
                         resume()
                     while not getattr(args, 'freerun_advance', False) and time.monotonic() - t0 < 120:
                         fw = pine.read32(frame_word)
@@ -6307,7 +6335,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             resume()
                             limit = time.monotonic() + 30
                             while pine.read32(frame_word) < target and time.monotonic() < limit:
-                                time.sleep(0.001)
+                                tick(0.001)
                             pause()
                             time.sleep(0.03)
                             if getattr(args, 'fast_settle', False):
