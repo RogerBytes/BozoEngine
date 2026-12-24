@@ -724,6 +724,9 @@ namespace bozo::host
         int64_t steadyNs();
     }
 
+    // What HostClock counts in: a field of 60 a second (NTSC's 59.94 is within its drift), in EE cycles.
+    static constexpr double kClockField = static_cast<double>(port::kEeClockHz) / 60.0;
+
     void FreeHost::frameSound(uint64_t &hash, uint32_t &count)
     {
         hash = 0;
@@ -753,7 +756,7 @@ namespace bozo::host
             leapHold_ = soundBudget_.holdSeconds();
             if (leapHold_ > 0.0 && lastHostClockNs_ != 0)
             {
-                hostClock_.held(leapHold_ * static_cast<double>(port::kEeClockHz) / static_cast<double>(d_->kernel().field()));
+                hostClock_.held(leapHold_ * static_cast<double>(port::kEeClockHz) / kClockField);
                 lastHostClockNs_ += static_cast<int64_t>(leapHold_ * 1e9);
             }
         }
@@ -879,7 +882,9 @@ namespace bozo::host
         {
             // The EE clock's lag behind the host's time, over frames, paid back a little each frame (host_clock.h).
             const int64_t nowNs = steadyNs();
-            const double field = static_cast<double>(d_->kernel().field());
+            // Counted in fields of 60 a second whatever the game's own rate: its limits are the output queue's and the
+            // music ring's. In the kernel's field, a game run at 120 had half of them, and long frames lost their sound.
+            const double field = kClockField;
             if (lastHostClockNs_ != 0 && nowNs > lastHostClockNs_)
             {
                 const double host = static_cast<double>(nowNs - lastHostClockNs_) * 1e-9 * static_cast<double>(port::kEeClockHz);
