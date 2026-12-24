@@ -3304,10 +3304,8 @@ def same_but_float_bits(a, b, tally=None, base=0, frame=None):
                 if len(t['examples']) < 8:
                     t['examples'].append((frame, base + i, u, v))
         if NO_TOLERANCE:
-            # (21/12) only two heap pointers left out (each side's own allocations), said in the report
-            if 0x100000 <= u < 0x2000000 and 0x100000 <= v < 0x2000000 and not (u | v) & 3:
-                left_out('pointers elsewhere (heaps laid out otherwise)')
-                continue
+            # (24/12, audit: any two word-aligned values from 1 MB to 32 MB were left out as "heap pointers", counts
+            # and sizes in that range with them) nothing left out
             out.append(i)
             continue
         if (u | v) & 0x7FFFFFFF == 0:  # +0 and -0
@@ -4806,6 +4804,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         def give_fields(port_frame):
             """Before PCSX2 plays the port's frame port_frame: the vertical blanks the port counted more than one in it
             added to PCSX2's count (its game then sees as much time gone by)."""
+            # (24/12, audit: a count given from the port to PCSX2, against choice B and --no-tolerance; 0x473e10 is
+            # the game's count of its loop's turns, not of vertical blanks) never under --no-tolerance
+            if NO_TOLERANCE:
+                return
             if not (checks and len(checks) > 4 and checks[3] and lined_now()):
                 return
             values = checks[4]
@@ -7992,7 +7994,7 @@ def main():
     else:
         # (21/12) no timer, no load flag given: each one's difference seen and traced like any other
         lines.append(f'--no-tolerance: {len(timer_blocks)} timer(s) of state.txt and the bench\'s own not given, no '
-                     f'float left out, nothing noted (only two heap pointers of each side\'s allocations left out)')
+                     f'float left out, nothing noted, nothing left out')
         timer_blocks = []
     # (21/12) the time counters the bench found by itself (auto_timers, written by --auto-timer when giving the word
     # made the difference go): kept apart from state.txt, which the bench's updates replace
