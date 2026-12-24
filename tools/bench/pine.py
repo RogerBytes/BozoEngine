@@ -30,6 +30,8 @@ def socket_path(slot):
     return path if slot == DEFAULT_SLOT else f'{path}.{slot}'
 
 
+LAST_CALL = (None, 0.0)  # (op, time.monotonic()) of the last PINE call
+
 class Pine:
     def __init__(self, slot=DEFAULT_SLOT, timeout=60.0):
         self.path = socket_path(slot)
@@ -144,6 +146,9 @@ class Pine:
         return out
 
     def _call(self, op, args=b''):
+        # (24/12, A275: the bench stood still 30 min, nothing said) the last PINE call and its time, for the watchdog
+        global LAST_CALL
+        LAST_CALL = (op, time.monotonic())
         self.sock.sendall(struct.pack('<IB', 5 + len(args), op) + args)
         size = struct.unpack('<I', self._recv(4))[0]
         body = self._recv(size - 4)

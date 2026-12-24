@@ -7337,8 +7337,40 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     return run, taken, seen
 
 
+def _stall_watchdog():
+    """(24/12, A275: the bench stood still from 16:57 to 17:26, PCSX2 too, nothing in its output) a run that writes
+    nothing to its output for STALL_DUMP seconds has every thread's stack written there (once a stall), with the last
+    PINE call and how long ago it was made."""
+    import faulthandler
+    import pine as pine_mod
+
+    def watch():
+        last_size, since, dumped = -1, time.monotonic(), False
+        while True:
+            time.sleep(30)
+            try:
+                size = os.fstat(sys.stdout.fileno()).st_size
+            except (OSError, ValueError):
+                size = -2
+            if size != last_size:
+                last_size, since, dumped = size, time.monotonic(), False
+            elif not dumped and time.monotonic() - since > STALL_DUMP:
+                op, at = pine_mod.LAST_CALL
+                print(f'STALL: nothing written for {STALL_DUMP} s; the last PINE call op {op} '
+                      f'{time.monotonic() - at:.0f} s ago; the stacks:', flush=True)
+                faulthandler.dump_traceback(file=sys.stdout, all_threads=True)
+                sys.stdout.flush()
+                dumped = True
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
+STALL_DUMP = 600
+
+
 def main():
     import argparse
+    _stall_watchdog()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('name', help='the record (games/<game>/records/NAME, made by port.py --record NAME)')
     parser.add_argument('--visible', action='store_true', help='the windows shown')
