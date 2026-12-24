@@ -570,6 +570,10 @@ namespace bozo::ee
         emit(kOpIrq, {dmac ? 1u : 0u, cause, enabled ? 1u : 0u});
         if (!enabled)
         {
+            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+            if (cycleLog && !dmac && ((intcPending_ & bit) != 0))
+                std::fprintf(stderr, "[bench] intc %u merged (pending, masked) cycle %llu\n", cause,
+                             static_cast<unsigned long long>(lastCycle_));
             (dmac ? dmacPending_ : intcPending_) |= bit;
             return;
         }
@@ -624,6 +628,14 @@ namespace bozo::ee
         uint32_t &mask = dmac ? dmacMask_ : intcMask_;
         const bool was = (mask & bit) != 0;
         emit(kOpCauseEnable, {dmac ? 1u : 0u, cause, on ? 1u : 0u});
+        {
+            // (24/12, bench: PS2X_CYCLE_LOG, A247: 64 vblanks of the kernel not counted by the game during a load) the
+            // INTC causes turned on and off, with the cycle
+            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+            if (cycleLog && !dmac)
+                std::fprintf(stderr, "[bench] intc %u %s cycle %llu\n", cause, on ? "on" : "off",
+                             static_cast<unsigned long long>(lastCycle_));
+        }
         mask = on ? (mask | bit) : (mask & ~bit);
         uint32_t &pending = dmac ? dmacPending_ : intcPending_;
         if (on && !was && (pending & bit))
