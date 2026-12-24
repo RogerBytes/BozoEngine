@@ -7456,6 +7456,10 @@ def main():
     parser.add_argument('--retime', metavar='NEW',
                         help="only make the record NEW: NAME's presses moved to the port's pace under --port-env / "
                              "--field-per-frame (retime.py), no comparison")
+    parser.add_argument('--retime-menu-ready', action='store_true',
+                        help="with --retime: each press on its menu's logic (retime.py --menu-ready)")
+    parser.add_argument('--retime-from-env', action='append', default=[], metavar='KEY=VALUE',
+                        help="with --retime-menu-ready: the port's variables the record was made with")
     bench_game.add_argument(parser)
     parser.add_argument('--pcsx2-shot-later', type=int, default=0, metavar='1',
                         help="PCSX2's screenshot asked once the frame is played (its memory read then), taken a frame later")
@@ -7739,7 +7743,11 @@ def main():
     if args.retime:  # retime.py's work only (the bench's queue runs replay.py): a new record, no comparison
         import retime
         args.out = args.retime
-        retime.retime(args, bench_game.load(args.game))
+        if args.retime_menu_ready:
+            args.from_env = args.retime_from_env
+            retime.retime_menu_ready(args, bench_game.load(args.game))
+        else:
+            retime.retime(args, bench_game.load(args.game))
         return
     args.dump_frames = [int(x) for x in args.dumps.split(',')] if args.dumps else []
     # (23/12, 0-cause-writer-1c56ac-981: "ram_980.bin missing" twice, deleted by the clean-ups below after the run) the
