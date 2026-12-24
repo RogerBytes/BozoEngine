@@ -1674,8 +1674,10 @@ def cause_history(args, lines, pcsx2_run, port_run):
     if not getattr(args, 'cause_no_auto', False):
         _auto_queue(f'0-cause-first-{a4:x}-{first}.cmd',
                     [x for x in _auto_base(drop=('--cause-history', '--dumps', '--resume-at')) if x != '--no-keep-going'] +
-                    ['--cause', f'{a4:x}@{first}', '--cause-window', '30', '--until', str(first + 1)], lines,
-                    f'0x{a4:x}: its cause in the 30 frames before {first}')
+                    ['--cause', f'{a4:x}@{first}', '--cause-window', str(30 if last_same else first),
+                     '--until', str(first + 1)], lines,
+                    f'0x{a4:x}: its cause in the frames before {first}'
+                    + ('' if last_same else ' (apart since the first memory: from the boot)'))
 
 
 def cause_when(args, game, script_path, lines, pcsx2_run, port_run):
@@ -2850,6 +2852,14 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 lines.append(f'CAUSE {level}: 0x{addr:x} already apart at the window\'s start ({lo}: PCSX2 '
                              f'{word(p, addr):08x}, the port {word(q, addr):08x}): older than the window, to trace again '
                              f'with --cause 0x{addr:x}@{lo} from an earlier checkpoint')
+                # (24/12, 0-cause-first-473e30-60: apart at 30, the window's start, the step said and not taken) the
+                # earlier window queued by the bench itself, from the boot
+                if level == 0 and lo > 1 and not getattr(args, 'cause_no_auto', False):
+                    _auto_queue(f'0-cause-first-{addr:x}-{lo}.cmd',
+                                [x for x in _auto_base(drop=('--cause-history', '--dumps', '--resume-at'))
+                                 if x != '--no-keep-going'] +
+                                ['--cause', f'{addr:x}@{lo}', '--cause-window', str(lo), '--until', str(lo + 1)],
+                                lines, f'0x{addr:x}: apart at {lo} already, its cause from the boot')
                 # (19/12, 937: the field parity apart at every frame, its writer never told) the word on both sides at
                 # the window's first frames (a phase shows) and who writes it in the port
                 seq = []
