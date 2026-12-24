@@ -26,7 +26,7 @@ COUNTER = int(os.environ.get('RETIME_COUNTER', '0'), 16)  # --menu-ready: the me
 REPORT = None
 # --menu-ready: the menus' cursor words (A0's, 24/12) and how long after a press its effect is read
 CURSOR_WORDS = tuple(int(a, 16) for a in os.environ.get('RETIME_CURSORS', '47689c,5760e0,5bc468,614e70').split(','))
-EFFECT_WINDOW = 20
+EFFECT_WINDOW = 120  # (A291: 20 too short, a word set at a load's end read as a lost press)
 MATCH_SCREENS = (0x8,)  # the match: its presses not checked by their effect on the menus' words
 MENU_TRIES = 400  # --menu-ready: one press settled a try at worst (a press moved changes the loads after it)
 STEP = int(os.environ.get('RETIME_STEP', '5'))  # (24/12) frames more a try for a press (or a screen's presses) leading elsewhere
@@ -204,8 +204,11 @@ def retime_menu_ready(args, game):
     args.port_env = new_env
     if [s for _, s in replay.anchors_of(got0)] != [s for _, s in target]:
         raise SystemExit(f'{base_name} replayed does not give its own screens ({run0})')
-    e0 = effects(run0, presses)
-    print(f'the record: {len(presses)} presses, {sum(1 for e in e0 if e)} of them moving a cursor ({run0})', flush=True)
+    def changes(anchors):
+        return lambda f, stop: any(f < a <= stop + 1 for a, _ in anchors)
+    e0 = effects(run0, presses, changes(replay.anchors_of(got0)))
+    print(f'the record: {len(presses)} presses, {sum(1 for e in e0 if e)} of them moving a cursor, '
+          f'{sum(1 for e in e0 if e is None)} changing the screen ({run0})', flush=True)
     where = [replay.locate(target, f, strict=True) for f, _, _ in presses]
     placed = [frame for frame, _ in target]
     extra = [0] * len(presses)
@@ -218,9 +221,9 @@ def retime_menu_ready(args, game):
                                           watch_frames=[(0, last)])
         anchors = replay.anchors_of(got)
         # the first press whose effect differs, and the first screen that moved or is another: whichever comes first
-        e1 = effects(run, moved)
+        e1 = effects(run, moved, changes(anchors))
         bad_press = next((i for i in range(len(presses)) if target[where[i][0]][1] not in MATCH_SCREENS
-                          and e1[i] != e0[i]), None)
+                          and e0[i] is not None and e1[i] != e0[i]), None)
         bad_screen = None
         for k, (_, scene) in enumerate(target):
             if k >= len(anchors) or anchors[k][1] != scene or anchors[k][0] != placed[k]:
@@ -263,7 +266,7 @@ def retime_menu_ready(args, game):
     raise SystemExit(f'not settled after {MENU_TRIES} tries')
 
 
-def effects(run, presses):
+def effects(run, presses, screen_at=None):
     """Each press's effect in a run watched on CURSOR_WORDS: {word: change} from the frame before the press to the
     next press's frame (EFFECT_WINDOW frames after it at most); only the words that changed."""
     by = replay.ranges_by_frame(run)
@@ -275,6 +278,9 @@ def effects(run, presses):
     out = []
     for i, (f, _, h) in enumerate(presses):
         stop = min([g for g, _, _ in presses[i + 1:] if g > f] + [f + h + EFFECT_WINDOW])
+        if screen_at is not None and screen_at(f, stop):  # (A291) a press that changes the screen: the screens judge it
+            out.append(None)
+            continue
         before, after = at(f - 1), at(stop)
         out.append({a: (after[a] - before[a]) & 0xFFFFFFFF for a in CURSOR_WORDS
                     if a in before and a in after and after[a] != before[a]})
@@ -282,6 +288,8 @@ def effects(run, presses):
 
 
 def fmt(e):
+    if e is None:
+        return 'a screen change'
     return ', '.join(f'0x{a:x} {d - (1 << 32) if d >= 1 << 31 else d:+d}' for a, d in sorted(e.items())) or 'nothing'
 
 
