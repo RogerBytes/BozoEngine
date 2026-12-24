@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -853,6 +854,66 @@ int main()
         if (!behind)
         {
             std::puts("FAIL interpolated 2D: no present drew a frame behind the newest");
+            ++failures;
+        }
+        renderer.setFrameRate(0);
+    }
+    {
+        // Scenery while the camera turns: a piece whose origin lies beside the camera, its triangle far in front. The
+        // turn takes the origin across the screen and the triangle by a third of a pixel: drawn between the frames, as
+        // the other pieces. One that really jumps (every corner across the screen) is not.
+        const auto piece = [&](uint64_t key, float turn, float originX, float originZ) {
+            // The camera's space: the vertex plus the origin, turned about the camera; the screen 16 x 16, focal 8.
+            const float c = std::cos(turn), s = std::sin(turn);
+            const float x[4] = {c, 0, s, c * originX + s * originZ}, z[4] = {-s, 0, c, -s * originX + c * originZ};
+            const float y[4] = {0, 1, 0, 0};
+            float m[16];
+            for (int k = 0; k < 4; ++k)
+            {
+                m[4 * k] = 8 * x[k] + 8 * z[k];
+                m[4 * k + 1] = 8 * y[k] + 8 * z[k];
+                m[4 * k + 2] = 0.5f * z[k];
+                m[4 * k + 3] = z[k];
+            }
+            Vertex v[3];
+            const float corner[3][2] = {{-20, -20}, {20, -20}, {0, 20}};
+            for (int i = 0; i < 3; ++i)
+            {
+                v[i].x = corner[i][0] - originX;
+                v[i].y = corner[i][1];
+                v[i].z = 100 - originZ;
+                v[i].rgba = 0x80808080;
+            }
+            renderer.setKey(key);
+            renderer.draw(plain, m, v, 3);
+            renderer.setKey(0);
+        };
+        renderer.setFrameRate(240);
+        for (int frame = 0; frame < 20; ++frame)
+        {
+            const float turn = 0.04f * static_cast<float>(frame % 2);
+            renderer.beginFrame(screen);
+            piece(21, turn, -5.0f, 0.3f);
+            piece(22, turn, 0.0f, 0.0f);
+            piece(23, frame % 2 == 0 ? -0.7f : 0.7f, 0.0f, 50.0f);
+            renderer.endFrame();
+            if (frame < 19)
+                SDL_Delay(33);
+        }
+        uint32_t between = 0, keyed = 0;
+        for (int i = 0; i < 30; ++i)
+        {
+            renderer.present(0, 0, 32, 32);
+            if (const auto info = renderer.lastPresent(); info.from != 0u && info.alpha < 1.0f)
+            {
+                between = info.interpolatedBatches;
+                keyed = info.keyedBatches;
+            }
+            SDL_Delay(2);
+        }
+        if (keyed != 3u || between != 2u)
+        {
+            std::printf("FAIL turning camera: %u of %u pieces drawn between the frames, expected 2 of 3\n", between, keyed);
             ++failures;
         }
         renderer.setFrameRate(0);

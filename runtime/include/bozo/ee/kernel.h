@@ -6,6 +6,7 @@
 // contexts the kernel keeps for every thread and stacked handler.
 #pragma once
 
+#include "bozo/host_stack.h"
 #include "bozo/state.h"
 
 #include "bozo/context.h"
@@ -158,6 +159,10 @@ namespace bozo::ee
         uint32_t pc = 0, a[4] = {}, gp = 0, sp = 0, ra = 0;
         bool completion = false;
         uint64_t sequence = 0, tag = 0;
+        // Native code under way that cannot be left by unwinding (Dispatcher::keepStack): how much of it; and the host
+        // stack it waits on while the frame is stopped. Neither is in a save state: none is taken then.
+        uint32_t keep = 0;
+        std::shared_ptr<HostStack> stack;
     };
 
     struct Thread

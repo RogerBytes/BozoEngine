@@ -275,6 +275,8 @@ namespace bozo::app
                 states[static_cast<size_t>(player)] = input::padState(player, devices, m.heldPads ? nullptr : g);
                 windowActions |= input::windowActions(player, devices, g);
             }
+            else
+                input::windowActionsAway(player);
             states[static_cast<size_t>(player)].connected = player == 0 || g != nullptr;
             if (allowed && (player == 0 || g))
                 observe::filterPad(player, states[static_cast<size_t>(player)]);

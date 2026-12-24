@@ -45,6 +45,9 @@ namespace bozo::audio
         {
             // What was mixed for the host belongs to the old state.
             m_queueRead = m_queueFill = 0;
+            if (m_inputFetchAhead)
+                for (Group &g : m_groups)
+                    holdInput(g.input);
         }
     }
 

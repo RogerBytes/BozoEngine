@@ -29,7 +29,7 @@ namespace bozo::app::input
 
     // The PS2 side: the 16 buttons, then the two sticks' four directions; then the window's own (windowActions, any
     // player's binding counts): fast forward while held (FramePacer::speedPercent; ` and the touchpad click by default),
-    // the settings window (F2's; the gamepad's middle button by default), save and load a state (F5 / F7's; unbound),
+    // the settings window (F2's; the gamepad's middle button by default, and Select + R3 held a second), save and load a state (F5 / F7's; unbound),
     // pause and the paused game's frame advance (the Pause key's and F10's; unbound).
     enum Action : int
     {
@@ -86,7 +86,10 @@ namespace bozo::app::input
     {
         Profile players[kPlayers];
         MouseSettings mouse;
+        bool holdSettings = true; // Select + R3 held a second is the settings window's binding too (input.ini's
+                                  // [window] hold_settings): Steam keeps a gamepad's middle button for itself
     };
+    constexpr uint64_t kHoldSettingsMs = 1000;
 
     // The current configuration (loaded on first use). Changes apply at once (hold configMutex() while changing it,
     // the window's thread reads it); save() writes them.
@@ -120,7 +123,10 @@ namespace bozo::app::input
     // pressures (how far each pressure button is pressed, 0..255). `gamepad`: the player's gamepad (null: none).
     libs::PadInputState padState(int player, const Devices &devices, SDL_Gamepad *gamepad);
     // The window's actions a player's bindings hold now (pressed past half way): bit (action - kFirstWindowAction).
+    // Select + R3's settings window is held for one call; padState then leaves the gamepad out until both are up.
     uint32_t windowActions(int player, const Devices &devices, SDL_Gamepad *gamepad);
+    // An update without windowActions (the window in the background): Select + R3's second starts over.
+    void windowActionsAway(int player);
 
     // Names (input.ini, a Controls window).
     const char *actionName(int action);   // "cross", "left_stick_up", ...

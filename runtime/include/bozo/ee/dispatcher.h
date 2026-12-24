@@ -16,8 +16,10 @@
 
 #include <atomic>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -63,6 +65,9 @@ namespace bozo::ee
         virtual void waitCompleted(Dispatcher &, Thread &) {}
         virtual void handlerCompleted(Dispatcher &, Thread &, const Frame &) {}
         virtual void threadEnded(Dispatcher &, Thread &) {}
+        // The host stack is left where native code waits in the middle (`leaving`), or gone back to: what the host keeps
+        // about the calls under way on it goes to `word`, or comes back from it.
+        virtual void stackSwitched(Dispatcher &, uint64_t & /*word*/, bool /*leaving*/) {}
         // The dispatcher idles from `from` to `to` (every thread waiting).
         virtual void idle(Dispatcher &, uint64_t /*from*/, uint64_t /*to*/) {}
         // Pinned mode, inside a port's native override (kernel.md section 3b): the EE cycle from which guest code may
@@ -180,8 +185,19 @@ namespace bozo::ee
                     return true;
             return false;
         }
-        // Leave guest code now: the current frame resumes at `pc` later.
-        [[noreturn]] void stop(R5900Context *ctx, uint32_t pc);
+        // Leave guest code now: the current frame resumes at `pc` later. Does not return, but where the frame's host
+        // stack is kept (keepStack): there it returns once the thread runs again, and guest code goes on from `pc`.
+        void stop(R5900Context *ctx, uint32_t pc);
+
+        // ---- Native code that waits in the middle (kernel.md section 3c) ----
+        // Set before run(): the dispatcher's loop runs on stacks of its own, and guest code that native code calls
+        // between keepStack(true) and keepStack(false) may stop: its host stack stays as it is, the loop goes on on
+        // another, and the stack is switched back to when the thread is picked again.
+        bool keepStacks = false;
+        void keepStack(bool on);
+        bool stackKept() const { return currentFrame_ && currentFrame_->keep; }
+        // The port's own words about the calls under way on a stack: `leaving`, saved to `words`; else restored.
+        std::function<void(uint64_t (&words)[8], bool leaving)> stackSwitched;
         // After an out-call: the kernel's state may have changed (a handler queued, a thread readied).
         void updateLimit(R5900Context *ctx);
 
@@ -220,7 +236,7 @@ namespace bozo::ee
         // context of the override's own (kernel.md section 3b, "Guest code on an override's own context").
         void leaveAt(uint8_t *, R5900Context *ctx, Runtime *, uint32_t pc) override
         {
-            if (!ownContext(ctx))
+            if (!ownContext(ctx) && !stackKept())
                 leave(ctx, pc);
         }
         bool jump(uint8_t *, R5900Context *, Runtime *, uint32_t target) override;
@@ -264,7 +280,13 @@ namespace bozo::ee
         // Runs the native kernel call; returns true when the caller must stop (it blocked or gave way).
         bool kernelCall(KernelCall call, R5900Context *ctx);
         Thread *choose();
+        void loop();
         void runFrame(Thread &t, Frame &f);
+        void entered(Thread &t, Frame &f); // guest code runs on (t, f)
+        void left(Thread &t, Frame &f);    // and no longer
+        void waitHere(R5900Context *ctx, uint32_t pc);
+        void goOnAnotherLoop();
+        bool stacksKept() const;           // any thread stopped on a kept stack
         // Runs guest code at ctx->pc (enter) with a stop's jump target set (jumpStops): true when the bottom function
         // returned, false when guest code stopped.
         bool enterCatchingStops(R5900Context *ctx);
@@ -313,6 +335,10 @@ namespace bozo::ee
         bool started_ = false;
         uint32_t outcallDepth_ = 0;
         uint32_t deferredPc_ = 0;
+        std::unique_ptr<HostStack> home_;               // run()'s caller's
+        std::shared_ptr<HostStack> active_;             // the running one
+        std::vector<std::shared_ptr<HostStack>> idle_;  // loops left where they went back to a kept stack: run on from there
+        std::exception_ptr ended_;
         void **stopJump_ = nullptr; // enterCatchingStops' __builtin_setjmp buffer while guest code runs (jumpStops)
     };
 }

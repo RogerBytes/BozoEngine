@@ -79,11 +79,19 @@ uniform float uDepthMax;
 uniform vec4 uUvMap;
 centroid out vec3 vUvQ; // (u, v, 1) x Q: the fragment shader's vUv is xy / z (uUseQ)
 // Vertex colours are screen-space Gouraud values; only ST needs perspective.
+#ifdef SCREEN_BLEND_IN_SHADER // Mesa's software drivers (screenBlendInShader below): each value times w, and w
+out vec4 wCol;
+out float vFog;
+out float wFogScreen;
+out float wQ;
+out float vW;
+#else
 noperspective out vec4 vCol;
 out float vFog;
 noperspective out vec4 vColScreen;
 noperspective out float vFogScreen;
 noperspective out float vQ;
+#endif
 void main()
 {
     vec4 c = uM[0] * aPos.x + uM[1] * aPos.y + uM[2] * aPos.z + uM[3];
@@ -97,11 +105,18 @@ void main()
     gl_Position = vec4(ndc * w, (1.0 - 2.0 * z) * w, w);
     float q = uUseQ != 0 && aQ > 0.0 ? aQ : 1.0;
     vUvQ = vec3(vec2(aUv.x * uUvMap.x + uUvMap.y, aUv.y * uUvMap.z + uUvMap.w) * q, q);
-    vCol = aCol;
     vFog = aFog;
+#ifdef SCREEN_BLEND_IN_SHADER
+    vW = w;
+    wCol = aCol * w;
+    wFogScreen = aFog * w;
+    wQ = uUseQ != 0 && aQ > 0.0 ? aQ * w : 1.0;
+#else
+    vCol = aCol;
     vColScreen = aCol;
     vFogScreen = aFog;
     vQ = uUseQ != 0 && aQ > 0.0 ? aQ : 1.0 / c.w;
+#endif
 }
 )";
 
@@ -162,11 +177,23 @@ void main()
         const char *kFragmentShader = R"(
 centroid in vec3 vUvQ;
 vec2 vUv; // the texture coordinates at this pixel (main: vUvQ divided by its Q)
+#ifdef SCREEN_BLEND_IN_SHADER
+in vec4 wCol;
+in float vFog;
+in float wFogScreen;
+in float wQ;
+in float vW;
+#define vCol (wCol / vW)
+#define vColScreen (wCol / vW)
+#define vFogScreen (wFogScreen / vW)
+#define vQ (wQ / vW)
+#else
 noperspective in vec4 vCol;
 in float vFog;
 noperspective in vec4 vColScreen;
 noperspective in float vFogScreen;
 noperspective in float vQ;
+#endif
 uniform int uUseQ;
 uniform sampler2D uTex;
 #ifdef SIMPLE_DRAW
@@ -573,6 +600,16 @@ void main()
                 return 0;
             }
             return shader;
+        }
+
+        // Mesa's software drivers (llvmpipe, softpipe: no graphics card) get the noperspective values of a triangle that
+        // reaches the camera wrong where they clip it: Twisted Metal: Black's ground, next to the camera, came out black.
+        // There the shaders blend in screen space themselves: a value times w and w itself, both in perspective, whose
+        // quotient is the value linear on the screen. Every other driver keeps noperspective.
+        bool screenBlendInShader()
+        {
+            const char *renderer = reinterpret_cast<const char *>(gl::api().GetString(gl::kRenderer));
+            return renderer && (std::strstr(renderer, "llvmpipe") || std::strstr(renderer, "softpipe"));
         }
 
         gl::GLuint linkProgram(const char *vertex, const char *fragment)
@@ -1479,9 +1516,15 @@ void main()
         bool init()
         {
             const gl::Api &g = gl::api();
-            const std::string version = "#version 330\n";
-            draw.shader = linkProgram(kVertexShader, (version + kFragmentShader).c_str());
-            simple.shader = linkProgram(kVertexShader, (version + "#define SIMPLE_DRAW\n" + kFragmentShader).c_str());
+            std::string version = "#version 330\n", vertex = kVertexShader; // (its first line is the same)
+            if (screenBlendInShader())
+            {
+                const char *define = "#define SCREEN_BLEND_IN_SHADER\n";
+                vertex.insert(version.size(), define);
+                version += define;
+            }
+            draw.shader = linkProgram(vertex.c_str(), (version + kFragmentShader).c_str());
+            simple.shader = linkProgram(vertex.c_str(), (version + "#define SIMPLE_DRAW\n" + kFragmentShader).c_str());
             flatShader = linkProgram(kFlatVertexShader, kFlatFragmentShader);
             depthImageShader = linkProgram(kVertexShader, kDepthImageFragmentShader);
             if (draw.shader == 0 || flatShader == 0 || depthImageShader == 0)
@@ -2208,7 +2251,7 @@ void main()
         m.kind.assign(n, kUnmatched);
         m.cut.assign(n, 0u);
         m.cutViews.clear();
-        // A teleport: the origin moved more than 30% of the screen's width, or, in the camera's space, by more than half
+        // A teleport: the object moved more than 30% of the screen's width, or, in the camera's space, by more than half
         // its distance (a respawn, the next of several alike objects). A cut: in a view (a split screen's: its clip),
         // 60% or more of the matched objects teleported or moved over 7.5% of the width (the camera cut away).
         const float jumpPixels = 0.3f * to.screen.width, cutPixels = 0.075f * to.screen.width;
@@ -2218,6 +2261,42 @@ void main()
         };
         std::unordered_map<uint64_t, View> views;
         std::unordered_map<uint32_t, bool> used; // the older frame's objects (first batches) taken
+        // Without the parts: the least that the object's corners on the screen (some of them: up to 16, in either frame)
+        // move from the older matrix to its own; negative when none is. Its origin tells nothing there: a piece of
+        // scenery's lies anywhere (the map's centre), and beside or behind the camera it crosses the screen when the
+        // camera turns, so the piece was taken for teleported and drawn up to a whole game frame's turn away from its
+        // neighbours. A corner off the screen, near the camera's plane, does the same. A teleport moves every corner.
+        const auto leastMove = [](const Frame &frame, const Batch &batch, const float *older)
+        {
+            constexpr uint32_t kCorners = 16u;
+            const Screen &screen = frame.screen;
+            const auto project = [](const float *m, const Vertex &v, float &x, float &y)
+            {
+                const float w = m[3] * v.x + m[7] * v.y + m[11] * v.z + m[15];
+                if (!(w > 1e-3f))
+                    return false;
+                x = (m[0] * v.x + m[4] * v.y + m[8] * v.z + m[12]) / w;
+                y = (m[1] * v.x + m[5] * v.y + m[9] * v.z + m[13]) / w;
+                return true;
+            };
+            const auto shown = [&screen](float x, float y)
+            {
+                return x >= screen.originX && x <= screen.originX + screen.width && y >= screen.originY && y <= screen.originY + screen.height;
+            };
+            float least = -1.0f;
+            const uint32_t corners = std::min(batch.count, kCorners);
+            for (uint32_t k = 0; k < corners; ++k)
+            {
+                const size_t at = batch.first + static_cast<size_t>(k) * batch.count / corners;
+                float ax, ay, bx, by;
+                if (at >= frame.vertices.size() || !project(older, frame.vertices[at], ax, ay) || !project(batch.matrix, frame.vertices[at], bx, by) ||
+                    !(shown(ax, ay) || shown(bx, by)))
+                    continue;
+                const float move = std::hypot(bx - ax, by - ay);
+                least = least < 0.0f ? move : std::min(least, move);
+            }
+            return least;
+        };
         const auto translation = [](const Batch &batch, float t[3])
         {
             if (batch.hasParts)
@@ -2249,11 +2328,13 @@ void main()
                 step = std::hypot(ta[0] - tb[0], ta[1] - tb[1], ta[2] - tb[2]);
                 distance = std::max(std::hypot(ta[0], ta[1], ta[2]), std::hypot(tb[0], tb[1], tb[2]));
             }
-            const float nearPlane = parts ? 0.2f * distance : 1e-3f;
-            if (p.matrix[15] > nearPlane && b.matrix[15] > nearPlane && originOnScreen(p.matrix, ax, ay) && originOnScreen(b.matrix, bx, by))
+            const float nearPlane = 0.2f * distance;
+            if (!parts)
+                moved = leastMove(to, b, p.matrix);
+            else if (p.matrix[15] > nearPlane && b.matrix[15] > nearPlane && originOnScreen(p.matrix, ax, ay) && originOnScreen(b.matrix, bx, by))
                 moved = std::hypot(bx - ax, by - ay);
             // With the parts, a teleport is told in the camera's space (a step over half the distance); without, on the
-            // screen.
+            // screen, by the object's corners.
             const bool teleport = parts ? step > 0.5f * distance + 1.0f : moved > jumpPixels;
             uint8_t kind = kLerp;
             if (parts && turnBetween(p.object, b.object) > 90.0f)
@@ -2263,7 +2344,7 @@ void main()
             m.previous[i] = match;
             m.kind[i] = kind;
             View &view = views[viewOf(b.clip)];
-            ++view.matched;
+            view.matched += moved >= 0.0f ? 1u : 0u; // negative: nothing of it on the screen to tell by
             view.moved += teleport || moved > cutPixels ? 1u : 0u;
         };
         // First the objects alone of their kind in their view (a split screen's: its clip): matched as they are. The

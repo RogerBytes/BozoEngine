@@ -43,9 +43,9 @@ class Loopback(unittest.TestCase):
     def tearDown(self):
         self.dir.cleanup()
 
-    def start(self, name, script_name, extra):
-        cmd = [EXE, '--elf', ELF, '--frames', str(FRAMES), '--pad-script', str(self.root / script_name),
-               '--dump-ram', str(self.root / (name + '.bin')), '--net-hold'] + extra
+    def start(self, name, script_name, extra, frames=FRAMES, hold=True):
+        cmd = [EXE, '--elf', ELF, '--frames', str(frames), '--pad-script', str(self.root / script_name),
+               '--dump-ram', str(self.root / (name + '.bin'))] + ['--net-hold'] * hold + extra
         with open(self.root / (name + '.log'), 'w') as out:
             return subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, cwd=self.root)
 
@@ -112,6 +112,33 @@ class Loopback(unittest.TestCase):
         self.assertIn('refused', text.lower())
         self.assertIn('other-build', text)
         self.assertNotIn('playing', self.log('host'))
+
+    def refused_while_playing(self, hold):
+        # The guest's game goes on long after: it must hear why at once, not when the game closes, and may join again.
+        port = free_port()
+        host = self.start('host', 'p1.txt', ['--net-host', str(port)])
+        guest = self.start('guest', 'p2.txt', ['--net-join', '127.0.0.1:%d' % port, '--port-version', 'other-build',
+                                               '--join-again'], frames=100000000, hold=hold)
+        try:
+            until, over = time.monotonic() + 20, 0
+            while time.monotonic() < until and over < 2 and guest.poll() is None:
+                time.sleep(0.05)
+                over = self.log('guest').count('Online session over: The host refused the join')
+            running = guest.poll() is None
+        finally:
+            for p in (guest, host):
+                p.kill()
+                p.wait()
+        self.assertTrue(running, self.log('guest'))
+        self.assertIn('join again: started', self.log('guest'))
+        self.assertEqual(over, 2, self.log('guest'))
+        self.assertNotIn('playing', self.log('host'))
+
+    def test_a_refused_guest_is_told_while_its_game_runs(self):
+        self.refused_while_playing(hold=False)
+
+    def test_a_refused_guest_held_for_the_session_goes_on(self):
+        self.refused_while_playing(hold=True)
 
     def test_the_guest_may_start_first(self):
         port = free_port()

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <format>
+#include <utility>
 #include <vector>
 
 namespace bozo::ee
@@ -244,6 +245,11 @@ namespace bozo::ee
 
     void Dispatcher::stop(R5900Context *ctx, uint32_t pc)
     {
+        if (stackKept())
+        {
+            waitHere(ctx, pc);
+            return;
+        }
         ctx->pc = pc;
         ++stops;
         if (stopJump_)
@@ -267,8 +273,11 @@ namespace bozo::ee
 
     void Dispatcher::leave(R5900Context *ctx, uint32_t pc)
     {
-        if (!outcallDepth_)
+        if (!outcallDepth_ || stackKept())
+        {
             stop(ctx, pc);
+            return; // (only on a kept stack)
+        }
         if (ownContext(ctx))
             host_.fault(*this, ctx, std::format("guest code an override runs on a context of its own blocked at 0x{:x} "
                                                 "(only the thread's own context can leave)", pc));
@@ -417,7 +426,10 @@ namespace bozo::ee
                 if (word == 0x03E00008u)
                     next = ctx->r[31].uw[0];
             }
+            const uint32_t here = ctx->pc;
             leave(ctx, next);
+            if (stackKept())
+                ctx->pc = here; // guest code goes on from the syscall itself
         }
         updateLimit(ctx);
     }
@@ -610,7 +622,10 @@ namespace bozo::ee
             if ((current_->depth() == 0 && kernel_.handlerQueuedFor(current_->id)) || kernel_.best() != current_->id)
             {
                 if (ctx->inPlace != 2)
+                {
                     stop(ctx, ctx->pc);
+                    return; // (only on a kept stack)
+                }
                 ctx->stopDue = 1;
                 ctx->cycleLimit = 0; // the next checkpoint or inner return stops
                 return;
@@ -639,6 +654,8 @@ namespace bozo::ee
     // frame and every frame below it are gone: their returns come back to the dispatcher too).
     bool Dispatcher::jump(uint8_t *, R5900Context *ctx, Runtime *, uint32_t target)
     {
+        if (stackKept())
+            return false; // native code is under way below: the generated code makes the jump
         // Inside a native out-call (kernel.md section 3b): a jump through a register leaves the override too (its frames
         // are gone, as anywhere), the stop deferred to the override's return and the dispatcher then running on from
         // the target; a return to ra by an invocation that recursed or called its own labels is a plain return there
@@ -653,6 +670,7 @@ namespace bozo::ee
         }
         ++jumps;
         stop(ctx, target);
+        return true;
     }
 
     // ---- The dispatcher's loop -----------------------------------------------------------------------------------
@@ -714,10 +732,109 @@ namespace bozo::ee
 
     void Dispatcher::run()
     {
+        if (!keepStacks)
+        {
+            loop();
+            return;
+        }
+        home_ = std::make_unique<HostStack>();
+        goOnAnotherLoop(); // back here once a loop ended the run
+        active_.reset();
+        idle_.clear();
+        home_.reset();
+        std::rethrow_exception(std::exchange(ended_, nullptr));
+    }
+
+    // The loop goes on on a stack left idle, or a new one. Returns when the caller's stack is switched back to.
+    void Dispatcher::goOnAnotherLoop()
+    {
+        HostStack &from = active_ ? *active_ : *home_;
+        if (idle_.empty())
+            active_ = std::make_shared<HostStack>([this] {
+                try
+                {
+                    loop();
+                }
+                catch (...)
+                {
+                    ended_ = std::current_exception(); // the end of the run: run()'s caller's to handle
+                }
+                home_->switchTo(*active_);
+            });
+        else
+        {
+            active_ = std::move(idle_.back());
+            idle_.pop_back();
+        }
+        active_->switchTo(from);
+    }
+
+    void Dispatcher::keepStack(bool on)
+    {
+        if (!keepStacks || !currentFrame_)
+            return;
+        currentFrame_->keep += on ? 1 : -1;
+    }
+
+    bool Dispatcher::stacksKept() const
+    {
+        for (const auto &[id, t] : kernel_.threads())
+            for (const auto &f : t->frames)
+            {
+                if (t->state == ThreadState::Dormant)
+                    f->stack.reset(); // an ended thread's: nothing goes back to it
+                if (f->stack)
+                    return true;
+            }
+        return false;
+    }
+
+    // The running guest code stops, its host stack kept: the dispatcher goes on on another stack. Returns when the
+    // thread runs again.
+    void Dispatcher::waitHere(R5900Context *ctx, uint32_t pc)
+    {
+        Thread &t = *current_;
+        Frame &f = *currentFrame_;
+        if (ctx != &f.ctx)
+            host_.fault(*this, ctx, std::format("guest code on a context of its own waited at 0x{:x}", pc));
+        const uint32_t noStop = ctx->noStop, inPlace = ctx->inPlace, stopDue = ctx->stopDue, outcall = ctx->outcall;
+        const uint32_t outcallDepth = outcallDepth_;
+        void **const stopJump = stopJump_;
+        const bool tailCall = rt_.tailCall;
+        uint64_t word = 0, words[8] = {};
+        host_.stackSwitched(*this, word, true);
+        if (stackSwitched)
+            stackSwitched(words, true);
+        ctx->pc = pc;
+        ctx->outcall = outcallDepth_ = 0;
+        stopJump_ = nullptr;
+        rt_.tailCall = false;
+        ++stops;
+        left(t, f);
+        f.stack = active_;
+        goOnAnotherLoop();
+        entered(t, f);
+        ctx->noStop = noStop;
+        ctx->inPlace = inPlace;
+        ctx->stopDue = stopDue;
+        ctx->outcall = outcall;
+        outcallDepth_ = outcallDepth;
+        stopJump_ = stopJump;
+        rt_.tailCall = tailCall;
+        host_.stackSwitched(*this, word, false);
+        if (stackSwitched)
+            stackSwitched(words, false);
+        if (ctx->pc != pc)
+            host_.fault(*this, ctx, std::format("a thread kept at 0x{:x} was sent on elsewhere", pc));
+        updateLimit(ctx);
+    }
+
+    void Dispatcher::loop()
+    {
         for (;;)
         {
             kernel_.releaseRetired(); // no frame is being run: what the last one's kernel calls took away can go
-            if (safePointDue.load(std::memory_order_relaxed))
+            if (safePointDue.load(std::memory_order_relaxed) && !stacksKept())
             {
                 safePointDue.store(false, std::memory_order_relaxed);
                 if (safePoint)
@@ -841,16 +958,51 @@ namespace bozo::ee
         return ctx->pc == 0;
     }
 
-    void Dispatcher::runFrame(Thread &t, Frame &f)
+    void Dispatcher::entered(Thread &t, Frame &f)
     {
         current_ = &t;
         currentFrame_ = &f;
-        R5900Context *ctx = &f.ctx;
         rt_.cop0Status = f.status;
-        ctx->cycles = cycle_;
-        ctx->checkpoints = checkpoints_;
+        f.ctx.cycles = cycle_;
+        f.ctx.checkpoints = checkpoints_;
         inGuest_ = true;
         lastHandlerEnded_ = false;
+    }
+
+    void Dispatcher::left(Thread &t, Frame &f)
+    {
+        R5900Context *ctx = &f.ctx;
+        inGuest_ = false;
+        ctx->noStop = 0; // a stop or a return to the dispatcher ends every inner call (their return stack is gone)
+        ctx->inPlace = 0;
+        ctx->stopDue = 0;
+        cycle_ = ctx->cycles;
+        checkpoints_ = ctx->checkpoints;
+        f.status = rt_.cop0Status;
+        f.ran = true;
+        if (keepStopWords)
+            toWords(f.ctx, f.status, f.last);
+        lastThread_ = t.id;
+        lastDepth_ = t.depth();
+        current_ = nullptr;
+        currentFrame_ = nullptr;
+    }
+
+    void Dispatcher::runFrame(Thread &t, Frame &f)
+    {
+        if (f.stack)
+        {
+            // Its code waits on a stack of its own: that one goes on, and its loop after it. This loop is left here, to
+            // go on from here when another is needed.
+            HostStack &from = *active_;
+            idle_.push_back(std::move(active_));
+            active_ = std::move(f.stack);
+            f.stack.reset();
+            active_->switchTo(from);
+            return;
+        }
+        R5900Context *ctx = &f.ctx;
+        entered(t, f);
         bool ended = false;
         if (jumpStops && kStopsCanJump)
             ended = enterCatchingStops(ctx);
@@ -867,20 +1019,7 @@ namespace bozo::ee
             catch (const StopGuest &)
             {
             }
-        inGuest_ = false;
-        ctx->noStop = 0; // a stop or a return to the dispatcher ends every inner call (their return stack is gone)
-        ctx->inPlace = 0;
-        ctx->stopDue = 0;
-        cycle_ = ctx->cycles;
-        checkpoints_ = ctx->checkpoints;
-        f.status = rt_.cop0Status;
-        f.ran = true;
-        if (keepStopWords)
-            toWords(f.ctx, f.status, f.last);
-        lastThread_ = t.id;
-        lastDepth_ = t.depth();
-        current_ = nullptr;
-        currentFrame_ = nullptr;
+        left(t, f);
         if (!ended)
             return;
         if (t.depth() > 0)
@@ -1206,6 +1345,8 @@ namespace bozo::ee
     {
         if (inGuest_ || current_ || outcallDepth_ || syscall_ || rt_.stopDeferred || stopJump_)
             return "guest code is running (not at the dispatcher's safe point)";
+        if (stacksKept())
+            return "native code waits in the middle";
         return kernel_.unsaveable();
     }
 

@@ -190,6 +190,20 @@ if(MINGW)
   target_link_options(bozo-thread-exit-tests PRIVATE -static)
 endif()
 add_test(NAME thread_exit COMMAND bozo-thread-exit-tests)
+add_executable(bozo-kept-stack-tests runtime/kept_stack_tests.cpp)
+target_link_libraries(bozo-kept-stack-tests PRIVATE bozo_runtime_core)
+if(MINGW)
+  target_link_options(bozo-kept-stack-tests PRIVATE -static)
+endif()
+add_test(NAME kept_stacks COMMAND bozo-kept-stack-tests)
+set_tests_properties(kept_stacks PROPERTIES TIMEOUT 10)
+add_executable(bozo-host-clock-tests runtime/host_clock_tests.cpp)
+target_link_libraries(bozo-host-clock-tests PRIVATE bozo_runtime_core)
+if(MINGW)
+  target_link_options(bozo-host-clock-tests PRIVATE -static)
+endif()
+add_test(NAME host_clock COMMAND bozo-host-clock-tests)
+
 add_executable(bozo-deadline-tests runtime/deadline_tests.cpp)
 target_link_libraries(bozo-deadline-tests PRIVATE bozo_runtime_core)
 if(MINGW)
@@ -419,6 +433,12 @@ if(BOZO_APP)
   endif()
   add_test(NAME app_input_defaults COMMAND bozo-input-defaults-tests)
   add_test(NAME app_input_defaults_existing COMMAND bozo-input-defaults-tests existing)
+  add_executable(bozo-input-hold-tests app/input_hold_tests.cpp)
+  target_link_libraries(bozo-input-hold-tests PRIVATE bozo_app SDL3::SDL3-static)
+  if(MINGW)
+    target_link_options(bozo-input-hold-tests PRIVATE -static)
+  endif()
+  add_test(NAME app_input_hold COMMAND bozo-input-hold-tests)
 
   add_executable(bozo-render-target-tests render/render_targets_tests.cpp)
   target_link_libraries(bozo-render-target-tests PRIVATE bozo_render SDL3::SDL3-static)
@@ -830,7 +850,8 @@ set_tests_properties(net PROPERTIES TIMEOUT 120)
 
 # Online co-op end to end: two headless instances of a tiny test program (net/loopback_fixture.py, recompiled here) on the
 # free host, one hosting and one joining over UDP on 127.0.0.1, each fed its own scripted pad, must end on identical EE RAM;
-# also over a lossy link, with a deliberate desync (found and repaired) and a guest of another build (refused).
+# also over a lossy link, with a deliberate desync (found and repaired) and a guest of another build (refused, told
+# why while its game runs, and free to join again).
 set(net_gen "${CMAKE_CURRENT_BINARY_DIR}/net_gen")
 add_custom_command(
   OUTPUT "${net_gen}/netguest_000.cpp" "${net_gen}/netguest_table.cpp" "${net_gen}/netguest_functions.h" "${net_gen}/guest.elf"

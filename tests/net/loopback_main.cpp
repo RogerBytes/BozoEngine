@@ -8,10 +8,13 @@
 
 #include "netguest_functions.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 
 int main(int argc, char **argv)
 {
@@ -21,6 +24,7 @@ int main(int argc, char **argv)
     opt.gameTag = "NETGUEST";
     std::string dumpRam, portVersion = "loopback-1";
     bozo::net::CommandLine net;
+    bool joinAgain = false;
     for (int k = 1; k < argc; ++k)
     {
         const std::string a = argv[k];
@@ -35,13 +39,15 @@ int main(int argc, char **argv)
             dumpRam = value();
         else if (a == "--port-version")
             portVersion = value();
+        else if (a == "--join-again")
+            joinAgain = true;
         else if (net.consume(a, value))
         {
         }
         else
         {
             std::fprintf(stderr, "usage: bozo-net-loopback-guest --elf guest.elf [--frames n] [--pad-script file] [--dump-ram file] "
-                                 "[--port-version v] [--net-host port | --net-join addr] [--net-hold] [--net-delay n] "
+                                 "[--port-version v] [--join-again] [--net-host port | --net-join addr] [--net-hold] [--net-delay n] "
                                  "[--net-loss p,r] [--net-corrupt frame]\n");
             return 2;
         }
@@ -68,7 +74,22 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "netplay: %s\n", error.c_str());
         return 2;
     }
+    // --join-again: once the session is over, the player joins once more, from another thread as the settings window does.
+    std::atomic<bool> done{false};
+    std::thread again;
+    if (joinAgain)
+        again = std::thread([&] {
+            for (auto st = lockstep.status(); st.hasSession && !st.session.ended && !done; st = lockstep.status())
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            std::this_thread::sleep_for(std::chrono::milliseconds(500)); // the game plays some frames more
+            std::string why;
+            if (!done)
+                std::fprintf(stderr, "join again: %s\n", net.start(lockstep, why) ? "started" : why.c_str());
+        });
     const uint64_t frames = host.run();
+    done = true;
+    if (again.joinable())
+        again.join();
     lockstep.finish();
     uint32_t hash = 0, counter = 0;
     std::memcpy(&hash, d.runtime().memory.ram() + 0x181000, 4);
