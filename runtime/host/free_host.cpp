@@ -244,10 +244,6 @@ namespace bozo::host
         libs_.attach(d);
         libs_.printOutput = opt_.printGameOutput;
         libs_.sndNative = true;
-        // (24/12, bench: PS2X_SYNCV_WAIT=1) sceGsSyncV waits for the next vblank as the console's does (a frame whose
-        // work overruns a field then takes two, as in PCSX2), with the console time model (PS2X_CONSOLE_TIMING)
-        if (const char *e = std::getenv("PS2X_SYNCV_WAIT"); e && *e && std::strcmp(e, "0") != 0)
-            libs_.syncVWaitsForVblank = true;
         // Free mode's IOP time (libraries.md 15.13c): the IOP reset where the game makes it, nothing pinned.
         libs_.snd.freeTiming = true;
         libs_.snd.timing = libs::snd989::Timing::freeRun(0);
