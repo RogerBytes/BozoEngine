@@ -26,7 +26,7 @@ COUNTER = int(os.environ.get('RETIME_COUNTER', '0'), 16)  # --menu-ready: the me
 REPORT = None
 # --menu-ready: the menus' cursor words (A0's, 24/12) and how long after a press its effect is read
 CURSOR_WORDS = tuple(int(a, 16) for a in os.environ.get('RETIME_CURSORS', '47689c,5760e0,5bc468,614e70').split(','))
-EFFECT_WINDOW = 120  # (A291: 20 too short, a word set at a load's end read as a lost press)
+EFFECT_WINDOW = 900  # (A291: 20 read a load set at its end as a lost press; A297: 120 cut the window before a press waited for)
 MATCH_SCREENS = (0x8,)  # the match: its presses not checked by their effect on the menus' words
 MENU_TRIES = 400  # --menu-ready: one press settled a try at worst (a press moved changes the loads after it)
 STEP = int(os.environ.get('RETIME_STEP', '5'))  # (24/12) frames more a try for a press (or a screen's presses) leading elsewhere
