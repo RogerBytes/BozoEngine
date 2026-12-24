@@ -22,6 +22,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 QUEUE = os.path.join(HERE, 'queue')
+STALL_MINUTES = 25  # (24/12) a request silent that long is stopped (the lockstep's own wait is 15 minutes)
 ALLOWED = {'port.py', 'replay.py', 'build.py', 'discover.py', 'probe.py', 'capture_test.py', 'exact_test.py', 'retime.py'}
 POLL = 1.0
 
@@ -77,6 +78,22 @@ def run(name):
                         code = process.wait(1)
                         break
                     except subprocess.TimeoutExpired:
+                        # (24/12, 0-cause-auto-4ba6d0-1107: silent 57 minutes at PCSX2's 150/734 moments, the queue held)
+                        # a request that writes nothing for STALL_MINUTES is stopped as stalled; the next one goes on
+                        try:
+                            silent = time.time() - os.path.getmtime(base + '.out')
+                        except OSError:
+                            silent = 0
+                        if silent > STALL_MINUTES * 60:
+                            os.killpg(process.pid, signal.SIGINT)
+                            try:
+                                process.wait(20)
+                            except subprocess.TimeoutExpired:
+                                os.killpg(process.pid, signal.SIGKILL)
+                                process.wait()
+                            code = f'stalled (nothing written for {STALL_MINUTES} min)'
+                            say(f'{name}: {code}')
+                            break
                         if os.path.exists(stop_file):
                             os.remove(stop_file)
                             os.killpg(process.pid, signal.SIGINT)
