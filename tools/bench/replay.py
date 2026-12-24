@@ -4111,6 +4111,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     # (20/12, 9975-999978: now and then PCSX2's "vkCreateDevice failed", its GS not opened, PCSX2 gone at once) its
     # opening watched in its log; on that failure it is ended and launched again (3 tries, 5 s apart)
     emulog = os.path.join(run, 'emulog.txt')
+    if getattr(args, 'cycle_log', False):
+        # (24/12) the EE's busy and idle cycles a vsync (the bench's PCSX2, BENCH_CYCLE_LOG): cycles.log of the run
+        environment = dict(environment, BENCH_CYCLE_LOG=os.path.join(run, 'cycles.log'))
     for attempt in range(3):
         pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=pcsx2_log,
                                  stderr=subprocess.STDOUT, env=environment)
@@ -7406,6 +7409,9 @@ def main():
     parser.add_argument('--spr-writes', metavar='ADDR@FRAME',
                         help='(21/12) a scratchpad word written on both sides during the port\'s frame FRAME: its '
                              'stores in order, PCSX2\'s and the port\'s, set side by side; the first one apart named')
+    parser.add_argument('--cycle-log', action='store_true',
+                        help='(24/12) the EE\'s busy and idle cycles a vsync, in PCSX2 (cycles.log of its run) and the port '
+                             '(PS2X_CYCLE_LOG: "[bench] vsync" lines of port.log)')
     parser.add_argument('--cause-history', metavar='ADDR@FRAME',
                         help='(23/12) the word in both memories every 30 frames from the start to FRAME: the first '
                              'memory it is apart in, its cause then looked for there (--cause)')

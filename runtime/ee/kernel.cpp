@@ -948,6 +948,16 @@ namespace bozo::ee
 
     void Kernel::vblankStart()
     {
+        // (24/12, bench: PS2X_CYCLE_LOG=1) each vblank's cycle and the cycles the dispatcher idled since the one before
+        // (every thread waiting: Dispatcher::idleUntilEvent), to set beside PCSX2's (its BENCH_CYCLE_LOG)
+        static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+        if (cycleLog)
+        {
+            std::fprintf(stderr, "[bench] vsync %llu cycle %llu idle %llu\n",
+                         static_cast<unsigned long long>(vblankCount_ + 1), static_cast<unsigned long long>(lastCycle_),
+                         static_cast<unsigned long long>(benchIdleCycles));
+            benchIdleCycles = 0;
+        }
         ++vblankCount_;
         ++vblanksThisFrame_;
         if (held_)

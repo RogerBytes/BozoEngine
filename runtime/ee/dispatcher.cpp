@@ -733,7 +733,10 @@ namespace bozo::ee
         const uint64_t to = kernel_.nextEvent();
         host_.idle(*this, cycle_, to);
         if (to > cycle_)
+        {
+            Kernel::benchIdleCycles += to - cycle_;
             cycle_ = to;
+        }
     }
 
     void Dispatcher::run()

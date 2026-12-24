@@ -455,6 +455,9 @@ namespace bozo::ee
         uint32_t lines_ = 525;
         uint64_t nextStart_ = 0, nextEnd_ = 0;
         bool fieldPerFrame_ = false, held_ = false, heldOnce_ = false; // PS2X_FIELD_PER_FRAME (see frameEnded)
+    public:
+        static inline uint64_t benchIdleCycles = 0; // (24/12) PS2X_CYCLE_LOG: idled since the last vblank
+    private:
         int32_t frameThread_ = 0;
         uint32_t vblanksThisFrame_ = 0;
         uint64_t lastCycle_ = 0, heldStart_ = 0; // heldStart_: a held vblank's own time
