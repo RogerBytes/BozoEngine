@@ -2948,6 +2948,9 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             # each of them (PS2X_CAUSE): the writer and what it read, its callees included
             first_watch.pop(addr, None)
             args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4', f'PS2X_CAUSE={wf}']
+            # (24/12: 0-cause-auto-4ba6d0-1107 stopped as stuck after 58 minutes, while it was making its 55th pass)
+            # each pass told as it starts: a long chain shows it moves
+            print(f'cause pass {level}: 0x{addr:x} at the port\'s frame {wf}', flush=True)
             run_w, _ = port_replay_run(args, game, script_path, wf + 4, [], f'replay-{args.name}-cause-w{level}')
             log = open(os.path.join(run_w, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
             cause_reads, block = None, []
