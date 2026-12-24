@@ -4368,11 +4368,20 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 return
             vs0 = pine.frame_count()
             pine.step(1)
-            hold_limit = time.monotonic() + HELD_WAIT
-            while not (pine.frame_count() != vs0 and pine.held()) and time.monotonic() < hold_limit:
-                time.sleep(0.0005)
-            if not (pine.frame_count() != vs0 and pine.held()):
-                raise Stuck(f'PCSX2 not held again {HELD_WAIT} s after a vsync let through its lockstep')
+            # (24/12, A275: stood still 30 min) a vsync that does not come within 5 s: the lockstep set again and the
+            # vsync asked again (said), then the long wait
+            for retry in range(4):
+                hold_limit = time.monotonic() + (5 if retry < 3 else HELD_WAIT)
+                while not (pine.frame_count() != vs0 and pine.held()) and time.monotonic() < hold_limit:
+                    time.sleep(0.0005)
+                if pine.frame_count() != vs0 and pine.held():
+                    return
+                lines.append(f'tick: no vsync 5 s after a step (PCSX2 vsync {pine.frame_count()}, held '
+                             f'{pine.held()}): its lockstep set again (try {retry + 1})')
+                print(lines[-1], flush=True)
+                pine.lockstep(True)
+                pine.step(1)
+            raise Stuck(f'PCSX2 not held again {HELD_WAIT} s after a vsync let through its lockstep')
 
         pad_cur = {'f': None}  # padread: the port's frame whose pad bytes the next frame PCSX2 plays gets
 
