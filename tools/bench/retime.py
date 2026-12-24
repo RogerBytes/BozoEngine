@@ -24,8 +24,12 @@ import replay  # noqa: E402
 TRIES = 80
 COUNTER = int(os.environ.get('RETIME_COUNTER', '0'), 16)  # --menu-ready: the menus' counter forced (hex)
 REPORT = None
+# --menu-ready: the menus' cursor words (A0's, 24/12) and how long after a press its effect is read
+CURSOR_WORDS = tuple(int(a, 16) for a in os.environ.get('RETIME_CURSORS', '47689c,5760e0,5bc468,614e70').split(','))
+EFFECT_WINDOW = 20
+MATCH_SCREENS = (0x8,)  # the match: its presses not checked by their effect on the menus' words
 MENU_TRIES = 400  # --menu-ready: one press settled a try at worst (a press moved changes the loads after it)
-STEP = int(os.environ.get('RETIME_STEP', '10'))  # (24/12) frames more a try for a screen whose presses lead elsewhere
+STEP = int(os.environ.get('RETIME_STEP', '5'))  # (24/12) frames more a try for a press (or a screen's presses) leading elsewhere
 
 
 def write_script(path, presses):
@@ -163,110 +167,122 @@ def place(ticks_new, anchors_new, k, n, rest):
 
 
 def retime_menu_ready(args, game):
-    """(24/12, A282: fixed delays changed the choices on the character select) the record args.name moved to the
-    port's options with each press on its menu's logic: in the record (the port with --from-env) a press at n ticks of
-    its screen's menu counter (logic_ticks) and r frames after the tick that made n; in the new options placed at the
-    first frame of the same screen with n ticks, plus r. Tried again until every press sits where it should and every
-    screen is the record's."""
+    """(24/12) the record args.name moved to the port's options, each press checked to do what it did. A289: the
+    menus' counters tick every frame, loads or not (no "ready" to read there); the character select under a slower
+    disc takes no press while a hovered character loads, so a press at the same frame of its screen is lost and the
+    choices change. Here: the record first moved by screens to the --from-env pace (NAME-base); its run watched on the
+    menus' cursor words (CURSOR_WORDS): each press's effect, the cursor words' change from the frame before it to the
+    press after it (EFFECT_WINDOW frames at most). In the new options: the presses moved by screens (as retime), then
+    the first press whose effect differs is pressed STEP frames later (the ones after with it), try after try."""
     base = os.path.join(os.path.dirname(game['path']), game['game']['key'])
-    folder = os.path.join(base, 'records', args.name)
     out_name = args.out or f'{args.name}-retimed'
     out_folder = os.path.join(base, 'records', out_name)
-    if not os.path.isdir(folder):
-        raise SystemExit(f'no record: {folder}')
+    if not os.path.isdir(os.path.join(base, 'records', args.name)):
+        raise SystemExit(f'no record: {args.name}')
     if os.path.exists(out_folder):
         raise SystemExit(f'{out_folder} exists already (another --out, or remove it first)')
     args.skips = replay.load_skips(os.path.join(base, 'state.txt'))
-    # (24/12, A287: partie3 replayed as it is no longer gives its own screens with today's port: 0x1e at 481, not 423)
-    # the ticks are taken from the record first moved by screens to the --from-env pace (retime: NAME-base, kept)
+    # (A287: partie3 replayed as it is no longer gives its own screens with today's port) the record first moved by
+    # screens to the --from-env pace (retime: NAME-base, kept)
     base_name = f'{args.name}-base{"-" + "-".join(e.split("=")[0].lower() for e in args.from_env) if args.from_env else ""}'
-    base_folder = os.path.join(base, 'records', base_name)
-    if not os.path.isdir(base_folder):
+    folder = os.path.join(base, 'records', base_name)
+    if not os.path.isdir(folder):
         keep = (args.port_env, args.out)
         args.port_env, args.out = args.from_env, base_name
         print(f'the record moved by screens to the --from-env pace first: {base_name}', flush=True)
         retime(args, game)
         args.port_env, args.out = keep
-    folder = base_folder
     presses, screens = replay.load_record(folder)
     presses = sorted(presses)
+    target = replay.anchors_of(screens)
     end = max([f + h for f, _, h in presses] + [screens[-1][0]]) + 120
-    watch = [(a & ~3, 4) for a in replay.MENU_COUNTERS]
+    watch = [(a, 4) for a in CURSOR_WORDS]
     new_env = args.port_env
     args.port_env = args.from_env
     run0, got0 = replay.port_replay_run(args, game, os.path.join(folder, 'pad_script.txt'), end, [],
                                         f'retime-{out_name}-0', watch=watch, watch_frames=[(0, end)])
     args.port_env = new_env
-    target = replay.anchors_of(got0)
-    if [s for _, s in target] != [s for _, s in replay.anchors_of(screens)]:
-        raise SystemExit(f'the record replayed with --from-env {args.from_env} does not give its own screens ({run0})')
-    global REPORT
-    REPORT = []
-    t0 = logic_ticks(run0, target, end)
-    print('\n'.join(REPORT), flush=True)
-    REPORT = None
-    where = []  # (screen, ticks, rest, button, held)
-    for f, button, held in presses:
-        k = replay.locate(target, f, strict=True)[0]
-        kk, n = t0.get(f, (k, 0))
-        if kk != k:  # a press on the very frame its screen changes counts in the screen before: its last tick count
-            n = max((nn for g, (k2, nn) in t0.items() if k2 == k and g < f), default=0)
-        first = min(g for g, (kk, nn) in t0.items() if kk == k and nn >= n) if any(
-            kk == k and nn >= n for kk, nn in t0.values()) else target[k][0]
-        where.append((k, n, f - first, button, held))
-    print(f'the record: {len(where)} presses on {len(target)} screens\' logic ({run0})', flush=True)
+    if [s for _, s in replay.anchors_of(got0)] != [s for _, s in target]:
+        raise SystemExit(f'{base_name} replayed does not give its own screens ({run0})')
+    e0 = effects(run0, presses)
+    print(f'the record: {len(presses)} presses, {sum(1 for e in e0 if e)} of them moving a cursor ({run0})', flush=True)
+    where = [replay.locate(target, f, strict=True) for f, _, _ in presses]
+    placed = [frame for frame, _ in target]
+    extra = [0] * len(presses)
     script = os.path.join(game['runs'], f'retime-{out_name}.txt')
-    moved = [(f, b, h) for f, b, h in presses]  # the first try: the record as it was
     for attempt in range(1, MENU_TRIES + 1):
+        moved = [(placed[k] + since + extra[i], b, h) for i, ((k, since), (_, b, h)) in enumerate(zip(where, presses))]
         write_script(script, moved)
-        run, got = replay.port_replay_run(args, game, script, max(f + h for f, _, h in moved) + 240, [],
-                                          f'retime-{out_name}', watch=watch,
-                                          watch_frames=[(0, max(f + h for f, _, h in moved) + 240)])
+        last = max(f + h for f, _, h in moved) + 240
+        run, got = replay.port_replay_run(args, game, script, last, [], f'retime-{out_name}', watch=watch,
+                                          watch_frames=[(0, last)])
         anchors = replay.anchors_of(got)
-        wrong = next((k for k in range(len(target)) if k >= len(anchors) or anchors[k][1] != target[k][1]), None)
-        t1 = logic_ticks(run, anchors, max(f for f, _ in got) + 240 if got else end)
-        new, changed = [], None
-        for i, (k, n, r, b, h) in enumerate(where):
-            if wrong is not None and k >= wrong:
-                new.append(moved[i])
-                continue
-            f = place(t1, anchors, k, n, r)
-            if f is None:
-                f = moved[i][0]
-            if new and f < new[-1][0]:  # never before the press before it (the record's order kept)
-                f = new[-1][0]
-            new.append((f, b, h))
-            if changed is None and f != moved[i][0]:
-                changed = i
-        if changed is None and wrong is None:
+        # the first press whose effect differs, and the first screen that moved or is another: whichever comes first
+        e1 = effects(run, moved)
+        bad_press = next((i for i in range(len(presses)) if target[where[i][0]][1] not in MATCH_SCREENS
+                          and e1[i] != e0[i]), None)
+        bad_screen = None
+        for k, (_, scene) in enumerate(target):
+            if k >= len(anchors) or anchors[k][1] != scene or anchors[k][0] != placed[k]:
+                bad_screen = k
+                break
+        first_in = (lambda k: next((i for i, (kk, _) in enumerate(where) if kk >= k), len(presses)))
+        if bad_press is None and bad_screen is None:
             os.makedirs(out_folder)
             write_script(os.path.join(out_folder, 'pad_script.txt'), moved)
             with open(os.path.join(out_folder, 'screens.txt'), 'w', encoding='utf-8') as fh:
                 fh.writelines(f'frame {frame} scene 0x{scene:x}\n' for frame, scene in got)
             with open(os.path.join(out_folder, 'run.txt'), 'w', encoding='utf-8') as fh:
-                fh.write(f'retimed on the menus\' logic from the record {args.name} ({" ".join(args.from_env) or "no env"}) '
-                         f'for the port options {" ".join(args.port_env)}'
+                fh.write(f'retimed press by press from {base_name} for the port options {" ".join(args.port_env)}'
                          f'{" --field-per-frame" if args.field_per_frame else ""} ({attempt} tries; {run})\n')
             card = os.path.join(folder, 'card.ps2')
             if os.path.isfile(card):
                 shutil.copy2(card, out_folder)
-            print(f'retimed: {out_name} ({len(moved)} presses, {len(target)} screens, {attempt} tries): '
-                  f'replay.py {out_name} with the same options', flush=True)
+            print(f'retimed: {out_name} ({len(moved)} presses, {len(target)} screens, {attempt} tries, '
+                  f'{sum(1 for x in extra if x)} presses waited for): replay.py {out_name} with the same options', flush=True)
             return
-        # only the presses up to the first one moved (or the screen that went wrong) are trusted: the later ones
-        # follow it by the same shift until the next try
-        cut = changed if changed is not None else len(where)
-        if wrong is not None:
-            cut = min(cut, next(i for i, w in enumerate(where) if w[0] >= wrong) if any(w[0] >= wrong for w in where)
-                      else cut)
-        shift = (new[cut][0] - moved[cut][0]) if cut < len(where) else 0
-        if wrong is not None and changed is None:
-            raise SystemExit(f'try {attempt}: screen {wrong} ({"never came" if wrong >= len(anchors) else hex(anchors[wrong][1])}'
-                             f') instead of 0x{target[wrong][1]:x} with every press on its logic ({run})')
-        moved = new[:cut] + [(f + shift, b, h) for f, b, h in moved[cut:]]
-        print(f'try {attempt}: press {cut} (screen 0x{target[where[cut][0]][1]:x}, {where[cut][1]} ticks) moved '
-              f'{shift:+d}, the later ones with it', flush=True)
+        if bad_screen is not None and (bad_press is None or first_in(bad_screen) <= bad_press):
+            k = bad_screen
+            if k < len(anchors) and anchors[k][1] == target[k][1]:
+                delta = anchors[k][0] - placed[k]
+                for j in range(k, len(placed)):
+                    placed[j] += delta
+                print(f'try {attempt}: screen 0x{target[k][1]:x} came at {anchors[k][0]}, {delta:+d}: the presses '
+                      'from it moved', flush=True)
+                continue
+            # another screen with every press before it doing what it did: the press that leads to it waited for
+            bad_press = max(first_in(k) - 1, 0)
+        i = bad_press
+        if extra[i] - (extra[i - 1] if i else 0) >= 300:
+            raise SystemExit(f'try {attempt}: the press {i} ({presses[i][1]}, the record\'s frame {presses[i][0]}) '
+                             f'never does what it did, 300 frames later ({run})')
+        for j in range(i, len(presses)):
+            extra[j] += STEP
+        print(f'try {attempt}: press {i} ({presses[i][1]} at {moved[i][0]}, screen 0x{target[where[i][0]][1]:x}): '
+              f'{fmt(e1[i])} instead of {fmt(e0[i])}: it and the later ones {STEP} frames later', flush=True)
     raise SystemExit(f'not settled after {MENU_TRIES} tries')
+
+
+def effects(run, presses):
+    """Each press's effect in a run watched on CURSOR_WORDS: {word: change} from the frame before the press to the
+    next press's frame (EFFECT_WINDOW frames after it at most); only the words that changed."""
+    by = replay.ranges_by_frame(run)
+
+    def at(f):
+        b = by.get(f, {})
+        return {a: int.from_bytes(b[a][:4], 'little') for a in CURSOR_WORDS if len(b.get(a, b'')) >= 4}
+
+    out = []
+    for i, (f, _, h) in enumerate(presses):
+        stop = min([g for g, _, _ in presses[i + 1:] if g > f] + [f + h + EFFECT_WINDOW])
+        before, after = at(f - 1), at(stop)
+        out.append({a: (after[a] - before[a]) & 0xFFFFFFFF for a in CURSOR_WORDS
+                    if a in before and a in after and after[a] != before[a]})
+    return out
+
+
+def fmt(e):
+    return ', '.join(f'0x{a:x} {d - (1 << 32) if d >= 1 << 31 else d:+d}' for a, d in sorted(e.items())) or 'nothing'
 
 
 if __name__ == '__main__':
