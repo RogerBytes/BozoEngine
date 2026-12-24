@@ -4420,8 +4420,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     time.sleep(0.0005)
                 if not (pine.frame_count() != vs0 and pine.held()):
                     raise Stuck(f'PCSX2 not held again {HELD_WAIT} s after a frame let through its lockstep')
-            deadline = time.monotonic() + 3
-            after = before
+            # (24/12) held by the lockstep after its vsync, the game's counter is final: read once (3 s lost at each
+            # vsync of a load otherwise)
+            deadline = time.monotonic() + (0 if bench_ops['lockstep'] else 3)
+            after = pine.read32(frame_word)
             while after == before and time.monotonic() < deadline:
                 time.sleep(0.002)  # (18/12, C5, 8275: 79 ms a frame until the counter moved, polled every 10 ms)
                 after = pine.read32(frame_word)
@@ -4583,6 +4585,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             before = set(os.listdir(shots_dir))
             if bench_ops['shot']:
                 pine.snapshot(os.path.join(shots_dir, f'live_{time.monotonic_ns()}.png'))
+                if state.get('stepping'):
+                    tick()  # (24/12) the next presented frame's picture: a vsync let through for it
             else:
                 pad.tap('GUIDE', 0.15)
             deadline = time.monotonic() + 5
@@ -4622,7 +4626,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             start = frame_now()
             pad.set(button, True)
             while frame_now() < start + max(held, 2):
-                time.sleep(0.002)
+                tick()  # (24/12, A277: waited forever under the step-by-step, PCSX2 held) a vsync at a time
             pad.set(button, False)
 
         resynced = {'moments': 0, 'words': 0}
