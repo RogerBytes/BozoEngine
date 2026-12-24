@@ -177,6 +177,17 @@ def retime_menu_ready(args, game):
     if os.path.exists(out_folder):
         raise SystemExit(f'{out_folder} exists already (another --out, or remove it first)')
     args.skips = replay.load_skips(os.path.join(base, 'state.txt'))
+    # (24/12, A287: partie3 replayed as it is no longer gives its own screens with today's port: 0x1e at 481, not 423)
+    # the ticks are taken from the record first moved by screens to the --from-env pace (retime: NAME-base, kept)
+    base_name = f'{args.name}-base{"-" + "-".join(e.split("=")[0].lower() for e in args.from_env) if args.from_env else ""}'
+    base_folder = os.path.join(base, 'records', base_name)
+    if not os.path.isdir(base_folder):
+        keep = (args.port_env, args.out)
+        args.port_env, args.out = args.from_env, base_name
+        print(f'the record moved by screens to the --from-env pace first: {base_name}', flush=True)
+        retime(args, game)
+        args.port_env, args.out = keep
+    folder = base_folder
     presses, screens = replay.load_record(folder)
     presses = sorted(presses)
     end = max([f + h for f, _, h in presses] + [screens[-1][0]]) + 120
