@@ -270,10 +270,18 @@ def retime_menu_ready(args, game):
         if extra[i] >= 300:
             raise SystemExit(f'try {attempt}: the press {i} ({presses[i][1]}, the record\'s frame {presses[i][0]}) '
                              f'still not as it was, 300 frames later ({run})')
-        extra[i] += STEP
+        # (A295: 5 frames a try, the window capped at EFFECT_WINDOW, never got there) the wait read off this run: the
+        # frame its effect is whole here, and the record's frames from its own effect whole to its next press kept
+        step = STEP
+        if not wait_self and e0[bad_press]:
+            got_at = effect_whole(run, moved[bad_press][0], e0[bad_press])
+            ref_at = effect_whole(run0, presses[bad_press][0], e0[bad_press])
+            if got_at is not None and ref_at is not None:
+                step = max(STEP, got_at + (presses[i][0] - ref_at) - moved[i][0])
+        extra[i] += step
         print(f'try {attempt}: press {bad_press} ({presses[bad_press][1]} at {moved[bad_press][0]}, screen '
               f'0x{target[where[bad_press][0]][1]:x}): {fmt(e1[bad_press])} instead of {fmt(e0[bad_press])}: press {i} '
-              f'and the later ones {STEP} frames later', flush=True)
+              f'and the later ones {step} frames later', flush=True)
     raise SystemExit(f'not settled after {MENU_TRIES} tries')
 
 
@@ -296,6 +304,23 @@ def effects(run, presses, screen_at=None):
         out.append({a: (after[a] - before[a]) & 0xFFFFFFFF for a in CURSOR_WORDS
                     if a in before and a in after and after[a] != before[a]})
     return out
+
+
+def effect_whole(run, f, effect, horizon=900):
+    """The first frame after a press at f (within horizon) where the cursor words have changed from the frame before
+    it by effect (as effects() reads them); None if never."""
+    by = replay.ranges_by_frame(run)
+
+    def at(g):
+        b = by.get(g, {})
+        return {a: int.from_bytes(b[a][:4], 'little') for a in CURSOR_WORDS if len(b.get(a, b'')) >= 4}
+
+    before = at(f - 1)
+    for g in range(f, f + horizon):
+        now = at(g)
+        if all(a in now and a in before and (now[a] - before[a]) & 0xFFFFFFFF == d for a, d in effect.items()):
+            return g
+    return None
 
 
 def fmt(e):
