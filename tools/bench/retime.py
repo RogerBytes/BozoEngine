@@ -22,6 +22,7 @@ import bench_game  # noqa: E402
 import replay  # noqa: E402
 
 TRIES = 80
+STEP = int(os.environ.get('RETIME_STEP', '10'))  # (24/12) frames more a try for a screen whose presses lead elsewhere
 
 
 def write_script(path, presses):
@@ -102,9 +103,9 @@ def retime(args, game):
         if bad:
             k_bad = bad[0]
             if k_bad > 0 and extra[k_bad - 1] < 300:
-                extra[k_bad - 1] += 10
+                extra[k_bad - 1] += STEP
                 for j in range(k_bad, len(placed)):
-                    placed[j] += 10
+                    placed[j] += STEP
                 print(f'try {attempt}: {bad[1]}: the presses of the screen before (0x{target[k_bad - 1][1]:x}) '
                       f'{extra[k_bad - 1]} frames later', flush=True)
                 continue
