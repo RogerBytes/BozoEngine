@@ -363,6 +363,18 @@ namespace bozo::libs
             cd.head = lbn + n;
             g.cycles = l.callCycles(cd.timedCompletion ? 0 : transfer);
             cd.readEnd = l.now(g) + g.cycles + seek + (cd.timedCompletion ? transfer : 0);
+            {
+                // (24/12, bench: PS2X_EVENT_LOG=1) the read's end in fields from now, beside PCSX2's "cdreaddone"
+                static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+                if (eventLog && l.dispatcher())
+                {
+                    const uint64_t field = l.dispatcher()->kernel().field();
+                    const uint64_t ahead = cd.readEnd > l.now(g) ? cd.readEnd - l.now(g) : 0;
+                    std::fprintf(stderr, "[bench] event cdreadend lsn %u sectors %u frame %llu fields %.2f\n", lbn, n,
+                                 static_cast<unsigned long long>(bozo::g_benchFrame),
+                                 field ? static_cast<double>(ahead) / static_cast<double>(field) : 0.0);
+                }
+            }
             if(ok && cd.callback)
             {
                 if(!l.dispatcher()) throw std::runtime_error("CD callback requires native dispatcher");
