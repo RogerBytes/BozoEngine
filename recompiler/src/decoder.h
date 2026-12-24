@@ -63,6 +63,8 @@ namespace bozo
 
     const char *opName(Op op);
     uint32_t opFlags(Op op);
+    // (24/12) PCSX2's cycles for the instruction, in eighths (the console time model, PS2X_CONSOLE_TIMING).
+    uint32_t consoleCycles8(Op op);
     inline bool isBranch(Op op) { return (opFlags(op) & BR) != 0; }
     inline bool isLikely(Op op) { return (opFlags(op) & LK) != 0; }
     inline bool isJump(Op op) { return (opFlags(op) & JMP) != 0; }

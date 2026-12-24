@@ -14,6 +14,12 @@ namespace bozo::ee
     namespace
     {
         constexpr uint64_t kDispatchCycles = 8; // each time the dispatcher starts guest code (calllog.md section 2)
+        // (24/12) The console time model (PS2X_CONSOLE_TIMING, bozo/recomp.h): the guest code's blocks charge PCSX2's
+        // cycles, nothing charged for the dispatch itself.
+        const uint64_t kDispatchCost = [] {
+            const char *e = std::getenv("PS2X_CONSOLE_TIMING");
+            return (e && *e && std::strcmp(e, "0") != 0) ? uint64_t{0} : kDispatchCycles;
+        }();
         constexpr uint64_t kTimeSlice = 65536;  // a thread's time slice against threads of its priority
 
         Dispatcher &self(Runtime *rt) { return *static_cast<Dispatcher *>(rt->services); }
@@ -630,7 +636,7 @@ namespace bozo::ee
                 ctx->cycleLimit = 0; // the next checkpoint or inner return stops
                 return;
             }
-            ctx->cycles += kDispatchCycles;
+            ctx->cycles += kDispatchCost;
             ++ctx->checkpoints;
             ++dispatches;
         }
@@ -857,7 +863,7 @@ namespace bozo::ee
                 idleUntilEvent();
                 continue;
             }
-            cycle_ += kDispatchCycles;
+            cycle_ += kDispatchCost;
             ++checkpoints_;
             ++dispatches;
             // Starting guest code is a checkpoint: an event due by now is processed first, and the choice made again.

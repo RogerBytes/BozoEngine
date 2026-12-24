@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <fstream>
 #include <iterator>
 #include <set>
@@ -625,14 +626,14 @@ namespace bozo
         // register are checkpoints charged kLeaveCycles, made before the transfer (if one fires, the thread resumes at
         // the target). A direct jump or branch to another function (a tail call) and a return are not charged.
         auto leave = [&](const std::string &target) {
-            return std::format("if (bozo::checkpoint(rdram, ctx, rt, {}, {})) return;", kLeaveCycles, target);
+            return std::format("if (bozo::checkpoint(rdram, ctx, rt, bozo::kLeaveCost, {})) return;", target);
         };
         // A transfer to `target` from the instruction at `from`: goto inside the function, else a tail call.
         auto jumpTo = [&](uint32_t target, uint32_t from) -> std::string {
             if (target >= f.start && target < f.end && !isExternal(target, false))
             {
                 if (target <= from)
-                    return std::format("if (bozo::checkpoint(rdram, ctx, rt, {}, {})) return; goto {};", kBackwardCycles, hex(target),
+                    return std::format("if (bozo::checkpoint(rdram, ctx, rt, bozo::kBackwardCost, {})) return; goto {};", hex(target),
                                        label(target));
                 return std::format("goto {};", label(target));
             }
@@ -684,8 +685,8 @@ namespace bozo
         }
         auto callAt = [&](uint32_t target, uint32_t from) {
             if (isInner(target))
-                return std::format("recursed = true; ++innerDepth; bozo::innerCall(rdram, ctx, rt, {}, {}); goto {};",
-                                   kLeaveCycles, hex(from + 8), label(target));
+                return std::format("recursed = true; ++innerDepth; bozo::innerCall(rdram, ctx, rt, bozo::kLeaveCost, {}); goto {};",
+                                   hex(from + 8), label(target));
             const std::string mark = target == f.start && !selfReturns.empty() ? "recursed = true; " : "";
             // A recursive call's return inside a port's native override leaves the override there (kernel.md section
             // 3b: match1p #17531043, texmInit's _M_erase).
@@ -755,10 +756,44 @@ namespace bozo
                 out += "    " + code + "\n";
         };
 
+        // (24/12) The console time model (PS2X_CONSOLE_TIMING, off by default): each block (from a label, the function's
+        // start or the instruction after a branch and its delay slot, to the next of these) charged PCSX2's cycles for
+        // its instructions (consoleCycles8, in eighths) when it starts; the checkpoints' own charges are then 0
+        // (bozo::kBackwardCost, kLeaveCost). Off, the charge is a test of a constant and nothing else.
+        std::map<uint32_t, uint32_t> blockCost;
+        {
+            uint32_t start = f.start, acc = 0;
+            for (uint32_t a = f.start; a + 4 <= f.end;)
+            {
+                if (labels.count(a) && a != start)
+                {
+                    blockCost[start] = acc;
+                    start = a;
+                    acc = 0;
+                }
+                const Insn i = decodeAt(p.read32(a), a);
+                acc += consoleCycles8(i.op);
+                if (hasDelaySlot(i.op) && a + 8 <= f.end)
+                {
+                    acc += consoleCycles8(decodeAt(p.read32(a + 4), a + 4).op);
+                    blockCost[start] = acc;
+                    start = a + 8;
+                    acc = 0;
+                    a += 8;
+                    continue;
+                }
+                a += 4;
+            }
+            if (start < f.end)
+                blockCost[start] = acc;
+        }
+
         for (uint32_t a = f.start; a + 4 <= f.end;)
         {
             if (labels.count(a))
                 out += label(a) + ":;\n";
+            if (const auto bc = blockCost.find(a); bc != blockCost.end() && bc->second)
+                out += std::format("    bozo::consoleCharge(ctx, {});\n", bc->second);
             const Insn i = decodeAt(p.read32(a), a);
             ++stats_.instructions;
             if (!hasDelaySlot(i.op))

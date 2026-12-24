@@ -298,6 +298,64 @@ namespace bozo
     const char *opName(Op op) { return kOps[static_cast<unsigned>(op)].name; }
     uint32_t opFlags(Op op) { return kOps[static_cast<unsigned>(op)].flags; }
 
+    // (24/12) The cycles PCSX2 charges each instruction (its R5900OpcodeTables.cpp, Cycles::, in eighths; COP2 (VU0
+    // macro) as its COP2 opcode, Default), for the console time model (PS2X_CONSOLE_TIMING).
+    uint32_t consoleCycles8(Op op)
+    {
+        switch (op)
+        {
+        case Op::ABS_S: case Op::ADDA_S: case Op::ADD_S: case Op::CFC1: case Op::CTC1: case Op::CVT_S_W:
+        case Op::CVT_W_S: case Op::C_EQ_S: case Op::C_F_S: case Op::C_LE_S: case Op::C_LT_S: case Op::DI:
+        case Op::EI: case Op::ERET: case Op::MAX_S: case Op::MFC0: case Op::MFC1: case Op::MIN_S:
+        case Op::MOV_S: case Op::MTC0: case Op::MTC1: case Op::NEG_S: case Op::SUBA_S: case Op::SUB_S:
+        case Op::TLBP: case Op::TLBR: case Op::TLBWI: case Op::TLBWR:
+            return 7;
+        case Op::BC0F: case Op::BC0FL: case Op::BC0T: case Op::BC0TL: case Op::BC1F: case Op::BC1FL:
+        case Op::BC1T: case Op::BC1TL: case Op::BEQ: case Op::BEQL: case Op::BGEZ: case Op::BGEZAL:
+        case Op::BGEZALL: case Op::BGEZL: case Op::BGTZ: case Op::BGTZL: case Op::BLEZ: case Op::BLEZL:
+        case Op::BLTZ: case Op::BLTZAL: case Op::BLTZALL: case Op::BLTZL: case Op::BNE: case Op::BNEL:
+        case Op::TEQ: case Op::TEQI: case Op::TGE: case Op::TGEI: case Op::TGEIU: case Op::TGEU:
+        case Op::TLT: case Op::TLTI: case Op::TLTIU: case Op::TLTU: case Op::TNE: case Op::TNEI:
+            return 11;
+        case Op::LB: case Op::LBU: case Op::LD: case Op::LDL: case Op::LDR: case Op::LH:
+        case Op::LHU: case Op::LQ: case Op::LQC2: case Op::LW: case Op::LWC1: case Op::LWL:
+        case Op::LWR: case Op::LWU: case Op::PABSH: case Op::PABSW: case Op::PADDB: case Op::PADDH:
+        case Op::PADDSB: case Op::PADDSH: case Op::PADDSW: case Op::PADDUB: case Op::PADDUH: case Op::PADDUW:
+        case Op::PADDW: case Op::PADSBH: case Op::PAND: case Op::PCEQB: case Op::PCEQH: case Op::PCEQW:
+        case Op::PCGTB: case Op::PCGTH: case Op::PCGTW: case Op::PCPYH: case Op::PCPYLD: case Op::PCPYUD:
+        case Op::PEXCH: case Op::PEXCW: case Op::PEXEH: case Op::PEXEW: case Op::PEXT5: case Op::PEXTLB:
+        case Op::PEXTLH: case Op::PEXTLW: case Op::PEXTUB: case Op::PEXTUH: case Op::PEXTUW: case Op::PINTEH:
+        case Op::PINTH: case Op::PLZCW: case Op::PMAXH: case Op::PMAXW: case Op::PMFHL_LH: case Op::PMFHL_LW:
+        case Op::PMFHL_SH: case Op::PMFHL_SLW: case Op::PMFHL_UW: case Op::PMINH: case Op::PMINW: case Op::PMTHI:
+        case Op::PMTHL_LW: case Op::PMTLO: case Op::PNOR: case Op::POR: case Op::PPAC5: case Op::PPACB:
+        case Op::PPACH: case Op::PPACW: case Op::PREVH: case Op::PROT3W: case Op::PSLLH: case Op::PSLLVW:
+        case Op::PSLLW: case Op::PSRAH: case Op::PSRAVW: case Op::PSRAW: case Op::PSRLH: case Op::PSRLVW:
+        case Op::PSRLW: case Op::PSUBB: case Op::PSUBH: case Op::PSUBSB: case Op::PSUBSH: case Op::PSUBSW:
+        case Op::PSUBUB: case Op::PSUBUH: case Op::PSUBUW: case Op::PSUBW: case Op::PXOR: case Op::QFSRV:
+        case Op::SB: case Op::SD: case Op::SDL: case Op::SDR: case Op::SH: case Op::SQ:
+        case Op::SQC2: case Op::SW: case Op::SWC1: case Op::SWL: case Op::SWR:
+            return 14;
+        case Op::MADD: case Op::MADD1: case Op::MADDU: case Op::MADDU1: case Op::MULT: case Op::MULT1:
+        case Op::MULTU: case Op::MULTU1:
+            return 16;
+        case Op::PHMADH: case Op::PHMSBH: case Op::PMADDH: case Op::PMADDUW: case Op::PMADDW: case Op::PMFHI:
+        case Op::PMFLO: case Op::PMSUBH: case Op::PMSUBW: case Op::PMULTH: case Op::PMULTUW: case Op::PMULTW:
+            return 24;
+        case Op::MADDA_S: case Op::MADD_S: case Op::MSUBA_S: case Op::MSUB_S: case Op::MULA_S: case Op::MUL_S:
+            return 32;
+        case Op::DIV_S: case Op::SQRT_S:
+            return 48;
+        case Op::RSQRT_S:
+            return 64;
+        case Op::DIV: case Op::DIV1: case Op::DIVU: case Op::DIVU1:
+            return 112;
+        case Op::PDIVBW: case Op::PDIVUW: case Op::PDIVW:
+            return 176;
+        default:
+            return 9;
+        }
+    }
+
     void disassemble(const Insn &i, char *out, unsigned size)
     {
         // Compact and generic: the mnemonic, then the fields that the format carries. Exact assembler syntax is not
