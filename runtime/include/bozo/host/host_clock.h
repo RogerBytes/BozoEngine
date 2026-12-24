@@ -57,6 +57,14 @@ namespace bozo::host
                 lag -= paid;
             return paid;
         }
+        // The frame just counted is held `fields` more for what its EE clock leapt (FreeOptions::holdLeaps): the leap is
+        // no longer ahead of the host's time. The caller leaves the hold out of the next frame's host time: counted there,
+        // it would be charged as lag, whose sound would hold the next frame, and so on.
+        void held(double fields)
+        {
+            lag_ = std::min(0.0, lag_ + fields);
+            recent_[(next_ + kWindow - 1) % kWindow] = lag_;
+        }
         double lag() const { return lag_; }
 
     private:

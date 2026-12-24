@@ -2,6 +2,7 @@
 #include "bozo/host/free_host.h"
 
 #include "bozo/app/determinism.h"
+#include "bozo/app/frame_pacer.h"
 #include "bozo/app/live_debug.h"
 #include "bozo/app/log_later.h"
 #include "bozo/hash.h"
@@ -745,9 +746,17 @@ namespace bozo::host
         // a budget of samples grows with it (48 kHz) and every output spends it (stallSound's too); a frame gives at
         // most the budget plus a quarter field (the frames' own jitter), its newest samples, the leap's surplus skipped
         // where it was made. The budget is kept within a few fields, so neither a stall nor a run of short frames
-        // stores up a burst.
+        // stores up a burst. With holdLeaps the leap is given whole and the port holds the frame for it (leapHold_).
         if (opt_.realTime)
+        {
             n = holdToHostTime(n);
+            leapHold_ = soundBudget_.holdSeconds();
+            if (leapHold_ > 0.0 && lastHostClockNs_ != 0)
+            {
+                hostClock_.held(leapHold_ * static_cast<double>(port::kEeClockHz) / static_cast<double>(d_->kernel().field()));
+                lastHostClockNs_ += static_cast<int64_t>(leapHold_ * 1e9);
+            }
+        }
         if (onAudio && n)
             onAudio(stats_.frames, audio_.data(), n);
     }
@@ -757,12 +766,11 @@ namespace bozo::host
         const int64_t now = steadyNs();
         if (lastSoundNs_ != 0)
         {
-            soundBudget_ += static_cast<double>(now - lastSoundNs_) * 48e-6;
             // With hostTimeClock a stall's sound comes over the next frames, up to HostClock::kMostOwed fields of it.
-            soundBudget_ = std::clamp(soundBudget_, -double(kFieldFrames),
-                                      (opt_.hostTimeClock ? HostClock::kMostOwed + 1.0 : 3.0) * kFieldFrames);
-            const double room = soundBudget_ + kFieldFrames / 4.0;
-            const size_t allowed = room > 0.0 ? static_cast<size_t>(room) : 0u;
+            soundBudget_.grow(static_cast<double>(now - lastSoundNs_) * 48e-6,
+                              (opt_.hostTimeClock ? HostClock::kMostOwed + 1.0 : 3.0) * kFieldFrames);
+            const size_t allowed = soundBudget_.give(
+                n, opt_.holdLeaps && app::FramePacer::speedPercent().load(std::memory_order_relaxed) == 100u);
             if (n > allowed)
             {
                 const size_t surplus = n - allowed;
@@ -802,7 +810,6 @@ namespace bozo::host
                 leapFrames_ += surplus;
                 n = allowed;
             }
-            soundBudget_ -= static_cast<double>(n);
         }
         lastSoundNs_ = now;
         return n;
