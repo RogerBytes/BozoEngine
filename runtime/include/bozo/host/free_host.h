@@ -8,6 +8,7 @@
 
 #include "bozo/ee/dispatcher.h"
 #include "bozo/host/host_clock.h"
+#include "bozo/host/sound_budget.h"
 #include "bozo/libs/libraries.h"
 #include "bozo/port.h"
 #include "bozo/reference.h"
@@ -58,6 +59,11 @@ namespace bozo::host
         // output queue drained and crackled. With it, the sound keeps real time whatever the frame rate, as a console's
         // sound processor does. Off: the EE clock advances only by the game's own work and waits.
         bool hostTimeClock = false;
+        // Real time only: a frame whose EE clock went on by more fields than the host lived (a load's waits, several
+        // vblanks in one frame) keeps all its sound, and the port holds it for the time the console took: onFrame
+        // passes leapHoldSeconds() to its app::FramePacer::hold(). Off: the frame's surplus sound is cut, and streamed
+        // music jumps ahead by as much (bozo/host/sound_budget.h). Fast forward cuts it either way.
+        bool holdLeaps = false;
         // Optional native game-frame duration. Ports with host-paced frames can charge their logical
         // clock here instead of running a console timer/device loop. Zero keeps explicit port accounting.
         uint64_t framePeriodCycles = 0;
@@ -116,6 +122,8 @@ namespace bozo::host
         uint64_t run();
 
         const FreeStats &stats() const { return stats_; }
+        // In onFrame, with FreeOptions::holdLeaps: the seconds the ended frame must still last for its sound (0: none).
+        double leapHoldSeconds() const { return leapHold_; }
         // Called at each game frame's end (after the frame's record), with the frame's number from 0 and the context
         // the frame ended in (its ra: who waited for the frame's end).
         std::function<void(uint64_t frame, const R5900Context *ctx)> onFrame;
@@ -230,7 +238,8 @@ namespace bozo::host
         static constexpr size_t kFieldFrames = 800;
         uint64_t leapFrames_ = 0;
         int64_t lastSoundNs_ = 0;
-        double soundBudget_ = 0.0;
+        SoundBudget soundBudget_;
+        double leapHold_ = 0.0;
         // Real time with sound (libraries.md 15.13e): when no frame has ended for a while (a load, a stall), the sound
         // is still made, on the game's thread between two out-calls (never inside a command): a watcher thread only
         // raises soundDue_, the watchdog's next look brings the engine up to the host's clock and hands the samples to

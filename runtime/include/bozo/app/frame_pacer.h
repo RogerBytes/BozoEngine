@@ -139,6 +139,16 @@ public:
         return rate;
     }
 
+    // The game's thread, before frameEnd(): the frame that ends lasts `seconds` more than the cap's period
+    // (host::FreeHost::leapHoldSeconds: the console waited several fields in it), the schedule moved back by as much.
+    // Counted from the schedule, not from now: from now, the frame after came early by the time its work left over,
+    // and every later frame was held again for it. Not in fast forward.
+    void hold(double seconds)
+    {
+        if (seconds > 0.0)
+            m_hold = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
+    }
+
     // Waits until the cap allows the next frame to start, then returns the time since the previous frame end.
     double frameEnd()
     {
@@ -171,6 +181,9 @@ public:
             recordWork(std::chrono::duration<double>(now - m_lastReturn).count(), cap, now, cpuShare(m_returnMark, cpuMark()));
         if (m_frames.load(std::memory_order_relaxed) == 0u)
             m_previous = now - std::chrono::microseconds(1000000 / std::max<uint32_t>(cap, 60u));
+        if (cap != 0u && !fast)
+            m_previous += m_hold;
+        m_hold = {};
         const uint32_t displayUs = displayPeriodUs().load(std::memory_order_relaxed);
         const bool onDisplay = cap != 0u && !fast && m_paced.load(std::memory_order_relaxed) && displayUs != 0u &&
                                std::fabs(static_cast<double>(displayUs) * cap - 1e6) < 1e4 && !vsyncPaceOff();
@@ -393,6 +406,7 @@ private:
     std::atomic<double> m_lastStep{1.0 / 60.0};
     std::chrono::steady_clock::time_point m_previous{};
     std::chrono::steady_clock::time_point m_lastReturn{};
+    std::chrono::steady_clock::duration m_hold{};
     uint64_t m_displaySeen = 0;
     // PS2X_FRAME_STATS (the game's thread only)
     bool m_statsOn = false;

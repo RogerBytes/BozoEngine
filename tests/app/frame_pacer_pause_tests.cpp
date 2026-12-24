@@ -75,6 +75,23 @@ int main()
 
     stop.store(true);
     game.join();
+
+    // A held frame (hold): it lasts that much longer, once, and the schedule goes on from there.
+    {
+        FramePacer held50;
+        held50.setCap(100);
+        held50.frameEnd();
+        const auto from = std::chrono::steady_clock::now();
+        for (int i = 0; i < 10; ++i)
+        {
+            if (i == 3)
+                held50.hold(0.05);
+            held50.frameEnd();
+        }
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+        check(took > 0.145, "ten frames of 10 ms, one held 50 ms more: not under 150 ms");
+        check(took < 0.250, "held once, not again in the frames after");
+    }
     if (g_failures == 0)
         std::printf("frame pacer pause: all checks passed\n");
     return g_failures == 0 ? 0 : 1;
