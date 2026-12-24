@@ -4668,9 +4668,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             resynced['moments'] += 1
             resynced['words'] += written
 
+        random_once = {'done': False, 'held': 0}
+
         def give_random(parts, label, where=None):
-            """The port's random state written into PCSX2 (only the words that differ)."""
+            """The port's random state written into PCSX2 (only the words that differ). (25/12, decided with Harry: the
+            random state a starting condition only) written at the first give only (the boot's seed, read from the line
+            counter at 0x12d5e4); every later one counted and said, never written (--random-give-always: as before)"""
             given = 0
+            hold = getattr(args, 'no_random_give', False) or (random_once['done']
+                                                               and not getattr(args, 'random_give_always', False))
             for part, data in parts:
                 address = part['address'] + (pine.read32(part['pointer']) if part['pointer'] is not None else 0)
                 if address % 8 == 0 and len(data) % 8 == 0:
@@ -4681,14 +4687,19 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if had[i:i + 4] != data[i:i + 4]:
                         # (24/12, audit) --no-random-give: counted and said, not written (does the random state go
                         # apart by itself?)
-                        if not getattr(args, 'no_random_give', False):
+                        if not hold:
                             pine.write32(address + i, int.from_bytes(data[i:i + 4], 'little'))
                         given += 1
                         if where is not None and len(where) < 12:
                             where.append(f'0x{address + i:x} {had[i:i + 4][::-1].hex()}/{data[i:i + 4][::-1].hex()}')
+            if given and not hold:
+                random_once['done'] = True
+            if given and hold:
+                random_once['held'] += given
             if given and label:
                 lines.append(f'{label}: random state ' + ('NOT given (--no-random-give)' if getattr(
-                    args, 'no_random_give', False) else 'given') + f' ({given} words differed)')
+                    args, 'no_random_give', False) else 'NOT given (a starting condition only, given once)' if hold
+                    else 'given') + f' ({given} words differed)')
 
         def draw_values(words):
             return [pine.read_block(a - a % 8, ((a % 8 + n + 7) // 8) * 8)[a % 8:a % 8 + n] for a, n in words]
@@ -7276,6 +7287,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                          f'(PCSX2 behind), {counted["unsure"]} with PCSX2 ahead')
         if random_frames:
             lines.append(f'random state followed frame by frame: {followed["frames"]} frames')
+            if random_once['held']:
+                lines.append(f'random state: given once (a starting condition); words apart after it, never given: '
+                             f'{random_once["held"]} in all')
             for kind, t in sorted(TOLERATED.items()):
                 lines.append(f'left out of the comparison, {kind}: {t["words"]} word(s) at {len(t["frames"])} frame(s); '
                              'first: ' + ', '.join(f'0x{a:x} at {f} (PCSX2 {u:08x}, the port {v:08x})'
@@ -7600,6 +7614,8 @@ def main():
     parser.add_argument('--auto-i', help='(the bench\'s own steps) the piece taken away')
     parser.add_argument('--cycle-words', metavar='ADDR,...',
                         help="with --cycle-log: more words of the game (hexadecimal) written by PCSX2 at each vsync")
+    parser.add_argument('--random-give-always', action='store_true',
+                        help="(before 25/12) the port's random state written into PCSX2 at every give, not at the first only")
     parser.add_argument('--no-random-give', action='store_true',
                         help="(audit, 24/12) the port's random state and drawn opponent not written into PCSX2, only "
                              "the words apart counted: does the random state go apart by itself?")
