@@ -212,9 +212,13 @@ def retime_menu_ready(args, game):
     where = [replay.locate(target, f, strict=True) for f, _, _ in presses]
     placed = [frame for frame, _ in target]
     extra = [0] * len(presses)
+    first_in = (lambda k: next((i for i, (kk, _) in enumerate(where) if kk >= k), len(presses)))
     script = os.path.join(game['runs'], f'retime-{out_name}.txt')
     for attempt in range(1, MENU_TRIES + 1):
-        moved = [(placed[k] + since + extra[i], b, h) for i, ((k, since), (_, b, h)) in enumerate(zip(where, presses))]
+        # extra[j]: the frames press j waits, its screen's later presses with it; the screens after it follow by
+        # their own start (placed), never twice
+        moved = [(placed[k] + since + sum(extra[j] for j in range(first_in(k), i + 1)), b, h)
+                 for i, ((k, since), (_, b, h)) in enumerate(zip(where, presses))]
         write_script(script, moved)
         last = max(f + h for f, _, h in moved) + 240
         run, got = replay.port_replay_run(args, game, script, last, [], f'retime-{out_name}', watch=watch,
@@ -229,7 +233,6 @@ def retime_menu_ready(args, game):
             if k >= len(anchors) or anchors[k][1] != scene or anchors[k][0] != placed[k]:
                 bad_screen = k
                 break
-        first_in = (lambda k: next((i for i, (kk, _) in enumerate(where) if kk >= k), len(presses)))
         if bad_press is None and bad_screen is None:
             os.makedirs(out_folder)
             write_script(os.path.join(out_folder, 'pad_script.txt'), moved)
@@ -255,14 +258,22 @@ def retime_menu_ready(args, game):
                 continue
             # another screen with every press before it doing what it did: the press that leads to it waited for
             bad_press = max(first_in(k) - 1, 0)
-        i = bad_press
-        if extra[i] - (extra[i - 1] if i else 0) >= 300:
+            wait_self = True
+        else:
+            wait_self = False
+        # (A293: CROSS on 0x6, a load counter +1 by the next press where the record had +2: the press was taken, the
+        # load not over by the next press) the presses after the one whose effect differs wait: the menu's state at
+        # the next press as the record's. A screen gone wrong: the press leading to it waited for itself.
+        i = bad_press if wait_self else bad_press + 1
+        if i >= len(presses):
+            raise SystemExit(f'try {attempt}: the last press ({presses[-1][1]}) does not do what it did ({run})')
+        if extra[i] >= 300:
             raise SystemExit(f'try {attempt}: the press {i} ({presses[i][1]}, the record\'s frame {presses[i][0]}) '
-                             f'never does what it did, 300 frames later ({run})')
-        for j in range(i, len(presses)):
-            extra[j] += STEP
-        print(f'try {attempt}: press {i} ({presses[i][1]} at {moved[i][0]}, screen 0x{target[where[i][0]][1]:x}): '
-              f'{fmt(e1[i])} instead of {fmt(e0[i])}: it and the later ones {STEP} frames later', flush=True)
+                             f'still not as it was, 300 frames later ({run})')
+        extra[i] += STEP
+        print(f'try {attempt}: press {bad_press} ({presses[bad_press][1]} at {moved[bad_press][0]}, screen '
+              f'0x{target[where[bad_press][0]][1]:x}): {fmt(e1[bad_press])} instead of {fmt(e0[bad_press])}: press {i} '
+              f'and the later ones {STEP} frames later', flush=True)
     raise SystemExit(f'not settled after {MENU_TRIES} tries')
 
 
