@@ -260,7 +260,10 @@ def retime_menu_ready(args, game):
             bad_press = max(first_in(k) - 1, 0)
             wait_self = True
         else:
-            wait_self = False
+            # (A299: RIGHT on 0xb, nothing at all where the record moved the cursor) a press with no effect was not
+            # taken (its menu not ready yet): it waits itself; one with part of its effect was taken, the load it
+            # started not over by the next press: the next one waits
+            wait_self = bool(e0[bad_press]) and not e1[bad_press]
         # (A293: CROSS on 0x6, a load counter +1 by the next press where the record had +2: the press was taken, the
         # load not over by the next press) the presses after the one whose effect differs wait: the menu's state at
         # the next press as the record's. A screen gone wrong: the press leading to it waited for itself.
