@@ -4122,6 +4122,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     if getattr(args, 'cycle_log', False):
         # (24/12) the EE's busy and idle cycles a vsync (the bench's PCSX2, BENCH_CYCLE_LOG): cycles.log of the run
         environment = dict(environment, BENCH_CYCLE_LOG=os.path.join(run, 'cycles.log'))
+        # (24/12) with it, the game's frame counters at each vsync (the anchors' frame word, and --cycle-words)
+        words_ = [game['anchors']['frame']] + [int(w, 16) for w in (getattr(args, 'cycle_words', '') or '').split(',') if w]
+        environment['BENCH_CYCLE_WORDS'] = ','.join(f'{w:x}' for w in words_)
     for attempt in range(3):
         pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=pcsx2_log,
                                  stderr=subprocess.STDOUT, env=environment)
@@ -7494,6 +7497,8 @@ def main():
     parser.add_argument('--auto-set', help='(the bench\'s own steps) the words known to keep the word the same')
     parser.add_argument('--auto-n', help='(the bench\'s own steps) the pieces the set is cut into')
     parser.add_argument('--auto-i', help='(the bench\'s own steps) the piece taken away')
+    parser.add_argument('--cycle-words', metavar='ADDR,...',
+                        help="with --cycle-log: more words of the game (hexadecimal) written by PCSX2 at each vsync")
     parser.add_argument('--no-random-give', action='store_true',
                         help="(audit, 24/12) the port's random state and drawn opponent not written into PCSX2, only "
                              "the words apart counted: does the random state go apart by itself?")
