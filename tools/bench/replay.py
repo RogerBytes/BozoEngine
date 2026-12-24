@@ -3991,6 +3991,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     # The disc read at once, as the port reads its files (12/12: PCSX2's slower loads ate the presses made as soon as a
     # screen was there: the character select's cursor never moved). The game's logic is not touched.
     settings['EmuCore/Speedhacks'] = {'fastCDVD': 'true'}
+    # (24/12, audit: A252/A256 with the port's disc at a drive's pace, PCSX2's at once: the fight lined up a frame apart)
+    # the port's disc read at a drive's pace (PS2X_CD_TIMED=1): PCSX2's too, the console's (no fastCDVD)
+    if any(e.strip() == 'PS2X_CD_TIMED=1' for e in (getattr(args, 'port_env', None) or [])):
+        settings['EmuCore/Speedhacks'] = {'fastCDVD': 'false'}
+        lines.append('PCSX2: its disc at a drive\'s pace (no fastCDVD), as the port\'s (PS2X_CD_TIMED=1)')
     settings.update(probe.PAD_SETTINGS)
     # SaveStateToSlot / LoadStateFromSlot on the control pad too: a press of a match the game did not take on its frame
     # tried again from just before it (14/12: START at the port's 1260 not seen by PCSX2's logic that frame)
