@@ -129,6 +129,7 @@ ANCHOR_STEPS = 600  # frames PCSX2 is taken one by one to a screen whose first f
 CURSOR_LARGEST = 4096  # a cursor's word stays below this
 CURSOR_STEP = 16    # and moves by at most this much a direction
 PAD_SETTLE = 0.25   # seconds between a change of the virtual pad and the next frame let go (PCSX2 paused)
+GAME_RAND = False  # (25/12, A343) the port runs the game's own libc (PS2X_NO_NATIVE=libc...): its rand too, not the engine's
 NO_TOLERANCE = False  # (21/12, Harry: the tolerances hid real errors) --no-tolerance: nothing left out, nothing given
 FLOAT_DRIFT = None  # --float-drift REL: floats of one sign at most REL apart (relative), left out as drift
 FLOAT_DRIFT_STEP = 1e-3  # with it: two floats at most this far apart (absolute)
@@ -3629,7 +3630,7 @@ def state_parts(path, random_state):
         memory = fh.read()
     out = []
     for part in random_state:
-        if part.get('native'):
+        if part.get('native') and not GAME_RAND:
             m = re.search(r'ram_(\d+)\.bin$', path)
             states = native_rand(os.path.dirname(os.path.dirname(path)))
             if m and int(m.group(1)) in states:
@@ -3920,8 +3921,9 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
 def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=(), load_state=None,
                     card=None, save_state_at=None):
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name,
-               '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path'],
-               '--native-rand']
+               '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path']]
+    if not GAME_RAND:  # (25/12) the game's own rand (PS2X_NO_NATIVE with libc): its state is in its memory, as PCSX2's
+        command.append('--native-rand')
     if load_state is None and '-cause-' in name:
         # (20/12) a cause tracing's pass called on its own (not through port_replay): from the state before --resume-at
         # when every memory it is asked for is after it
@@ -7796,6 +7798,9 @@ def main():
     FLOAT_DRIFT = args.float_drift
     # (21/12, Harry: the tolerances out, by default) --tolerant only to see an old run's way again
     NO_TOLERANCE = not getattr(args, 'tolerant', False)
+    global GAME_RAND
+    GAME_RAND = any(e.startswith('PS2X_NO_NATIVE=') and 'libc' in e.split('=', 1)[1].split(',')
+                    for e in (getattr(args, 'port_env', None) or []))
     if NO_TOLERANCE:
         FLOAT_DRIFT = None
     PADREAD_FORCE[0] = bool(getattr(args, 'padread', False))
