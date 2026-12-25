@@ -563,17 +563,21 @@ namespace bozo::libs
                 if (exact && cd.driveTime)
                 {
                     const uint64_t nowEe = l.now(g);
-                    // (25/12, A366: each vsync's IOP cycle in PCSX2's events) the drive starts a read at the first vsync
-                    // after the game asks for it, 50,000 to 75,000 IOP cycles into the field (the boot's reads: 62,000
-                    // the most common); with it, no latency at the end: the game sees the drive's end at its next poll.
-                    // Every start-to-start interval of partie5's boot falls on PCSX2's, the first read's (busy-polled)
-                    // too, which no constant latency at the end could give (A362-A364). PS2X_CD_START_OFFSET (EE cycles).
+                    // (25/12, A366: each vsync's IOP cycle and the SIF packets in PCSX2's events) the drive starts a read
+                    // about 54,000 IOP cycles after the game's call (its RPC to the IOP: the game calls just after a vsync,
+                    // PCSX2's drive starts 0.078 field into it) and the game has the end at once (the IOP's reply lands
+                    // right after the drive's last sector): no latency at the end. The boot's first read (busy-polled)
+                    // falls on PCSX2's with it. After a read the game polls once a field, PCSX2's game calls the next
+                    // read a field later than the port's (seen +3 fields against +2): the game's own work after the
+                    // read, not the drive (doc 14). PS2X_CD_START_OFFSET (EE cycles); PS2X_CD_START_AT_VSYNC=1: the
+                    // drive starts at the first vsync after the call + the offset (it hid that field, A370-A371).
                     static const uint64_t startOffset = [] {
                         const char *e = std::getenv("PS2X_CD_START_OFFSET");
-                        return e && *e ? std::strtoull(e, nullptr, 10) : 62000ull * 8;
+                        return e && *e ? std::strtoull(e, nullptr, 10) : 54000ull * 8;
                     }();
-                    uint64_t startEe = nowEe;
-                    if (l.dispatcher())
+                    static const bool atVsync = [] { const char *e = std::getenv("PS2X_CD_START_AT_VSYNC"); return e && *e == '1'; }();
+                    uint64_t startEe = nowEe + startOffset;
+                    if (atVsync && l.dispatcher())
                     {
                         const ee::Kernel &k = l.dispatcher()->kernel();
                         uint64_t v = k.nextVblankStart();
