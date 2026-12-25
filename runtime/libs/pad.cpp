@@ -371,6 +371,15 @@ namespace bozo::libs
             g.ret(pt ? pt->reqState : 0);
         }
 
+        // (25/12, bench: PS2X_EVENT_LOG=1) the pad library's mode calls with their frame, beside PCSX2's (doc 14: 0x47339C)
+        void padEvent(const char *what, Guest &g, int32_t ret)
+        {
+            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            if (eventLog)
+                std::fprintf(stderr, "[bench] event pad %s a0 %u a1 %u a2 %u a3 %u ret %d frame %llu\n", what, g.arg(0),
+                             g.arg(1), g.arg(2), g.arg(3), ret, static_cast<unsigned long long>(bozo::g_benchFrame));
+        }
+
         // scePadInfoMode(port, slot, term, offset): the current or extended ID (1, 2): 7 (DualShock 2, analog) once
         // scePadSetMainMode has set analog mode, 4 (digital) before; the mode table (4): its size at offset -1 (2),
         // then 4 and 7.
@@ -394,15 +403,6 @@ namespace bozo::libs
             case 4: g.ret(offset == -1 ? 2 : offset == 0 ? 4 : offset == 1 ? 7 : 0); break;
             default: g.ret(0); break;
             }
-        }
-
-        // (25/12, bench: PS2X_EVENT_LOG=1) the pad library's mode calls with their frame, beside PCSX2's (doc 14: 0x47339C)
-        void padEvent(const char *what, Guest &g, int32_t ret)
-        {
-            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
-            if (eventLog)
-                std::fprintf(stderr, "[bench] event pad %s a0 %u a1 %u a2 %u a3 %u ret %d frame %llu\n", what, g.arg(0),
-                             g.arg(1), g.arg(2), g.arg(3), ret, static_cast<unsigned long long>(bozo::g_benchFrame));
         }
 
         void setMainMode(Libraries &l, Guest &g)
