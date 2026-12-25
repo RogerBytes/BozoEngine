@@ -568,9 +568,10 @@ namespace bozo::libs
                 {
                     const uint64_t field = l.dispatcher()->kernel().field();
                     const uint64_t ahead = cd.readEnd > l.now(g) ? cd.readEnd - l.now(g) : 0;
-                    std::fprintf(stderr, "[bench] event cdreadend lsn %u sectors %u frame %llu fields %.2f\n", lbn, n,
+                    std::fprintf(stderr, "[bench] event cdreadend lsn %u sectors %u frame %llu fields %.2f ee %llu end %llu\n", lbn, n,
                                  static_cast<unsigned long long>(bozo::g_benchFrame),
-                                 field ? static_cast<double>(ahead) / static_cast<double>(field) : 0.0);
+                                 field ? static_cast<double>(ahead) / static_cast<double>(field) : 0.0,
+                                 static_cast<unsigned long long>(l.now(g)), static_cast<unsigned long long>(cd.readEnd));
                 }
             }
             if(ok && cd.callback)
