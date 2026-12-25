@@ -1361,10 +1361,12 @@ def _auto_queue(name, argv, lines, said):
                                ['--cause-history', f'{w_}@{f_}'], lines,
                                f'0x{w_}: where it went apart, looked for over the whole run')
     try:
-        if step_done(qdir, name) or os.path.exists(os.path.join(qdir, name)):
+        if step_done(qdir, name, argv) or os.path.exists(os.path.join(qdir, name)):
             return False
         with open(os.path.join(qdir, name), 'w', encoding='utf-8') as fh:
             fh.write('replay.py ' + ' '.join(argv) + '\n')
+        with open(os.path.join(qdir, name.replace('.cmd', '.sig')), 'w', encoding='utf-8') as fh:
+            fh.write(_settings_sig(argv))
         lines.append(f'AUTO: {said} (queue/{name})')
         return True
     except OSError:
@@ -2302,10 +2304,30 @@ def follow_register(args, lines):
                 f'the caller of 0x{fn:x} before 0x{ra:x}: its trace and its reads apart at {frame}')
 
 
-def step_done(qdir, name):
+def _settings_sig(argv):
+    """(25/12) the settings a step ran under: its --port-env and --pcsx2-set values (A334: 0x4b5c40's step at 1470 done
+    under the measured disc model, not made again under PS2X_CD_PCSX2_EXACT: the chain stopped silently)"""
+    out = []
+    for i, x in enumerate(argv):
+        if x in ('--port-env', '--pcsx2-set') and i + 1 < len(argv):
+            out.append(f'{x} {argv[i + 1]}')
+    return '\n'.join(sorted(out))
+
+
+def step_done(qdir, name, argv=None):
     """(22/12, A161: the chain stopped silently at 0x4bcb90, its step done an hour before with the bench's older code)
-    a queued step is done only if it ran with the bench's present code (its .done newer than replay.py)."""
+    a queued step is done only if it ran with the bench's present code (its .done newer than replay.py) and (25/12)
+    under the same settings (its .sig beside it, written when it was queued)."""
     done = os.path.join(qdir, name.replace('.cmd', '.done'))
+    sig = os.path.join(qdir, name.replace('.cmd', '.sig'))
+    want = _settings_sig(argv if argv is not None else sys.argv[1:])
+    try:
+        with open(sig, encoding='utf-8') as fh:
+            if fh.read() != want:
+                return False
+    except OSError:
+        if want:  # a step queued before the settings were kept: made again under settings
+            return False
     here = os.path.dirname(os.path.abspath(__file__))
     try:
         # (22/12) the bench's code that concludes a step: replay.py and the trace's checks (arith_check, insn_trace)
