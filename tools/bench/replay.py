@@ -2878,12 +2878,16 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                              f'with --cause 0x{addr:x}@{lo} from an earlier checkpoint')
                 # (24/12, 0-cause-first-473e30-60: apart at 30, the window's start, the step said and not taken) the
                 # earlier window queued by the bench itself, from the boot
+                # (25/12, 0x509f98: apart at the start of each window, 1365 → 1335 → … → 495, two steps every 120
+                # frames, 13 queued) its history instead (memories every 30 frames from the start): the first apart
                 if level == 0 and lo > 1 and not getattr(args, 'cause_no_auto', False):
-                    _auto_queue(f'0-cause-first-{addr:x}-{lo}.cmd',
+                    _auto_queue(f'0-cause-history-{addr:x}.cmd',
                                 [x for x in _auto_base(drop=('--cause-history', '--dumps', '--resume-at'))
                                  if x != '--no-keep-going'] +
-                                ['--cause', f'{addr:x}@{lo}', '--cause-window', str(lo), '--until', str(lo + 1)],
-                                lines, f'0x{addr:x}: apart at {lo} already, its cause from the boot')
+                                ['--cause-history', f'{addr:x}@{lo}', '--until', str(lo + 1)],
+                                lines, f'0x{addr:x}: apart at {lo} already, where it went apart looked for over the run')
+                    lines.append(f'CAUSE {level}: no earlier window queued (the history above looks for the start)')
+                    break
                 # (19/12, 937: the field parity apart at every frame, its writer never told) the word on both sides at
                 # the window's first frames (a phase shows) and who writes it in the port
                 seq = []
