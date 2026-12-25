@@ -427,6 +427,12 @@ namespace bozo::libs
                     d.sectorReadyAt = d.buffered < 16 ? at + d.readTime : -1;
                 }
             };
+            // CDVDSECTORREADY_INT: never moves a sector-ready event already waiting (A317: read as moved, 39.5 fields
+            // a 512-sector read against PCSX2's 34)
+            auto sectorReadyIn = [&](int64_t at) {
+                if (d.sectorReadyAt < 0)
+                    d.sectorReadyAt = at;
+            };
             advanceTo(now);
             const uint32_t oldSpindl = d.spindl, oldRot = d.rotSpeed ? d.rotSpeed : pcsx2Rotation(oldSpindl, d.current);
             d.spindl = spindl;
@@ -451,7 +457,7 @@ namespace bozo::libs
                 seek = static_cast<int64_t>(kPsxClk) / 3;
                 d.spinning = true;
                 d.buffered = 0;
-                d.sectorReadyAt = now + seek + d.readTime;
+                sectorReadyIn(now + seek + d.readTime);
             }
             else if (delta >= kContiguousDelta)
             {
@@ -491,7 +497,7 @@ namespace bozo::libs
                 if (delta && !seeking && !d.buffered)
                 {
                     seek += d.rotSpeed / 2 + d.readTime;
-                    d.sectorReadyAt = now + seek;
+                    sectorReadyIn(now + seek);
                     seek += kSectorDmaIop;
                 }
                 else if (!seeking)
@@ -499,12 +505,12 @@ namespace bozo::libs
                     if (d.sectorReadyAt < 0)
                     {
                         seek += d.readTime;
-                        d.sectorReadyAt = now + seek;
+                        sectorReadyIn(now + seek);
                     }
                     seek += kSectorDmaIop;
                 }
                 else
-                    d.sectorReadyAt = now + seek;
+                    sectorReadyIn(now + seek);
             }
             // cdvdReadInterrupt, read by read: a buffered sector handed over (its DMA's time), else the next one waited for
             int64_t readAt = now + seek;
@@ -517,7 +523,7 @@ namespace bozo::libs
                 if (d.buffered)
                 {
                     --d.buffered;
-                    d.sectorReadyAt = t + d.readTime;
+                    sectorReadyIn(t + d.readTime);
                     ++d.current;
                     if (--left == 0)
                         return static_cast<uint64_t>(t - now);
