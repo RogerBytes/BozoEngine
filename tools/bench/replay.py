@@ -4157,6 +4157,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     # (20/12, 9975-999978: now and then PCSX2's "vkCreateDevice failed", its GS not opened, PCSX2 gone at once) its
     # opening watched in its log; on that failure it is ended and launched again (3 tries, 5 s apart)
     emulog = os.path.join(run, 'emulog.txt')
+    # (25/12, A407-A411) the console's screen type set as the port's console has it (its SC3_WIDE_START: 16:9 when on,
+    # else 4:3), not as the BIOS's NVM keeps it: the game reads it at boot (sceScfGetAspect) before the save is loaded
+    wide = str(game.get('port', {}).get('env', {}).get('SC3_WIDE_START', '1'))
+    for e in (getattr(args, 'port_env', None) or []):
+        if e.startswith('SC3_WIDE_START='):
+            wide = e.split('=', 1)[1]
+    environment = dict(environment, BENCH_OSD_SCREEN='0' if wide == '0' else '2')
     if getattr(args, 'cycle_log', False):
         # (24/12) the EE's busy and idle cycles a vsync (the bench's PCSX2, BENCH_CYCLE_LOG): cycles.log of the run
         environment = dict(environment, BENCH_CYCLE_LOG=os.path.join(run, 'cycles.log'))
