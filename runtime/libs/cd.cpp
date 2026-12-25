@@ -356,6 +356,7 @@ namespace bozo::libs
         constexpr uint32_t kDvdSectorsPerSecond = 675, kDvdMaxRotationX1 = 1515, kDvdSectors = 2298496;
         constexpr uint32_t kFullSeekIop = 3686400, kFastSeekIop = 1105920, kFastSeekDelta = 14764, kContiguousDelta = 16;
         constexpr uint32_t kSectorDmaIop = (2064 / 4) * 12; // (BlockSize / 4) * 12, a DVD's 2064-byte block
+        constexpr int64_t kPieceGapIop = 12964; // (A323) between two pieces of one read, the driver's own time
 
         uint32_t pcsx2Speed(uint32_t spindl)
         {
@@ -559,7 +560,30 @@ namespace bozo::libs
                 if (exact && cd.driveTime)
                 {
                     const uint64_t nowEe = l.now(g);
-                    const uint64_t iop = pcsx2Read(cd.pcsx2, static_cast<int64_t>(nowEe / 8), lbn, n, pcsx2Spindl(spin));
+                    // (A323) the game's driver hands a read of more than 64 sectors to the drive in pieces: the first up
+                    // to the next multiple of 16, then 64 at a time; the next piece asked for about 12,964 IOP cycles
+                    // after the one before ends (its most common gap over 517 pieces)
+                    const int64_t start = static_cast<int64_t>(nowEe / 8);
+                    int64_t at = start;
+                    uint32_t from = lbn, left = n;
+                    const uint32_t spindl = pcsx2Spindl(spin);
+                    bool first = true;
+                    while (left)
+                    {
+                        uint32_t piece = left;
+                        if (n > 64)
+                        {
+                            const uint32_t align = (16 - from % 16) % 16;
+                            piece = first && align ? std::min(left, align) : std::min(left, 64u);
+                        }
+                        if (!first)
+                            at += kPieceGapIop;
+                        at += static_cast<int64_t>(pcsx2Read(cd.pcsx2, at, from, piece, spindl));
+                        from += piece;
+                        left -= piece;
+                        first = false;
+                    }
+                    const uint64_t iop = static_cast<uint64_t>(at - start);
                     transfer = iop * 8;
                     seek = 0;
                 }
