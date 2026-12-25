@@ -389,8 +389,8 @@ namespace bozo::libs
         }
 
         // The game's sceCdRMode.spindlctrl as the drive gets it (cdvdman's byte 9; PCSX2's SpindlCtrl). (25/12)
-        // measured on partie5: its loads at boot 0x83 (CAV x4), later 0x02 (CLV x2): which of the game's values gives
-        // which is read in the events (PS2X_EVENT_LOG: "spin" beside PCSX2's "spindl").
+        // measured on partie5 (A312, A317): the game's 0 gives 0x02 (CLV x2), its 1 gives 0x83 (CAV x4); read in the
+        // events (PS2X_EVENT_LOG: "spin" beside PCSX2's "spindl").
         uint32_t pcsx2Spindl(uint32_t spin)
         {
             if (const char *e = std::getenv("PS2X_CD_SPINDL_MAP")) // "game=drive,..." in hex, e.g. "0=83,1=2"
@@ -406,11 +406,12 @@ namespace bozo::libs
                     c = end + 1;
                 }
             }
-            // SCECdSpinMax (0): CAV at the drive's top speed; SCECdSpinNom (1): CLV x2 (both as PCSX2 got them, A312)
+            // (A317 beside A312) the game's spindlctrl 0 reaches PCSX2's drive as 0x02 (CLV x2), its 1 (its first read
+            // only) as 0x83 (CAV x4)
             if (spin == 0)
-                return 0x83;
-            if (spin == 1)
                 return 0x02;
+            if (spin == 1)
+                return 0x83;
             return (spin & 0x3F) ? spin : ((spin & 0x80) | 3);
         }
 
