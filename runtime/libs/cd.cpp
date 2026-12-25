@@ -356,7 +356,10 @@ namespace bozo::libs
         constexpr uint32_t kDvdSectorsPerSecond = 675, kDvdMaxRotationX1 = 1515, kDvdSectors = 2298496;
         constexpr uint32_t kFullSeekIop = 3686400, kFastSeekIop = 1105920, kFastSeekDelta = 14764, kContiguousDelta = 16;
         constexpr uint32_t kSectorDmaIop = (2064 / 4) * 12; // (BlockSize / 4) * 12, a DVD's 2064-byte block
-        constexpr int64_t kPieceGapIop = 12964; // (A323) between two pieces of one read, the driver's own time
+        constexpr int64_t kPieceGapIop = 12964;
+        // (A323/A330) PCSX2's sector-ready events run late by its IOP's event checks: 98.5 IOP cycles a sector on average
+        // (14,565 sectors of partie5's reads), each next one counted from the late one
+        constexpr int64_t kSectorLateIop = 98; // (A323) between two pieces of one read, the driver's own time
 
         uint32_t pcsx2Speed(uint32_t spindl)
         {
@@ -425,7 +428,7 @@ namespace bozo::libs
                     const int64_t at = d.sectorReadyAt;
                     if (d.buffered < 16)
                         ++d.buffered;
-                    d.sectorReadyAt = d.buffered < 16 ? at + d.readTime : -1;
+                    d.sectorReadyAt = d.buffered < 16 ? at + d.readTime + kSectorLateIop : -1;
                 }
             };
             // CDVDSECTORREADY_INT: never moves a sector-ready event already waiting (A317: read as moved, 39.5 fields
