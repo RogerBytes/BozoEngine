@@ -590,9 +590,12 @@ namespace bozo::libs
                     // (25/12, A323 beside A330) the game's next read starts 1.15 frames later in PCSX2 than in the port
                     // after the drive's end, read after read (its IOP's driver, the SIF and the EE's poll of the end):
                     // the end the game sees that much after the drive's (PS2X_CD_DONE_LATENCY, EE cycles)
+                    // (25/12, A362-A364) 1.15 frames left one frame too few after the seek reads that end just before
+                    // the game's poll (741524, 778744...: +1.16), 1.25 still one on 1593460; 1.40 frames (6,900,000)
+                    // gives every start-to-start interval of partie5's boot to 0.02 frame, but the first read
                     static const uint64_t doneLatency = [] {
                         const char *e = std::getenv("PS2X_CD_DONE_LATENCY");
-                        return e && *e ? std::strtoull(e, nullptr, 10) : 5658000ull;
+                        return e && *e ? std::strtoull(e, nullptr, 10) : 6900000ull;
                     }();
                     transfer = iop * 8 + doneLatency;
                     seek = 0;
