@@ -7013,6 +7013,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                                      f'({ran} frame(s); {spacing["held"]} in all)')
                 if pad_moment:
                     spacing['port'], spacing['pcsx2'] = port_frame, frame_now()
+                    # (25/12, A434: PCSX2's menu logic a frame further at each press) each pad moment's frames, to see
+                    # where PCSX2 plays a frame more than the port between two of them
+                    lines.append(f'pad moment: the port\'s frame {port_frame}, PCSX2\'s {frame_now()} '
+                                 f'({" ".join(f"{kd}:{w}" for kd, w in todo[port_frame] if kd in ("down", "up"))})')
                 for kind, what in todo[port_frame]:
                     if kind in ('shot', 'cursor', 'dump', 'resync', 'mark'):
                         continue
