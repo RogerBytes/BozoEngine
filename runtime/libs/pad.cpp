@@ -515,6 +515,15 @@ namespace bozo::libs
                 }
             }
             g.write(g.arg(2), d, bytes);
+            {
+                static uint8_t lastMode[8] = {};
+                const uint32_t k = (g.arg(0) & 3) * 2 + (g.arg(1) & 1);
+                if (lastMode[k] != d[1])
+                {
+                    lastMode[k] = d[1];
+                    padEvent("readmode", g, d[1]);
+                }
+            }
             g.ret(1);
         }
 
