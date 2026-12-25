@@ -438,6 +438,23 @@ namespace bozo::libs
         void initAlarm(Libraries &, Guest &g) { g.ret(0); }
     }
 
+    // (25/12, bench) the calling thread waits `cycles` EE cycles, the other threads run meanwhile (DelayThread's wait):
+    // an IOP request answered natively that the PS2 answers that much later (sceSifCallRpc's WaitSema, doc 14)
+    void blockForCycles(Libraries &l, Guest &g, uint64_t cycles)
+    {
+        if (!l.dispatcher() || !cycles)
+            return;
+        ee::Kernel &k = l.dispatcher()->kernel();
+        const int32_t thread = k.running();
+        const ee::Thread *t = k.thread(thread);
+        if (!t || t->depth() != 0)
+            return;
+        l.timers.delays[thread] = 0;
+        k.block(thread, ee::kWaitDelay, 0, 0, 0, false, 0, 0);
+        l.scheduleDeadline(kDelayKeys | static_cast<uint32_t>(thread), l.now(g) + cycles, kDeadlineDelayDue,
+                           {static_cast<uint32_t>(thread), 0, 0});
+    }
+
     int64_t TimerState::idleHold(uint64_t from, uint64_t to) const
     {
         if (!hostClock || to <= from)

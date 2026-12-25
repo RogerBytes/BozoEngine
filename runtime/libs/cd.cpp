@@ -733,7 +733,15 @@ namespace bozo::libs
         }
 
         // sceCdGetError(): the last read's error (0: none).
-        void getError(Libraries &l, Guest &g) { g.ret(l.cd.error); }
+        // (25/12, bench: PS2X_CD_RPC_S=<EE cycles>) the caller waits that long first, the other threads running: on the
+        // PS2 an S-command RPC to the IOP (server 0x2064B2C0), PCSX2's WaitSema-to-reply 391,000 to 513,000 cycles
+        // (median 426,000, A385); answered at once here, the game's thread never lost that time (doc 14)
+        void getError(Libraries &l, Guest &g)
+        {
+            static const uint64_t rpcS = [] { const char *e = std::getenv("PS2X_CD_RPC_S"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+            g.ret(l.cd.error);
+            blockForCycles(l, g, rpcS);
+        }
 
         // sceCdStInit(ring sectors, banks, IOP buffer): 1.
         void stInit(Libraries &l, Guest &g)

@@ -357,4 +357,6 @@ namespace bozo::libs
     // printf-style formatting as the reference's sprintf: the format at `format`, the arguments from argument slot
     // `first` on (64-bit doubles for %f/%e/%g). Returns the text without its terminator.
     std::string formatGuest(Guest &g, uint32_t format, int first);
+    // (bench) timer.cpp: the calling thread waits that many EE cycles, the others run (an IOP request's round trip)
+    void blockForCycles(Libraries &l, Guest &g, uint64_t cycles);
 }
