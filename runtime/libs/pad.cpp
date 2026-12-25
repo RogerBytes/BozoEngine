@@ -456,6 +456,18 @@ namespace bozo::libs
             padEvent("setmainmode", g, 1);
             if (PadState::Port *pt = port(l, g))
             {
+                if (pcsx2Pad())
+                {
+                    // (A422: the game asks every frame until the reads are analog) a mode command is taken only from a
+                    // stable pad, not while the driver is still finding it or busy with one
+                    bool analogNow = false;
+                    if (driverState(l, *pt, analogNow) != 6 || (pt->modeFrame >= 0 && analogNow == (g.arg(2) == 1)))
+                    {
+                        padEvent("setmainmode-refused", g, 0);
+                        g.ret(0);
+                        return;
+                    }
+                }
                 pt->analog = g.arg(2) == 1;
                 pt->locked = g.arg(3) == 3;
                 pt->modeFrame = static_cast<int64_t>(l.framesEnded);
@@ -547,8 +559,13 @@ namespace bozo::libs
             uint32_t bytes = 4;
             d[1] = 0x41;
             bool readAnalog = pt->analog;
-            if (pcsx2Pad())
-                driverState(l, *pt, readAnalog);
+            if (pcsx2Pad() && driverState(l, *pt, readAnalog) != 6)
+            {
+                // (A419) no reading until the driver has the pad: PCSX2's 0x47339C stays 0 until then
+                padEvent("read-notready", g, 0);
+                g.ret(0);
+                return;
+            }
             if (readAnalog)
             {
                 d[1] = pt->pressureMode ? 0x79 : 0x73;
