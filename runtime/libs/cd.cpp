@@ -258,6 +258,24 @@ namespace bozo::libs
         void diskReady(Libraries &, Guest &g) { g.ret(2); }
         void fsReset(Libraries &, Guest &g) { g.ret(0); }
 
+        // (25/12, bench: PS2X_CD_RPC_S / PS2X_CD_RPC_N = <EE cycles>) the caller waits that long, the other threads
+        // running: on the PS2 these calls are RPCs to the IOP's CD servers, S commands (0x2064B2C0: sceCdGetError,
+        // sceCdMmode, sceCdGetDiskType, sceCdBreak, sceCdReadClock) and N commands (0x2064B280: sceCdNcmdDiskReady),
+        // the game's thread blocked from WaitSema to the reply. PCSX2 (A385, A400): S median 410,000-426,000 cycles
+        // (calls just after a vsync, replies 0.08 field later), N median 45,600 (12,000 to 910,000: hypothesis, the
+        // IOP's own scheduling). Answered at once natively, the game's thread never lost that time (doc 14).
+        uint64_t rpcCycles(char kind)
+        {
+            static const uint64_t s = [] { const char *e = std::getenv("PS2X_CD_RPC_S"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+            static const uint64_t n = [] { const char *e = std::getenv("PS2X_CD_RPC_N"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+            return kind == 'S' ? s : n;
+        }
+        template <void (*F)(Libraries &, Guest &), char K> void withRpc(Libraries &l, Guest &g)
+        {
+            F(l, g);
+            blockForCycles(l, g, rpcCycles(K));
+        }
+
         void ncmdDiskReady(Libraries &l, Guest &g) { g.ret(l.now(g) < l.cd.readEnd ? 6 : 2); }
         void syncS(Libraries &, Guest &g) { g.ret(0); }
         void diskType(Libraries &l, Guest &g) { g.ret(l.cd.disc.isOpen() || !l.cd.imagePath.empty() ? 0x14 : 0); }
@@ -733,15 +751,7 @@ namespace bozo::libs
         }
 
         // sceCdGetError(): the last read's error (0: none).
-        // (25/12, bench: PS2X_CD_RPC_S=<EE cycles>) the caller waits that long first, the other threads running: on the
-        // PS2 an S-command RPC to the IOP (server 0x2064B2C0), PCSX2's WaitSema-to-reply 391,000 to 513,000 cycles
-        // (median 426,000, A385); answered at once here, the game's thread never lost that time (doc 14)
-        void getError(Libraries &l, Guest &g)
-        {
-            static const uint64_t rpcS = [] { const char *e = std::getenv("PS2X_CD_RPC_S"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
-            g.ret(l.cd.error);
-            blockForCycles(l, g, rpcS);
-        }
+        void getError(Libraries &l, Guest &g) { g.ret(l.cd.error); }
 
         // sceCdStInit(ring sectors, banks, IOP buffer): 1.
         void stInit(Libraries &l, Guest &g)
@@ -929,6 +939,7 @@ namespace bozo::libs
             std::vector<uint8_t> data(size_t(count)*kSectorBytes);
             if (!discRead(l,f.sector+f.position/kSectorBytes,count,data.data())) { g.ret(-1); return; }
             g.write(g.arg(1),data.data()+skip,bytes); f.position+=bytes; g.ret(static_cast<int32_t>(bytes));
+
         }
         void fsWrite(Libraries &, Guest &g) {
             if (g.arg(0)!=1 && g.arg(0)!=2) { g.ret(-1); return; }
@@ -965,19 +976,19 @@ namespace bozo::libs
         out.push_back({"sceCdGetReadPos", kCd, readPosition});
         out.push_back({"sceCdCallback", kCd, callback});
         out.push_back({"sceCdInitEeCB", kCd, initCallback});
-        out.push_back({"sceCdMmode", kCd, mmode});
+        out.push_back({"sceCdMmode", kCd, withRpc<mmode, 'S'>});
         out.push_back({"sceCdDiskReady", kCd, diskReady});
-        out.push_back({"sceCdNcmdDiskReady", kCd, ncmdDiskReady});
+        out.push_back({"sceCdNcmdDiskReady", kCd, withRpc<ncmdDiskReady, 'N'>});
         out.push_back({"sceCdSyncS", kCd, syncS});
-        out.push_back({"sceCdGetDiskType", kCd, diskType});
-        out.push_back({"sceCdBreak", kCd, breakCommand});
+        out.push_back({"sceCdGetDiskType", kCd, withRpc<diskType, 'S'>});
+        out.push_back({"sceCdBreak", kCd, withRpc<breakCommand, 'S'>});
         out.push_back({"sceCdSeek", kCd, seek, false, true});
         out.push_back({"sceFsReset", kCd, fsReset});
-        out.push_back({"sceCdReadClock", kCd, readClock});
+        out.push_back({"sceCdReadClock", kCd, withRpc<readClock, 'S'>});
         out.push_back({"sceCdRead", kCd, read, false, true});
         out.push_back({"sceCdReadIOPm", kCd, readIop, false, true});
         out.push_back({"sceCdSync", kCd, sync, false, true});
-        out.push_back({"sceCdGetError", kCd, getError});
+        out.push_back({"sceCdGetError", kCd, withRpc<getError, 'S'>});
         out.push_back({"sceCdStInit", kCd, stInit});
         out.push_back({"sceCdStStart", kCd, stStart});
         out.push_back({"sceCdStRead", kCd, stRead, false, true});
