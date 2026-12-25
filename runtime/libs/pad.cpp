@@ -1,6 +1,7 @@
 // libpad (libraries.md section 6): the DualShock 2 controllers in ports 1 and 2 and a multitap's slots, answered as the
 // reference does in its deterministic runs, their buttons from a PadInput (a frame-keyed script in the checks, the PC's
 // devices in a window).
+#include "bozo/ops_mem.h"
 #include <tuple>
 #include "bozo/libs/libraries.h"
 #include "bozo/app/live_debug.h"
@@ -383,6 +384,8 @@ namespace bozo::libs
                 return;
             }
             const bool analog = pt->analog && !busy(l, *pt);
+            if (term == 1)
+                padEvent("infomode", g, analog ? 7 : 4);
             switch (term)
             {
             case 1:
@@ -393,8 +396,18 @@ namespace bozo::libs
             }
         }
 
+        // (25/12, bench: PS2X_EVENT_LOG=1) the pad library's mode calls with their frame, beside PCSX2's (doc 14: 0x47339C)
+        void padEvent(const char *what, Guest &g, int32_t ret)
+        {
+            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            if (eventLog)
+                std::fprintf(stderr, "[bench] event pad %s a0 %u a1 %u a2 %u a3 %u ret %d frame %llu\n", what, g.arg(0),
+                             g.arg(1), g.arg(2), g.arg(3), ret, static_cast<unsigned long long>(bozo::g_benchFrame));
+        }
+
         void setMainMode(Libraries &l, Guest &g)
         {
+            padEvent("setmainmode", g, 1);
             if (PadState::Port *pt = port(l, g))
             {
                 pt->analog = g.arg(2) == 1;
