@@ -319,14 +319,29 @@ namespace bozo::host
             // (thread 2 on the PS2: PCSX2's syscall 0x20 from 0x43d2b8) and sets the main thread's priority to 1;
             // answered natively, the game's own threads were numbered from 2, not 3 (0x558538, 0x55fdd4)
             static const std::string gameKernel = [] { const char *e = std::getenv("PS2X_GAME_KERNEL"); return std::string(e ? e : ""); }();
+            auto bare = [](std::string n) { // the names as kernelCallByName reads them ("ps2__InitSys" = "InitSys")
+                if (n.rfind("ps2_", 0) == 0)
+                    n.erase(0, 4);
+                while (!n.empty() && n[0] == '_')
+                    n.erase(0, 1);
+                return n;
+            };
+            static const std::string gameKernelBare = [&] {
+                std::string out, item;
+                for (char c : gameKernel + ",")
+                    if (c == ',') { out += ',' + bare(item); item.clear(); } else item += c;
+                return out + ',';
+            }();
             if (!gameKernel.empty() && !name.empty() &&
-                (',' + gameKernel + ',').find(',' + name + ',') != std::string::npos)
+                gameKernelBare.find(',' + bare(name) + ',') != std::string::npos)
             {
                 std::fprintf(stderr, "[bench] %s left to the game's own code (PS2X_GAME_KERNEL)\n", name.c_str());
                 continue;
             }
             if (const ee::KernelCall k = ee::kernelCallByName(name); k != ee::KernelCall::None)
             {
+                if (std::getenv("PS2X_EVENT_LOG"))
+                    std::fprintf(stderr, "[bench] kernel call %s at 0x%x answered natively\n", name.c_str(), a);
                 d.bindKernelCall(a, k);
                 if (name.find("FlushCache") != std::string::npos)
                     flushCacheAt_.insert(a);
