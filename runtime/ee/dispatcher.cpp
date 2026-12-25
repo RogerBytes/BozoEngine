@@ -1130,7 +1130,7 @@ namespace bozo::ee
                 n <= static_cast<uint16_t>(KernelCall::iReferSemaStatus) && call != KernelCall::GetThreadId)
                 std::fprintf(stderr, "[bench] event kcall %u ra 0x%x a0 0x%x a1 0x%x thread %d cycle %llu\n", n,
                              ctx->r[31].uw[0], ctx->r[4].uw[0], ctx->r[5].uw[0], k.running(),
-                             static_cast<unsigned long long>(k.lastCycle()));
+                             static_cast<unsigned long long>(now(ctx)));
         }
         uint8_t *ram = rt_.memory.ram();
         auto word = [&](uint32_t address) {
