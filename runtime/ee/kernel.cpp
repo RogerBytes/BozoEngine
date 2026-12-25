@@ -41,6 +41,10 @@ namespace bozo::ee
     Kernel::Kernel()
     {
         fieldCycles_ = fieldCycles(60000, 1001); // NTSC until the game sets its field rate
+        // (25/12, bench: PS2X_PS2_IDS=1) the interrupt handlers numbered as the PS2's BIOS does: the game's first
+        // AddIntcHandler gets 4 in PCSX2 (0x46CD00 at frame 3, A429), 1 here
+        if (const char *e = std::getenv("PS2X_PS2_IDS"); e && *e == '1')
+            nextIntcHandler_ = 4;
         nextStart_ = fieldCycles_;
         nextEnd_ = nextStart_ + kVblankLength;
         fieldPerFrame_ = std::getenv("PS2X_FIELD_PER_FRAME") != nullptr;
