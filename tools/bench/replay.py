@@ -4541,6 +4541,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
 
         anchor_at = {}  # anchor index -> PCSX2 frame it came on
         pressed_at = {}  # button -> PCSX2 frame of its last press
+        picture_lag = {}  # (25/12, A435) screen -> PCSX2's picture's lag behind its logic, frames
         press_frames = {}  # (25/12) button -> (the port's frame, PCSX2's frame) of its last press: its release spaced from it
 
         def note_scene():
@@ -6804,6 +6805,9 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if ready > target:
                         lines.append(f'press at the port\'s frame {port_frame}: PCSX2\'s picture came {ready - target} '
                                      f'frame(s) after the counters\' frame')
+                        # (25/12, A435) the picture's lag behind the logic on this screen, measured where the counters
+                        # agree: the later gates of the screen take it off (each added a frame to PCSX2 before)
+                        picture_lag[k] = ready - target
                         target = ready
                         gate_ref = (k, port_frame, target)
                 if downs and port_frame in gates and not clocked:
@@ -6811,7 +6815,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     pause()
                     while frame_now() < target:  # on its frame counted in the screen: looked at there first
                         advance()
-                    target = max(target, wait_ready(port_frame, k))
+                    ready = wait_ready(port_frame, k)
+                    if picture_lag.get(k) and ready - picture_lag[k] <= target:
+                        lines.append(f'press at the port\'s frame {port_frame}: PCSX2\'s picture {ready - target} '
+                                     f'frame(s) after, its lag on this screen ({picture_lag[k]}): pressed on the '
+                                     'logic\'s frame')
+                    else:
+                        target = max(target, ready)
                     gate_ref = (k, port_frame, target)
                     lines.append(f'press at the port\'s frame {port_frame}: PCSX2 frame {target} (screen 0x'
                                  f'{anchors[k][1]:x} + {target - anchor_at[k]}, the port: + {delta})')
