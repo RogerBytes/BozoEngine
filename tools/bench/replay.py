@@ -4108,6 +4108,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 todo.setdefault(max(0, int(spec.rpartition('@')[2]) - 3), []).append(('mark', None))
             except ValueError:
                 pass
+    # (25/12, A384: --until 80 --events, the first moment at 122: PCSX2 stopped at once, its boot never played) a
+    # moment at --until itself, so that PCSX2 plays up to there
+    if getattr(args, 'until', 0):
+        todo.setdefault(int(args.until), []).append(('mark', None))
     order = sorted(todo)
     triggers = screen_triggers(anchors, presses)
     # the random state held from the last moment before each of the port's draws (13/12: PCSX2 drew before its screen
