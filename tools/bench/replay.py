@@ -6793,6 +6793,16 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 if lined:
                     clocked = True
                 if downs and clocks and port_frame in clocks and not lined and not spaced:
+                    if getattr(args, 'trust_counters', False):
+                        # (A458: run to the screen's count first, PCSX2 was already 43 frames past the counters' frame)
+                        # the counters read where PCSX2 is now, before running on
+                        pause()
+                        early = clock_offset(clocks[port_frame])
+                        if early is not None and early > 0 and frame_now() + early < target - MARGIN:
+                            lines.append(f'press at the port\'s frame {port_frame}: the game\'s counters (read at '
+                                         f'PCSX2 {frame_now()}) put it at {frame_now() + early}, before the screen\'s '
+                                         f'count {target}')
+                            target = frame_now() + early
                     run_to(target - MARGIN)
                     pause()
                     off = clock_offset(clocks[port_frame])
