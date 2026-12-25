@@ -4541,6 +4541,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
 
         anchor_at = {}  # anchor index -> PCSX2 frame it came on
         pressed_at = {}  # button -> PCSX2 frame of its last press
+        press_frames = {}  # (25/12) button -> (the port's frame, PCSX2's frame) of its last press: its release spaced from it
 
         def note_scene():
             try:
@@ -6761,6 +6762,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     target = draw_ref[k][1] + port_frame - draw_ref[k][0]
                 else:
                     target = anchor_at[k] + delta
+                # (25/12, A433: PCSX2 held presses 1 or 2 game frames longer than the port, 14/12 against 15/13: the
+                # release spaced from the cursor's move or the gate, not from the press) a moment that only releases
+                # buttons lands the port's hold after the press's own PCSX2 frame
+                ups = [w for kind, w in todo[port_frame] if kind == 'up']
+                if ups and not any(kind == 'down' for kind, _ in todo[port_frame]):
+                    starts = [press_frames[w] for w in ups if w in press_frames]
+                    if starts and len(starts) == len(ups):
+                        target = max(pcsx2_at + port_frame - port_at for port_at, pcsx2_at in starts)
                 clocked = False
                 # A match screen lined up on its logic (by memory, frame by frame since): its presses on that count
                 # alone (14/12: the press at 1105 waited for its picture, PCSX2 went 2 frames past, the fighters
@@ -7017,6 +7026,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     (script_held.add if kind == 'down' else script_held.discard)(what)
                     if kind == 'down':
                         pressed_at[what] = now
+                        press_frames[what] = (port_frame, frame_now())
                     if what in DIRECTIONS:
                         apply_directions()
                     else:
