@@ -91,6 +91,9 @@ def run(name):
                             except subprocess.TimeoutExpired:
                                 os.killpg(process.pid, signal.SIGKILL)
                                 process.wait()
+                            # (25/12, A358: sc3.exe under Proton is outside the request's process group and kept
+                            # running, the next run waited on the prefix) the port is stopped with it
+                            subprocess.run(['pkill', '-f', r'sc3\.exe'], check=False)
                             code = f'stalled (nothing written for {STALL_MINUTES} min)'
                             say(f'{name}: {code}')
                             break
@@ -102,6 +105,9 @@ def run(name):
                             except subprocess.TimeoutExpired:
                                 os.killpg(process.pid, signal.SIGKILL)
                                 process.wait()
+                            # (25/12, A358: sc3.exe under Proton is outside the request's process group and kept
+                            # running, the next run waited on the prefix) the port is stopped with it
+                            subprocess.run(['pkill', '-f', r'sc3\.exe'], check=False)
                             code = 'stopped (queue/stop)'
                             say(f'{name}: stopped by queue/stop')
                             break
