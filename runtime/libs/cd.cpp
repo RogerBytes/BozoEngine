@@ -563,10 +563,29 @@ namespace bozo::libs
                 if (exact && cd.driveTime)
                 {
                     const uint64_t nowEe = l.now(g);
+                    // (25/12, A366: each vsync's IOP cycle in PCSX2's events) the drive starts a read at the first vsync
+                    // after the game asks for it, 50,000 to 75,000 IOP cycles into the field (the boot's reads: 62,000
+                    // the most common); with it, no latency at the end: the game sees the drive's end at its next poll.
+                    // Every start-to-start interval of partie5's boot falls on PCSX2's, the first read's (busy-polled)
+                    // too, which no constant latency at the end could give (A362-A364). PS2X_CD_START_OFFSET (EE cycles).
+                    static const uint64_t startOffset = [] {
+                        const char *e = std::getenv("PS2X_CD_START_OFFSET");
+                        return e && *e ? std::strtoull(e, nullptr, 10) : 62000ull * 8;
+                    }();
+                    uint64_t startEe = nowEe;
+                    if (l.dispatcher())
+                    {
+                        const ee::Kernel &k = l.dispatcher()->kernel();
+                        uint64_t v = k.nextVblankStart();
+                        while (v <= nowEe && k.field())
+                            v += k.field();
+                        if (v > nowEe)
+                            startEe = v + startOffset;
+                    }
                     // (A323) the game's driver hands a read of more than 64 sectors to the drive in pieces: the first up
                     // to the next multiple of 16, then 64 at a time; the next piece asked for about 12,964 IOP cycles
                     // after the one before ends (its most common gap over 517 pieces)
-                    const int64_t start = static_cast<int64_t>(nowEe / 8);
+                    const int64_t start = static_cast<int64_t>(startEe / 8);
                     int64_t at = start;
                     uint32_t from = lbn, left = n;
                     const uint32_t spindl = pcsx2Spindl(spin);
@@ -595,9 +614,10 @@ namespace bozo::libs
                     // gives every start-to-start interval of partie5's boot to 0.02 frame, but the first read
                     static const uint64_t doneLatency = [] {
                         const char *e = std::getenv("PS2X_CD_DONE_LATENCY");
-                        return e && *e ? std::strtoull(e, nullptr, 10) : 6900000ull;
+                        return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; // (A366) 0: the start's wait above
                     }();
-                    transfer = iop * 8 + doneLatency;
+                    transfer = (startEe - nowEe) + iop * 8 + doneLatency;
+                    cd.driveStart = startEe;
                     seek = 0;
                 }
             }
@@ -611,10 +631,11 @@ namespace bozo::libs
                 {
                     const uint64_t field = l.dispatcher()->kernel().field();
                     const uint64_t ahead = cd.readEnd > l.now(g) ? cd.readEnd - l.now(g) : 0;
-                    std::fprintf(stderr, "[bench] event cdreadend lsn %u sectors %u frame %llu fields %.2f ee %llu end %llu\n", lbn, n,
+                    std::fprintf(stderr, "[bench] event cdreadend lsn %u sectors %u frame %llu fields %.2f ee %llu end %llu drive %llu\n", lbn, n,
                                  static_cast<unsigned long long>(bozo::g_benchFrame),
                                  field ? static_cast<double>(ahead) / static_cast<double>(field) : 0.0,
-                                 static_cast<unsigned long long>(l.now(g)), static_cast<unsigned long long>(cd.readEnd));
+                                 static_cast<unsigned long long>(l.now(g)), static_cast<unsigned long long>(cd.readEnd),
+                                 static_cast<unsigned long long>(cd.driveStart ? cd.driveStart : l.now(g)));
                 }
             }
             if(ok && cd.callback)
