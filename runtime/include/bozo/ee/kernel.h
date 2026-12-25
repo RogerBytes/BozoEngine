@@ -259,6 +259,7 @@ namespace bozo::ee
         // ---- Threads ----
         Thread *thread(int32_t id);
         int32_t running() const { return running_; }
+        uint64_t lastCycle() const { return lastCycle_; } // (bench) the cycle of the last event taken
         // The thread the scheduler runs next: the running thread unless a ready thread has a higher priority, else
         // the head of the highest non-empty ready queue (0: none).
         int32_t best() const;

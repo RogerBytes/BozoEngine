@@ -1121,6 +1121,17 @@ namespace bozo::ee
     bool Dispatcher::kernelCall(KernelCall call, R5900Context *ctx)
     {
         Kernel &k = kernel_;
+        {
+            // (25/12, bench: PS2X_EVENT_LOG=1) the thread and semaphore calls, beside PCSX2's "syscall" events (the
+            // call's number in this enum, not the PS2's), with the caller, the first arguments and the running thread
+            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            const auto n = static_cast<uint16_t>(call);
+            if (eventLog && n >= static_cast<uint16_t>(KernelCall::CreateThread) &&
+                n <= static_cast<uint16_t>(KernelCall::iReferSemaStatus) && call != KernelCall::GetThreadId)
+                std::fprintf(stderr, "[bench] event kcall %u ra 0x%x a0 0x%x a1 0x%x thread %d cycle %llu\n", n,
+                             ctx->r[31].uw[0], ctx->r[4].uw[0], ctx->r[5].uw[0], k.running(),
+                             static_cast<unsigned long long>(k.lastCycle()));
+        }
         uint8_t *ram = rt_.memory.ram();
         auto word = [&](uint32_t address) {
             uint32_t v = 0;
@@ -1138,8 +1149,12 @@ namespace bozo::ee
         {
             // ee_thread_t: status, func, stack, stack_size, gp_reg, initial_priority, current_priority, attr, option.
             const uint32_t p = arg(ctx, 0);
-            ret(ctx, k.createThread(word(p + 4), word(p + 8), word(p + 12), word(p + 20), word(p + 16), word(p + 28),
-                                    word(p + 32)));
+            const int32_t id = k.createThread(word(p + 4), word(p + 8), word(p + 12), word(p + 20), word(p + 16),
+                                              word(p + 28), word(p + 32));
+            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            if (eventLog)
+                std::fprintf(stderr, "[bench] event createthread id %d entry 0x%x priority %u\n", id, word(p + 4), word(p + 20));
+            ret(ctx, id);
             return false;
         }
         case KernelCall::StartThread:
