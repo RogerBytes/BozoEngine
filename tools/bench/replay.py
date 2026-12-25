@@ -6796,7 +6796,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     run_to(target - MARGIN)
                     pause()
                     off = clock_offset(clocks[port_frame])
-                    if off is not None and abs(frame_now() + off - target) > CLOCK_AGREE:
+                    # (A452: at 784 the counters said 796, the screen's count 847: pressed at 849, the game's logic
+                    # count then 53 frames past the port's, the press missed, the screen left by itself 129 frames
+                    # later: +132 at 846) --trust-counters: the counters taken over the screen's count
+                    if off is not None and abs(frame_now() + off - target) > CLOCK_AGREE and getattr(args, 'trust_counters', False):
+                        lines.append(f'press at the port\'s frame {port_frame}: the game\'s counters say PCSX2 frame '
+                                     f'{frame_now() + off}, the screen\'s count {target}: the counters taken')
+                    elif off is not None and abs(frame_now() + off - target) > CLOCK_AGREE:
                         lines.append(f'press at the port\'s frame {port_frame}: the game\'s counters say PCSX2 frame '
                                      f'{frame_now() + off}, the screen\'s count {target}: not taken')
                         off = None
@@ -7528,6 +7534,8 @@ def main():
                         help='an environment variable for the port\'s passes (port.py --env)')
     parser.add_argument('--no-menu-check', action='store_true',
                         help='no comparison of the game\'s data at the menus\' presses (A0)')
+    parser.add_argument('--trust-counters', action='store_true',
+                        help='a press whose game counters and screen count disagree: the counters taken (A452)')
     parser.add_argument('--no-press-retry', action='store_true',
                         help='no savestate before a match\'s presses, no press tried again')
     parser.add_argument('--no-cache', action='store_true',
