@@ -81,7 +81,7 @@ PHASE_WAIT_MAX = 900  # frames PCSX2 is played on alone at most to reach the por
 PHASE_RUNNING = 60  # (25/12, A303) frames of PCSX2's match clock moving by one that end a phase wait: its fight goes on
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 16  # (21/12, 16: saved by passes that gave float words or their port values, resumed by others: out of step at once at 1514, 1809); raised by hand: every checkpoint dropped (20/12, 14: saved by A010, PCSX2 from the boot beside the port's passes from a state, out of step at the character select; 19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
+CP_VERSION = 17  # (25/12, 17: presses spaced from the last pad moment on the same screen; 21/12, 16: saved by passes that gave float words or their port values, resumed by others: out of step at once at 1514, 1809); raised by hand: every checkpoint dropped (20/12, 14: saved by A010, PCSX2 from the boot beside the port's passes from a state, out of step at the character select; 19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -4542,6 +4542,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         anchor_at = {}  # anchor index -> PCSX2 frame it came on
         pressed_at = {}  # button -> PCSX2 frame of its last press
         picture_lag = {}  # (25/12, A435) screen -> PCSX2's picture's lag behind its logic, frames
+        last_moment = {}  # (25/12, A443) 'm' -> (screen, the port's frame, PCSX2's frame) of the last pad moment
         press_frames = {}  # (25/12) button -> (the port's frame, PCSX2's frame) of its last press: its release spaced from it
 
         def note_scene():
@@ -6772,13 +6773,23 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if starts and len(starts) == len(ups):
                         target = max(pcsx2_at + port_frame - port_at for port_at, pcsx2_at in starts)
                 clocked = False
+                # (25/12, A442-A445: the loads of screen 0x6 end on the same spacing from the press of 846 on both
+                # sides, then the gate of 950 by the counters and the screen's count pressed 4 frames late) a press on
+                # the screen of the last pad moment, no screen change since: the port's spacing from that moment
+                spaced = False
+                lm = last_moment.get('m')
+                if downs and lm and lm[0] == k and not (anchor_at and max(anchor_at) == k and logic_pending()):
+                    target = lm[2] + port_frame - lm[1]
+                    spaced = True
+                    lines.append(f'press at the port\'s frame {port_frame}: PCSX2 frame {target}, spaced from the last '
+                                 f'pad moment on the screen (the port\'s {lm[1]}, PCSX2\'s {lm[2]})')
                 # A match screen lined up on its logic (by memory, frame by frame since): its presses on that count
                 # alone (14/12: the press at 1105 waited for its picture, PCSX2 went 2 frames past, the fighters
                 # standing still in the intro looked the same; the computer played otherwise 56 frames later)
                 lined = k in logic['done'] and k in logic['start']
                 if lined:
                     clocked = True
-                if downs and clocks and port_frame in clocks and not lined:
+                if downs and clocks and port_frame in clocks and not lined and not spaced:
                     run_to(target - MARGIN)
                     pause()
                     off = clock_offset(clocks[port_frame])
@@ -6797,7 +6808,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         clocked = True
                         lines.append(f'press at the port\'s frame {port_frame}: PCSX2 frame {target} by the game\'s '
                                      f'counters (screen 0x{anchors[k][1]:x} + {target - anchor_at[k]}, the port: + {delta})')
-                if downs and port_frame in gates and clocked and not lined:
+                if downs and port_frame in gates and clocked and not lined and not spaced:
                     # On a menu, the counters agreeing is not enough: its picture waited for too (15/12, 0.5.0: the
                     # counters put PCSX2 on the port's frame while it still showed the mode select, the port already
                     # the Solo book; the direction fell before the book)
@@ -6810,7 +6821,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         picture_lag[k] = ready - target
                         target = ready
                         gate_ref = (k, port_frame, target)
-                if downs and port_frame in gates and not clocked:
+                if downs and port_frame in gates and not clocked and not spaced:
                     run_to(target - MARGIN)
                     pause()
                     while frame_now() < target:  # on its frame counted in the screen: looked at there first
@@ -7041,6 +7052,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     if kind == 'down':
                         pressed_at[what] = now
                         press_frames[what] = (port_frame, frame_now())
+                    if kind in ('down', 'up'):
+                        last_moment['m'] = (k, port_frame, frame_now())
                     if what in DIRECTIONS:
                         apply_directions()
                     else:
