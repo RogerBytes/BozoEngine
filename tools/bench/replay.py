@@ -6815,13 +6815,13 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     pause()
                     while frame_now() < target:  # on its frame counted in the screen: looked at there first
                         advance()
-                    ready = wait_ready(port_frame, k)
-                    if picture_lag.get(k) and ready - picture_lag[k] <= target:
-                        lines.append(f'press at the port\'s frame {port_frame}: PCSX2\'s picture {ready - target} '
-                                     f'frame(s) after, its lag on this screen ({picture_lag[k]}): pressed on the '
-                                     'logic\'s frame')
+                    # (A438: waiting for the picture plays PCSX2 past the logic's frame, then too late to press there:
+                    # a checkpoint loaded again) the picture not waited for once its lag on this screen is known
+                    if picture_lag.get(k):
+                        lines.append(f'press at the port\'s frame {port_frame}: PCSX2 frame {target}, the picture not '
+                                     f'waited for (its lag on this screen measured: {picture_lag[k]})')
                     else:
-                        target = max(target, ready)
+                        target = max(target, wait_ready(port_frame, k))
                     gate_ref = (k, port_frame, target)
                     lines.append(f'press at the port\'s frame {port_frame}: PCSX2 frame {target} (screen 0x'
                                  f'{anchors[k][1]:x} + {target - anchor_at[k]}, the port: + {delta})')
