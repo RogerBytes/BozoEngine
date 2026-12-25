@@ -678,7 +678,13 @@ namespace bozo::libs
             {
                 // (25/12, bench: PS2X_EVENT_LOG=1) each sceCdSync: its mode, the drive busy or not, when
                 static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
-                if (eventLog)
+                // only when its answer changes (25/12: a busy poll answered 88,000 times within one frame)
+                static int lastBusy = -1;
+                static uint32_t lastMode = ~0u;
+                const bool change = (busy ? 1 : 0) != lastBusy || g.arg(0) != lastMode;
+                lastBusy = busy ? 1 : 0;
+                lastMode = g.arg(0);
+                if (eventLog && change)
                     std::fprintf(stderr, "[bench] event cdsync mode %u busy %d frame %llu ee %llu end %llu\n", g.arg(0),
                                  busy ? 1 : 0, static_cast<unsigned long long>(bozo::g_benchFrame),
                                  static_cast<unsigned long long>(now), static_cast<unsigned long long>(cd.readEnd));
