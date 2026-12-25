@@ -314,6 +314,16 @@ namespace bozo::host
                 }
             auto n = names_.find(a);
             const std::string name = n != names_.end() ? n->second : std::string();
+            // (25/12, bench: PS2X_GAME_INITTHREAD=1, A385) libkernel's InitThread left to the game's own code: it
+            // makes and starts the library's topThread (thread 2 on the PS2, PCSX2's syscall 0x20 from 0x43d2b8) and
+            // sets the main thread's priority to 1; answered natively, the game's own threads were numbered from 2,
+            // not 3, and the main thread kept its priority
+            static const bool gameInitThread = [] { const char *e = std::getenv("PS2X_GAME_INITTHREAD"); return e && *e == '1'; }();
+            if (gameInitThread && name == "InitThread")
+            {
+                std::fprintf(stderr, "[bench] InitThread left to the game's own code (PS2X_GAME_INITTHREAD)\n");
+                continue;
+            }
             if (const ee::KernelCall k = ee::kernelCallByName(name); k != ee::KernelCall::None)
             {
                 d.bindKernelCall(a, k);
