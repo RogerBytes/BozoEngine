@@ -150,8 +150,9 @@ namespace bozo::libs
             if (eventLog)
             {
                 const auto b = l.sif.bound.find(client);
-                std::fprintf(stderr, "[bench] event rpc sid 0x%x fno %u ssize %u frame %llu\n",
-                             b != l.sif.bound.end() ? b->second : 0u, fno, ssize, static_cast<unsigned long long>(bozo::g_benchFrame));
+                std::fprintf(stderr, "[bench] event rpc sid 0x%x fno %u ssize %u frame %llu ee %llu\n",
+                             b != l.sif.bound.end() ? b->second : 0u, fno, ssize, static_cast<unsigned long long>(bozo::g_benchFrame),
+                             static_cast<unsigned long long>(l.now(g)));
             }
             g.write32(client + 0x0C, mode);
             g.write32(client + 0x10, fno);
