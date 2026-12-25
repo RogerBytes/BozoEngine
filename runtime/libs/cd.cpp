@@ -587,7 +587,14 @@ namespace bozo::libs
                         first = false;
                     }
                     const uint64_t iop = static_cast<uint64_t>(at - start);
-                    transfer = iop * 8;
+                    // (25/12, A323 beside A330) the game's next read starts 1.15 frames later in PCSX2 than in the port
+                    // after the drive's end, read after read (its IOP's driver, the SIF and the EE's poll of the end):
+                    // the end the game sees that much after the drive's (PS2X_CD_DONE_LATENCY, EE cycles)
+                    static const uint64_t doneLatency = [] {
+                        const char *e = std::getenv("PS2X_CD_DONE_LATENCY");
+                        return e && *e ? std::strtoull(e, nullptr, 10) : 5658000ull;
+                    }();
+                    transfer = iop * 8 + doneLatency;
                     seek = 0;
                 }
             }
