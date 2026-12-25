@@ -153,6 +153,9 @@ namespace bozo::libs
             uint8_t align[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff}; // scePadSetActAlign (0xff: no motor)
             uint8_t direct[6] = {};     // scePadSetActDirect: the motor levels
             int32_t reqState = 0;       // scePadSetReqState
+            // (bench, PS2X_PAD_PCSX2) the IOP pad driver's timeline: the frame the port was opened, the frame the
+            // last scePadSetMainMode was given (-1: none)
+            int64_t openFrame = -1, modeFrame = -1;
         };
         std::array<std::array<Port, 4>, 2> ports{};
         bool initialized = false;
