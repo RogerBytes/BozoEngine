@@ -351,14 +351,191 @@ namespace bozo::libs
             return cd.seekTime && distance >= kLongSeekSectors ? kLongSeekCycles : 0;
         }
 
-        void readEnds(Libraries &l, Guest &g, bool ok, uint32_t lbn, uint32_t n)
+        // PCSX2's figures (CDVD_internal.h): a DVD's sectors a second at x1, its rotations a minute, its seeks.
+        constexpr float kPsxClk = 36864000.0f;
+        constexpr uint32_t kDvdSectorsPerSecond = 675, kDvdMaxRotationX1 = 1515, kDvdSectors = 2298496;
+        constexpr uint32_t kFullSeekIop = 3686400, kFastSeekIop = 1105920, kFastSeekDelta = 14764, kContiguousDelta = 16;
+        constexpr uint32_t kSectorDmaIop = (2064 / 4) * 12; // (BlockSize / 4) * 12, a DVD's 2064-byte block
+
+        uint32_t pcsx2Speed(uint32_t spindl)
+        {
+            switch (spindl & 7) { case 1: return 1; case 2: return 2; default: return 4; }
+        }
+
+        // cdvdBlockReadTime(MODE_DVDROM) for a read at `lsn`
+        uint32_t pcsx2ReadTime(uint32_t spindl, uint32_t lsn)
+        {
+            const float speed = static_cast<float>(pcsx2Speed(spindl));
+            if (spindl & 0x80)
+            {
+                const float sectorSpeed = ((static_cast<float>(lsn) / static_cast<float>(kDvdSectors)) * 0.60f) + 0.40f;
+                return static_cast<uint32_t>(static_cast<int>(kPsxClk / (static_cast<float>(kDvdSectorsPerSecond) * speed * sectorSpeed)));
+            }
+            return static_cast<uint32_t>(kPsxClk / static_cast<float>(kDvdSectorsPerSecond * std::min(speed, 1.6f)));
+        }
+
+        // cdvdRotationTime(MODE_DVDROM)
+        uint32_t pcsx2Rotation(uint32_t spindl, uint32_t lsn)
+        {
+            const float speed = static_cast<float>(pcsx2Speed(spindl));
+            if (spindl & 0x80)
+            {
+                const float rps = static_cast<float>(kDvdMaxRotationX1) * speed / 60.0f;
+                return static_cast<uint32_t>((kPsxClk / 1000.0f) * (1000.0f / rps));
+            }
+            const float sectorSpeed = (1.0f - ((static_cast<float>(lsn) / static_cast<float>(kDvdSectors)) * 0.60f)) + 0.40f;
+            const float rps = static_cast<float>(static_cast<float>(kDvdMaxRotationX1) * std::min(speed, 1.6f) * sectorSpeed) / 60.0f;
+            return static_cast<uint32_t>((kPsxClk / 1000.0f) * (1000.0f / rps));
+        }
+
+        // The game's sceCdRMode.spindlctrl as the drive gets it (cdvdman's byte 9; PCSX2's SpindlCtrl). (25/12)
+        // measured on partie5: its loads at boot 0x83 (CAV x4), later 0x02 (CLV x2): which of the game's values gives
+        // which is read in the events (PS2X_EVENT_LOG: "spin" beside PCSX2's "spindl").
+        uint32_t pcsx2Spindl(uint32_t spin)
+        {
+            if (const char *e = std::getenv("PS2X_CD_SPINDL_MAP")) // "game=drive,..." in hex, e.g. "0=83,1=2"
+            {
+                for (const char *c = e; *c;)
+                {
+                    char *end = nullptr;
+                    const unsigned long from = std::strtoul(c, &end, 16);
+                    if (!end || *end != '=') break;
+                    const unsigned long to = std::strtoul(end + 1, &end, 16);
+                    if (from == spin) return static_cast<uint32_t>(to);
+                    if (!end || *end != ',') break;
+                    c = end + 1;
+                }
+            }
+            // SCECdSpinMax (0): CAV at the drive's top speed; SCECdSpinNom (1): CLV x2 (both as PCSX2 got them, A312)
+            if (spin == 0)
+                return 0x83;
+            if (spin == 1)
+                return 0x02;
+            return (spin & 0x3F) ? spin : ((spin & 0x80) | 3);
+        }
+
+        // The IOP cycles from `now` (IOP) to the end of a read of n sectors at lsn by PCSX2's drive (its state moved on).
+        uint64_t pcsx2Read(CdState::Pcsx2Drive &d, int64_t now, uint32_t lsn, uint32_t n, uint32_t spindl)
+        {
+            auto advanceTo = [&](int64_t t) {
+                while (d.sectorReadyAt >= 0 && d.sectorReadyAt <= t)
+                {
+                    const int64_t at = d.sectorReadyAt;
+                    if (d.buffered < 16)
+                        ++d.buffered;
+                    d.sectorReadyAt = d.buffered < 16 ? at + d.readTime : -1;
+                }
+            };
+            advanceTo(now);
+            const uint32_t oldSpindl = d.spindl, oldRot = d.rotSpeed ? d.rotSpeed : pcsx2Rotation(oldSpindl, d.current);
+            d.spindl = spindl;
+            uint32_t delta = lsn > d.current ? lsn - d.current : d.current - lsn;
+            int64_t seek = 0;
+            bool seeking = false;
+            d.rotSpeed = pcsx2Rotation(spindl, lsn);
+            d.readTime = pcsx2ReadTime(spindl, lsn);
+            int64_t speedChange = 0;
+            const bool toClv = !(spindl & 0x80) && (oldSpindl & 0x80);
+            if (d.spinning && toClv)
+            {
+                const float oldRpm = (kPsxClk / static_cast<float>(oldRot)) * 60.0f;
+                const float newRpm = (kPsxClk / static_cast<float>(d.rotSpeed)) * 60.0f;
+                speedChange = static_cast<int>((kPsxClk / 1000.0f) * (0.054950495049505f * std::abs(newRpm - oldRpm)));
+                d.buffered = 0;
+                d.sectorReadyAt = -1;
+            }
+            bool done = false;
+            if (!d.spinning)
+            {
+                seek = static_cast<int64_t>(kPsxClk) / 3;
+                d.spinning = true;
+                d.buffered = 0;
+                d.sectorReadyAt = now + seek + d.readTime;
+            }
+            else if (delta >= kContiguousDelta)
+            {
+                d.buffered = 0;
+                d.sectorReadyAt = -1;
+                seek = delta >= kFastSeekDelta ? kFullSeekIop : kFastSeekIop;
+                seeking = true;
+            }
+            else if (!speedChange)
+            {
+                if (delta == 0)
+                {
+                    if (!d.buffered)
+                    {
+                        if (d.sectorReadyAt >= 0)
+                            seek = (d.sectorReadyAt - now) + kSectorDmaIop;
+                        else
+                            delta = 1;
+                    }
+                    else
+                    {
+                        seek = kSectorDmaIop;
+                        done = true;
+                    }
+                }
+                else if (delta >= d.buffered)
+                {
+                    d.buffered = 0;
+                    d.sectorReadyAt = -1;
+                }
+                else
+                    d.buffered -= delta;
+            }
+            if (!done)
+            {
+                seek += speedChange;
+                if (delta && !seeking && !d.buffered)
+                {
+                    seek += d.rotSpeed / 2 + d.readTime;
+                    d.sectorReadyAt = now + seek;
+                    seek += kSectorDmaIop;
+                }
+                else if (!seeking)
+                {
+                    if (d.sectorReadyAt < 0)
+                    {
+                        seek += d.readTime;
+                        d.sectorReadyAt = now + seek;
+                    }
+                    seek += kSectorDmaIop;
+                }
+                else
+                    d.sectorReadyAt = now + seek;
+            }
+            // cdvdReadInterrupt, read by read: a buffered sector handed over (its DMA's time), else the next one waited for
+            int64_t readAt = now + seek;
+            d.current = lsn;
+            uint32_t left = n;
+            while (left)
+            {
+                advanceTo(readAt);
+                const int64_t t = readAt;
+                if (d.buffered)
+                {
+                    --d.buffered;
+                    d.sectorReadyAt = t + d.readTime;
+                    ++d.current;
+                    if (--left == 0)
+                        return static_cast<uint64_t>(t - now);
+                    readAt = d.buffered ? t + kSectorDmaIop : d.sectorReadyAt + kSectorDmaIop;
+                }
+                else
+                    readAt = (d.sectorReadyAt >= 0 ? d.sectorReadyAt : t) + kSectorDmaIop;
+            }
+            return static_cast<uint64_t>(seek);
+        }
+
+        void readEnds(Libraries &l, Guest &g, bool ok, uint32_t lbn, uint32_t n, uint32_t spin = 0)
         {
             CdState &cd = l.cd;
             cd.error = ok ? 0 : -1;
             cd.readBytes=ok?n*kSectorBytes:0;
             // The sectors' time is charged to the caller (timedCompletion: it runs after the call); a seek before them
             // is the drive's own wait either way: the read ends that much later (sceCdSync busy, the callback after it).
-            const uint64_t seek = cd.driveTime ? seekCycles(cd, lbn) : 0;
+            uint64_t seek = cd.driveTime ? seekCycles(cd, lbn) : 0;
             uint64_t transfer = cd.driveTime ? static_cast<uint64_t>(n) * kSectorCyclesNow : 0;
             {
                 // (24/12, bench: PS2X_CD_PCSX2_MODEL=1) PCSX2's drive as measured on its reads (A278, partie4: 709 reads
@@ -368,6 +545,17 @@ namespace bozo::libs
                 static const bool model = [] { const char *e = std::getenv("PS2X_CD_PCSX2_MODEL"); return e && *e == '1'; }();
                 if (model && cd.driveTime)
                     transfer = (lbn == cd.head && n <= 16u) ? 984000u : static_cast<uint64_t>(n) * 253900u;
+            }
+            {
+                // (25/12, bench: PS2X_CD_PCSX2_EXACT=1) PCSX2's drive followed event by event (CdState::Pcsx2Drive)
+                static const bool exact = [] { const char *e = std::getenv("PS2X_CD_PCSX2_EXACT"); return e && *e == '1'; }();
+                if (exact && cd.driveTime)
+                {
+                    const uint64_t nowEe = l.now(g);
+                    const uint64_t iop = pcsx2Read(cd.pcsx2, static_cast<int64_t>(nowEe / 8), lbn, n, pcsx2Spindl(spin));
+                    transfer = iop * 8;
+                    seek = 0;
+                }
             }
             cd.head = lbn + n;
             g.cycles = l.callCycles(cd.timedCompletion ? 0 : transfer);
@@ -403,32 +591,39 @@ namespace bozo::libs
         // 1 (0 when the disc cannot be read).
         // PS2X_EVENT_LOG=1 (the bench, 20/12): each disc read logged with its frame, set beside PCSX2's
         // (its fork's event log) to tell which load came a frame apart
-        void benchCdEvent(uint32_t lbn, uint32_t n)
+        void benchCdEvent(uint32_t lbn, uint32_t n, uint32_t spin)
         {
             static const bool on = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
             if (on)
-                std::fprintf(stderr, "[bench] event cdread lsn %u sectors %u frame %llu\n", lbn, n,
-                             static_cast<unsigned long long>(bozo::g_benchFrame));
+                std::fprintf(stderr, "[bench] event cdread lsn %u sectors %u frame %llu spin %u\n", lbn, n,
+                             static_cast<unsigned long long>(bozo::g_benchFrame), spin);
+        }
+
+        // sceCdRMode's spindlctrl (its second byte) at the read's 4th argument; 0 without one
+        uint32_t modeSpin(Guest &g)
+        {
+            const uint32_t mode = g.arg(3);
+            return mode ? g.read8(mode + 1) : 0;
         }
 
         void read(Libraries &l, Guest &g)
         {
-            const uint32_t lbn = g.arg(0), n = g.arg(1), to = g.arg(2);
-            benchCdEvent(lbn, n);
-            readEnds(l, g, sectorsTo(l, g, lbn, n, to), lbn, n);
+            const uint32_t lbn = g.arg(0), n = g.arg(1), to = g.arg(2), spin = modeSpin(g);
+            benchCdEvent(lbn, n, spin);
+            readEnds(l, g, sectorsTo(l, g, lbn, n, to), lbn, n, spin);
         }
 
         // sceCdReadIOPm(lbn, sectors, IOP buffer, mode): as sceCdRead, into the memory of the port's compiled modules
         // (SifState::transfer); 0 without such memory.
         void readIop(Libraries &l, Guest &g)
         {
-            const uint32_t lbn = g.arg(0), n = g.arg(1), to = g.arg(2);
-            benchCdEvent(lbn, n);
+            const uint32_t lbn = g.arg(0), n = g.arg(1), to = g.arg(2), spin = modeSpin(g);
+            benchCdEvent(lbn, n, spin);
             std::vector<uint8_t> data;
             const bool ok = l.sif.transfer && sectors(l, lbn, n, data);
             if (ok)
                 l.sif.transfer(to, data.data(), static_cast<uint32_t>(data.size()));
-            readEnds(l, g, ok, lbn, n);
+            readEnds(l, g, ok, lbn, n, spin);
         }
 
         // sceCdSync(mode): mode 0 waits for the read to finish (a vblank wait, its v0 0), then 0; mode 1: 1 while a

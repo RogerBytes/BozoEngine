@@ -107,6 +107,18 @@ namespace bozo::libs
         bool seekTime = false;
         uint32_t head = 0; // the sector after the drive's last read or seek (seekTime)
 
+        // (25/12, bench: PS2X_CD_PCSX2_EXACT=1) PCSX2's drive (CDVD.cpp: cdvdStartSeek, cdvdSectorReady,
+        // cdvdReadInterrupt) followed event by event in IOP cycles (an EE cycle is 1/8 of one): its read-ahead of up to
+        // 16 sectors, its seeks, its rotational wait, its sector time by speed and by place on the disc (CAV)
+        struct Pcsx2Drive
+        {
+            bool spinning = true;
+            uint32_t current = 0;      // CurrentSector
+            uint32_t buffered = 0;     // nextSectorsBuffered
+            int64_t sectorReadyAt = -1; // the IOP cycle of the next IopEvt_CdvdSectorReady, -1 none
+            uint32_t spindl = 0x83, readTime = 0, rotSpeed = 0;
+        } pcsx2;
+
         // The stream (sceCdStInit / sceCdStStart / sceCdStRead / sceCdStStop).
         uint32_t ringSectors = 0, banks = 0, iopBuffer = 0;
         bool streaming = false;
