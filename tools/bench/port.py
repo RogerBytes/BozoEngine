@@ -155,6 +155,16 @@ def rest_frame(folder, label, start):
     return start + int(chosen[len(label) + 1:-4]) * routes.STILL_STEP, note
 
 
+# The replay's port settings (the bench's queue lines: --port-env), a recording made with them (--record).
+RECORD_BENCH_ENV = {
+    'SC3_NO_LOGO_SKIP': '1',
+    'PS2X_CD_TIMED': '1',
+    'PS2X_CD_PCSX2_EXACT': '1',
+    'PS2X_NO_NATIVE': 'libc,libm',
+    'PS2X_CD_RPC_S': '426000',
+    'PS2X_PAD_PCSX2': '1',
+    'PS2X_PS2_IDS': '1',
+}
 SILENT_SINK = 'bozo_bench_silent'
 
 
@@ -643,6 +653,11 @@ def main():
         base_env['PS2X_SKIP'] = args.skip
     if getattr(args, 'field_per_frame', False):
         base_env['PS2X_FIELD_PER_FRAME'] = '1'
+    if getattr(args, 'record', None):
+        # (26/12, partie8) a recording runs at the replay's own pace: the replay's port settings (its --port-env), or
+        # its presses land elsewhere in the replay (the title's press of partie8, recorded without them, fell in the
+        # film in the replay and cut it: the menus 2 frames apart from PCSX2's after). --env still overrides.
+        base_env.update(RECORD_BENCH_ENV)
     for item in getattr(args, 'env', None) or []:
         key, _, value = item.partition('=')
         base_env[key] = value or '1'
