@@ -7805,6 +7805,10 @@ def main():
                 continue
             if (option[-1] if option[0] == '--pcsx2-set' else option[0]) not in sys.argv:
                 sys.argv += list(option)
+    # (26/12: every test from A436 on ran with --no-defaults, so without --auto-resume: each one from the boot, 20
+    # minutes for 2 of play, the checkpoints written and never used) --auto-resume kept with --no-defaults too
+    if '--no-defaults' in sys.argv and '--auto-resume' not in sys.argv and '--full' not in sys.argv:
+        sys.argv += ['--auto-resume']
     args = parser.parse_args()
     if getattr(args, 'cause', None) and not getattr(args, 'chain_origin', None):
         # (21/12) the word a chain started from, carried by every step it queues (sys.argv is their base)
