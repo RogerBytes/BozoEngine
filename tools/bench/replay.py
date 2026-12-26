@@ -8423,7 +8423,8 @@ def main():
                     menu_refs[f] = fh.read(d_hi - d_lo)
             if os.path.isfile(path):
                 random_at[f] = state_parts(path, random_state)
-                if not args.state_dumps:
+                # (26/12, A533: --cause-when at a press's frame found the port's memory before it removed here)
+                if not args.state_dumps and f - 1 not in KEEP_RAM:
                     os.remove(path)
         for k in ([] if derived is not None else anchor_random):  # at the first frame of the screens reached by a press
             path = os.path.join(run2, 'ram', f'ram_{anchors[k][0]}.bin')
@@ -8432,7 +8433,7 @@ def main():
                 if k in random_draw:  # its draw is held and checked, never written over (a wrong draw stays visible)
                     random_anchor[k] = [(part, data) for part, data in random_anchor[k]
                                         if (part['address'], part['size']) not in draws]
-                if not args.state_dumps:
+                if not args.state_dumps and anchors[k][0] not in KEEP_RAM:
                     os.remove(path)
         lines.append('random state ' + ', '.join(describe_part(p) for p in random_state) +
                      f': given to PCSX2 at {len(random_at)} presses')
