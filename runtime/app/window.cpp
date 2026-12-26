@@ -524,6 +524,7 @@ namespace bozo::app
         Clock::time_point runFirst{};
         uint64_t seen = 0;
         uint64_t lockstepFrames = 0; // lockstep: the frames ended at the last present
+        uint64_t lockstepGames = 0;  // lockstep: the game frames published at the last wait for a frame's end
         int swapRate = 0; // the frame rate the swap interval was set for
         int swapInterval = swapVsync ? 1 : 0; // (DXGI's present takes it at each present)
         Clock::time_point nextPresent{};
@@ -783,11 +784,18 @@ namespace bozo::app
                     if (!isFresh)
                         continue; // lockstep: no frame presented twice
                     // A frame publishes its picture before it counts as ended: the present waits for that end (a second
-                    // at most), so its frame count (the captures' names) is the picture's own frame.
-                    const auto limit = Clock::now() + std::chrono::seconds(1);
-                    while (game.framesEnded() == lockstepFrames && Clock::now() < limit && !thread.done.load(std::memory_order_acquire))
-                        std::this_thread::yield();
-                    lockstepFrames = game.framesEnded();
+                    // at most), so its frame count (the captures' names) is the picture's own frame. Only after a game
+                    // frame: a movie's picture alone (26/12) is presented at once. Waiting there, with PS2X_LOCKSTEP_HOLD,
+                    // the game's next frame waited for that present and the present for that frame's end: a second
+                    // each frame, a film shown black and silent at one frame a second (the bench's recordings).
+                    if (const uint64_t games = renderer.gamePublishes(); games != lockstepGames)
+                    {
+                        lockstepGames = games;
+                        const auto limit = Clock::now() + std::chrono::seconds(1);
+                        while (game.framesEnded() == lockstepFrames && Clock::now() < limit && !thread.done.load(std::memory_order_acquire))
+                            std::this_thread::yield();
+                        lockstepFrames = game.framesEnded();
+                    }
                 }
             }
             else

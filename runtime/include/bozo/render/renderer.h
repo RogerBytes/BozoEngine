@@ -566,6 +566,9 @@ namespace bozo::render
         std::shared_ptr<const Frame> publishedOverlay() const;
         std::shared_ptr<const Frame> backdrop() const;
         uint64_t publishes() const;
+        // The game's own frames published (publishes() less a movie's pictures): lockstep waits for a frame's end only
+        // after one of these.
+        uint64_t gamePublishes() const;
         // The draw lists published since the last call, folded (the reference record's `draws`), and restarted: the
         // host takes it at each game frame's end.
         FrameDraws takeFrameDraws();
@@ -616,6 +619,7 @@ namespace bozo::render
         mutable std::mutex m_mutex;
         std::shared_ptr<const Frame> m_published, m_overlayPublished, m_backdrop;
         uint64_t m_publishes = 0, m_serial = 0;
+        uint64_t m_gamePublishes = 0; // the game's frames among m_publishes (a movie's pictures are not)
         std::condition_variable m_publishedChanged;
         bool m_presentHold = false;
         uint64_t m_presented = 0;

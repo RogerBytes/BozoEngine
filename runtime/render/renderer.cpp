@@ -551,6 +551,7 @@ namespace bozo::render
                 m_history.clear();
             m_published = std::move(frame);
             ++m_publishes;
+            ++m_gamePublishes;
         }
         m_publishedChanged.notify_all();
     }
@@ -603,6 +604,12 @@ namespace bozo::render
             m_presented = std::max(m_presented, publishes);
         }
         m_presentedChanged.notify_all();
+    }
+
+    uint64_t Renderer::gamePublishes() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_gamePublishes;
     }
 
     uint64_t Renderer::publishes() const
