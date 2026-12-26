@@ -623,6 +623,7 @@ namespace bozo::render
         std::condition_variable m_publishedChanged;
         bool m_presentHold = false;
         uint64_t m_presented = 0;
+        uint64_t m_presentedGames = 0, m_seenGames = 0; // the hold's count: game frames presented, and seen by the window
         std::condition_variable m_presentedChanged;
         FrameDraws m_draws;
         std::atomic<float> m_renderScale{1.0f};

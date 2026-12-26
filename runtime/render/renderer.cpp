@@ -507,8 +507,10 @@ namespace bozo::render
         }
         {
             std::unique_lock<std::mutex> lock(m_mutex);
-            if (m_presentHold && m_publishes > m_presented)
-                m_presentedChanged.wait_for(lock, std::chrono::seconds(1), [&] { return !m_presentHold || m_presented >= m_publishes; });
+            // Game frames only (26/12): a movie's picture (setBackdrop) counted there too held the next frame a second
+            // or two each time during a film (A517: 0.5 frame a second, the film black and silent in a recording).
+            if (m_presentHold && m_gamePublishes > m_presentedGames)
+                m_presentedChanged.wait_for(lock, std::chrono::seconds(1), [&] { return !m_presentHold || m_presentedGames >= m_gamePublishes; });
             frame->serial = ++m_serial;
             frame->overlay = m_overlayPublished;
             // The publishing interval, followed at every rate: the window's clock is right as soon as interpolation
@@ -567,6 +569,7 @@ namespace bozo::render
         std::unique_lock<std::mutex> lock(m_mutex);
         const bool fresh = m_publishedChanged.wait_for(lock, std::chrono::duration<double>(timeout), [&] { return m_publishes != seen; });
         seen = m_publishes;
+        m_seenGames = m_gamePublishes; // the game frames among what the window presents next (markPresented)
         return fresh;
     }
 
@@ -602,6 +605,7 @@ namespace bozo::render
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_presented = std::max(m_presented, publishes);
+            m_presentedGames = std::max(m_presentedGames, m_seenGames);
         }
         m_presentedChanged.notify_all();
     }
