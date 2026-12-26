@@ -66,8 +66,12 @@ But : faire jouer le même jeu sur PCSX2 et sur le portage, sans personne, toute
 ### Banc sans tolérance (21/12)
 
 Par défaut, le banc ne laisse plus rien de côté : les nombres à virgule sont comparés exactement, aucun mot n'est
-« noté » sans être un écart. Trois choses restent données à PCSX2 comme synchronisation, et sont écrites dans le
-rapport : l'état du hasard, l'état de début de phase, les compteurs de temps (le temps des chargements diffère :
+« noté » sans être un écart. Depuis le 26/12, l'état du hasard n'est plus donné en cours de partie (la copie au
+premier appui est retirée) : la graine de l'enregistrement, fabriquée par le portage à son démarrage à partir de
+compteurs de temps, est gardée à côté de l'enregistrement (seed.txt) et donnée à PCSX2 à l'instruction qui la
+fabrique (lignes `seed` du state.txt) ; les deux côtés tirent ensuite le même hasard d'eux-mêmes. C'est la seule
+chose que le portage donne à PCSX2. Restent donnés comme synchronisation, et écrits dans le
+rapport : l'état de début de phase, les compteurs de temps (le temps des chargements diffère :
 sans eux, les compteurs des combattants s'écartent dès 1382, après l'attente de phase de 1377). Les adresses de
 deux tas différents ne sont pas comparées entre elles ; les mots de chargement (un pointeur d'un côté, 0 de
 l'autre, ou les mots « loaded » de state.txt) sont listés mais pas remontés en premier, et une ligne CHECK sort
