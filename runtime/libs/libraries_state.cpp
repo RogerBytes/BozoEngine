@@ -5,6 +5,7 @@
 #include "bozo/libs/libraries.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <iterator>
 
 namespace bozo::libs
@@ -200,6 +201,14 @@ namespace bozo::libs
             cd.head = 0;
         else
             fields(a, cd.head);
+        // (26/12, bench: PS2X_CD_PCSX2_EXACT) the PCSX2-exact drive (its sector, its buffered sectors, its next sector's
+        // time) saved too, after what a player's state holds: a test resumed from a checkpoint restarted that drive at
+        // the disc's start, its next reads timed otherwise than in a test from the boot (A545 beside A544: the random
+        // state apart before the characters' choice in the resumed one only). Not there in an older state: kept as is.
+        static const bool pcsx2Exact = std::getenv("PS2X_CD_PCSX2_EXACT") != nullptr;
+        if (pcsx2Exact && !(a.loading() && a.sectionLeft() == 0))
+            fields(a, cd.pcsx2.spinning, cd.pcsx2.current, cd.pcsx2.buffered, cd.pcsx2.sectorReadyAt, cd.pcsx2.spindl,
+                   cd.pcsx2.readTime, cd.pcsx2.rotSpeed);
         a.end();
 
         a.begin("vu0");
