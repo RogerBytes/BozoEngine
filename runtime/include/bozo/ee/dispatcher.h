@@ -143,6 +143,9 @@ namespace bozo::ee
         // The dispatcher's state with the kernel's and guest memory. Only at the safe point.
         void serialize(state::Archive &a);
         std::string unsaveable() const;
+        // Why a state cannot replace the running one now (empty: it can): only what is on the host stack. Kernel state
+        // that cannot be saved is no reason, a load drops it.
+        std::string unloadable() const;
         void run();
 
         // ---- The native frame boundary (kernel.md section 2) ----

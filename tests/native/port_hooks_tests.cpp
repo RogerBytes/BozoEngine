@@ -124,6 +124,30 @@ int main()
         }
         expect(faulted, "a port with programs has no others, TMB's neither");
 
+        // A state loads over a running one that cannot be saved itself: a queued handler with an opaque completion
+        // (mid-battle in VP2S, issue #30: the load's own checks ended the game).
+        {
+            auto &libs = host.libraries();
+            bozo::state::Archive saved;
+            libs.serialize(saved);
+            libs.queueHandler(bozo::ee::QueuedHandler{}, [](bozo::libs::Libraries &, bozo::libs::Guest &) {});
+            expect(!libs.unsaveable().empty(), "an opaque handler end cannot be saved");
+            bool refused = false;
+            try
+            {
+                bozo::state::Archive again;
+                libs.serialize(again);
+            }
+            catch (const std::exception &)
+            {
+                refused = true;
+            }
+            expect(refused, "a save refuses it");
+            bozo::state::Archive file(saved.data());
+            libs.serialize(file);
+            expect(libs.unsaveable().empty(), "a load drops it");
+        }
+
         const int16_t frames[4] = {100, -100, 200, -200};
         expect(bozo::port::audioStream(&d.runtime()).push(frames, 2) == 2, "the port pushes through the runtime");
         expect(host.libraries().portStream.queued() == 2, "to the libraries' stream");
