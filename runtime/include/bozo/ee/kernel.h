@@ -340,6 +340,9 @@ namespace bozo::ee
 
         // ---- The vblank ----
         uint32_t vblankCount() const { return vblankCount_; }
+        // (26/12, bench: PS2X_RTC_TICK) the EE cycles of the fields since boot, each counted at its vblank (PCSX2's
+        // cdvdVsync: the console's clock moves one second every second's worth of vsyncs, at the field rate then)
+        uint64_t rtcCycles() const { return rtcCycles_; }
         uint64_t nextVblankStart() const { return nextStart_; }
         uint64_t nextVblankEnd() const { return nextEnd_; }
         uint64_t field() const { return fieldCycles_; } // a field's length in EE cycles
@@ -452,6 +455,7 @@ namespace bozo::ee
         uint64_t sequence_ = 0;
 
         uint32_t vblankCount_ = 0;
+        uint64_t rtcCycles_ = 0; // PS2X_RTC_TICK (the bench): saved only with it on
         uint64_t fieldCycles_ = 0;
         uint32_t lines_ = 525;
         uint64_t nextStart_ = 0, nextEnd_ = 0;

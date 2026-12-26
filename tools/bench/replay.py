@@ -81,7 +81,7 @@ PHASE_WAIT_MAX = 900  # frames PCSX2 is played on alone at most to reach the por
 PHASE_RUNNING = 60  # (25/12, A303) frames of PCSX2's match clock moving by one that end a phase wait: its fight goes on
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 20  # (26/12, 20: the pad moments' state in them; 19: a spaced first direction not waited for; 18: every moment of a screen spaced from its last pad moment; 17: presses spaced from the last pad moment on the same screen; 21/12, 16: saved by passes that gave float words or their port values, resumed by others: out of step at once at 1514, 1809); raised by hand: every checkpoint dropped (20/12, 14: saved by A010, PCSX2 from the boot beside the port's passes from a state, out of step at the character select; 19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
+CP_VERSION = 21  # (26/12, 21: nothing given at the first press any more; 20: the pad moments' state in them; 19: a spaced first direction not waited for; 18: every moment of a screen spaced from its last pad moment; 17: presses spaced from the last pad moment on the same screen; 21/12, 16: saved by passes that gave float words or their port values, resumed by others: out of step at once at 1514, 1809); raised by hand: every checkpoint dropped (20/12, 14: saved by A010, PCSX2 from the boot beside the port's passes from a state, out of step at the character select; 19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -7740,6 +7740,10 @@ def main():
     parser.add_argument('--no-random-give', action='store_true',
                         help="(audit, 24/12) the port's random state and drawn opponent not written into PCSX2, only "
                              "the words apart counted: does the random state go apart by itself?")
+    parser.add_argument('--random-give-start', action='store_true',
+                        help="(before 26/12, not to be used: Harry) the port's random state written into PCSX2 at the "
+                             "first press; by default nothing is given, the console's clock the same on both sides "
+                             "from the boot instead (PS2X_RTC_TICK)")
     parser.add_argument('--give-words', metavar='ADDR[:BYTES],...',
                         help='words given from the port at each compared frame, as the timers (a test of a cause)')
     parser.add_argument('--give-floats', action='store_true',
@@ -7817,6 +7821,10 @@ def main():
     if '--no-defaults' in sys.argv and '--auto-resume' not in sys.argv and '--full' not in sys.argv:
         sys.argv += ['--auto-resume']
     args = parser.parse_args()
+    # (26/12, Harry: the random state copied at START, "une idée à la con") nothing given by default: the same clock
+    # on both sides from the boot (PS2X_RTC_TICK) makes the same seed
+    if not args.random_give_start and not args.random_give_always:
+        args.no_random_give = True
     if getattr(args, 'cause', None) and not getattr(args, 'chain_origin', None):
         # (21/12) the word a chain started from, carried by every step it queues (sys.argv is their base)
         args.chain_origin = args.cause

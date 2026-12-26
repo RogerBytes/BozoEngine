@@ -976,6 +976,7 @@ namespace bozo::ee
         }
         ++vblankCount_;
         ++vblanksThisFrame_;
+        rtcCycles_ += fieldCycles_;
         if (held_)
         {
             // A held vblank (PS2X_FIELD_PER_FRAME), now: the next one on its own schedule, its end a vblank's length later.
@@ -1176,6 +1177,10 @@ namespace bozo::ee
                       nextIntcHandler_, nextDmacHandler_, semas_, intc_, dmac_, nextHandlerId_, intcMask_, dmacMask_,
                       intcPending_, dmacPending_, queued_, sequence_, vblankCount_, fieldCycles_, lines_, nextStart_,
                       nextEnd_);
+        // (26/12) the bench's ticking clock (PS2X_RTC_TICK) kept in its states only: a player's states keep their layout
+        static const bool rtcTick = std::getenv("PS2X_RTC_TICK") != nullptr;
+        if (rtcTick)
+            state::fields(a, rtcCycles_);
         uint64_t n = state::count(a, deadlines_.size());
         if (!a.loading())
             for (auto &[key, d] : deadlines_)
