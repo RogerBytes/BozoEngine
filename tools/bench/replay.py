@@ -3869,15 +3869,16 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
     except (OSError, SystemExit) as e:
         print(f'  (the port\'s state not made: {e}; the pass whole)', flush=True)
     resumed = {}
+    if getattr(args, 'until', None):
+        # (26/12) rounded up to a step of PORT_UNTIL_STEP frames: tests stopping a few frames apart (1617, 1620)
+        # share the port's passes instead of each making its own; a pass from the boot too (A531: partie9's first
+        # pass played its 21709 frames, 13 minutes, for a test up to 3400)
+        frames = min(frames, -(-(int(args.until) + 100) // PORT_UNTIL_STEP) * PORT_UNTIL_STEP)
     if plan:
         # (20/12) the pass from the state before --resume-at, up to just past --until: what it would have given
         # before the state is not asked (nothing of the test reads it: PCSX2 starts at --resume-at too)
         state_file, card, at, before_screens = plan
         args._port_plan_at = at if getattr(args, '_port_plan_at', None) is None else min(args._port_plan_at, at)
-        if getattr(args, 'until', None):
-            # (26/12) rounded up to a step of PORT_UNTIL_STEP frames: tests stopping a few frames apart (1617, 1620)
-            # share the port's passes instead of each making its own
-            frames = min(frames, -(-(int(args.until) + 100) // PORT_UNTIL_STEP) * PORT_UNTIL_STEP)
         shots = [f for f in shots if f > at]
         ram = [f for f in ram if f > at]
         watch_frames = [(max(a, at + 1), b) for a, b in watch_frames if b > at]
