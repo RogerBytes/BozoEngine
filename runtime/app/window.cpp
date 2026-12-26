@@ -788,11 +788,14 @@ namespace bozo::app
                     // frame: a movie's picture alone (26/12) is presented at once. Waiting there, with PS2X_LOCKSTEP_HOLD,
                     // the game's next frame waited for that present and the present for that frame's end: a second
                     // each frame, a film shown black and silent at one frame a second (the bench's recordings).
+                    // Nor while the game waits in that hold (Renderer::holdWaiting): a film's frame publishes twice, its
+                    // second picture held there until this one is presented, before the frame can end (A517, A521).
                     if (const uint64_t games = renderer.gamePublishes(); games != lockstepGames)
                     {
                         lockstepGames = games;
                         const auto limit = Clock::now() + std::chrono::seconds(1);
-                        while (game.framesEnded() == lockstepFrames && Clock::now() < limit && !thread.done.load(std::memory_order_acquire))
+                        while (game.framesEnded() == lockstepFrames && !renderer.holdWaiting() && Clock::now() < limit &&
+                               !thread.done.load(std::memory_order_acquire))
                             std::this_thread::yield();
                         lockstepFrames = game.framesEnded();
                     }

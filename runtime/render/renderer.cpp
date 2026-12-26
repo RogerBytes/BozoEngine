@@ -510,7 +510,11 @@ namespace bozo::render
             // Game frames only (26/12): a movie's picture (setBackdrop) counted there too held the next frame a second
             // or two each time during a film (A517: 0.5 frame a second, the film black and silent in a recording).
             if (m_presentHold && m_gamePublishes > m_presentedGames)
+            {
+                m_holdWaiting.store(true, std::memory_order_release);
                 m_presentedChanged.wait_for(lock, std::chrono::seconds(1), [&] { return !m_presentHold || m_presentedGames >= m_gamePublishes; });
+                m_holdWaiting.store(false, std::memory_order_release);
+            }
             frame->serial = ++m_serial;
             frame->overlay = m_overlayPublished;
             // The publishing interval, followed at every rate: the window's clock is right as soon as interpolation
