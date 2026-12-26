@@ -81,7 +81,7 @@ PHASE_WAIT_MAX = 900  # frames PCSX2 is played on alone at most to reach the por
 PHASE_RUNNING = 60  # (25/12, A303) frames of PCSX2's match clock moving by one that end a phase wait: its fight goes on
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 19  # (25/12, 19: a spaced first direction not waited for; 18: every moment of a screen spaced from its last pad moment; 17: presses spaced from the last pad moment on the same screen; 21/12, 16: saved by passes that gave float words or their port values, resumed by others: out of step at once at 1514, 1809); raised by hand: every checkpoint dropped (20/12, 14: saved by A010, PCSX2 from the boot beside the port's passes from a state, out of step at the character select; 19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
+CP_VERSION = 20  # (26/12, 20: the pad moments' state in them; 19: a spaced first direction not waited for; 18: every moment of a screen spaced from its last pad moment; 17: presses spaced from the last pad moment on the same screen; 21/12, 16: saved by passes that gave float words or their port values, resumed by others: out of step at once at 1514, 1809); raised by hand: every checkpoint dropped (20/12, 14: saved by A010, PCSX2 from the boot beside the port's passes from a state, out of step at the character select; 19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -6131,7 +6131,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     # (21/12, A096/A097: a resume at 1514 had the pads apart at once, 0x4ba020 and the game's pad
                     # history; test 597 already: the stub's clock and read count reset at 1514) the pad table's own
                     # state saved too: its anchor, the wait it was anchored for, the entries written
-                    'padtab': padtab}
+                    'padtab': padtab,
+                    # (26/12, A497 beside A496: resumed at 1337, its release made at PCSX2 1536 for 1534; the spacing
+                    # from the last pad moment and the press's frames were not saved) the pad moments' state saved too
+                    'last_moment': last_moment, 'press_frames': press_frames, 'picture_lag': picture_lag}
 
         def checkpoint(n, port_frame, k, gate_ref, follow_until, last_down, skip_checked):
             if GIVEN_DIFFS:
