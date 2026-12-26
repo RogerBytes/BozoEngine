@@ -502,6 +502,8 @@ namespace bozo::render
         void markPresented(uint64_t publishes);
         // True while the game's next frame waits there: a frame that publishes twice (a film's, 26/12) is held inside the
         // frame, so the window must present without waiting for that frame's end.
+        // The host, at each game frame's end: the hold applies to a frame's first publish only.
+        void noteFrameEnded();
         bool holdWaiting() const { return m_holdWaiting.load(std::memory_order_acquire); }
         // The 3D's own resolution against the window rectangle's (0.25 to 4), drawn at that size then filtered to it.
         void setRenderScale(float scale) { m_renderScale.store(std::clamp(scale, 0.25f, 4.0f), std::memory_order_relaxed); }
@@ -627,6 +629,7 @@ namespace bozo::render
         bool m_presentHold = false;
         uint64_t m_presented = 0;
         std::atomic<bool> m_holdWaiting{false};
+        bool m_frameEndedSincePublish = true;
         uint64_t m_presentedGames = 0, m_seenGames = 0; // the hold's count: game frames presented, and seen by the window
         std::condition_variable m_presentedChanged;
         FrameDraws m_draws;

@@ -509,7 +509,10 @@ namespace bozo::render
             std::unique_lock<std::mutex> lock(m_mutex);
             // Game frames only (26/12): a movie's picture (setBackdrop) counted there too held the next frame a second
             // or two each time during a film (A517: 0.5 frame a second, the film black and silent in a recording).
-            if (m_presentHold && m_gamePublishes > m_presentedGames)
+            // Once a frame (26/12): a film's frame publishes twice, and its second picture held too gave two presents,
+            // two monitor refreshes, a frame (A523: the film at 30 frames a second, half its speed).
+            const bool firstOfFrame = std::exchange(m_frameEndedSincePublish, false);
+            if (m_presentHold && firstOfFrame && m_gamePublishes > m_presentedGames)
             {
                 m_holdWaiting.store(true, std::memory_order_release);
                 m_presentedChanged.wait_for(lock, std::chrono::seconds(1), [&] { return !m_presentHold || m_presentedGames >= m_gamePublishes; });
@@ -612,6 +615,12 @@ namespace bozo::render
             m_presentedGames = std::max(m_presentedGames, m_seenGames);
         }
         m_presentedChanged.notify_all();
+    }
+
+    void Renderer::noteFrameEnded()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_frameEndedSincePublish = true;
     }
 
     uint64_t Renderer::gamePublishes() const
