@@ -116,6 +116,7 @@ namespace bozo::host
         // Loads the ELF into guest memory and binds every external of the generated code (`externals`) by the ELF's
         // symbol at its address: a kernel call, a port override (`registry`), a native library function. False with
         // `error` when the ELF cannot be read.
+        void installSeedLog(ee::Dispatcher &d); // PS2X_SEED_LOG (the bench)
         bool setUp(ee::Dispatcher &d, const BozoExternalEntry *externals, size_t count, const port::Registry *registry,
                    std::string &error);
         // Runs until the frame limit, a fault or the end of every thread. Returns the frames ended.

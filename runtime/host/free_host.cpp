@@ -390,7 +390,45 @@ namespace bozo::host
         }
         // The draw lists' digest is the record's `draws`: not computed when no record is written.
         render::Renderer::instance().setDrawDigest(writing_);
+        installSeedLog(d);
         return true;
+    }
+
+    namespace
+    {
+        // (26/12, the bench: PS2X_SEED_LOG=<address>, the game's state.txt "seed" lines) the first argument of the
+        // game's seeding function at its first call, in the log: "[bench] seed <address> a0 <value>". A game seeding
+        // its random state from a time (counters read at the boot) seeds otherwise in PCSX2 (its BIOS ran first): the
+        // bench keeps the port's value as the recording's seed and gives it to PCSX2 where the game makes it. Any game.
+        RecompiledFunction g_seedInner = nullptr;
+        uint32_t g_seedAddress = 0;
+        bool g_seedLogged = false;
+
+        void loggedSeed(uint8_t *rdram, R5900Context *ctx, Runtime *runtime)
+        {
+            if (!g_seedLogged)
+            {
+                g_seedLogged = true;
+                std::fprintf(stderr, "[bench] seed %#x a0 %#x\n", g_seedAddress, getRegU32(ctx, 4));
+            }
+            g_seedInner(rdram, ctx, runtime);
+        }
+    }
+
+    void FreeHost::installSeedLog(ee::Dispatcher &d)
+    {
+        const char *text = std::getenv("PS2X_SEED_LOG");
+        if (!text)
+            return;
+        g_seedAddress = static_cast<uint32_t>(std::strtoul(text, nullptr, 16));
+        bool isOverride = false;
+        g_seedInner = d.runtime().functions.callTarget(g_seedAddress, isOverride);
+        if (!g_seedInner)
+        {
+            std::fprintf(stderr, "[bench] seed %#x: no function there\n", g_seedAddress);
+            return;
+        }
+        d.runtime().functions.setOverride(g_seedAddress, &loggedSeed);
     }
 
     uint64_t FreeHost::run()
