@@ -296,10 +296,18 @@ record.open(path, error); pad.input = &record;`).
 | `scePadRead(port, slot, data)` | 1, and the data: status 0, the mode ID (`0x79` in pressure mode, `0x73` analog, `0x41` digital), the buttons active low, then the right and left sticks, then twelve pressures |
 
 The script's button maps as the reference's input did: the D-pad also pushes the left stick to its end (left `lx = 0`,
-right `lx = 0xff`, up `ly = 0`, down `ly = 0xff`); a pressed button reports pressure `0xff`. The reference's pressure
-order is right, left, up, down, triangle, circle, cross, square, **L1, L2, R1, R2** (match1p: L1 at byte 16, R1 at byte
-18; L2 and R2 are never pressed in the reference runs, so their places are the two left). In pressure mode a read writes
-20 bytes.
+right `lx = 0xff`, up `ly = 0`, down `ly = 0xff`); a pressed button reports pressure `0xff`. The pressures'
+order is the DualShock 2's: right, left, up, down, triangle, circle, cross, square, **L1, R1, L2, R2** (bytes 8-19).
+MotoGP 4 (SLUS-21159) shows it: its controller layouts name a button and its pressure byte together (R1 with 17, L2 with
+18, R2 with 19). Until 0.7.103 the engine kept the reference's order, L1, L2, R1, R2 (match1p: R1 at byte 18), which gave
+a game R1's pressure as L2's: a comparison with the reference's memory now differs at bytes 17 and 18 of the pad data
+while R1 is held. In pressure mode a read writes 20 bytes.
+
+In a window, an analog trigger bound to a button gives its travel as the pressure once past half way, when the button
+counts as pressed. A game that reads its throttle from the pressure can be given the whole travel:
+`input::setTriggerCurve(player, buttons, curve)` (`bozo/app/input_bindings.h`), for the buttons it names, reports the
+pressure from `curve.from` of the travel, spread between two values (the range the game responds to: MotoGP 4's throttle
+is full at 102 of 255). The button itself is still pressed past half way.
 
 Check: `bozo-run match1p.clg ... --pad-script reference/tmb/scripts/ch1p_frames.txt` (`det1p.env`'s
 `PS2X_PAD_SCRIPT`); boot runs without a script (`ref_boot.env` has none: both pads idle).
@@ -857,7 +865,7 @@ calls has its 332 context words compared before and after, and its writes journa
 The "followed" column counts the calls answered from the log the native state followed (since B3 also the port
 overrides whose 989SND calls the driver follows: section 15.7). Open points: L1 (section 3: the Universal CRT's float
 sine and cosine off Windows, past 122,880 only), the `save` run's call log
-(section 7), L2/R2's pressure places (section 6), PAL's display constants (not in TMB's runs: US only), libmpeg's open points
+(section 7), PAL's display constants (not in TMB's runs: US only), libmpeg's open points
 (section 9.8), the CD's free-mode timing against a real drive (section 8.2: a model, not the reference's IOP), and the two points
 the I/O model follows from the log (section 11), and 989SND's sound lifetimes, handler slots and voice allocation
 (section 15.10).

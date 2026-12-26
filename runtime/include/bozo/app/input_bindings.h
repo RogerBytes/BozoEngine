@@ -109,6 +109,21 @@ namespace bozo::app::input
     void setStickDeadZone(float fraction);
     float stickDeadZone();
 
+    // How an analog trigger bound to a PS2 button becomes that button's pressure. Without a curve (the default), the
+    // travel itself, 0..255, and only once the button counts as pressed (past half way). With one, the pressure starts
+    // at `from` of the travel with the value `low` and rises to `high` at `to`: a game whose throttle is a button's
+    // pressure gets the trigger's whole travel over the range it responds to. The button's own press (its bit) stays
+    // at half way, and keys, digital buttons, sticks and the mouse are not changed.
+    struct TriggerCurve
+    {
+        float from = 0.05f, to = 1.0f; // the trigger's travel, 0..1
+        uint8_t low = 1, high = 255;   // the pressures there
+    };
+    uint8_t triggerPressure(const TriggerCurve &curve, float travel); // 0 below `from`
+    // For the player's buttons in `buttons` (libs::PadButton bits); any thread, live. clearTriggerCurves: the default.
+    void setTriggerCurve(int player, uint16_t buttons, const TriggerCurve &curve);
+    void clearTriggerCurves(int player);
+
     // The devices as the window's thread sampled them for one evaluation.
     struct Devices
     {
