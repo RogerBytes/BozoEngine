@@ -7904,6 +7904,10 @@ def main():
     args = parser.parse_args()
     # (26/12, Harry: the random state copied at START, "une idée à la con") nothing given by default: the same clock
     # on both sides from the boot: the recording's seed given to PCSX2 at its making (state.txt seed lines)
+    if getattr(args, 'full', False):
+        # (26/12, A551-A552) --full is --auto-resume's whole run: its outcome kept (auto.json), or the next test, not
+        # knowing a whole run was made, made another whole one
+        args.auto_resume = True
     if not args.random_give_start and not args.random_give_always:
         args.no_random_give = True
     if getattr(args, 'cause', None) and not getattr(args, 'chain_origin', None):
