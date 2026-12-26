@@ -80,6 +80,7 @@ namespace bozo::libs
         // The last operation's result, handed over by sceMcSync.
         bool pending = false;
         int32_t function = 0, result = 0;
+        uint64_t doneAt = 0; // (26/12, bench) PS2X_MC_CYCLES: the guest cycle the operation ends at (not in states)
 
         // Open files: descriptor -> (port, path, position, mode).
         struct Open

@@ -3,6 +3,7 @@
 #include "bozo/libs/libraries.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -236,9 +237,41 @@ namespace bozo::libs
             g.ret(0);
         }
 
+        // (26/12, bench, A485/A486: PCSX2's mcserv takes 0.14M or 1.4-1.8M EE cycles a GetInfo, the game polls the
+        // card every 2 frames during the loads; here every operation ended in its call) PS2X_MC_CYCLES=N: an operation
+        // ends N EE cycles after its call; sceMcSync(1) reports it running (0) until then, sceMcSync(0) waits for it.
+        uint64_t mcCycles()
+        {
+            static const uint64_t n = [] {
+                const char *e = std::getenv("PS2X_MC_CYCLES");
+                return e ? std::strtoull(e, nullptr, 10) : 0ull;
+            }();
+            return n;
+        }
+
+        template <void (*F)(Libraries &, Guest &)> void timed(Libraries &l, Guest &g)
+        {
+            F(l, g);
+            if (mcCycles())
+                l.mc.doneAt = l.now(g) + mcCycles();
+        }
+
         // sceMcSync(mode, cmd, result): the operation finished in its call; its result handed over. Returns 1.
         void sync(Libraries &l, Guest &g)
         {
+            if (mcCycles() && l.mc.pending)
+            {
+                const uint64_t now = l.now(g);
+                if (now < l.mc.doneAt)
+                {
+                    if (g.arg(0) == 1)
+                    {
+                        g.ret(0);
+                        return;
+                    }
+                    blockForCycles(l, g, l.mc.doneAt - now);
+                }
+            }
             if(std::getenv("BOZO_TRACE_MC"))std::fprintf(stderr,"[mc] sync pending=%d fn=%d result=%d cmd=%x out=%x ra=%x\n",l.mc.pending,l.mc.function,l.mc.result,g.arg(1),g.arg(2),g.context()->r[31].uw[0]);
             if (!l.mc.pending) { g.ret(-1); return; }
             if (g.arg(1)) g.write32(g.arg(1), static_cast<uint32_t>(l.mc.function));
@@ -744,23 +777,23 @@ namespace bozo::libs
     void addMc(std::vector<Function> &out)
     {
         out.push_back({"sceMcInit", kMc, init});
-        out.push_back({"sceMcGetInfo", kMc, getInfo});
-        out.push_back({"sceMcGetDir", kMc, getDir});
+        out.push_back({"sceMcGetInfo", kMc, timed<getInfo>});
+        out.push_back({"sceMcGetDir", kMc, timed<getDir>});
         out.push_back({"sceMcSync", kMc, sync});
-        out.push_back({"sceMcMkdir", kMc, mkdir});
-        out.push_back({"sceMcChdir", kMc, chdir});
-        out.push_back({"sceMcOpen", kMc, open});
-        out.push_back({"sceMcClose", kMc, close});
-        out.push_back({"sceMcRead", kMc, read});
-        out.push_back({"sceMcWrite", kMc, write});
-        out.push_back({"sceMcSeek", kMc, seek});
-        out.push_back({"sceMcFlush", kMc, flush});
-        out.push_back({"sceMcDelete", kMc, remove});
-        out.push_back({"sceMcRename", kMc, rename});
-        out.push_back({"sceMcSetFileInfo", kMc, setFileInfo});
-        out.push_back({"sceMcFormat", kMc, formatC});
-        out.push_back({"sceMcUnformat", kMc, unformat});
-        out.push_back({"sceMcGetEntSpace", kMc, getEntSpace});
+        out.push_back({"sceMcMkdir", kMc, timed<mkdir>});
+        out.push_back({"sceMcChdir", kMc, timed<chdir>});
+        out.push_back({"sceMcOpen", kMc, timed<open>});
+        out.push_back({"sceMcClose", kMc, timed<close>});
+        out.push_back({"sceMcRead", kMc, timed<read>});
+        out.push_back({"sceMcWrite", kMc, timed<write>});
+        out.push_back({"sceMcSeek", kMc, timed<seek>});
+        out.push_back({"sceMcFlush", kMc, timed<flush>});
+        out.push_back({"sceMcDelete", kMc, timed<remove>});
+        out.push_back({"sceMcRename", kMc, timed<rename>});
+        out.push_back({"sceMcSetFileInfo", kMc, timed<setFileInfo>});
+        out.push_back({"sceMcFormat", kMc, timed<formatC>});
+        out.push_back({"sceMcUnformat", kMc, timed<unformat>});
+        out.push_back({"sceMcGetEntSpace", kMc, timed<getEntSpace>});
         out.push_back({"sceMcChangeThreadPriority", kMc, changeThreadPriority});
         out.push_back({"sceMcGetSlotMax", kMc, getSlotMax});
         out.push_back({"sceMcEnd", kMc, end});
