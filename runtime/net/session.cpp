@@ -398,6 +398,16 @@ namespace bozo::net
                 if ((lacking && elapsed(now, p.lastSent) >= 12) || elapsed(now, p.lastSent) >= 100)
                     sendInputLocked(p, now);
             }
+        // Whoever has no inputs to exchange yet says it is there: the host waiting for a safe moment to give its state (a
+        // movie), or for the others to load it, sends nothing else, and a peer silent for timeoutMs is dropped.
+        for (auto &pp : peers_)
+        {
+            Peer &p = *pp;
+            if ((state_ == SessionState::Running && p.inEpoch) || elapsed(now, p.lastAlive) < 100)
+                continue;
+            p.lastAlive = now;
+            send(p, encodeText(header(Type::Alive), ""));
+        }
     }
 
     void Session::sendInputLocked(Peer &p, uint64_t now)

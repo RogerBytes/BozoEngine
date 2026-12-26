@@ -5,6 +5,7 @@
 #include "bozo/host/free_host.h"
 #include "bozo/net/lockstep.h"
 #include "bozo/port.h"
+#include "bozo/state.h"
 
 #include "netguest_functions.h"
 
@@ -25,6 +26,8 @@ int main(int argc, char **argv)
     std::string dumpRam, portVersion = "loopback-1";
     bozo::net::CommandLine net;
     bool joinAgain = false;
+    uint32_t busyMs = 0;   // no state can be taken or loaded for this long (a movie)
+    bool safeLate = false; // nor ever at a frame's first safe point (something is half-way at each frame's end)
     for (int k = 1; k < argc; ++k)
     {
         const std::string a = argv[k];
@@ -41,13 +44,17 @@ int main(int argc, char **argv)
             portVersion = value();
         else if (a == "--join-again")
             joinAgain = true;
+        else if (a == "--busy-ms")
+            busyMs = static_cast<uint32_t>(std::stoul(value()));
+        else if (a == "--safe-late")
+            safeLate = true;
         else if (net.consume(a, value))
         {
         }
         else
         {
             std::fprintf(stderr, "usage: bozo-net-loopback-guest --elf guest.elf [--frames n] [--pad-script file] [--dump-ram file] "
-                                 "[--port-version v] [--join-again] [--net-host port | --net-join addr] [--net-hold] [--net-delay n] "
+                                 "[--port-version v] [--join-again] [--busy-ms n] [--safe-late] [--net-host port | --net-join addr] [--net-hold] [--net-delay n] "
                                  "[--net-loss p,r] [--net-corrupt frame]\n");
             return 2;
         }
@@ -62,6 +69,21 @@ int main(int argc, char **argv)
     {
         std::fprintf(stderr, "setUp: %s\n", error.c_str());
         return 2;
+    }
+    if (busyMs || safeLate)
+    {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(busyMs);
+        host.stateSections()->add({"busy", [](bozo::state::Archive &) {},
+                                   [&host, until, safeLate, frame = ~0ull, asked = 0u]() mutable -> std::string {
+                                       if (std::chrono::steady_clock::now() < until)
+                                       {
+                                           std::this_thread::sleep_for(std::chrono::milliseconds(50)); // few frames meanwhile
+                                           return "busy";
+                                       }
+                                       if (frame != host.framesEnded())
+                                           frame = host.framesEnded(), asked = 0;
+                                       return safeLate && asked++ == 0 ? "half-way" : "";
+                                   }});
     }
     bozo::net::NetplayOptions options;
     options.gameTag = opt.gameTag;

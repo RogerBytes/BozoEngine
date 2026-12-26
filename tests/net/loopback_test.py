@@ -93,6 +93,15 @@ class Loopback(unittest.TestCase):
     def test_a_longer_delay(self):
         self.session(host_extra=['--net-delay', '8'])
 
+    def test_a_guest_in_a_long_movie_still_joins(self):
+        # Longer than a silent player is waited for (10 s).
+        self.session(guest_extra=['--busy-ms', '13000'], host_extra=['--safe-late'])
+        self.assertIn('Waiting for a safe moment to load', self.log('guest'))
+
+    def test_a_host_in_a_long_movie_still_gives_its_state(self):
+        self.session(host_extra=['--busy-ms', '13000'], guest_extra=['--safe-late'])
+        self.assertIn('Waiting for a safe moment to send', self.log('host'))
+
     def test_a_desync_is_found_and_repaired(self):
         self.session(host_extra=['--net-hash', '30'], guest_extra=['--net-corrupt', '400'])
         text = self.log('host') + self.log('guest')

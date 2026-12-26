@@ -36,6 +36,7 @@ namespace bozo::net
         StateFail,      // guest -> host: the state did not load
         Resync,         // guest -> host: send me your state again (a desync, a failed load)
         Bye,            // both: the session ends
+        Alive,          // both: still here (a machine waiting for its safe moment has nothing else to say); an empty text
     };
 
     struct Header
