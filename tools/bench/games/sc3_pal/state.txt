@@ -26,6 +26,12 @@ decided 0xc48800 4 opponent-byte
 # frame-exact replay can match that: the computer's fight went another way. Made to return at once on both sides
 # during the bench's runs (the port: PS2X_SKIP; PCSX2: a patch); its callers do not read its result.
 skip 0x153ef0 random-stirring-while-waiting
+# The game's seed (26/12, read in its code): 0x12d5dc-0x12d604 adds the CPU's two performance counters and timer 3's
+# count, keeps 12 bits (andi a0, a0, 0xfff at 0x12d604, the delay slot of the call) and passes it to 0x154208, which
+# advances every generator that many steps: a time since the machine started, which the port (no BIOS before the
+# game) cannot share with PCSX2. The port logs it (PS2X_SEED_LOG), kept as the recording's seed (seed.txt); PCSX2 gets
+# it at 0x12d604 (addiu a0, zero, seed). Nothing else of the random state is given.
+seed 0x12d604 a0 0x154208 boot-seed-counters-and-timer3
 # The game's copy of player 1's buttons (14/12, found in the port's memory around presses: 0x4733a2, 16 bits, a bit
 # at 0 for a button held: ffdf RIGHT, 7fdf RIGHT+SQUARE, ef9f RIGHT+TRIANGLE+DOWN). In the port, a press made for the
 # frame f shows there at the end of f+1. Read at every frame on both sides to see each press reach the game.

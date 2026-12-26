@@ -81,7 +81,7 @@ PHASE_WAIT_MAX = 900  # frames PCSX2 is played on alone at most to reach the por
 PHASE_RUNNING = 60  # (25/12, A303) frames of PCSX2's match clock moving by one that end a phase wait: its fight goes on
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 21  # (26/12, 21: nothing given at the first press any more; 20: the pad moments' state in them; 19: a spaced first direction not waited for; 18: every moment of a screen spaced from its last pad moment; 17: presses spaced from the last pad moment on the same screen; 21/12, 16: saved by passes that gave float words or their port values, resumed by others: out of step at once at 1514, 1809); raised by hand: every checkpoint dropped (20/12, 14: saved by A010, PCSX2 from the boot beside the port's passes from a state, out of step at the character select; 19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
+CP_VERSION = 22  # (26/12, 22: the recording's seed given to PCSX2 at the boot; 21: nothing given at the first press any more; 20: the pad moments' state in them; 19: a spaced first direction not waited for; 18: every moment of a screen spaced from its last pad moment; 17: presses spaced from the last pad moment on the same screen; 21/12, 16: saved by passes that gave float words or their port values, resumed by others: out of step at once at 1514, 1809); raised by hand: every checkpoint dropped (20/12, 14: saved by A010, PCSX2 from the boot beside the port's passes from a state, out of step at the character select; 19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -261,6 +261,73 @@ def load_skips(path):
 
 
 SKIP_WORDS = (0x03E00008, 0x00000000)  # jr ra; nop
+
+
+def load_seeds(path):
+    """[(instruction, register, function, what)] of games/<game>/state.txt's "seed <instruction> <register> <function>
+    [what]" lines (26/12): the game makes its random seed at that instruction into that register (a time read from
+    the machine's counters: no replay can share it) and passes it to that function. The port logs the function's
+    first argument (PS2X_SEED_LOG), kept as the recording's seed (records/<name>/seed.txt); PCSX2 gets that value at
+    the instruction (a patch: "addiu register, zero, value"). The only thing the port gives PCSX2 (decided with Harry,
+    26/12): the recording's own seed, at the boot, the same random state on both sides from there on."""
+    if not os.path.isfile(path):
+        return []
+    out = []
+    for line in open(path, encoding='utf-8'):
+        m = re.match(r'seed\s+0x([0-9a-fA-F]+)\s+\$?([a-z0-9]+)\s+0x([0-9a-fA-F]+)\s*([^#]*)', line)
+        if m:
+            out.append((int(m.group(1), 16), m.group(2), int(m.group(3), 16), m.group(4).strip()))
+    return out
+
+
+MIPS_REGISTERS = ['zero', 'at', 'v0', 'v1', 'a0', 'a1', 'a2', 'a3', 't0', 't1', 't2', 't3', 't4', 't5', 't6', 't7',
+                  's0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 't8', 't9', 'k0', 'k1', 'gp', 'sp', 'fp', 'ra']
+
+
+def seed_file(args):
+    return os.path.join(args._record_folder, 'seed.txt')
+
+
+def note_seed(args, run):
+    """The port's seed from a pass that ran the boot (its log: "[bench] seed <function> a0 <value>"), kept beside the
+    recording once (seed.txt): the recording's own seed."""
+    if not getattr(args, 'seeds', None) or os.path.isfile(seed_file(args)):
+        return
+    log = os.path.join(run, 'port.log')
+    try:
+        with open(log, errors='replace') as fh:
+            for line in fh:
+                m = re.match(r'\[bench\] seed 0x([0-9a-f]+) a0 0x([0-9a-f]+)', line)
+                if m:
+                    with open(seed_file(args), 'w') as out:
+                        out.write(f'seed 0x{m.group(1)} 0x{m.group(2)}\n')
+                    print(f'  the recording\'s seed (the port\'s boot): 0x{m.group(2)}', flush=True)
+                    return
+    except OSError:
+        pass
+
+
+def recording_seeds(args):
+    """{function: value} of seed.txt, or {}."""
+    out = {}
+    try:
+        for line in open(seed_file(args)):
+            m = re.match(r'seed 0x([0-9a-f]+) 0x([0-9a-f]+)', line)
+            if m:
+                out[int(m.group(1), 16)] = int(m.group(2), 16)
+    except OSError:
+        pass
+    return out
+
+
+def seed_pnach(seeds, values):
+    lines = ['// The bench (tools/bench/replay.py): the recording\'s random seed, made by the port at its boot.']
+    for instruction, register, function, what in seeds:
+        value = values[function]
+        lines.append(f'// {what or "seed"}: {register} = 0x{value:x}')
+        word = 0x24000000 | (MIPS_REGISTERS.index(register) << 16) | (value & 0xffff)
+        lines.append(f'patch=1,EE,{instruction:08X},word,{word:08X}')
+    return '\n'.join(lines) + '\n'
 
 
 def skip_pnach(skips):
@@ -3907,8 +3974,12 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
     if hit and os.path.isdir(hit['run']) and (all(os.path.isfile(os.path.join(hit['run'], 'ram', f'ram_{f}.bin'))
                                                   for f in set(ram)) or (accept is not None and accept(hit['run']))):
         print(f'  (the port\'s pass kept: {hit["run"]})', flush=True)
+        if not plan:
+            note_seed(args, hit['run'])
         return hit['run'], ([tuple(x) for x in plan[3]] if plan else []) + [tuple(x) for x in hit['screens']]
     run, screens = port_replay_run(args, game, script_path, frames, shots, name, ram, watch, watch_frames, **resumed)
+    if not resumed.get('load_state'):
+        note_seed(args, run)
     before = [tuple(x) for x in plan[3]] if plan else []
     if '-cause-' in name or name.endswith('-analysis'):
         # (20/12, 996: the record's passes made again each test) a trace's one-time passes kept out of the cache:
@@ -3952,6 +4023,8 @@ def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=
         command += ['--save-state-at', str(save_state_at)]
     if getattr(args, 'skips', None):
         command += ['--skip', ','.join(f'{a:x}' for a, _ in args.skips)]
+    for _, _, function, _ in getattr(args, 'seeds', None) or []:
+        command += ['--env', f'PS2X_SEED_LOG={function:x}']
     if getattr(args, 'field_per_frame', False):
         command.append('--field-per-frame')
     for item in getattr(args, 'port_env', None) or []:
@@ -4065,7 +4138,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         restore.setdefault(section, {})[key] = probe.get_ini(probe.INI, section, key)  # None: not there, taken out after
         settings.setdefault(section, {})[key] = value
         lines.append(f'PCSX2 setting for this run: [{section}] {key} = {value}')
-    if skips:  # the skips as a patch in the run's own cheats folder, cheats on for this run only (put back after)
+    seeds = getattr(args, 'seeds', None) or []
+    seed_values = recording_seeds(args) if seeds else {}
+    if seeds and any(f not in seed_values for _, _, f, _ in seeds):
+        raise SystemExit('the recording\'s seed is not known (seed.txt): a port pass from the boot gives it (--full)')
+    if skips or seeds:  # the skips and the seed as a patch in the run's own cheats folder, cheats on for this run only
         cheats = os.path.join(run, 'cheats')
         os.makedirs(cheats)
         name, elf = ps2_disc.boot_elf(iso)
@@ -4077,14 +4154,18 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             skip_original[address] = had
         for file_name in (f'{game["game"]["serial"]}_{crc:08X}.pnach', f'{crc:08X}.pnach'):
             with open(os.path.join(cheats, file_name), 'w', encoding='utf-8') as fh:
-                fh.write(skip_pnach(skips))
+                fh.write((skip_pnach(skips) if skips else '') + (seed_pnach(seeds, seed_values) if seeds else ''))
         # (17/12) added to what is put back, not in its place: a --pcsx2-set was not put back when a skip was there
         restore.setdefault('EmuCore', {})['EnableCheats'] = probe.get_ini(probe.INI, 'EmuCore', 'EnableCheats') or 'false'
         restore.setdefault('Folders', {})['Cheats'] = probe.get_ini(probe.INI, 'Folders', 'Cheats') or 'cheats'
         settings['EmuCore'] = dict(settings['EmuCore'], EnableCheats='true')
         settings['Folders']['Cheats'] = cheats
-        lines.append('skipped on both sides: ' + ', '.join(f'0x{a:x} ({w})' for a, w in skips)
-                     + f' (PCSX2: patch {crc:08X} in the run\'s cheats folder)')
+        if skips:
+            lines.append('skipped on both sides: ' + ', '.join(f'0x{a:x} ({w})' for a, w in skips)
+                         + f' (PCSX2: patch {crc:08X} in the run\'s cheats folder)')
+        for instruction, register, function, what in seeds:
+            lines.append(f'the recording\'s seed given to PCSX2: {register} = 0x{seed_values[function]:x} at 0x{instruction:x} '
+                         f'({what or "seed"}; the port\'s at its boot, seed.txt)')
     environment = dict(os.environ)
     environment.update(probe.PAD_ENVIRONMENT)
     environment['SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT'] = (f'0x{vpad.KIND_VENDOR:04x}/0x{vpad.KIND_PRODUCT:04x},'
@@ -7973,6 +8054,8 @@ def main():
     print(lines[0], flush=True)
 
     args.skips = load_skips(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    args.seeds = load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    args._record_folder = folder
     for extra in getattr(args, 'extra_skip', None) or []:
         # --extra-skip ADDR (19/12, 897-902: the random library's 0x154208, called at 0x12d600 with a count from the
         # performance counters and a timer, advances every generator by a number of steps PCSX2 and the port take
