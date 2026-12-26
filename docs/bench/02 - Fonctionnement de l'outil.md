@@ -717,3 +717,7 @@ ailleurs). À faire une fois SC3 fini, avant un deuxième jeu.
 - À décider : faire terminer les chargements du portage aux mêmes frames qu'une PS2 (A2, disque), ou donner ce compteur depuis le portage (essayé le 16/12 : le banc perdait sa place).
 
 - 20/12 après-midi : l'écart de 1424 (indicateur d'entrée du combattant 1, 0x4ba0d8, octet 0x4ba0da) remonté jusqu'à la fonction 0x1b2160 (appelée de 0x1d6028), qui écrit 1 dans le portage et 0 dans PCSX2 à partir des mêmes 267 mots lus ; mots calculés du compteur de vblanks (0x4d9910, 0x4d9920) donnés comme compteurs de temps ; écritures d'un octet prises en compte par la remontée.
+
+## Attente d'affichage (PS2X_LOCKSTEP_HOLD) et films
+
+Avec `PS2X_LOCKSTEP=1` et `PS2X_LOCKSTEP_HOLD=1` (réglages par défaut de `port.py`, enregistrements compris), la première image publiée par une image du jeu attend que la fenêtre ait affiché la précédente : chaque capture est l'image de sa propre trame. Les images d'un film (`setBackdrop`) et une seconde publication dans la même image du jeu n'attendent pas, et la fenêtre n'attend pas la fin d'une image pendant que le jeu attend l'affichage. Sans ces règles, les films tournaient à une image par seconde, noirs et muets (26/12, A517 à A525).
