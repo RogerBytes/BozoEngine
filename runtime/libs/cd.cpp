@@ -385,19 +385,6 @@ namespace bozo::libs
         void readClock(Libraries &l, Guest &g)
         {
             int sec = 0, min = 0, hour = 12, day = 18, month = 6, year = 1; // the reference's deterministic clock
-            // (26/12, bench: PS2X_RTC_TICK=<seconds>) the fixed clock moving as PCSX2's does: from that many seconds after
-            // 12:00:00 at the boot, one second for each second's worth of fields (Kernel::rtcCycles; PCSX2's cdvdVsync,
-            // its clock set to the same date by the bench: EmuCore/ManuallySetRealTimeClock). PCSX2's seconds ticked,
-            // the port's stood at 0 (EVENTS: 12:00:01 against 12:00:00), the game's random state seeded otherwise.
-            static const double rtcStart = [] { const char *e = std::getenv("PS2X_RTC_TICK"); return e ? std::atof(e) : -1.0; }();
-            if (rtcStart >= 0.0 && !l.cd.hostClock)
-            {
-                const uint64_t total = static_cast<uint64_t>(
-                    rtcStart + static_cast<double>(l.dispatcher()->kernel().rtcCycles()) / 294912000.0); // the EE's clock
-                sec = static_cast<int>(total % 60);
-                min = static_cast<int>(total / 60 % 60);
-                hour = static_cast<int>((12 + total / 3600) % 24);
-            }
             if (l.cd.hostClock)
             {
                 const std::time_t t = std::time(nullptr);

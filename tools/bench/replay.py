@@ -7824,7 +7824,7 @@ def main():
     parser.add_argument('--random-give-start', action='store_true',
                         help="(before 26/12, not to be used: Harry) the port's random state written into PCSX2 at the "
                              "first press; by default nothing is given, the console's clock the same on both sides "
-                             "from the boot instead (PS2X_RTC_TICK)")
+                             "from the boot instead (state.txt: the recording's seed, seed lines)")
     parser.add_argument('--give-words', metavar='ADDR[:BYTES],...',
                         help='words given from the port at each compared frame, as the timers (a test of a cause)')
     parser.add_argument('--give-floats', action='store_true',
@@ -7903,7 +7903,7 @@ def main():
         sys.argv += ['--auto-resume']
     args = parser.parse_args()
     # (26/12, Harry: the random state copied at START, "une idée à la con") nothing given by default: the same clock
-    # on both sides from the boot (PS2X_RTC_TICK) makes the same seed
+    # on both sides from the boot: the recording's seed given to PCSX2 at its making (state.txt seed lines)
     if not args.random_give_start and not args.random_give_always:
         args.no_random_give = True
     if getattr(args, 'cause', None) and not getattr(args, 'chain_origin', None):
