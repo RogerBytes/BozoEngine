@@ -81,7 +81,7 @@ PHASE_WAIT_MAX = 900  # frames PCSX2 is played on alone at most to reach the por
 PHASE_RUNNING = 60  # (25/12, A303) frames of PCSX2's match clock moving by one that end a phase wait: its fight goes on
 PHASE_GIVES = 3  # check_state: times words are given after one phase change
 PHASES = []  # state.txt "phase" lines (load_phases), set in main
-CP_VERSION = 25  # (26/12, 25: PCSX2 held after the vsync counter's mode is set; 24: PCSX2 held at the end of VSyncStart, its states saved there; 23: the port's states keep the PCSX2-exact drive; 22: the recording's seed given to PCSX2 at the boot; 21: nothing given at the first press any more; 20: the pad moments' state in them; 19: a spaced first direction not waited for; 18: every moment of a screen spaced from its last pad moment; 17: presses spaced from the last pad moment on the same screen; 21/12, 16: saved by passes that gave float words or their port values, resumed by others: out of step at once at 1514, 1809); raised by hand: every checkpoint dropped (20/12, 14: saved by A010, PCSX2 from the boot beside the port's passes from a state, out of step at the character select; 19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
+CP_VERSION = 26  # (26/12, 26: MTVU off; 25: PCSX2 held after the vsync counter's mode is set; 24: PCSX2 held at the end of VSyncStart, its states saved there; 23: the port's states keep the PCSX2-exact drive; 22: the recording's seed given to PCSX2 at the boot; 21: nothing given at the first press any more; 20: the pad moments' state in them; 19: a spaced first direction not waited for; 18: every moment of a screen spaced from its last pad moment; 17: presses spaced from the last pad moment on the same screen; 21/12, 16: saved by passes that gave float words or their port values, resumed by others: out of step at once at 1514, 1809); raised by hand: every checkpoint dropped (20/12, 14: saved by A010, PCSX2 from the boot beside the port's passes from a state, out of step at the character select; 19/12, 13: some saved while PCSX2 moved, 942; 17/12, 12: PCSX2 had its FPU and VU0 rounding at nearest, left by a --pcsx2-set not put back, 714; 16/12, 10: the logic key's stub, 631; 9: the read stub without its frame record, 627; 8: the read key's anchor not in them, 610; 7: the phase wait capped at 30 frames, 605; 3: those after the padtable came on held the 8-pad stub, 595; 4: the port's pointers given at the fight's start, 598; 5: the stub now makes player 1's own read too, 600)
 EARLIER_SLACK = 5  # frames a resumed run may diverge before the whole run (15/12: 1160 and 1161)
 FULL_EVERY = 10       # --auto-resume: one run in this many from the boot
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # A0: candidates for lining a menu screen on its logic
@@ -4120,7 +4120,11 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
     # not be stable"), unless --mtvu
     # (test 730: MTVU off, the pairs the same, 28 from 2525; 731: PCSX2's frame advance alone makes them) MTVU left as
     # set; --no-mtvu for a run without it
-    extra = (('EmuCore/Speedhacks', 'vuThread', 'false'),) if getattr(args, 'no_mtvu', False) else ()
+    # (26/12, A556-A559: two full runs the same, two resumed the same, but a resumed one 2012 words from the full one at
+    # 18700: the heap's order, the kernel, the stack, the sound buffers; PCSX2's log at each load "MTVU speedhack is
+    # enabled, saved states may not be stable": the VU1 thread's state not in the saved one) MTVU always off for the
+    # bench's runs (a resume is then the run it was saved from); --mtvu for a run with it
+    extra = () if getattr(args, 'mtvu', False) else (('EmuCore/Speedhacks', 'vuThread', 'false'),)
     # (20/12, E13, A056: PCSX2 read the PC's date, the port its fixed 2001-06-18 12:00:00) the console's clock set to
     # the port's, so the game's date reads (saves, any randomness from it) are the same on both sides
     # (A058: set to 12:00, the game read 20:00) PCSX2 takes the set time as the PC's local time and gives the game
@@ -7646,8 +7650,9 @@ def main():
                              'counted 2 fields at the match\'s load, PCSX2 one, the game\'s time a field apart)')
     parser.add_argument('--freerun-advance', action='store_true',
                         help="with --freerun N: the N frames by PCSX2's frame advance, nothing else between")
-    parser.add_argument('--no-mtvu', action='store_true',
-                        help="PCSX2's VU1 thread (MTVU) off for the run (17/12, test 730: no change to the pairs)")
+    parser.add_argument('--no-mtvu', action='store_true', help="(kept for old commands: MTVU is always off now)")
+    parser.add_argument('--mtvu', action='store_true',
+                        help="PCSX2's VU1 thread (MTVU) on (26/12: off by default, its state not in saved states)")
     parser.add_argument('--fast', type=int, default=0, metavar='N',
                         help="the fast mode (C6): from a checkpoint, PCSX2 runs on its own, paused every N of its "
                              "frames (under 57) for a comparison with the port's memory; nothing given")
