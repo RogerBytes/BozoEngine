@@ -3751,6 +3751,7 @@ def state_lines(game):
 
 import threading
 PORT_CACHE_LOCK = threading.Lock()
+PORT_UNTIL_STEP = 250  # (26/12) a resumed pass of the port runs to --until + 100 rounded up to this
 
 
 HW_LO, HW_HI = 0x10000000, 0x10010000  # the EE's hardware registers (timers at 0x10000000-0x10001830)
@@ -3874,7 +3875,9 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
         state_file, card, at, before_screens = plan
         args._port_plan_at = at if getattr(args, '_port_plan_at', None) is None else min(args._port_plan_at, at)
         if getattr(args, 'until', None):
-            frames = min(frames, int(args.until) + 100)
+            # (26/12) rounded up to a step of PORT_UNTIL_STEP frames: tests stopping a few frames apart (1617, 1620)
+            # share the port's passes instead of each making its own
+            frames = min(frames, -(-(int(args.until) + 100) // PORT_UNTIL_STEP) * PORT_UNTIL_STEP)
         shots = [f for f in shots if f > at]
         ram = [f for f in ram if f > at]
         watch_frames = [(max(a, at + 1), b) for a, b in watch_frames if b > at]
