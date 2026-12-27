@@ -177,4 +177,9 @@ namespace bozo::libs
             return want <= produced ? producedAt : producedAt + (want - produced) * kSectorCyclesNow;
         }
     };
+
+    struct CdState;
+    // (27/12, bench) a read through PCSX2's drive model (PS2X_CD_PCSX2_EXACT) for a library the port answers itself: the
+    // EE cycle it ends, started at `startEe` (cd.cpp).
+    uint64_t pcsx2DriveRead(CdState &cd, uint64_t startEe, uint32_t lbn, uint32_t n, uint32_t spin = 0);
 }

@@ -606,6 +606,33 @@ namespace bozo::libs
             return static_cast<uint64_t>(seek);
         }
 
+        // (A323) a read through the game's driver on PCSX2's drive: more than 64 sectors handed over in pieces (the first
+        // up to the next multiple of 16, then 64 at a time, the next asked kPieceGapIop after the one before ends); the IOP
+        // cycles from `start` to the last sector's end (the drive's state moved on).
+        uint64_t pcsx2Pieces(CdState &cd, int64_t start, uint32_t lbn, uint32_t n, uint32_t spin)
+        {
+            int64_t at = start;
+            uint32_t from = lbn, left = n;
+            const uint32_t spindl = pcsx2Spindl(spin);
+            bool first = true;
+            while (left)
+            {
+                uint32_t piece = left;
+                if (n > 64)
+                {
+                    const uint32_t align = (16 - from % 16) % 16;
+                    piece = first && align ? std::min(left, align) : std::min(left, 64u);
+                }
+                if (!first)
+                    at += kPieceGapIop;
+                at += static_cast<int64_t>(pcsx2Read(cd.pcsx2, at, from, piece, spindl));
+                from += piece;
+                left -= piece;
+                first = false;
+            }
+            return static_cast<uint64_t>(at - start);
+        }
+
         void readEnds(Libraries &l, Guest &g, bool ok, uint32_t lbn, uint32_t n, uint32_t spin = 0)
         {
             CdState &cd = l.cd;
@@ -657,26 +684,7 @@ namespace bozo::libs
                     // to the next multiple of 16, then 64 at a time; the next piece asked for about 12,964 IOP cycles
                     // after the one before ends (its most common gap over 517 pieces)
                     const int64_t start = static_cast<int64_t>(startEe / 8);
-                    int64_t at = start;
-                    uint32_t from = lbn, left = n;
-                    const uint32_t spindl = pcsx2Spindl(spin);
-                    bool first = true;
-                    while (left)
-                    {
-                        uint32_t piece = left;
-                        if (n > 64)
-                        {
-                            const uint32_t align = (16 - from % 16) % 16;
-                            piece = first && align ? std::min(left, align) : std::min(left, 64u);
-                        }
-                        if (!first)
-                            at += kPieceGapIop;
-                        at += static_cast<int64_t>(pcsx2Read(cd.pcsx2, at, from, piece, spindl));
-                        from += piece;
-                        left -= piece;
-                        first = false;
-                    }
-                    const uint64_t iop = static_cast<uint64_t>(at - start);
+                    const uint64_t iop = pcsx2Pieces(cd, start, lbn, n, spin);
                     // (25/12, A323 beside A330) the game's next read starts 1.15 frames later in PCSX2 than in the port
                     // after the drive's end, read after read (its IOP's driver, the SIF and the EE's poll of the end):
                     // the end the game sees that much after the drive's (PS2X_CD_DONE_LATENCY, EE cycles)
@@ -1044,5 +1052,16 @@ namespace bozo::libs
         out.push_back({"sceCdStStop", kCd, stStop});
         out.push_back({"sceCdStPause", kCd, stPause});
         out.push_back({"sceCdStResume", kCd, stResume});
+    }
+
+    // (27/12, bench) a read made by a library the port answers itself (the movie player's stream: Sofdec's reads, A579/A580)
+    // through PCSX2's drive as the game's own reads go (PS2X_CD_PCSX2_EXACT): its end, in EE cycles, for a read the drive
+    // starts at `startEe`; the drive's state (its position, its read-ahead) moved on as the read moved it.
+    uint64_t pcsx2DriveRead(CdState &cd, uint64_t startEe, uint32_t lbn, uint32_t n, uint32_t spin)
+    {
+        const int64_t start = static_cast<int64_t>(startEe / 8);
+        const uint64_t iop = pcsx2Pieces(cd, start, lbn, n, spin);
+        cd.head = lbn + n;
+        return startEe + iop * 8;
     }
 }
