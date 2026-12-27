@@ -204,6 +204,18 @@ namespace
             return packed.size();
         };
         check(roundTrip(std::vector<uint8_t>(1 << 20, 0), "zeros") < 8000, "zeros compress");
+        for (size_t period : {1u, 2u, 3u, 7u, 64u, 257u})
+            for (size_t length : {63u, 64u, 65u, 127u, 128u, 129u, 4099u})
+            {
+                std::vector<uint8_t> data(period + length + 5);
+                for (size_t i = 0; i < data.size(); ++i)
+                    data[i] = static_cast<uint8_t>(1 + i % period);
+                roundTrip(data, "repeated patterns with full and partial matches");
+            }
+        const uint8_t run[] = {0x3f, 1, 2, 3, 3, 0, 100, 0x50, 4, 5, 6, 7, 8};
+        std::vector<uint8_t> shortOutput(121, 0xad);
+        check(!lz::decompress(run, sizeof(run), shortOutput.data(), shortOutput.size()) && shortOutput[3] == 0xad,
+              "reject an oversized match before writing it");
         std::vector<uint8_t> noise(100000);
         for (auto &b : noise)
             b = static_cast<uint8_t>(rng());
