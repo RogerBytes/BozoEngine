@@ -11,7 +11,6 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <thread>
 
 #if defined(_WIN32)
@@ -59,8 +58,14 @@ namespace bozo::net
             std::ifstream in(path, std::ios::binary);
             if (!in)
                 return uint64_t{0};
-            const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-            return hash::xxh64(bytes.data(), bytes.size(), 0xb07ull);
+            hash::Xxh64 hasher(0xb07ull);
+            char chunk[64 * 1024];
+            while (in)
+            {
+                in.read(chunk, sizeof chunk);
+                hasher.update(chunk, static_cast<size_t>(in.gcount()));
+            }
+            return in.eof() && !in.bad() ? hasher.digest() : uint64_t{0};
         }();
         return value;
     }

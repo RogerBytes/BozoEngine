@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The Bozos (boubou666 and Arzaroth). MIT licence (see LICENSE at the repository root).
 #include "bozo/net/lz.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace bozo::net::lz
@@ -120,9 +121,21 @@ namespace bozo::net::lz
             const size_t matchLength = length(token & 15, ok) + kMinMatch;
             if (!ok || offset == 0 || offset > o || matchLength > outSize - o)
                 return false;
-            // Overlapping copies (offset < length) repeat a pattern: byte by byte.
-            for (size_t k = 0; k < matchLength; ++k)
-                out[o + k] = out[o + k - offset];
+            if (matchLength < 64)
+                for (size_t k = 0; k < matchLength; ++k)
+                    out[o + k] = out[o + k - offset];
+            else if (offset == 1)
+                std::memset(out + o, out[o - 1], matchLength);
+            else
+            {
+                const size_t start = o - offset;
+                for (size_t copied = 0; copied < matchLength;)
+                {
+                    const size_t count = std::min(offset + copied, matchLength - copied);
+                    std::memcpy(out + o + copied, out + start, count);
+                    copied += count;
+                }
+            }
             o += matchLength;
         }
         return o == outSize;

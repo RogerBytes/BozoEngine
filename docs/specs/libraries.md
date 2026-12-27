@@ -190,6 +190,8 @@ boundaries. For those ports, `sceGsSetDefLoadImage` and `sceGsSetDefStoreImage` 
 packet or dereferencing its output address. Generic callers retain the SDK output ABI described below. Port hooks
 that bind native textures must still run before calling the SDK builder. The `native_image_builders` test covers
 both modes, guarded output buffers and inaccessible native outputs. This change does not replace readback consumers.
+A port that only replaces instructions of the game's code (`bozo_native_instruction` sites) and keeps the SDK's graphics
+registers its handler with `Registry::nativeSites` instead: the sites are asked, `nativeGraphics` stays false.
 
 Native: `sceGsResetGraph`, `sceGsResetPath`, `sceGsSetDefDispEnv`, `sceGsSetDefDrawEnv`, `sceGsSetDefDrawEnv2`,
 `sceGsSetDefClear`, `sceGsSetDefLoadImage`, `sceGsSetDefStoreImage`, `sceGsPutDrawEnv`, `sceGsSyncPath`,
@@ -261,6 +263,10 @@ open, else 0; `sceMtapChangeThreadPriority` 1; `sceMtapGetModVersion` 0x0300 (MT
 `sceMtapInit` checks). `scePadGetSlotMax(port)` is 4 for port 1 while its multitap is open, else 1 (0 past port 2);
 `scePadPortClose` and `scePadEnd` 1. TMB's `sceMtap*` overrides do the same and open one in port 1 at its first frame, in every
 reference run.
+
+A game that looks for its multitap in port 2 (MotoGP 4: `sceMtapPortOpen(1)`, then pads on port 1 slot 0 and port 2
+slots 0-3) has its port set `PadState::multitapPort` to 1 before it runs: the calls above answer for port 2 instead, and
+players 2-4 are port 2's slots 0-2, player 1 port 1 slot 0 as ever.
 
 Players (`padPlayer`): with the multitap, port 1's slots 0-3 are players 1-4 and port 2 has no player; without it, port 1
 slot 0 is player 1 and port 2 slot 0 player 2. Sockets:
