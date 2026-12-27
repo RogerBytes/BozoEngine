@@ -1015,7 +1015,18 @@ def events_beside(args, game, script_path, lines):
                (re.search(r'event cdread lsn (\d+) sectors (\d+) frame (\d+)', l)
                 for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
     lines.append(f'EVENTS: disc reads: PCSX2 {len(p_reads)}, the port {len(q_reads)} (in the port\'s pass)')
-    # (27/12) both lists kept beside the run, small (PCSX2's whole event log can pass 400 MB): frame, sector, count
+    # (27/12) both lists kept beside the run, small (PCSX2's whole event log can pass 400 MB): frame, sector, count;
+    # and PCSX2's events of the boot (its first 400 vsyncs: the IOP's reboot, the modules) in pcsx2_events_boot.txt
+    try:
+        with open(path, errors='replace') as src, \
+                open(os.path.join(os.path.dirname(path), 'pcsx2_events_boot.txt'), 'w', encoding='utf-8') as fh:
+            for line in src:
+                m = re.match(r'frame (\d+) ', line)
+                if m and int(m.group(1)) > 400:
+                    break
+                fh.write(line)
+    except OSError:
+        pass
     try:
         with open(os.path.join(os.path.dirname(path), 'pcsx2_cdreads.txt'), 'w', encoding='utf-8') as fh:
             fh.writelines(f'{f} {lsn} {n}\n' for f, lsn, n in p_reads)
