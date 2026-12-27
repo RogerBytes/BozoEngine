@@ -99,6 +99,23 @@ add_library(bozo_render STATIC
 target_link_libraries(bozo_render PUBLIC bozo_runtime_headers)
 target_compile_options(bozo_render PRIVATE -Wall -Wextra)
 
+option(BOZO_USE_LIBDEFLATE "Use an installed libdeflate for mesh pack CRCs when available" OFF)
+if(BOZO_USE_LIBDEFLATE)
+  find_package(libdeflate CONFIG QUIET)
+  if(TARGET libdeflate::libdeflate_static)
+    set(bozo_crc_library libdeflate::libdeflate_static)
+  elseif(TARGET libdeflate::libdeflate_shared)
+    set(bozo_crc_library libdeflate::libdeflate_shared)
+  else()
+    set(bozo_crc_library "")
+    message(STATUS "libdeflate unavailable, using built-in mesh pack CRCs")
+  endif()
+  if(bozo_crc_library)
+    target_link_libraries(bozo_render PRIVATE ${bozo_crc_library})
+    set_source_files_properties(render/mesh_pack.cpp PROPERTIES COMPILE_DEFINITIONS BOZO_HAVE_LIBDEFLATE)
+  endif()
+endif()
+
 # The port API (bozo/port.h): what a game port's overrides build on (phase 4), and translation files
 # (bozo/text/translation.h).
 add_library(bozo_port STATIC
