@@ -197,41 +197,47 @@ namespace bozo::libs
                 return;
             }
             McCard &card = l.mc.card(port);
-            std::vector<std::pair<std::string, McCard::Entry>> found;
             const std::string dir = parentOf(name), pattern = baseOf(name);
             const bool wildcard = pattern.find_first_of("*?") != std::string::npos;
-            if (wildcard && (dir.empty() || card.find(dir)))
+            uint32_t &cursor = l.mc.directoryCursor[port];
+            if (g.arg(3) == 0)
+                cursor = 0;
+            uint32_t index = 0;
+            int32_t n = 0;
+            const auto emit = [&](const std::string &entryName, const McCard::Entry &e) {
+                if (index++ < cursor || n >= maxent)
+                    return;
+                putEntry(g, table + 64u * static_cast<uint32_t>(n), entryName, e);
+                ++n;
+            };
+            const McCard::Entry *folder = wildcard && !dir.empty() ? card.find(dir) : nullptr;
+            const bool folderMissing = wildcard && !dir.empty() && !folder;
+            if (wildcard && !folderMissing)
             {
                 McCard::Entry self;
                 self.directory = true;
                 self.attributes = kAttrDirectory;
                 self.created = self.modified = l.mc.date;
-                if (const McCard::Entry *d = dir.empty() ? nullptr : card.find(dir))
-                    self.created = d->created, self.modified = d->modified;
+                if (folder)
+                    self.created = folder->created, self.modified = folder->modified;
                 if (matches(pattern.c_str(), "."))
-                    found.emplace_back(".", self);
+                    emit(".", self);
                 if (matches(pattern.c_str(), ".."))
-                    found.emplace_back("..", self);
-                for (const std::string &p : card.list(dir))
-                    if (matches(pattern.c_str(), baseOf(p).c_str()))
-                        found.emplace_back(baseOf(p), *card.find(p));
+                    emit("..", self);
+                if (n < maxent)
+                    for (const std::string &p : card.list(dir))
+                    {
+                        const std::string base = baseOf(p);
+                        if (matches(pattern.c_str(), base.c_str()))
+                            emit(base, *card.find(p));
+                        if (n >= maxent)
+                            break;
+                    }
             }
             else if (!wildcard)
                 if (const McCard::Entry *e = card.find(name))
-                    found.emplace_back(baseOf(name), *e);
-            if(g.arg(3)==0)l.mc.directoryCursor[port]=0;
-            uint32_t index=0;
-            int32_t n = 0;
-            for (const auto &[entryName, e] : found)
-            {
-                if(index++<l.mc.directoryCursor[port])continue;
-                if (n >= maxent)
-                    break;
-                putEntry(g, table + 64u * static_cast<uint32_t>(n), entryName, e);
-                ++n;
-            }
-            l.mc.directoryCursor[port]+=uint32_t(n);
-            const bool folderMissing = wildcard && !dir.empty() && !card.find(dir);
+                    emit(pattern, *e);
+            cursor += static_cast<uint32_t>(n);
             finish(l, kFnGetDir, n ? n : wildcard && !folderMissing ? 0 : -4);
             g.ret(0);
         }
