@@ -1015,6 +1015,16 @@ def events_beside(args, game, script_path, lines):
                (re.search(r'event cdread lsn (\d+) sectors (\d+) frame (\d+)', l)
                 for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
     lines.append(f'EVENTS: disc reads: PCSX2 {len(p_reads)}, the port {len(q_reads)} (in the port\'s pass)')
+    # (27/12) both lists kept beside the run, small (PCSX2's whole event log can pass 400 MB): frame, sector, count
+    try:
+        with open(os.path.join(os.path.dirname(path), 'pcsx2_cdreads.txt'), 'w', encoding='utf-8') as fh:
+            fh.writelines(f'{f} {lsn} {n}\n' for f, lsn, n in p_reads)
+        with open(os.path.join(run_e, 'port_cdreads.txt'), 'w', encoding='utf-8') as fh:
+            fh.writelines(f'{f} {lsn} {n}\n' for f, lsn, n in q_reads)
+        lines.append(f'EVENTS: the reads listed in {os.path.join(os.path.dirname(path), "pcsx2_cdreads.txt")} and '
+                     f'{os.path.join(run_e, "port_cdreads.txt")} (frame, sector, count)')
+    except OSError:
+        pass
     # the port's reads matched to PCSX2's in order, by sector
     j, gap, shown = 0, None, 0
     for qf, lsn, n in q_reads:
