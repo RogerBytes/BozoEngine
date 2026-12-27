@@ -64,6 +64,60 @@ namespace
         void string(uint32_t at, const char *s) { std::memcpy(rt->memory.ram() + at, s, std::strlen(s) + 1); }
     };
 
+    void guestStringLength()
+    {
+        Machine m;
+        bozo::libs::Guest g(*m.rt, &m.ctx);
+        eq("zero limit skips invalid address", g.stringLength(0xffffffffu, 0), 0);
+        g.fill(0x10003, 0xff, 4096);
+        g.write8(0x11003, 0);
+        eq("unaligned string", g.stringLength(0x10003), 4096);
+        eq("limit before terminator", g.stringLength(0x10003, 17), 17);
+        eq("empty string", g.stringLength(0x11003), 0);
+
+        auto fault = [&](uint32_t address, uint32_t expected) {
+            try
+            {
+                g.stringLength(address);
+                eq("expected string fault", 0, 1);
+            }
+            catch (const bozo::libs::BadAccess &bad)
+            {
+                eq("first unreadable address", bad.address, expected);
+                eq("string fault size", bad.bytes, 1);
+            }
+        };
+        fault(0xffffffffu, 0xffffffffu);
+        auto boundary = [&](uint32_t end) {
+            g.write(end - 4, "abc", 4);
+            eq("terminator at region end", g.stringLength(end - 4), 3);
+            g.write8(end - 1, 'd');
+            eq("limit at region end", g.stringLength(end - 4, 4), 4);
+            eq("last readable byte", g.stringLength(end - 1, 1), 1);
+            fault(end - 4, end);
+        };
+        for (uint32_t base : {0u, 0x20000000u, 0x30000000u, 0x80000000u, 0xa0000000u})
+            boundary(base + bozo::kRamSize);
+        boundary(bozo::kScratchpadBase + bozo::kScratchpadBytes);
+        boundary(bozo::kVu0DataBase + bozo::kVu0DataBytes);
+
+        struct Resolver
+        {
+            uint32_t calls = 0;
+            uint8_t nul = 0;
+        } resolver;
+        m.rt->memory.setResolver(
+            [](void *user, uint32_t offset, uint32_t size) -> uint8_t * {
+                auto &r = *static_cast<Resolver *>(user);
+                eq("resolver byte size", size, 1);
+                eq("resolver byte offset", offset, 0x10003 + r.calls++);
+                return offset == 0x10005 ? &r.nul : nullptr;
+            },
+            &resolver);
+        eq("resolver terminator after flat bytes", g.stringLength(0x80010003, 8), 2);
+        eq("resolver stops at terminator", resolver.calls, 3);
+    }
+
     void linearPssDemux()
     {
         // sceMpegDemuxPss is sceMpegDemuxPssRing with ring 0: the data is read where it is, and the fifth argument (a
@@ -1034,6 +1088,7 @@ static void debugCalls()
 
 int main()
 {
+    guestStringLength();
     libmKernels();
     padCalls();
     pad2Calls();
