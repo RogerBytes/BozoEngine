@@ -217,6 +217,7 @@ namespace bozo::host
     {
         d_ = &d;
         instructionHandler_ = registry ? registry->instructionHandler() : nullptr;
+        siteHandler_ = instructionHandler_ ? instructionHandler_ : registry ? registry->siteHandler() : nullptr;
         if (registry)
         {
             vu0Programs_ = registry->vu0Programs();
