@@ -1025,9 +1025,17 @@ static void bios(Ctx *c, uint32_t table, uint32_t n)
     case 0xB007: deliver_event(c, a0, a1); return; // DeliverEvent(class, spec)
     case 0xB008: g_events.push_back({a0, a1, a2, a3, false, false}); v0 = 0xF1000000u | (uint32_t)(g_events.size() - 1); return;
     case 0xB009: v0 = 1; return;
-    case 0xB00B: { auto &e = g_events[a0 & 0xFFFF]; v0 = e.ready ? 1 : 0; e.ready = false; return; }
-    case 0xB00C: g_events[a0 & 0xFFFF].enabled = true; v0 = 1; return;
-    case 0xB00D: g_events[a0 & 0xFFFF].enabled = false; v0 = 1; return;
+    // TestEvent, EnableEvent, DisableEvent: 0 for an event that is not open
+    case 0xB00B: case 0xB00C: case 0xB00D:
+    {
+        v0 = 0;
+        if ((a0 & 0xFFFF) >= g_events.size()) return;
+        Event &e = g_events[a0 & 0xFFFF];
+        if (key == 0xB00B) { v0 = e.ready ? 1 : 0; e.ready = false; return; }
+        e.enabled = key == 0xB00C;
+        v0 = 1;
+        return;
+    }
     case 0xB012: g_padBuf[0] = a0; g_padSize[0] = a1; g_padBuf[1] = a2; g_padSize[1] = a3; v0 = 1; return;
     case 0xB013: g_padStarted = true; v0 = 1; return;
     case 0xB017: throw ExceptionReturn{};
@@ -1094,6 +1102,7 @@ static void runtime_serialize(bozo::state::Archive &a, Ctx &ctx)
     using bozo::state::pod;
     a.begin("runtime");
     uint64_t n = bozo::state::count(a, g_plan.size());
+    bozo::state::require(a, n <= std::size(g_fnStack), "more calls than can be entered again");
     if (a.loading()) g_plan.resize(n);
     for (ResumeFrame &f : g_plan) fields(a, f.fn, f.ra, f.key);
     pod(a, ctx);
@@ -1108,6 +1117,9 @@ static void runtime_serialize(bozo::state::Archive &a, Ctx &ctx)
     fields(a, g_padBuf, g_padSize, g_padStarted, g_randSeed);
     a.raw(g_dma, sizeof g_dma);
     fields(a, g_dpcr, g_dicr, g_gpustat, g_gp0, g_gp0Need, g_imageWords);
+    // A packet under way is read as its command's once it is whole: the size awaited is that command's.
+    bozo::state::require(a, g_gp0.empty() || (g_gp0Need == gp0_size(g_gp0[0]) && (g_gp0Need == 0xFFFF || g_gp0.size() < g_gp0Need)),
+                         "a GPU packet of another size than its command's");
     pod(a, g_gs);
     fields(a, g_ioMem, g_firstDrawFrame, g_vblankTicks, g_vblankClock);
     for (RootCounter &rc : g_counters) fields(a, rc.mode, rc.target, rc.start, rc.fired, rc.reached);

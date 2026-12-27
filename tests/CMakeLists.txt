@@ -830,7 +830,7 @@ if(BOZO_PS1)
   set_tests_properties(ps1_module PROPERTIES TIMEOUT 10)
 
   # Save states on a lifted program from a one-file disc (tests/ps1/state_case.py): saved, loaded at the start, loaded
-  # during a run. run() runs once a process: three tests, in order.
+  # during a run, refused with a value changed. run() runs once a process: a test each, in order.
   set(ps1_state_dir ${CMAKE_CURRENT_BINARY_DIR}/ps1_state)
   add_custom_command(
     OUTPUT ${ps1_state_dir}/s_00.cpp ${ps1_state_dir}/s_table.cpp ${ps1_state_dir}/s_funcs.h ${ps1_state_dir}/case.cue
@@ -851,6 +851,10 @@ if(BOZO_PS1)
   add_test(NAME ps1_state_reload COMMAND bozo-ps1-state-tests reload ${ps1_state_dir})
   set_tests_properties(ps1_state_save PROPERTIES TIMEOUT 10 FIXTURES_SETUP ps1_state)
   set_tests_properties(ps1_state_load ps1_state_reload PROPERTIES TIMEOUT 10 FIXTURES_REQUIRED ps1_state)
+  foreach(section gpu memcard runtime)
+    add_test(NAME ps1_state_refuse_${section} COMMAND bozo-ps1-state-tests refuse-${section} ${ps1_state_dir})
+    set_tests_properties(ps1_state_refuse_${section} PROPERTIES TIMEOUT 10 FIXTURES_REQUIRED ps1_state)
+  endforeach()
 
   # Root counter interrupts on a lifted program from a one-file disc (tests/ps1/rcnt_case.py): one to an interrupt
   # handler in the kernel's chain, one to the kernel's timer event

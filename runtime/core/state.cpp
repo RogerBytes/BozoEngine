@@ -23,8 +23,7 @@ namespace bozo::state
             data_.insert(data_.end(), b, b + n);
             return;
         }
-        const size_t limit = open_.empty() ? data_.size() : open_.back().second;
-        if (n > limit - pos_)
+        if (n > left())
             throw Error("save state: section " + (open_.empty() ? std::string("<file>") : open_.back().first) +
                         " ends before its fields");
         std::memcpy(p, data_.data() + pos_, n);
@@ -44,8 +43,10 @@ namespace bozo::state
             open_.emplace_back(name, at);
         else
         {
-            if (size > data_.size() - pos_)
-                throw Error("save state: section " + n + " runs past the file");
+            // Within the section around it: a longer one would leave the reader past that section's end.
+            if (size > left())
+                throw Error("save state: section " + n + " runs past " +
+                            (open_.empty() ? std::string("the file") : "section " + open_.back().first));
             open_.emplace_back(name, pos_ + size);
         }
     }

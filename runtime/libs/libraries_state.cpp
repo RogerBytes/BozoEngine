@@ -11,10 +11,31 @@ namespace bozo::libs
 {
     using state::fields;
     using state::io;
+    using state::flags;
     using state::pod;
+    using state::require;
 
-    void Heap::serialize(state::Archive &a) { fields(a, free_, used_, end_); }
-    void IopHeap::serialize(state::Archive &a) { fields(a, free_, used_); }
+    void Heap::serialize(state::Archive &a)
+    {
+        fields(a, free_, used_, end_);
+        if (a.loading())
+            require(a, blocksWithin(end_), "a heap block outside its heap");
+    }
+    bool Heap::blocksWithin(uint32_t end) const
+    {
+        const auto within = [&](const auto &blocks) {
+            return std::all_of(blocks.begin(), blocks.end(), [&](const auto &b) { return uint64_t{b.first} + b.second <= end; });
+        };
+        return within(free_) && within(used_);
+    }
+    void IopHeap::serialize(state::Archive &a)
+    {
+        fields(a, free_, used_);
+        if (a.loading())
+            for (const auto *blocks : {&free_, &used_})
+                for (const auto &[start, bytes] : *blocks)
+                    require(a, uint64_t{start} + bytes <= kEnd, "an IOP heap block outside its heap");
+    }
 
     void io(state::Archive &a, McDate &d) { fields(a, d.second, d.minute, d.hour, d.day, d.month, d.year); }
     void io(state::Archive &a, McCard::Entry &e) { fields(a, e.directory, e.attributes, e.created, e.modified, e.data, e.order); }
@@ -31,7 +52,11 @@ namespace bozo::libs
     void io(state::Archive &a, Resume &r) { fields(a, r.kind, r.a); }
     void io(state::Archive &a, PadState::Pad2Socket &s) { fields(a, s.port, s.slot); }
 
-    void io(state::Archive &a, SndTone &t) { pod(a, t); }
+    void io(state::Archive &a, SndTone &t)
+    {
+        pod(a, t);
+        flags(a, t.loops);
+    }
     void io(state::Archive &a, SndSound &s) { pod(a, s); }
     void io(state::Archive &a, SndBank &b)
     {
@@ -49,6 +74,7 @@ namespace bozo::libs
                toEngine_, recentPlays_, engineValid_, engineGame_, movieAlloc_, freeTiming);
         pod(a, stats);
         pod(a, timing);
+        flags(a, timing.streamInitRephase);
         uint64_t n = state::count(a, slots_.size());
         if (!a.loading())
             for (auto &[pool, slots] : slots_)
@@ -130,7 +156,7 @@ namespace bozo::libs
                 int32_t t = 0;
                 Resume r;
                 fields(a, t, r);
-                continuations_[t] = pending(r);
+                continuations_[t] = restored(r);
             }
         }
         n = state::count(a, handlerEnds_.size());
@@ -148,7 +174,7 @@ namespace bozo::libs
                 uint64_t s = 0;
                 Resume r;
                 fields(a, s, r);
-                handlerEnds_[s] = pending(r);
+                handlerEnds_[s] = restored(r);
             }
         }
         a.end();
@@ -156,7 +182,10 @@ namespace bozo::libs
         a.begin("pad");
         for (auto &port : pad.ports)
             for (auto &slot : port)
+            {
                 pod(a, slot);
+                flags(a, slot.open, slot.analog, slot.locked, slot.pressureMode, slot.busy);
+            }
         fields(a, pad.initialized, pad.reads, pad.socketReads, pad.multitap, pad.multitapAttached);
         // A state written before libpad2's sockets were saved (67c5867) ends here: no socket is open.
         if (a.loading() && a.sectionLeft() == 0)
@@ -173,6 +202,8 @@ namespace bozo::libs
             c.serialize(a);
         fields(a, mc.formatted, mc.slotMask, mc.date, mc.known, mc.unformatted, mc.pending, mc.function, mc.result,
                mc.files, mc.nextDescriptor, mc.currentDirectory, mc.directoryCursor);
+        for (const auto &[descriptor, file] : mc.files) // sceMcSeek's range: a write grows the file to its position
+            require(a, file.position <= 0x7FFFFFFFu, "a memory card file's position out of range");
         // Cards kept in a host folder stay the folder's, as a console's memory card is not part of a save state: a
         // state loaded takes them back from the folder (else the state's card, its host folder unknown, kept the
         // game's saves in memory only and lost them). Cards in memory (no folder) are the state's.
@@ -196,6 +227,8 @@ namespace bozo::libs
                cd.callbackStack, cd.callbackConfigured, cd.ringSectors, cd.banks, cd.iopBuffer, cd.streaming,
                cd.streamLbn, cd.delivered, cd.produced, cd.producedAt, cd.paused, cd.pendingSectors, cd.pendingBuffer,
                cd.pendingError);
+        // A stream read's rest goes to the guest's memory at once: never more than that holds.
+        require(a, cd.pendingSectors <= kRamSize / kSectorBytes, "a disc stream read larger than the memory");
         // A state written before CdState::seekTime ends here: the drive is at the disc's start.
         if (a.loading() && a.sectionLeft() == 0)
             cd.head = 0;
@@ -205,10 +238,16 @@ namespace bozo::libs
 
         a.begin("vu0");
         fields(a, vu0.image, vu0.hierarchyHigh);
+        require(a, vu0.image <= Vu0Image::TwoD, "an unknown VU0 program image");
         a.end();
 
         a.begin("io");
         pod(a, io);
+        flags(a, io.t0Rebase, io.ipuDemand, io.hostAccess, io.pcrWritten);
+        for (auto &channel : io.channels)
+            flags(a, channel.running);
+        for (bool &completed : io.nativeCompleted)
+            flags(a, completed);
         a.end();
 
         a.begin("mpeg");
@@ -247,6 +286,11 @@ namespace bozo::libs
             std::fill(std::begin(m.strChannels), std::end(m.strChannels), 0u);
         else
             fields(a, m.strChannels);
+        // Places in the streams kept: in them, and in order (each coded picture runs from a cut to the next).
+        require(a, !m.ring || m.ringSize, "a movie's ring without a size");
+        require(a, m.scanned <= m.es.size() && m.sent <= m.cuts.size() && std::is_sorted(m.cuts.begin(), m.cuts.end()) &&
+                    (m.cuts.empty() || m.cuts.back() <= m.es.size()),
+                "a movie's place past its data");
         a.end();
 
         a.begin("sif");
@@ -285,6 +329,10 @@ namespace bozo::libs
         TimerState &t = timers;
         fields(a, t.counters, t.alarms, t.used, t.serial, t.initialized, t.prescale, t.systemRunning, t.systemStart,
                t.systemStopped, t.inHandler, t.delays);
+        for (const TimerState::Counter &c : t.counters)
+            require(a, c.alarm >= -1 && c.alarm < static_cast<int32_t>(TimerState::kAlarms), "an alarm that is not there");
+        for (const int32_t slot : t.alarms)
+            require(a, slot >= -1 && slot < static_cast<int32_t>(TimerState::kCounters), "a timer that is not there");
         a.end();
         a.end();
         if (a.loading())

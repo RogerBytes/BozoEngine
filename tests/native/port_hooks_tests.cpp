@@ -165,6 +165,27 @@ int main()
             bozo::state::Archive file(saved.data());
             libs.serialize(file);
             expect(libs.unsaveable().empty(), "a load drops it");
+
+            // A handler whose end belongs to a timer that is not there: the load refuses the state.
+            for (const uint32_t slot : {127u, 128u})
+            {
+                libs.queueHandler(bozo::ee::QueuedHandler{}, bozo::libs::Resume{bozo::libs::kResumeTimerHandlerEnd, {slot, 0, 0}});
+                bozo::state::Archive with;
+                libs.serialize(with);
+                bozo::state::Archive reading(with.data());
+                bool loaded = true;
+                try
+                {
+                    libs.serialize(reading);
+                }
+                catch (const bozo::state::Error &)
+                {
+                    loaded = false;
+                }
+                expect(loaded == (slot == 127u), "a timer's handler end: its timer exists");
+                bozo::state::Archive back(saved.data());
+                libs.serialize(back);
+            }
         }
 
         const int16_t frames[4] = {100, -100, 200, -200};

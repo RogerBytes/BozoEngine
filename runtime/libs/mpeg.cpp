@@ -331,11 +331,13 @@ namespace bozo::libs
                     break;
                 if (id == 0xBD || (id >= 0xC0 && id <= 0xEF))
                 {
-                    const uint8_t flags = p[i + 7];
-                    const size_t payload = 9 + p[i + 8];
-                    const int64_t pts = (flags & 0x80) ? timestamp(&p[i + 9]) : -1;
-                    const int64_t dts = (flags & 0x40) ? timestamp(&p[i + 14]) : -1;
-                    packet(l, g, s, s.pendingAt + i, id, payload, total - payload, pts, dts);
+                    // A packet too short for the header it declares carries nothing; a time stamp lies in the header.
+                    const uint8_t flags = total >= 9 ? p[i + 7] : 0;
+                    const size_t payload = total >= 9 ? 9 + p[i + 8] : total;
+                    const int64_t pts = (flags & 0x80) && total >= 14 ? timestamp(&p[i + 9]) : -1;
+                    const int64_t dts = (flags & 0x40) && total >= 19 ? timestamp(&p[i + 14]) : -1;
+                    if (total >= 9 && payload <= total)
+                        packet(l, g, s, s.pendingAt + i, id, payload, total - payload, pts, dts);
                 }
                 i += total;
                 if (l.mpegOptions.sdkDemux && !s.callbacksDue.empty())

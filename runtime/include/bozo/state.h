@@ -2,6 +2,10 @@
 // Save states: one archive that writes or reads the runtime's whole state at a dispatcher safe point (no guest code on
 // the host stack: every thread's registers are in its kernel frame). One function per component walks its fields in a
 // fixed order for both directions; a file is a header, then named sections whose sizes are checked as they are read.
+//
+// A file is not trusted: it may be damaged, made by somebody else, or sent by the other player of a netplay session.
+// Reading never goes outside it, and each component refuses (Error) a value it would later use as a host index, size,
+// divisor or path without a check of its own. What only the guest sees (its memory, its registers) is the file's.
 #pragma once
 
 #include <array>
@@ -58,6 +62,8 @@ namespace bozo::state
         {
             return loading_ && !open_.empty() && pos_ < open_.back().second ? open_.back().second - pos_ : 0;
         }
+        // Reading: the bytes left to read before the end of the open section (of the file when none is open).
+        size_t left() const { return (open_.empty() ? data_.size() : open_.back().second) - pos_; }
         void rewind(const Mark &m)
         {
             pos_ = m.pos;
@@ -119,6 +125,19 @@ namespace bozo::state
     void writeFile(const std::string &path, const std::string &game, const Archive &a);
     Archive readFile(const std::string &path, const std::string &game);
 
+    // What a reader checks of the values it took: a false `ok` refuses the state.
+    inline void require(bool ok, const char *what)
+    {
+        if (!ok)
+            throw Error(std::string("save state: ") + what);
+    }
+    // In a walk that goes both ways: when it reads.
+    inline void require(const Archive &a, bool ok, const char *what)
+    {
+        if (a.loading())
+            require(ok, what);
+    }
+
     // ---- Field walkers ----------------------------------------------------------------------------------------------
     // Scalars and enums as their bytes; containers as a count then their elements; every other type by an io() found
     // by argument-dependent lookup in its own namespace.
@@ -140,12 +159,25 @@ namespace bozo::state
         static_assert(std::is_trivially_copyable_v<T>);
         a.raw(&v, sizeof v);
     }
+    // A bool read inside a pod: any byte but 0 is true (a bool holding another value than 0 or 1 is undefined).
+    template <class... B> void flags(Archive &a, B &...v)
+    {
+        static_assert((std::is_same_v<B, bool> && ...));
+        if (a.loading())
+            ((v = [&] {
+                 unsigned char b;
+                 std::memcpy(&b, &v, 1);
+                 return b != 0;
+             }()),
+             ...);
+    }
 
     inline uint64_t count(Archive &a, size_t n)
     {
         uint64_t c = n;
         a.raw(&c, sizeof c);
-        if (a.loading() && c > (1ull << 32))
+        // Every element takes at least a byte: more of them than bytes left is refused before anything is allocated.
+        if (a.loading() && c > a.left())
             throw Error("save state: a container count is out of range");
         return c;
     }
@@ -171,7 +203,7 @@ namespace bozo::state
 
     template <class T, size_t N> void io(Archive &a, T (&v)[N])
     {
-        if constexpr (std::is_arithmetic_v<T>)
+        if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
             a.raw(v, sizeof v);
         else
             for (auto &e : v)
@@ -179,7 +211,7 @@ namespace bozo::state
     }
     template <class T, size_t N> void io(Archive &a, std::array<T, N> &v)
     {
-        if constexpr (std::is_arithmetic_v<T>)
+        if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
             a.raw(v.data(), sizeof(T) * N);
         else
             for (auto &e : v)

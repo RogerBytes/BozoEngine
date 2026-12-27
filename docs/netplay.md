@@ -108,7 +108,8 @@ the host give it again (`Session::Delivery::Restart`). The host leaving ends the
 session for everyone; the last guest leaving ends it as with two players (the frames whose inputs arrived still play).
 Packets of an older epoch are ignored. A machine that cannot save or load at a safe point (a movie is playing) plays on and
 asks again at every safe point, for as long as it takes. The state is the whole save state of `docs/save-states.md`, so
-it works for a guest that has only just started its process (a state loads in a new process).
+it works for a guest that has only just started its process (a state loads in a new process), and it is read as an
+untrusted file is ("A file is not trusted" there).
 
 Start a session **before** the game's player selection: the second player's pad exists from the epoch's start, a game
 that already decided "one player" does not look again.

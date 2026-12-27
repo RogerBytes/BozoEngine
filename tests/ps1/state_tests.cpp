@@ -3,17 +3,20 @@
 //
 // PS1 save states (runtime.cpp, docs/ps1-target.md "Save states") on a lifted test program (tests/ps1/state_case.py)
 // from a one-file disc, three calls deep in a VSync with a tail jump between. run() runs once a process, so ctest runs
-// this three times, in order:
+// this in order:
 //   save   DIR  40 VBlanks; a state saved at VBlank 10; each VBlank's words recorded into DIR/record.txt
 //   load   DIR  the run starts from that state without frame logging: the VBlanks after it as recorded
 //   reload DIR  a load asked at VBlank 25 (after one of a missing file, at 20, which fails and changes nothing): the
 //               run goes back to the state and the VBlanks after it are again as recorded
+//   refuse-SECTION DIR  the state with a value of that section changed to one the runtime cannot have: not loaded
 #include "bozo/ps1/ps1.h"
 #include "bozo/ps1/recomp.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
@@ -51,10 +54,11 @@ int main(int argc, char **argv)
 {
     if (argc != 3)
     {
-        std::fprintf(stderr, "usage: bozo-ps1-state-tests save|load|reload DIR\n");
+        std::fprintf(stderr, "usage: bozo-ps1-state-tests save|load|reload|refuse-SECTION DIR\n");
         return 2;
     }
     const std::string mode = argv[1], dir = argv[2];
+    const std::string refuse = mode.rfind("refuse-", 0) == 0 ? mode.substr(7) : "";
     const std::string state = dir + "/case.state", recordPath = dir + "/state_record.txt";
     bozo::ps1::Program program;
     program.table = s_table;
@@ -108,6 +112,25 @@ int main(int argc, char **argv)
             });
     };
     if (mode == "load") options.loadState = state;
+    if (!refuse.empty())
+    {
+        std::ifstream in(state, std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(in)), {});
+        const size_t name = bytes.find(std::string(1, (char)refuse.size()) + std::string(7, '\0') + refuse);
+        const size_t at = name + 8 + refuse.size() + 8; // the section's first field
+        check(name != std::string::npos, "the section in the state");
+        if (name == std::string::npos) return 1;
+        const auto put = [&](size_t offset, uint32_t v) { std::memcpy(&bytes[at + offset], &v, 4); };
+        if (refuse == "gpu") put(1024 * 512 * 2 + 4, 200); // the texture window's mask, after picture memory and the page
+        else if (refuse == "memcard") bytes[at] = 1, put(1, 5); // a file open in the sixth slot
+        else if (refuse == "runtime") put(0, 5000);             // the calls to enter again
+        options.loadState = dir + "/" + refuse + ".state";
+        std::ofstream(options.loadState, std::ios::binary) << bytes;
+        const int refused = bozo::ps1::run(program, options);
+        check(refused == 9 && seen.empty(), "the run does not start from it");
+        if (failures == 0) std::printf("ps1 save states (%s): refused\n", mode.c_str());
+        return failures == 0 ? 0 : 1;
+    }
 
     const int code = bozo::ps1::run(program, options);
     check(code == 0, "the run stops as asked");

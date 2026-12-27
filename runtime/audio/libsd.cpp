@@ -421,7 +421,7 @@ namespace bozo::audio
         default:
         {
             const uint32_t at = iop & 0x1FFFFFu;
-            if (at + size > m_host.iopRamBytes() || size < 1024u)
+            if (uint64_t{at} + size > m_host.iopRamBytes() || size < 1024u)
                 return 0xFFFFFFFFu;
             const uint32_t offset = (mode & 3u) == 3u && start >= iop ? start - iop : 0u;
             m_state.blockBuffer[channel] = iop;

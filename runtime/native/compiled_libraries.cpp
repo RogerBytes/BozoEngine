@@ -43,7 +43,8 @@ namespace bozo::native::irx
     struct CompiledLibraries::Impl : audio::LibsdHost
     {
         libs::Libraries &libraries;
-        std::vector<uint8_t> memory = std::vector<uint8_t>(0x200000);
+        static constexpr uint32_t kMemoryBytes = 0x200000;
+        std::vector<uint8_t> memory = std::vector<uint8_t>(kMemoryBytes);
         uint32_t heapStart;
         libs::Heap heap;
         audio::Mixer mixer;
@@ -2439,7 +2440,9 @@ namespace bozo::native::irx
                p.discRequestSerial, p.discRequests, p.discError, p.discCallback, p.discCallbackGp,
                p.completedFrames, p.frameListenerSerial, p.commandBuffer, p.commandCapacity, p.commandSerial,
                p.nextSema, p.nextEventFlag);
+        state::require(a, p.memory.size() == Impl::kMemoryBytes, "the IOP's memory has another size");
         p.heap.serialize(a);
+        state::require(a, p.heap.blocksWithin(Impl::kMemoryBytes), "an IOP heap block outside its memory");
         // Tasks
         uint64_t n = state::count(a, p.tasks.size());
         auto task = [&](Impl::Task &t) {
@@ -2492,6 +2495,7 @@ namespace bozo::native::irx
         each(p.timers, [&](Impl::Timer &t) {
             fields(a, t.compare, t.mode, t.cause, t.rate, t.prescale, t.due, t.configured, t.direct, t.alarm, t.revision);
             interrupt(t.handler);
+            state::require(a, t.rate != 0 && t.prescale != 0, "an IOP timer that does not count"); // its divisors
         });
         each(p.frameListeners, [&](Impl::FrameListener &f) {
             interrupt(f.callback);
@@ -2500,6 +2504,16 @@ namespace bozo::native::irx
         each(p.commandHandlers, interrupt);
         each(p.semas, [&](Impl::Sema &s) { fields(a, s.count, s.initial, s.max, s.attr, s.option, s.waiting); });
         each(p.eventFlags, [&](Impl::EventFlag &f) { fields(a, f.attr, f.option, f.initial, f.bits, f.waiting); });
+        if (a.loading())
+        {
+            const auto waiters = [&](const auto &objects) {
+                for (const auto &[id, object] : objects)
+                    for (const int32_t waiting : object.waiting)
+                        state::require(a, p.tasks.contains(waiting), "an IOP task that does not exist waits");
+            };
+            waiters(p.semas);
+            waiters(p.eventFlags);
+        }
         n = state::count(a, p.events.size());
         if (a.loading())
             p.events.resize(n);

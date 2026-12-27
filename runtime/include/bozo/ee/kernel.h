@@ -418,6 +418,7 @@ namespace bozo::ee
         std::array<std::deque<int32_t>, kPriorities> ready_;
         uint64_t readyMask_[2] = {0, 0}; // bit p: ready_[p] not empty (kept by noteQueue after every change)
         void noteQueue(uint32_t p);
+        void checkLoaded(); // after a load: state::Error when the state cannot be the kernel's
         int32_t running_ = 0;
         bool switchRequested_ = false;
         uint64_t picks_ = 0; // a rotation of the running thread's queue: the next transfer gives way
