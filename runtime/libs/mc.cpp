@@ -608,9 +608,15 @@ namespace bozo::libs
     std::vector<std::string> McCard::list(const std::string &directory) const
     {
         std::vector<std::pair<uint64_t, std::string>> found;
-        for (const auto &[path, e] : entries_)
-            if (parentOf(path) == directory)
+        const std::string prefix = directory.empty() ? std::string() : directory + "/";
+        auto it = directory.empty() ? entries_.begin() : entries_.lower_bound(prefix);
+        for (; it != entries_.end() && it->first.starts_with(prefix); ++it)
+        {
+            const auto &[path, e] = *it;
+            const size_t slash = path.rfind('/');
+            if ((slash == std::string::npos ? 0 : slash) == directory.size())
                 found.emplace_back(e.order, path);
+        }
         std::sort(found.begin(), found.end());
         std::vector<std::string> out;
         for (auto &f : found)
