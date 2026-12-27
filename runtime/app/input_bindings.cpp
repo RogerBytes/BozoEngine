@@ -153,6 +153,20 @@ namespace bozo::app::input
 
         std::mutex g_mutex;
         std::atomic<float> g_stickDeadZone{0.1f};
+        // setTriggerCurve's, by player and PS2 button (g_mutex).
+        struct ButtonCurve
+        {
+            bool set = false;
+            TriggerCurve curve;
+        };
+        ButtonCurve g_triggerCurves[kPlayers][16];
+        // Whether a binding is one of a gamepad's analog triggers (by its axis or by its button name).
+        bool isAnalogTrigger(const Binding &binding)
+        {
+            return (binding.source == Source::GamepadAxis && isTrigger(binding.code)) ||
+                   (binding.source == Source::GamepadButton &&
+                    (binding.code == kLeftTriggerButton || binding.code == kRightTriggerButton));
+        }
         Config g_config;
         bool g_loaded = false;
         struct SettingsHold
@@ -413,6 +427,32 @@ namespace bozo::app::input
     void setStickDeadZone(float fraction) { g_stickDeadZone.store(std::clamp(fraction, 0.0f, 0.5f), std::memory_order_relaxed); }
     float stickDeadZone() { return g_stickDeadZone.load(std::memory_order_relaxed); }
 
+    uint8_t triggerPressure(const TriggerCurve &curve, float travel)
+    {
+        if (!(travel >= curve.from) || travel <= 0.0f)
+            return 0;
+        const float t = curve.to > curve.from ? std::min((travel - curve.from) / (curve.to - curve.from), 1.0f) : 1.0f;
+        const float low = curve.low, high = curve.high;
+        return static_cast<uint8_t>(std::lround(low + (high - low) * t));
+    }
+
+    void setTriggerCurve(int player, uint16_t buttons, const TriggerCurve &curve)
+    {
+        player = std::clamp(player, 0, kPlayers - 1);
+        std::lock_guard<std::mutex> lock(g_mutex);
+        for (int button = 0; button < 16; ++button)
+            if (kButtonBits[button] & buttons)
+                g_triggerCurves[player][button] = {true, curve};
+    }
+
+    void clearTriggerCurves(int player)
+    {
+        player = std::clamp(player, 0, kPlayers - 1);
+        std::lock_guard<std::mutex> lock(g_mutex);
+        for (ButtonCurve &c : g_triggerCurves[player])
+            c = ButtonCurve{};
+    }
+
     namespace
     {
         std::atomic<uint64_t> g_rumbleTest[kPlayers] = {};
@@ -501,6 +541,7 @@ namespace bozo::app::input
     {
         player = std::clamp(player, 0, kPlayers - 1);
         float value[ActionCount] = {};
+        int16_t curved[16] = {}; // a button's pressure by its trigger curve (-1: it has none)
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             ensureLoaded();
@@ -509,7 +550,21 @@ namespace bozo::app::input
             const Profile &profile = g_config.players[player];
             for (int action = 0; action < ActionCount; ++action)
                 for (const Binding &binding : profile.actions[action])
-                    value[action] = std::max(value[action], strength(binding, devices, gamepad));
+                {
+                    const float s = strength(binding, devices, gamepad);
+                    value[action] = std::max(value[action], s);
+                    if (action < 16 && g_triggerCurves[player][action].set)
+                    {
+                        // A trigger by its curve; anything else as without one (its strength once past half way).
+                        const uint8_t p = isAnalogTrigger(binding) ? triggerPressure(g_triggerCurves[player][action].curve, s)
+                                          : s > 0.5f ? static_cast<uint8_t>(std::lround(255.0f * std::min(s, 1.0f)))
+                                                     : uint8_t{0};
+                        curved[action] = static_cast<int16_t>(std::max<int>(curved[action], p));
+                    }
+                }
+            for (int button = 0; button < 16; ++button)
+                if (!g_triggerCurves[player][button].set)
+                    curved[button] = -1;
         }
         libs::PadInputState state;
         for (int button = 0; button < 16; ++button)
@@ -525,10 +580,14 @@ namespace bozo::app::input
         state.rx = stick(RightStickLeft, RightStickRight);
         state.ry = stick(RightStickUp, RightStickDown);
         // A pressed button's pressure is how far its binding is pushed: full for keys and digital buttons, the travel
-        // of an analog trigger bound to it.
+        // of an analog trigger bound to it (or what the button's trigger curve makes of it, from the curve's start).
         for (int i = 0; i < 12; ++i)
             for (int button = 0; button < 16; ++button)
-                if (kButtonBits[button] == libs::kPadPressureOrder[i] && (state.buttons & kButtonBits[button]))
+                if (kButtonBits[button] != libs::kPadPressureOrder[i])
+                    continue;
+                else if (curved[button] >= 0)
+                    state.pressure[static_cast<size_t>(i)] = static_cast<uint8_t>(curved[button]);
+                else if (state.buttons & kButtonBits[button])
                     state.pressure[static_cast<size_t>(i)] = static_cast<uint8_t>(std::lround(255.0f * std::min(value[button], 1.0f)));
         // PS2X_INPUT_LOG=1: each change of a player's buttons.
         static const bool log = std::getenv("PS2X_INPUT_LOG") != nullptr;

@@ -22,10 +22,11 @@ namespace bozo::libs
         kPadTriangle = 1u << 12, kPadCircle = 1u << 13, kPadCross = 1u << 14, kPadSquare = 1u << 15,
     };
 
-    // The pressure bytes' order in the pad data, as the reference fills it: right, left, up, down, triangle, circle,
-    // cross, square, L1, L2, R1, R2.
+    // The pressure bytes' order in the pad data, the DualShock 2's: right, left, up, down, triangle, circle, cross,
+    // square, L1, R1, L2, R2. (The reference put L2 before R1; MotoGP 4's layout tables pair byte 17 with R1's button,
+    // 18 with L2's and 19 with R2's: libraries.md section 6.)
     constexpr uint16_t kPadPressureOrder[12] = {kPadRight, kPadLeft, kPadUp,   kPadDown, kPadTriangle, kPadCircle,
-                                                kPadCross, kPadSquare, kPadL1, kPadL2,   kPadR1,       kPadR2};
+                                                kPadCross, kPadSquare, kPadL1, kPadR1,   kPadL2,       kPadR2};
 
     // What a player's controller reports at one read.
     struct PadInputState

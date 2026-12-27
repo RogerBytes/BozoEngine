@@ -629,6 +629,14 @@ static void padCalls()
     eq("the padman version libpad asks for", m.call("scePadGetModVersion", {}) >> 8, 4);
     eq("no combinations", m.call("scePadInfoComb", {0, 0, 0xFFFFFFFFu, 0}), 0);
     eq("warning level", m.call("scePadSetWarningLevel", {1}), 0);
+    {
+        // The twelve pressures' places (bytes 8-19), the DualShock 2's: the shoulders L1, R1, L2, R2.
+        const uint16_t order[12] = {bozo::libs::kPadRight,    bozo::libs::kPadLeft,   bozo::libs::kPadUp,    bozo::libs::kPadDown,
+                                    bozo::libs::kPadTriangle, bozo::libs::kPadCircle, bozo::libs::kPadCross, bozo::libs::kPadSquare,
+                                    bozo::libs::kPadL1,       bozo::libs::kPadR1,     bozo::libs::kPadL2,    bozo::libs::kPadR2};
+        for (int i = 0; i < 12; ++i)
+            eq("pressure place", bozo::libs::kPadPressureOrder[i], order[i]);
+    }
     eq("vref", m.call("scePadSetVrefParam", {0, 0, 0x100100}), 1);
     eq("second init", m.call("scePadInit2", {0}), 1);
 
