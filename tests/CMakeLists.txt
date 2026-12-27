@@ -720,6 +720,14 @@ add_test(NAME state COMMAND bozo-state-tests)
 # The PS1 target (docs/ps1-target.md section 6), with BOZO_PS1: libgpu's driver natives over the soft backend, and the
 # lifter on a hand-assembled program, its C++ compiled and run.
 if(BOZO_PS1)
+  add_executable(bozo-ps1-bios-memory-tests ps1/bios_memory_tests.cpp)
+  target_link_libraries(bozo-ps1-bios-memory-tests PRIVATE bozo_ps1)
+  if(MINGW)
+    target_link_options(bozo-ps1-bios-memory-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_bios_memory COMMAND bozo-ps1-bios-memory-tests)
+  set_tests_properties(ps1_bios_memory PROPERTIES TIMEOUT 10 FAIL_REGULAR_EXPRESSION "FAIL:"
+    PASS_REGULAR_EXPRESSION "watch: store8 a0210004 <- 00000022, was 00000011")
   add_executable(bozo-ps1-libgpu-tests ps1/libgpu_tests.cpp)
   target_link_libraries(bozo-ps1-libgpu-tests PRIVATE bozo_ps1)
   if(MINGW)
@@ -859,6 +867,15 @@ if(MINGW)
 endif()
 add_test(NAME net COMMAND bozo-net-tests)
 set_tests_properties(net PROPERTIES TIMEOUT 120)
+
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(bozo-executable-hash-tests net/executable_hash_tests.cpp)
+  target_link_libraries(bozo-executable-hash-tests PRIVATE bozo_netplay)
+  if(MINGW)
+    target_link_options(bozo-executable-hash-tests PRIVATE -static)
+  endif()
+  add_test(NAME net_executable_hash COMMAND bozo-executable-hash-tests)
+endif()
 
 # Online co-op end to end: two headless instances of a tiny test program (net/loopback_fixture.py, recompiled here) on the
 # free host, one hosting and one joining over UDP on 127.0.0.1, each fed its own scripted pad, must end on identical EE RAM;

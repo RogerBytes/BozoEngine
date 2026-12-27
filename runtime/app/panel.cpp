@@ -1308,7 +1308,24 @@ namespace bozo::app
                         edited.widescreen16x10 = shape == tallAt;
                 }
             }
-            if (ultra)
+            if (video::hudShapesOffered())
+            {
+                // The shapes the picture has room for, by their ratios; its own: the screen's edges. None without widescreen.
+                const std::vector<int> choices = video::hudShapes(edited);
+                std::vector<const char *> names;
+                int at = 0;
+                for (const int choice : choices)
+                {
+                    if (choice == video::hudShape(edited))
+                        at = int(names.size());
+                    names.push_back(video::hudShapeName(choice));
+                }
+                if (!names.empty() &&
+                    ui::choiceRow("HUD", "The shape the HUD keeps within, in the middle of the picture. The picture's own shape: at the screen's edges.",
+                                  &at, names.data(), int(names.size())))
+                    video::setHudShape(edited, choices[size_t(at)]);
+            }
+            else if (ultra)
             {
                 static const char *kPlaces[] = {"Screen edges", "16:9"};
                 int place = edited.widescreenHud16x9 ? 1 : 0;
