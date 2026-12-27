@@ -555,8 +555,9 @@ void nativeCardStaysInItsFolder() {
 // The libraries' saved state with values a load must refuse: indexes, places and sizes used later without a look.
 void tamperedLibraries() {
     using bozo::libs::Libraries;
-    const auto loads=[](const std::vector<uint8_t> &data) {
-        Machine to;bozo::state::Archive a(data);
+    Machine to; // each load replaces what the last one left
+    const auto loads=[&](const std::vector<uint8_t> &data) {
+        bozo::state::Archive a(data);
         try{to.libs.serialize(a);}catch(const bozo::state::Error &){return 0;}
         return 1;
     };
@@ -676,7 +677,7 @@ void tamperedSounds() {
         if(at==saved.data().end())continue;
         std::memcpy(&size,&saved.data()[begin-8],8);
         size_t n=0,loaded=0;
-        for(size_t i=0;i+4<=size;i+=step?std::strtoul(step,nullptr,10):std::max<size_t>(4,size/60/4*4+4),++n) {
+        for(size_t i=0;i+4<=size;i+=step?std::strtoul(step,nullptr,10):std::max<size_t>(4,size/120/4*4+4),++n) {
             std::vector<uint8_t> file=saved.data();
             std::memcpy(&file[begin+i],&values[n%std::size(values)],4);
             loaded+=loads(file);
