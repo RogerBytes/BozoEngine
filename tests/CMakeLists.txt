@@ -30,6 +30,21 @@ endif()
 
 add_test(NAME instructions COMMAND bozo-instr-tests)
 
+# The same cases as fast code (recompiler/fastcode): every shape's piece against what each case expects.
+if(BOZO_FAST_CODE_WORKS)
+  set(BOZO_FAST_CODE ON)
+  bozo_add_game_code(bozo_instr_fast ${gen_dir}/instr_000.cpp ${gen_dir}/instr_table.cpp)
+  target_link_libraries(bozo_instr_fast PRIVATE bozo_runtime_headers)
+  target_compile_options(bozo_instr_fast PRIVATE -w)
+  add_executable(bozo-instr-fast-tests instr/run_main.cpp instr/cases.cpp support/stub_runtime.cpp)
+  target_include_directories(bozo-instr-fast-tests PRIVATE instr support ${gen_dir})
+  target_link_libraries(bozo-instr-fast-tests PRIVATE bozo_instr_fast bozo_runtime_headers)
+  if(MINGW)
+    target_link_options(bozo-instr-fast-tests PRIVATE -static)
+  endif()
+  add_test(NAME instructions_fast COMMAND bozo-instr-fast-tests)
+endif()
+
 # Optional: with -DBOZO_TEST_ELF=<a game's executable> (never part of the repository), check that every word of its
 # code decodes.
 if(BOZO_TEST_ELF)
