@@ -17,6 +17,8 @@ taken out. For each game:
 3. `main.cpp` lays each function out: its statements' pieces one after the other, their operands filled in.
 4. `object.cpp` writes the object file, with what an exception needs to pass (COFF on Windows, ELF on Linux).
 
+A shape is also refused when the compiler gives an error on it: the build goes on without it (`refused.txt` says why).
+
 The compiler still gets `rest.cpp`: the function tables, any function with a refused shape, and the busy functions.
 
 The pieces are made from the headers at build time. An instruction the engine changes or adds needs nothing here.
@@ -37,8 +39,9 @@ x86-64.
 ## Speed of the game
 
 A statement's piece reads its registers from the context and writes them back; the compiler keeps values in the PC's
-registers over many statements. Pieces are therefore slower. How much it matters depends on the game: in
-Amplitude the recompiled code is 12% of the program's work and takes about 1.4 times as long as pieces.
+registers over many statements. The recompiled code is therefore slower, about 1.4 times in Amplitude, where it is 12%
+of the program's work. Three runs of a 9,000-frame song could not tell the two builds apart (70 to 75 s of processor
+time with the compiler, 66 to 73 s with pieces). A game that spends more of its time in recompiled code may show it.
 
 `BUSY` (optional) names a file listing the functions the game spends its time in, one address or name per line; the
 compiler makes those. Take them from a profile (`bozo/app/profiler.h`) of the scenes that cost the most.

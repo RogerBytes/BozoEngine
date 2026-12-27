@@ -15,6 +15,7 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <thread>
 
@@ -121,9 +122,11 @@ template <typename T> static inline __attribute__((always_inline)) T &pieceRegis
 #define recursed frame.recursed
 #define PIECE(n) static __attribute__((used)) void bozo_piece_##n()
 // The four registers are reserved for all of this file (-ffixed): a piece finds its values there.
-#define BEGIN register uint8_t *in_rdram asm("r12"); register R5900Context *in_ctx asm("rbx"); register Runtime *in_rt asm("r13"); register char *piece_frame asm("rbp"); \
-    asm("" : "=r"(in_rdram), "=r"(in_ctx), "=r"(in_rt), "=r"(piece_frame)); \
-    uint8_t *const rdram = in_rdram; R5900Context *const __restrict ctx = in_ctx; Runtime *const rt = in_rt; (void)rdram, (void)ctx, (void)rt, (void)piece_frame;
+#define BEGIN register uint8_t *in_rdram asm("r12"); register R5900Context *in_ctx asm("rbx"); register Runtime *in_rt asm("r13"); \
+    asm("" : "=r"(in_rdram), "=r"(in_ctx), "=r"(in_rt)); \
+    uint8_t *const rdram = in_rdram; R5900Context *const __restrict ctx = in_ctx; Runtime *const rt = in_rt; (void)rdram, (void)ctx, (void)rt;
+// Only for the pieces that use the locals: GCC may refuse rbp to one it gives a frame of its own.
+#define LOCALS register char *piece_frame asm("rbp"); asm("" : "=r"(piece_frame));
 extern "C" {
 void bozo_piece_next();
 void bozo_piece_taken();
@@ -149,18 +152,23 @@ void bozo_piece_callee(uint8_t *, R5900Context *, Runtime *);
             return f;
         }
 
-        string source(const std::vector<string> &shapes, unsigned set, unsigned part, unsigned parts)
+        string source(const std::vector<string> &shapes, unsigned set, unsigned part, unsigned parts, const std::set<size_t> &refused)
         {
             string s = kBefore;
             for (size_t k = part; k < shapes.size(); k += parts)
             {
+                if (refused.count(k))
+                    continue;
                 string body = withSamples(shapes[k], set);
                 // the condition that ends a piece
                 const size_t last = body.rfind('\n') == body.npos ? 0 : body.rfind('\n') + 1;
                 const bool branch = body.compare(last, 4, "if (") == 0 && body.back() == ')';
                 for (size_t c = 0; (c = body.find("CALLEE(", c)) != body.npos;)
                     body.replace(c, 6, "bozo_piece_callee");
-                s += std::format("PIECE({}) {{ BEGIN {} bozo_piece_{}(); }}\n", k, body, branch ? "taken(); else bozo_piece_next" : "next");
+                bool locals = false;
+                for (const char *name : {"frame", "target", "entryRa", "innerDepth", "recursed"})
+                    locals |= body.find(name) != body.npos;
+                s += std::format("PIECE({}) {{ BEGIN {}{} bozo_piece_{}(); }}\n", k, locals ? "LOCALS " : "", body, branch ? "taken(); else bozo_piece_next" : "next");
             }
             return s + "}\n";
         }
@@ -175,6 +183,7 @@ void bozo_piece_callee(uint8_t *, R5900Context *, Runtime *);
         {
             PieceSet &set;
             const std::vector<string> &shapes;
+            const std::set<size_t> &refused;
             std::unordered_map<string, uint32_t> symbolIndex{};
 
             void refuse(size_t k, const string &why) { set.refusals += why + ": " + shapes[k] + "\n"; }
@@ -200,6 +209,11 @@ void bozo_piece_callee(uint8_t *, R5900Context *, Runtime *);
                 std::map<int, uint32_t> constants; // section of `a` -> its place in set.constants
                 for (size_t k = part; k < shapes.size(); k += parts)
                 {
+                    if (refused.count(k))
+                    {
+                        refuse(k, "the compiler refused it");
+                        continue;
+                    }
                     const string name = std::format("bozo_piece_{}", k);
                     if (!inA.count(name) || !inB.count(name))
                         throw std::runtime_error("the compiler left out " + name);
@@ -256,6 +270,12 @@ void bozo_piece_callee(uint8_t *, R5900Context *, Runtime *);
                         return refuse(k, "a call to a function of its own (" + s.name + ")");
                     p.references.push_back(ref);
                 }
+                // A piece with a frame of its own in rbp gives it back at its end, but a stop thrown from a call inside it
+                // would be passed on with the wrong one.
+                if (!p.references.empty() && (x.find("\x48\x89\xe5") != x.npos || x.find("\x48\x8d\x6c\x24") != x.npos))
+                    for (const Piece::Reference &r : p.references)
+                        if (r.link == Piece::Link::Symbol || r.link == Piece::Link::Callee)
+                            return refuse(k, "a frame of its own around a call");
                 std::set<unsigned> used;
                 for (uint32_t at = 0; at < x.size(); ++at)
                 {
@@ -303,8 +323,10 @@ void bozo_piece_callee(uint8_t *, R5900Context *, Runtime *);
             }
         };
 
-        void run(const CompilerOptions &options, const std::vector<string> &names)
+        // Compiles the sources. The shapes the compiler refuses, if any: none of the objects is any use then.
+        std::set<size_t> run(const CompilerOptions &options, const std::vector<string> &names)
         {
+            putenv(const_cast<char *>("LC_ALL=C")); // its messages are read below
             // GCC's own programs look for their libraries on the PATH, beside it.
             if (const char *path = std::getenv("PATH"); kWindows && path)
             {
@@ -325,15 +347,42 @@ void bozo_piece_callee(uint8_t *, R5900Context *, Runtime *);
                             all += '"' + f + "\"\n";
                         return all + std::format("-c\n\"{0}.cpp\"\n-o\n\"{0}.o\"\n", base);
                     }();
-                    string command = std::format("\"{}\" \"@{}.rsp\"", options.compiler, base);
+                    string command = std::format("\"{}\" \"@{}.rsp\" 2> \"{}.log\"", options.compiler, base, base);
                     if (kWindows)
                         command = '"' + command + '"'; // cmd takes the outer quotes away
                     results[k] = std::system(command.c_str());
                 });
             threads.clear();
+            std::set<size_t> refused;
+            size_t failed = names.size();
             for (size_t k = 0; k < names.size(); ++k)
-                if (results[k])
-                    throw std::runtime_error("the compiler failed on " + options.directory + "/" + names[k] + ".cpp");
+            {
+                if (!results[k])
+                    continue;
+                // "<file>.cpp:<line>:<column>: error: ...", each piece being a line: "PIECE(<shape>) ..."
+                const string log = slurp(options.directory + "/" + names[k] + ".log"), text = slurp(options.directory + "/" + names[k] + ".cpp");
+                std::vector<string> lines;
+                std::istringstream in(text);
+                for (string l; std::getline(in, l);)
+                    lines.push_back(l);
+                const size_t before = refused.size();
+                std::istringstream messages(log);
+                for (string l; std::getline(messages, l);)
+                {
+                    const string file = names[k] + ".cpp:";
+                    const size_t at = l.find(file);
+                    if (at == l.npos || (l.find("error:") == l.npos && l.find("required from here") == l.npos))
+                        continue;
+                    const size_t line = std::strtoul(l.c_str() + at + file.size(), nullptr, 10);
+                    if (line && line <= lines.size() && lines[line - 1].starts_with("PIECE("))
+                        refused.insert(std::strtoul(lines[line - 1].c_str() + 6, nullptr, 10));
+                }
+                if (refused.size() == before)
+                    failed = k;
+            }
+            if (refused.empty() && failed < names.size())
+                throw std::runtime_error("the compiler failed on " + options.directory + "/" + names[failed] + ".cpp:\n" + slurp(options.directory + "/" + names[failed] + ".log"));
+            return refused;
         }
     }
 
@@ -346,13 +395,24 @@ void bozo_piece_callee(uint8_t *, R5900Context *, Runtime *);
             set.index.emplace(shapes[k], static_cast<uint32_t>(k));
         std::filesystem::create_directories(options.directory);
 
+        const string refusedPath = options.directory + "/pieces.refused";
+        std::set<size_t> refused; // by the compiler
+        {
+            std::ifstream in(refusedPath);
+            for (size_t k; in >> k;)
+                refused.insert(k);
+        }
         std::vector<string> names, sources;
         for (unsigned part = 0; part < options.parts; ++part)
             for (unsigned v = 0; v < 2; ++v)
-            {
                 names.push_back(std::format("pieces_{}{}", "ab"[v], part));
-                sources.push_back(source(shapes, v, part, options.parts));
-            }
+        const auto write = [&] {
+            sources.clear();
+            for (unsigned part = 0; part < options.parts; ++part)
+                for (unsigned v = 0; v < 2; ++v)
+                    sources.push_back(source(shapes, v, part, options.parts, refused));
+        };
+        write();
         // The same pieces with the same compiler and headers are not compiled again.
         string stamp = options.compiler + "\n" + options.headers + "\n";
         for (const string &f : options.flags)
@@ -366,11 +426,22 @@ void bozo_piece_callee(uint8_t *, R5900Context *, Runtime *);
         if (!set.reused)
         {
             std::filesystem::remove(stampPath);
-            for (size_t k = 0; k < names.size(); ++k)
-                std::ofstream(options.directory + "/" + names[k] + ".cpp", std::ios::binary) << sources[k];
-            run(options, names);
+            refused.clear();
+            for (;;)
+            {
+                write();
+                for (size_t k = 0; k < names.size(); ++k)
+                    std::ofstream(options.directory + "/" + names[k] + ".cpp", std::ios::binary) << sources[k];
+                const std::set<size_t> more = run(options, names);
+                if (more.empty())
+                    break;
+                refused.insert(more.begin(), more.end());
+            }
+            std::ofstream out(refusedPath, std::ios::binary);
+            for (const size_t k : refused)
+                out << k << '\n';
         }
-        Maker maker{set, shapes};
+        Maker maker{set, shapes, refused};
         for (unsigned part = 0; part < options.parts; ++part)
             maker.part(readObject(options.directory + "/" + names[2 * part] + ".o"), readObject(options.directory + "/" + names[2 * part + 1] + ".o"), part, options.parts);
         std::ofstream(stampPath, std::ios::binary) << stamp;
