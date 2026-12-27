@@ -45,6 +45,8 @@ void bozo_yield(uint8_t *, R5900Context *ctx, Runtime *rt)
 void bozo_syscall(uint8_t *, R5900Context *ctx, Runtime *rt, uint32_t)
 {
     rt->events.push_back(hexEvent("syscall", ctx->r[3].uw[0])); // the EE kernel's call number is in v1
+    if (rt->stopAtSyscall)
+        throw StopTest{};
 }
 void bozo_break(uint8_t *, R5900Context *, Runtime *rt, uint32_t code) { rt->events.push_back(hexEvent("break", code)); }
 void bozo_trap(uint8_t *, R5900Context *ctx, Runtime *rt) { rt->events.push_back(hexEvent("trap", ctx->pc)); }

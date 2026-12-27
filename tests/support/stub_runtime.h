@@ -8,6 +8,10 @@
 #include <string>
 #include <vector>
 
+struct StopTest
+{
+};
+
 struct Runtime
 {
     uint8_t scratchpad[16 * 1024] = {};
@@ -27,6 +31,7 @@ struct Runtime
     uint32_t nativeCalls = 0;
     uint32_t lastNativePc = 0, lastIoPc = 0;
     uint32_t vpuStat = 0;
+    bool stopAtSyscall = false; // throw StopTest from bozo_syscall: a stop unwinding the recompiled functions
 };
 
 // The tests' Runtime as a fresh object (no global state).
