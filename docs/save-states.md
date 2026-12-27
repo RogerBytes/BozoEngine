@@ -5,6 +5,10 @@ can come back to the same frame later (to test a scene, to debug, or for players
 the saved run did: a headless run of Jade Cocoon 2 saved at frame 9000 and loaded in a new process has the same EE RAM
 1500 frames later as the run that never stopped.
 
+A save waits for a moment the state can be saved (no movie, no library completion kept as a lambda). A load waits for one
+too, to keep a backup of the running game in case the file does not fit, but 60 game frames at most: then it goes on
+without a backup, and what could not be saved is dropped with the rest of the replaced state.
+
 ## What is saved
 
 A state is taken at the dispatcher's **safe point**, the top of `Dispatcher::run`'s loop. No guest code is on the

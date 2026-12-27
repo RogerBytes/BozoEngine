@@ -299,7 +299,7 @@ The script's button maps as the reference's input did: the D-pad also pushes the
 right `lx = 0xff`, up `ly = 0`, down `ly = 0xff`); a pressed button reports pressure `0xff`. The pressures'
 order is the DualShock 2's: right, left, up, down, triangle, circle, cross, square, **L1, R1, L2, R2** (bytes 8-19).
 MotoGP 4 (SLUS-21159) shows it: its controller layouts name a button and its pressure byte together (R1 with 17, L2 with
-18, R2 with 19). Until 0.7.103 the engine kept the reference's order, L1, L2, R1, R2 (match1p: R1 at byte 18), which gave
+18, R2 with 19). Until 0.7.104 the engine kept the reference's order, L1, L2, R1, R2 (match1p: R1 at byte 18), which gave
 a game R1's pressure as L2's: a comparison with the reference's memory now differs at bytes 17 and 18 of the pad data
 while R1 is held. In pressure mode a read writes 20 bytes.
 
