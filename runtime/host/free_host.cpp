@@ -580,6 +580,14 @@ namespace bozo::host
         return transfersAlwaysDone_ || libs_.io.cpcond0();
     }
 
+    namespace
+    {
+        int64_t steadyNs();
+    }
+
+    // What HostClock counts in: a field of 60 a second (NTSC's 59.94 is within its drift), in EE cycles.
+    static constexpr double kClockField = static_cast<double>(port::kEeClockHz) / 60.0;
+
     void FreeHost::watchdog(R5900Context *ctx)
     {
         if (stopRequested_.load(std::memory_order_relaxed))
@@ -592,7 +600,7 @@ namespace bozo::host
             if (lockstep_.load(std::memory_order_relaxed))
                 soundDue_.store(false, std::memory_order_relaxed); // the sound engine moves on the EE clock only
             else
-                stallSound(ctx);
+                stallSound(ctx ? d_->now(ctx) : d_->now());
         }
         if (opt_.advanceLibrariesWhileStalled && opt_.sound && libs_.audioProvider)
         {
@@ -657,8 +665,21 @@ namespace bozo::host
     void FreeHost::idle(ee::Dispatcher &, uint64_t from, uint64_t to)
     {
         watchdog(nullptr);
-        if (const int64_t hold = libs_.timers.idleHold(from, to))
-            std::this_thread::sleep_for(std::chrono::nanoseconds(hold));
+        const int64_t hold = libs_.timers.idleHold(from, to);
+        if (!hold)
+            return;
+        // Every thread waits (DelayThread, an alarm) and the host holds for as long. In a load that is several fields,
+        // more than the output queue holds: the sound goes on meanwhile, brought up to the time held so far (nothing on
+        // the EE happens before `to`).
+        const bool sound = opt_.realTime && opt_.sound && onAudio && libs_.audioProvider && !lockstep_.load(std::memory_order_relaxed);
+        const int64_t started = steadyNs();
+        for (int64_t held = 0; held < hold; held = steadyNs() - started)
+        {
+            std::this_thread::sleep_for(std::chrono::nanoseconds(sound ? std::min<int64_t>(hold - held, 4'000'000) : hold - held));
+            if (sound && soundDue_.load(std::memory_order_relaxed))
+                stallSound(std::min(to, from + static_cast<uint64_t>(static_cast<double>(steadyNs() - started) * 1e-9 *
+                                                                      static_cast<double>(port::kEeClockHz))));
+        }
     }
 
     void FreeHost::waitCompleted(ee::Dispatcher &, ee::Thread &t)
@@ -719,14 +740,6 @@ namespace bozo::host
 
     // The frame's sound: the engine brought up to the frame's end on the EE clock, its samples since the last frame to
     // onAudio, their digest for the record.
-    namespace
-    {
-        int64_t steadyNs();
-    }
-
-    // What HostClock counts in: a field of 60 a second (NTSC's 59.94 is within its drift), in EE cycles.
-    static constexpr double kClockField = static_cast<double>(port::kEeClockHz) / 60.0;
-
     void FreeHost::frameSound(uint64_t &hash, uint32_t &count)
     {
         hash = 0;
@@ -826,13 +839,12 @@ namespace bozo::host
         }
     }
 
-    // A stall's sound (real time): the engine brought up to the host's clock (SndDriver::syncClock) between two
+    // A stall's sound (real time): the engine brought up to `cycle` (the host's clock: SndDriver::syncClock) between two
     // out-calls, its samples to onAudio. The watchdog calls it on the game's thread, never inside a library's handler.
-    void FreeHost::stallSound(const R5900Context *ctx)
+    void FreeHost::stallSound(uint64_t cycle)
     {
         soundDue_.store(false, std::memory_order_relaxed);
         audio::Mixer *mixer;
-        const uint64_t cycle=ctx ? d_->now(ctx) : d_->now();
         if (libs_.audioProvider) mixer=libs_.audioProvider(cycle);
         else { libs_.snd.advanceAudio(libs_,cycle); mixer=libs_.snd.mixer(); }
         if (!mixer || !onAudio) return;
@@ -890,7 +902,10 @@ namespace bozo::host
                 const double host = static_cast<double>(nowNs - lastHostClockNs_) * 1e-9 * static_cast<double>(port::kEeClockHz);
                 const double owed = hostClock_.frame(host / field, static_cast<double>(d_->now(ctx) - lastFrameCycle_) / field);
                 if (owed > 0.0)
+                {
                     port::accountCycles(&d_->runtime(), ctx, static_cast<uint64_t>(owed * field));
+                    clockPaid_ += static_cast<uint64_t>(owed * field);
+                }
             }
             lastHostClockNs_ = nowNs;
         }
