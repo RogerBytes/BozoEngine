@@ -113,6 +113,18 @@ int main()
     check(pixel(9, 10) == 0 && pixel(15, 12) == 0 && pixel(10, 13) == 0, "unaligned clear stops at its exact edges");
     check(info(3) == (200u | (100u << 10)) && info(4) == (300u | (200u << 10)), "unaligned clear puts the drawing area back");
     check(info(5) == (3u | ((0x7FFu - 1u) << 11)), "unaligned clear puts the offset back (3, -2)");
+    const uint32_t tile[] = {0xE6000001u, 0x700000FFu, (100u << 16) | 195u};
+    packet(tile, 3);
+    check(pixel(200, 100) == 0x801F && pixel(205, 105) == 0x801F, "8x8 tile honours the offset, clip and mask bit");
+    check(pixel(199, 100) == 0 && pixel(200, 99) == 0 && pixel(206, 105) == 0 && pixel(205, 106) == 0,
+          "the clipped tile stays within its bounds");
+    const uint32_t masked[] = {0xE6000002u, 0x6000FF00u, (107u << 16) | 202u, (2u << 16) | 2u, 0xE6000000u};
+    packet(masked, 5);
+    check(pixel(205, 105) == 0x801F && pixel(206, 106) == 0x03E0, "a masked rectangle skips only protected pixels");
+    const uint32_t edge[] = {0x780000FFu, (202u << 16) | 297u, 0x6800FF00u, (203u << 16) | 298u};
+    packet(edge, 4);
+    check(pixel(300, 200) == 0x001F && pixel(301, 200) == 0 && pixel(300, 201) == 0 && pixel(301, 201) == 0,
+          "a 16x16 tile reaches the inclusive bottom right and a dot outside it is discarded");
     packet(env, 3);
 
     // ClearOTagR: entry i links to entry i - 1 (24-bit addresses), entry 0 ends the list

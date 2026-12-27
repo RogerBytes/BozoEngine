@@ -288,6 +288,16 @@ namespace
             rec.v[0] = {x0, y0, (uint8_t)r, (uint8_t)g, (uint8_t)b, (uint8_t)(uv & 0xFF), (uint8_t)((uv >> 8) & 0xFF)};
             scene_primitive(rec);
         }
+        if (!textured && !semi && !g_checkMask && g_clipX1 >= 0 && g_clipY1 >= 0 && g_clipX2 < 1024 && g_clipY2 < 512)
+        {
+            const int left = std::max(x0, g_clipX1), right = std::min(x0 + w, g_clipX2 + 1);
+            const int top = std::max(y0, g_clipY1), bottom = std::min(y0 + h, g_clipY2 + 1);
+            if (left >= right || top >= bottom) return;
+            const uint16_t color = rgb15(p[0]) | (g_setMask ? 0x8000 : 0);
+            for (int y = top; y < bottom; ++y)
+                std::fill(g_vram[y] + left, g_vram[y] + right, color);
+            return;
+        }
         for (int dy = 0; dy < h; ++dy)
             for (int dx = 0; dx < w; ++dx)
             {

@@ -957,6 +957,13 @@ void rt_mtc0(Ctx *, uint32_t r, uint32_t v)
 void rt_rfe(Ctx *) { g_sr = (g_sr & ~0xFu) | ((g_sr >> 2) & 0xFu); }
 
 // ---- BIOS functions (psx-spx "BIOS Function Summary"), answered natively ------------------------------------------
+static uint8_t *ram_span(uint32_t addr, uint32_t size)
+{
+    const uint32_t offset = addr & (kRamSize - 1);
+    if ((addr & 0x1FFFFFFFu) >= 0x800000u || size > kRamSize - offset) return nullptr;
+    return g_ram + offset;
+}
+
 static void bios(Ctx *c, uint32_t table, uint32_t n)
 {
     uint32_t &v0 = c->r[2];
@@ -979,8 +986,33 @@ static void bios(Ctx *c, uint32_t table, uint32_t n)
     case 0xA018: { int r = std::strncmp(guest_string(a0).c_str(), guest_string(a1).c_str(), a2); v0 = (uint32_t)(r < 0 ? -1 : r > 0); return; }
     case 0xA01B: v0 = (uint32_t)guest_string(a0).size(); return;
     case 0xA025: v0 = (a0 >= 'a' && a0 <= 'z') ? a0 - 32 : a0 & 0xFF; return;
-    case 0xA02A: for (uint32_t i = 0; i < a2; ++i) wr8(a0 + i, rd8(a1 + i)); v0 = a0; return;
-    case 0xA02E: { v0 = 0; for (uint32_t i = 0; i < a2; ++i) if ((rd8(a0 + i) & 0xFF) == (a1 & 0xFF)) { v0 = a0 + i; break; } return; }
+    case 0xA02A: // memcpy
+    {
+        uint8_t *dst = ram_span(a0, a2);
+        const uint8_t *src = ram_span(a1, a2);
+        if (!g_watchLen && dst && src && (dst + a2 <= src || src + a2 <= dst))
+            std::memcpy(dst, src, a2);
+        else
+            for (uint32_t i = 0; i < a2; ++i) wr8(a0 + i, rd8(a1 + i));
+        v0 = a0;
+        return;
+    }
+    case 0xA02E: // memchr
+    {
+        v0 = 0;
+        const uint8_t byte = (uint8_t)a1;
+        if (const uint8_t *src = ram_span(a0, a2))
+        {
+            const auto *hit = static_cast<const uint8_t *>(std::memchr(src, byte, a2));
+            if (hit) v0 = a0 + (uint32_t)(hit - src);
+        }
+        else
+        {
+            for (uint32_t i = 0; i < a2; ++i)
+                if (rd8(a0 + i) == byte) { v0 = a0 + i; break; }
+        }
+        return;
+    }
     case 0xA02F: g_randSeed = g_randSeed * 1103515245u + 12345u; v0 = (g_randSeed >> 16) & 0x7FFF; return;
     case 0xA030: g_randSeed = a0; return;
     case 0xA039: rt_log("InitHeap(%08x, %u)", a0, a1); return;

@@ -64,6 +64,60 @@ namespace
         void string(uint32_t at, const char *s) { std::memcpy(rt->memory.ram() + at, s, std::strlen(s) + 1); }
     };
 
+    void guestStringLength()
+    {
+        Machine m;
+        bozo::libs::Guest g(*m.rt, &m.ctx);
+        eq("zero limit skips invalid address", g.stringLength(0xffffffffu, 0), 0);
+        g.fill(0x10003, 0xff, 4096);
+        g.write8(0x11003, 0);
+        eq("unaligned string", g.stringLength(0x10003), 4096);
+        eq("limit before terminator", g.stringLength(0x10003, 17), 17);
+        eq("empty string", g.stringLength(0x11003), 0);
+
+        auto fault = [&](uint32_t address, uint32_t expected) {
+            try
+            {
+                g.stringLength(address);
+                eq("expected string fault", 0, 1);
+            }
+            catch (const bozo::libs::BadAccess &bad)
+            {
+                eq("first unreadable address", bad.address, expected);
+                eq("string fault size", bad.bytes, 1);
+            }
+        };
+        fault(0xffffffffu, 0xffffffffu);
+        auto boundary = [&](uint32_t end) {
+            g.write(end - 4, "abc", 4);
+            eq("terminator at region end", g.stringLength(end - 4), 3);
+            g.write8(end - 1, 'd');
+            eq("limit at region end", g.stringLength(end - 4, 4), 4);
+            eq("last readable byte", g.stringLength(end - 1, 1), 1);
+            fault(end - 4, end);
+        };
+        for (uint32_t base : {0u, 0x20000000u, 0x30000000u, 0x80000000u, 0xa0000000u})
+            boundary(base + bozo::kRamSize);
+        boundary(bozo::kScratchpadBase + bozo::kScratchpadBytes);
+        boundary(bozo::kVu0DataBase + bozo::kVu0DataBytes);
+
+        struct Resolver
+        {
+            uint32_t calls = 0;
+            uint8_t nul = 0;
+        } resolver;
+        m.rt->memory.setResolver(
+            [](void *user, uint32_t offset, uint32_t size) -> uint8_t * {
+                auto &r = *static_cast<Resolver *>(user);
+                eq("resolver byte size", size, 1);
+                eq("resolver byte offset", offset, 0x10003 + r.calls++);
+                return offset == 0x10005 ? &r.nul : nullptr;
+            },
+            &resolver);
+        eq("resolver terminator after flat bytes", g.stringLength(0x80010003, 8), 2);
+        eq("resolver stops at terminator", resolver.calls, 3);
+    }
+
     void linearPssDemux()
     {
         // sceMpegDemuxPss is sceMpegDemuxPssRing with ring 0: the data is read where it is, and the fifth argument (a
@@ -359,6 +413,53 @@ void nativeCardDirectories() {
     m.string(0x110000,"..");
     m.call("sceMcChdir",{0,0,0x110000,0});eq("parent directory",m.result(),0);
     eq("parent restored root",m.libs.mc.currentDirectory[0].empty(),1);
+}
+void cardDirectoryPages()
+{
+    Machine m;
+    m.call("sceMcGetInfo", {0, 0, 0, 0, 0});
+    m.result();
+    auto &card = m.libs.mc.card(0);
+    card.create("SAVE2", true, {});
+    card.create("SAVE2/x.bin", false, {});
+    card.create("SAVE", true, {});
+    card.create("SAVE/z.bin", false, {}).data.resize(1024 * 1024, 0x5a);
+    card.create("SAVE/more", true, {});
+    card.create("SAVE/more/x.bin", false, {});
+    card.create("SAVE/a.bin", false, {}).data.resize(19);
+    card.create("SAVE.dat", false, {});
+    eq("root excludes descendants", card.list("") == std::vector<std::string>{"SAVE2", "SAVE", "SAVE.dat"}, 1);
+    eq("only direct children of SAVE",
+       card.list("SAVE") == std::vector<std::string>{"SAVE/z.bin", "SAVE/more", "SAVE/a.bin"}, 1);
+    eq("nested directory", card.list("SAVE/more") == std::vector<std::string>{"SAVE/more/x.bin"}, 1);
+    eq("common prefix alone has no children", card.list("SAV").empty(), 1);
+
+    constexpr uint32_t table = 0x120000;
+    uint8_t *out = m.rt->memory.ram() + table;
+    const auto query = [&](const char *name, uint32_t mode, uint32_t limit) {
+        std::memset(out, 0xcc, 128);
+        m.string(0x110000, name);
+        m.call("sceMcGetDir", {0, 0, 0x110000, mode, limit, table});
+        return m.result();
+    };
+    const auto checkFile = [&](const char *name, uint32_t size) {
+        uint32_t actual;
+        std::memcpy(&actual, out + 16, sizeof actual);
+        eq("file size in metadata", actual, size);
+        eq("file name in metadata", std::strcmp(reinterpret_cast<char *>(out + 32), name), 0);
+        eq("one record only", out[64], 0xcc);
+    };
+    eq("empty page", query("SAVE/*.bin", 0, 0), 0);
+    eq("empty page writes nothing", out[0], 0xcc);
+    eq("first matching file", query("SAVE/*.bin", 1, 1), 1);
+    checkFile("z.bin", 1024 * 1024);
+    eq("skip nonmatching entries", query("SAVE/*.bin", 1, 1), 1);
+    checkFile("a.bin", 19);
+    eq("wildcard exhausted", query("SAVE/*.bin", 1, 1), 0);
+    eq("exact lookup resets cursor", query("SAVE/z.bin", 0, 1), 1);
+    checkFile("z.bin", 1024 * 1024);
+    eq("exact lookup exhausted", query("SAVE/z.bin", 1, 1), -4);
+    eq("missing directory", query("SAV/*", 0, 1), -4);
 }
 void nativeCardFlushPersistence() {
     const auto root=std::filesystem::temp_directory_path()/
@@ -1057,6 +1158,7 @@ static void debugCalls()
 
 int main()
 {
+    guestStringLength();
     libmKernels();
     padCalls();
     pad2Calls();
@@ -1072,6 +1174,7 @@ int main()
     nativeIsoFiles();
     nativeDualLayerIso();
     nativeCardDirectories();
+    cardDirectoryPages();
     liveScriptInput();
     recordInput();
     scriptSticks();
