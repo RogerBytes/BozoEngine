@@ -46,6 +46,40 @@ time with the compiler, 66 to 73 s with pieces). A game that spends more of its 
 `BUSY` (optional) names a file listing the functions the game spends its time in, one address or name per line; the
 compiler makes those. Take them from a profile (`bozo/app/profiler.h`) of the scenes that cost the most.
 
+## VU programs
+
+A port's translated VU microprograms (a function each, from the port's own generator) are too large for GCC to be quick
+with, and a game runs few of them: five of 16 in Call of Duty make 26 to 28% of its work, the others under 1%. GCC's
+time goes to the others all the same. `bozo_split_programs` separates them:
+
+```cmake
+bozo_split_programs(cod5_vu1 BUSY *_fast SOURCES ${cod5_vu1_cpp})
+list(APPEND cod5_sources ${cod5_vu1})   # in place of ${cod5_vu1_cpp}
+```
+
+The busy ones are compiled with the target's options, the others with `-Og`. A port with an interpreter for its programs
+needs no code for the others:
+
+```cmake
+bozo_split_programs(shino_vu1 BUSY shino_vu1_image_79 RARE_BODY "return pc | kInterpret" SOURCES ${shino_vu1_sources})
+```
+
+Take the busy names from a profile of play, of several levels. A name no program has stops the build: a generator that
+renames its programs would otherwise make the game slow. The programs' files must be the generated ones: the top of the
+file (up to the first program) goes to both parts, so it may hold no variable of its own.
+
+| Processor time to compile | Whole | Split |
+|---|---|---|
+| Shinobido (the others interpreted) | 1,784 s | 30 s |
+| Call of Duty: World at War | 545 s | 100 s |
+| MotoGP 4 | 129 s | 55 s |
+
+What is left is the busy programs, and they need `-O2`: with `-O1` and the passes that matter most to them, MotoGP 4's
+took 14 to 20 s in place of 48 s and the game 3 to 7% more processor time.
+
+Do not mark a program with `[[gnu::optimize]]` instead: GCC then inlines nothing into it but `always_inline` functions.
+MotoGP 4 took 60% more processor time that way.
+
 ## Checks
 
 - `instructions_fast` (ctest) runs every instruction case of `tests/instr` through pieces, by the functions and by their

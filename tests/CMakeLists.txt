@@ -45,6 +45,25 @@ if(BOZO_FAST_CODE_WORKS)
   add_test(NAME instructions_fast COMMAND bozo-instr-fast-tests)
 endif()
 
+# Generated programs split into busy and rare ones (recompiler/fastcode/split.cpp): with both compiled, and with a body
+# given for the rare ones.
+bozo_split_programs(split_both BUSY *_fast SOURCES split/split_programs.cpp)
+bozo_split_programs(split_body BUSY *_fast RARE_BODY "return 99" SOURCES split/split_programs.cpp)
+foreach(kind both body)
+  add_executable(bozo-split-${kind}-tests split/split_main.cpp ${split_${kind}})
+  target_include_directories(bozo-split-${kind}-tests PRIVATE split)
+  if(MINGW)
+    target_link_options(bozo-split-${kind}-tests PRIVATE -static)
+  endif()
+  if(kind STREQUAL "both" OR BOZO_FAST_CODE)
+    add_test(NAME split_programs_${kind} COMMAND bozo-split-${kind}-tests)
+  endif()
+endforeach()
+target_compile_definitions(bozo-split-body-tests PRIVATE SPLIT_RARE_BODY)
+add_test(NAME split_programs_unknown COMMAND bozo-split --out ${CMAKE_CURRENT_BINARY_DIR}/split_unknown --busy program_9
+  ${CMAKE_CURRENT_SOURCE_DIR}/split/split_programs.cpp)
+set_tests_properties(split_programs_unknown PROPERTIES WILL_FAIL ON)
+
 # Optional: with -DBOZO_TEST_ELF=<a game's executable> (never part of the repository), check that every word of its
 # code decodes.
 if(BOZO_TEST_ELF)
