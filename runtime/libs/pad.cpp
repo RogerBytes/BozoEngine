@@ -573,6 +573,13 @@ namespace bozo::libs
                 d[5] = st.ry;
                 d[6] = st.lx;
                 d[7] = st.ly;
+                // (27/12, bench, A571: the game's pad buffer 0x4733a4 0x7f7f7f7f in PCSX2, 0x80808080 here, at the
+                // boot already) PCSX2's DualShock 2 has its sticks at rest at 0x7f (Pad::ANALOG_NEUTRAL_POSITION,
+                // PadTypes.h), the port at 0x80: with PS2X_PAD_PCSX2 a stick at rest reads as PCSX2's
+                if (pcsx2Pad())
+                    for (int i = 4; i < 8; ++i)
+                        if (d[i] == 0x80u)
+                            d[i] = 0x7fu;
                 bytes = 8;
                 if (pt->pressureMode)
                 {
