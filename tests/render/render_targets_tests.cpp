@@ -350,6 +350,20 @@ int main()
     present();
     pixel("depth GREATER: an equal Z fails", 8, {255, 0, 0});
 
+    // A Z a little past the buffer's range: wrapped to the far end, as the GS keeps its bits; the nearest with depthClamp.
+    renderer.beginFrame(screenDepth);
+    {
+        Material m = flat;
+        m.depthTest = m.depthWrite = true;
+        quad(m, 0x80000080, 0, 16, 500.0f);
+        quad(m, 0x80008000, 0, 8, 1005.0f);
+        m.depthClamp = true;
+        quad(m, 0x80008000, 8, 16, 1005.0f);
+    }
+    present();
+    pixel("a Z past the range wraps", 24, {255, 0, 0});
+    pixel("a Z past the range clamps with depthClamp", 8, {0, 255, 0});
+
     // The stencil: a volume counted up and down marks where the counts differ; a draw then lands only there.
     renderer.beginFrame(screen);
     quad(flat, 0x80000000);

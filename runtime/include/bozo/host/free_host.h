@@ -124,6 +124,9 @@ namespace bozo::host
         const FreeStats &stats() const { return stats_; }
         // In onFrame, with FreeOptions::holdLeaps: the seconds the ended frame must still last for its sound (0: none).
         double leapHoldSeconds() const { return leapHold_; }
+        // With FreeOptions::hostTimeClock: the EE cycles charged so far for the host's time (a port that reads a frame's
+        // length off the EE clock leaves them out).
+        uint64_t hostTimePaid() const { return clockPaid_; }
         // Called at each game frame's end (after the frame's record), with the frame's number from 0 and the context
         // the frame ended in (its ra: who waited for the frame's end).
         std::function<void(uint64_t frame, const R5900Context *ctx)> onFrame;
@@ -244,7 +247,8 @@ namespace bozo::host
         // is still made, on the game's thread between two out-calls (never inside a command): a watcher thread only
         // raises soundDue_, the watchdog's next look brings the engine up to the host's clock and hands the samples to
         // onAudio. The next frame's end takes them as made (the engine's clock only moves forward).
-        void stallSound(const R5900Context *ctx);
+        void stallSound(uint64_t cycle);
+        uint64_t clockPaid_ = 0; // hostTimeClock: the EE cycles charged for the host's time, in all
         void startSoundWatcher();
         void stopSoundWatcher();
         std::atomic<bool> soundDue_{false};

@@ -76,10 +76,12 @@ uniform int uUseQ;
 uniform vec4 uM[4];
 uniform vec4 uScreen;
 uniform float uDepthMax;
+uniform int uDepthClamp; // Material::depthClamp
 uniform vec4 uUvMap;
 centroid out vec3 vUvQ; // (u, v, 1) x Q: the fragment shader's vUv is xy / z (uUseQ)
 // Vertex colours are screen-space Gouraud values; only ST needs perspective.
-#ifdef SCREEN_BLEND_IN_SHADER // Mesa's software drivers (screenBlendInShader below): each value times w, and w
+#ifdef SCREEN_BLEND_IN_SHADER // Mesa's software drivers, Intel's (screenBlendInShader below): each value times w, and w
+invariant gl_Position; // the same corner lands the same in every program made with this shader (equal depths pass)
 out vec4 wCol;
 out float vFog;
 out float wFogScreen;
@@ -98,9 +100,11 @@ void main()
     float w = c.w;
     vec2 s = c.xy / c.w;
     vec2 ndc = vec2((s.x - uScreen.x) / uScreen.z * 2.0 - 1.0, 1.0 - (s.y - uScreen.y) / uScreen.w * 2.0);
-    // GS Z as XYZF2 holds it: past the Z buffer's range it wraps (24 bits kept), as on the GS, rather than clamps.
+    // GS Z as XYZF2 holds it: past the Z buffer's range it wraps (24 bits kept), as on the GS, rather than clamps
+    // (uDepthClamp: clamps).
     float gz = c.z / c.w;
-    gz -= (uDepthMax + 1.0) * floor(gz / (uDepthMax + 1.0));
+    if (uDepthClamp == 0)
+        gz -= (uDepthMax + 1.0) * floor(gz / (uDepthMax + 1.0));
     float z = clamp(gz / uDepthMax, 0.0, 1.0);
     gl_Position = vec4(ndc * w, (1.0 - 2.0 * z) * w, w);
     float q = uUseQ != 0 && aQ > 0.0 ? aQ : 1.0;
@@ -605,11 +609,17 @@ void main()
         // Mesa's software drivers (llvmpipe, softpipe: no graphics card) get the noperspective values of a triangle that
         // reaches the camera wrong where they clip it: Twisted Metal: Black's ground, next to the camera, came out black.
         // There the shaders blend in screen space themselves: a value times w and w itself, both in perspective, whose
-        // quotient is the value linear on the screen. Every other driver keeps noperspective.
+        // quotient is the value linear on the screen. Intel's take the same way: water and light shafts reaching the
+        // camera flickered on a UHD 630 (Steambot Chronicles' Cuckoo Forest), which no other card showed; the picture is
+        // the same either way where noperspective is right. Every other driver keeps noperspective.
+        // PS2X_SHADER_BLEND=1 / 0: in the shaders, or not, whatever the driver.
         bool screenBlendInShader()
         {
+            if (const char *e = std::getenv("PS2X_SHADER_BLEND"); e && (*e == '0' || *e == '1'))
+                return *e == '1';
             const char *renderer = reinterpret_cast<const char *>(gl::api().GetString(gl::kRenderer));
-            return renderer && (std::strstr(renderer, "llvmpipe") || std::strstr(renderer, "softpipe"));
+            return renderer && (std::strstr(renderer, "llvmpipe") || std::strstr(renderer, "softpipe") ||
+                                std::strstr(renderer, "Intel"));
         }
 
         gl::GLuint linkProgram(const char *vertex, const char *fragment)
@@ -662,7 +672,7 @@ void main()
         struct DrawProgram
         {
             gl::GLuint shader = 0;
-            gl::GLint locM = -1, locScreen = -1, locDepthMax = -1, locUvMap = -1, locUvBounds = -1, locBoundsFootprint = -1, locDirectColour = -1, locTex = -1, locTextured = -1, locTarget = -1,
+            gl::GLint locM = -1, locScreen = -1, locDepthMax = -1, locDepthClamp = -1, locUvMap = -1, locUvBounds = -1, locBoundsFootprint = -1, locDirectColour = -1, locTex = -1, locTextured = -1, locTarget = -1,
                       locAlphaTest = -1, locAlphaFunc = -1, locUseQ = -1, locAlphaRef = -1, locOpaque = -1, locFog = -1, locTextureFunction = -1, locTextureAlpha = -1, locFogColour = -1,
                       locLevels = -1, locLevelGain = -1, locLevelHigh = -1, locLevelLow = -1,
                       locImageRadius=-1,locImageStep=-1,locImageKernel=-1,locImageDepth=-1,locImageDepthColours=-1,locImageDepthTex=-1,
@@ -678,6 +688,7 @@ void main()
                 locM = g.GetUniformLocation(shader, "uM");
                 locScreen = g.GetUniformLocation(shader, "uScreen");
                 locDepthMax = g.GetUniformLocation(shader, "uDepthMax");
+                locDepthClamp = g.GetUniformLocation(shader, "uDepthClamp");
                 locUvMap = g.GetUniformLocation(shader, "uUvMap");
                 locUvBounds = g.GetUniformLocation(shader, "uUvBounds");
                 locBoundsFootprint = g.GetUniformLocation(shader, "uBoundsFootprint");
@@ -3086,6 +3097,7 @@ void main()
                 g.Uniform1f(program.locDepthMax, screen.depthMax);
                 g.Uniform1i(program.locTex, 0);
             }
+            g.Uniform1i(program.locDepthClamp, m.depthClamp ? 1 : 0);
             g.Uniform1i(program.locAlphaWeighted, weighted ? 1 : 0);
             // Renderer::setSharpPixels: set below, for a texture drawn as it is (not a frame, a level, a larger copy).
             g.Uniform1i(program.locSharpPixels, 0);
