@@ -13,7 +13,7 @@ build's.
 export PATH=/c/msys64/ucrt64/bin:$PATH
 cmake -S . -B build -G Ninja -DBOZO_TMB_ELF=D:/TMB_Recomp/build/us_probe/SCUS_971.01 \
       -DBOZO_CALLLOGS=D:/BozoCaptures/tmb/calllog [-DBOZO_CAPTURES=D:/BozoCaptures/tmb] \
-      [-DBOZO_FFMPEG_ROOT=D:/tmb_kit/kit/ffmpeg]   # libmpeg's decoder (else pkg-config; none: movies from the log)
+      [-DBOZO_FFMPEG_ROOT=D:/bozo_kit/kit/ffmpeg]   # libmpeg's decoder (else pkg-config; none: movies from the log)
 cmake --build build
 ```
 

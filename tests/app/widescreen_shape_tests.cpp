@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <vector>
 
 namespace
 {
@@ -96,8 +97,50 @@ int main()
     video::save();
     video::loadAtStartup(640, 480);
     const bool saved329 = video::current().widescreen && video::current().widescreenUltrawide == 2 && video::current().widescreenHud16x9;
-    std::filesystem::remove(path);
     if (!saved329)
         return 17;
+
+    // The HUD's shapes: those the picture has room for, the choice kept while it has not, saved by its ratio
+    using Shapes = std::vector<int>;
+    video::offerHudShapes(true);
+    video::Settings h;
+    if (!video::hudShapes(h).empty() || video::hudShape(h) != 0) // widescreen off: none
+        return 18;
+    h.widescreen = true;
+    if (video::hudShapes(h) != Shapes{1, 3} || video::hudShape(h) != 3) // 16:9: 4:3 and itself
+        return 19;
+    h.widescreen16x10 = true;
+    if (video::hudShapes(h) != Shapes{1, 2} || video::hudShape(h) != 2) // 16:10: 4:3 and itself
+        return 20;
+    video::offerWidescreenUltrawide(true);
+    h.widescreenUltrawide = 3;
+    if (video::hudShapes(h) != Shapes{1, 2, 3, 4, 5, 6} || video::hudShape(h) != 6) // 48:9: all of them
+        return 21;
+    video::setHudShape(h, 5);
+    if (video::hudShape(h) != 5 || !near(video::hudShapeAspect(5), 32.0f / 9.0f))
+        return 22;
+    h.widescreenUltrawide = 1; // 21:9: no room for 32:9, its own
+    if (video::hudShapes(h) != Shapes{1, 2, 3, 4} || video::hudShape(h) != 4)
+        return 23;
+    video::setHudShape(h, 4); // the picture's own: the edges, of a wider one too
+    h.widescreenUltrawide = 2;
+    if (h.widescreenHudShape != 0 || video::hudShape(h) != 5)
+        return 24;
+    video::edited().widescreenHud16x9 = false;
+    video::setHudShape(video::edited(), 4); // 21:9 in the 32:9 picture
+    video::save();
+    video::loadAtStartup(640, 480);
+    const bool saved219 = video::hudShape(video::current()) == 4;
+    {
+        std::ofstream f(path); // the file of a port that had the 16:9 choice alone
+        f << "[video]\nwidescreen = 32:9\nwidescreen_hud = 16:9\n";
+    }
+    video::loadAtStartup(640, 480);
+    const bool old169 = video::hudShape(video::current()) == 3 && video::current().widescreenHud16x9;
+    std::filesystem::remove(path);
+    if (!saved219)
+        return 25;
+    if (!old169)
+        return 26;
     return saved169 ? envOff ? saved1610 ? 0 : 12 : 11 : 10;
 }

@@ -175,7 +175,13 @@ namespace bozo::app::video
                 else if (name == "widescreen")
                     parseWidescreen(value, settings.widescreen, settings.widescreen16x10, settings.widescreenUltrawide);
                 else if (name == "widescreen_hud")
+                {
                     settings.widescreenHud16x9 = value == "16:9";
+                    settings.widescreenHudShape = 0;
+                    for (int shape = 1; hudShapeName(shape); ++shape)
+                        if (value == hudShapeName(shape))
+                            settings.widescreenHudShape = shape;
+                }
                 else if (name == "fast_forward")
                     parseFastForward(value, settings.fastForward);
                 else if (name == "vsync")
@@ -673,6 +679,48 @@ namespace bozo::app::video
             return ultra;
         return settings.widescreen16x10 && widescreen16x10Offered() ? 16.0f / 10.0f : 16.0f / 9.0f;
     }
+    namespace
+    {
+        std::atomic<bool> g_hudShapesOffered{false};
+        constexpr const char *kHudShapeNames[] = {"4:3", "16:10", "16:9", "21:9", "32:9", "48:9"};
+        constexpr float kHudShapeAspects[] = {4.0f / 3.0f, 16.0f / 10.0f, 16.0f / 9.0f, 64.0f / 27.0f, 32.0f / 9.0f, 48.0f / 9.0f};
+        constexpr int kHudShapes = 6;
+    }
+    void offerHudShapes(bool offered) { g_hudShapesOffered.store(offered, std::memory_order_relaxed); }
+    bool hudShapesOffered() { return g_hudShapesOffered.load(std::memory_order_relaxed); }
+    const char *hudShapeName(int shape) { return shape >= 1 && shape <= kHudShapes ? kHudShapeNames[shape - 1] : nullptr; }
+    float hudShapeAspect(int shape) { return shape >= 1 && shape <= kHudShapes ? kHudShapeAspects[shape - 1] : 0.0f; }
+    std::vector<int> hudShapes(const Settings &settings)
+    {
+        const float picture = widescreenAspect(settings);
+        std::vector<int> shapes;
+        if (picture <= 0.0f)
+            return shapes;
+        const bool ultrawide = picture > 2.0f;
+        for (int shape = 1; shape <= kHudShapes; ++shape)
+        {
+            const float aspect = hudShapeAspect(shape);
+            const bool own = aspect > picture - 0.01f && aspect < picture + 0.01f;
+            if (own || shape == 1 || (ultrawide && aspect < picture))
+                shapes.push_back(shape);
+        }
+        return shapes;
+    }
+    int hudShape(const Settings &settings)
+    {
+        const std::vector<int> shapes = hudShapes(settings);
+        if (shapes.empty())
+            return 0;
+        for (const int shape : shapes)
+            if (shape == settings.widescreenHudShape)
+                return shape;
+        return shapes.back();
+    }
+    void setHudShape(Settings &settings, int shape)
+    {
+        const std::vector<int> shapes = hudShapes(settings);
+        settings.widescreenHudShape = shapes.empty() || shape == shapes.back() || !hudShapeName(shape) ? 0 : shape;
+    }
     bool parseWidescreen(std::string_view text, bool &on, bool &sixteenTen, int &ultrawide)
     {
         for (int u = 1; u <= 3; ++u)
@@ -776,7 +824,7 @@ namespace bozo::app::video
                 "# widescreen: on (a 16:9 picture where the game can show more at the sides; PS2X_WIDESCREEN), 16:10 (that\n"
                 "# shape, where the port offers it: a 1920x1200 screen filled), 21:9, 32:9, 48:9 (ultrawide, where the port\n"
                 "# offers them) or off. widescreen_hud: edges (the HUD at the screen's edges) or 16:9 (within a 16:9 area in\n"
-                "# the middle, in the ultrawide shapes).\n"
+                "# the middle, in the ultrawide shapes); where the port offers them, any of 4:3, 16:10, 16:9, 21:9, 32:9, 48:9.\n"
                 "# vsync: on waits for the monitor. Off may reduce latency but can cause tearing (PS2X_VSYNC).\n"
                 "# Defaults to off in a detected Wayland session and on elsewhere. Applies at the game's frame rate.\n"
                 "\n[video]\n"
@@ -795,7 +843,12 @@ namespace bozo::app::video
              << "widescreen = "
              << (!s.widescreen ? "off" : ultrawideName(s.widescreenUltrawide) ? ultrawideName(s.widescreenUltrawide) : s.widescreen16x10 ? "16:10" : "on")
              << "\n";
-        if (s.widescreenHud16x9)
+        if (hudShapesOffered())
+        {
+            if (const char *shape = hudShapeName(s.widescreenHudShape))
+                file << "widescreen_hud = " << shape << "\n";
+        }
+        else if (s.widescreenHud16x9)
             file << "widescreen_hud = 16:9\n";
         if (s.vsync != defaultVsync()) // written only when it differs from the system's default (unset: that default)
             file << "vsync = " << (s.vsync ? "on" : "off") << "\n";
