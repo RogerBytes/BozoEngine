@@ -34,6 +34,19 @@ loading run must be set up the same way (same build, same command line apart fro
 records a game tag (`FreeOptions::gameTag`) and a format version; a section that reads a different number of bytes
 than was written fails the load with its name.
 
+## A file is not trusted
+
+A state may be damaged, come from somebody else, or be sent by the other player of a netplay session. Reading one never
+leaves the file (sections stay inside the one around them, counts within the bytes left), and each reader refuses, with
+`state::Error`, a value its code would later use on the host without a check of its own: an index, a size, a divisor, an
+enumeration, a place in a buffer. The running state is then put back. Memory cards kept in a host folder never write,
+rename or delete outside it, whatever name a file or the game gives.
+
+What only the guest sees (its memory, its registers) is the file's: a crafted state can still make its game loop or
+misbehave as a game would. A reader checks with `state::require(a, ok, "what is wrong")` (only when it loads), after its
+fields; a `bool` inside a `state::pod` structure is named in `state::flags`, so that it holds 0 or 1. A check must accept
+every state an earlier build wrote.
+
 ## Continuations and deadlines are data
 
 Lambdas cannot be written to a file. Library code that leaves work for later passes a `libs::Resume` instead, a kind
@@ -80,7 +93,8 @@ game.memoryCards = options.cardDir;  // F2's Memory cards tab: saves from and to
 
 A port's section walks its fields with `bozo::state::fields` (scalars, enums, strings, `std::vector`, `deque`,
 `map`, `unordered_map`, `set`, `array`, C arrays, `pair`, `unique_ptr`, and any struct with an `io(Archive &, T &)`
-next to it). `state::pod` writes a trivially copyable struct with no pointers as its bytes.
+next to it). `state::pod` writes a trivially copyable struct with no pointers as its bytes. What the port then indexes
+its own tables with is its to check ("A file is not trusted", above).
 
 Things a port must think about:
 
@@ -115,4 +129,5 @@ game --headless --frames 3000 --load-state s.state --load-state-at 2500 --dump-r
 ```
 
 `a.bin`, `b.bin` and `c.bin` must be identical. `tests/runtime/state_tests.cpp` covers the archive, the files and a
-dispatcher saved and loaded.
+dispatcher saved and loaded, and states with values changed; `audio_tests.cpp` and `libs_tests.cpp` change the mixer's,
+the libraries' and 989SND's (`BOZO_STATE_TAMPER_STEP=4`: every word of 989SND's, several minutes).

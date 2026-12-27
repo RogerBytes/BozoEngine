@@ -390,9 +390,15 @@ namespace bozo::libs::snd989
             int32_t soundCount = 0, programCount = 0;
             uint32_t sounds = 0, programs = 0;
             std::vector<std::unique_ptr<Midi>> mids;
-            const uint8_t *sound(int i) const { return &h[sounds + 28u * static_cast<uint32_t>(i)]; }
-            const uint8_t *program(int i) const { return &h[programs + 8u * static_cast<uint32_t>(i)]; }
+            // A record of the header; null when it does not lie whole in it (a damaged bank, or a save state's).
+            const uint8_t *at(uint32_t offset, uint32_t bytes) const
+            {
+                return offset <= h.size() && bytes <= h.size() - offset ? h.data() + offset : nullptr;
+            }
+            const uint8_t *sound(int i) const { return at(sounds + kSoundBytes * static_cast<uint32_t>(i), kSoundBytes); }
+            const uint8_t *program(int i) const { return at(programs + kProgramBytes * static_cast<uint32_t>(i), kProgramBytes); }
         };
+        static constexpr uint32_t kSoundBytes = 28, kProgramBytes = 8, kToneBytes = 24; // a bank's records
         std::vector<std::unique_ptr<Bank>> banks; // load order
         // Unloaded banks, kept: a voice or handler still playing reads its tone and program records after the game freed
         // the bank (989SND reads IOP memory, which stays until reused). Headers only (the samples are in sound memory).
@@ -405,6 +411,16 @@ namespace bozo::libs::snd989
                 if (b->address == address)
                     return b.get();
             return nullptr;
+        }
+        // The bytes from `p` to the end of the bank chunk (header or MIDI data) it points into, 0 in none.
+        size_t room(const uint8_t *p) const
+        {
+            for (const auto *list : {&banks, &retired})
+                for (const auto &b : *list)
+                    for (const std::vector<uint8_t> *v : {&b->midi, &b->h})
+                        if (!v->empty() && p >= v->data() && p < v->data() + v->size())
+                            return static_cast<size_t>(v->data() + v->size() - p);
+            return 0;
         }
         Bank *bankOf(const uint8_t *p)
         {
@@ -921,14 +937,18 @@ namespace bozo::libs::snd989
         // ---- programs (Part A 6) ----
         int selectTones(Bank *b, int32_t p, int32_t note, const uint8_t *out[16])
         {
-            if (p >= b->programCount)
+            const uint8_t *prog = b && p < b->programCount ? b->program(p) : nullptr;
+            if (!prog)
                 return 0;
-            const uint8_t *prog = b->program(p);
-            const uint8_t *t = &b->h[le32(prog + 4)];
             int n = 0;
             for (int i = 0; i < s8(prog[0]); ++i)
-                if (tok(SelectTone), s8(t[24 * i + 6]) <= note && (tok(SelectLow), true) && note <= s8(t[24 * i + 7]) && n < 16)
-                    out[n++] = t + 24 * i;
+            {
+                const uint8_t *t = b->at(le32(prog + 4) + kToneBytes * static_cast<uint32_t>(i), kToneBytes);
+                if (!t)
+                    break;
+                if (tok(SelectTone), s8(t[6]) <= note && (tok(SelectLow), true) && note <= s8(t[7]) && n < 16)
+                    out[n++] = t;
+            }
             return n;
         }
         uint32_t playProgram(Bank *b, const uint8_t *snd, int32_t vol, int32_t pan, int32_t pm, int32_t pb)
@@ -1010,6 +1030,8 @@ namespace bozo::libs::snd989
         void repitch(Handler *h)
         {
             forMask(*h, [&](int v) {
+                if (!V[v].tone)
+                    return;
                 V[v].pb = h->pb;
                 V[v].pm = h->pm;
                 sd().setParam(entry(v, kPitch), voicePitch(V[v].tone, h->pb, h->pm, h->note, h->fine));
@@ -1025,6 +1047,8 @@ namespace bozo::libs::snd989
                 streamVolPan(h, vol, pan);
                 return;
             }
+            if (!h->sound)
+                return;
             if (vol < 0)
                 h->vol = -vol;
             else if (vol != 0x7FFFFFFF)
@@ -1038,10 +1062,14 @@ namespace bozo::libs::snd989
             if (h->type == 0)
             {
                 Bank *b = h->bank;
-                const uint8_t *prog = b->program(s8(h->sound[0x0d]));
+                const uint8_t *prog = b ? b->program(s8(h->sound[0x0d])) : nullptr;
+                if (!prog)
+                    return;
                 const int32_t group = s8(h->sound[0x13]);
                 forMask(*h, [&](int v) {
                     Voice &x = V[v];
+                    if (!x.tone)
+                        return;
                     voiceVolPan(127, h->vol, h->pan, s8(prog[1]), le16s(prog + 2), s8(x.tone[1]), le16s(x.tone + 4), x.volL, x.volR);
                     sd().setParam(entry(v, kVolL), static_cast<uint16_t>(groupScale(x.volL, group)) >> 1);
                     sd().setParam(entry(v, kVolR), static_cast<uint16_t>(groupScale(x.volR, group)) >> 1);
@@ -1052,7 +1080,7 @@ namespace bozo::libs::snd989
                 for (int v = voiceHead; v >= 0; v = V[v].next)
                 {
                     Voice &x = V[v];
-                    if (x.owner != h)
+                    if (x.owner != h || !x.tone || !x.prog)
                         continue;
                     int32_t p = h->chPan[x.ch] + h->pan;
                     if (p >= 360)
@@ -1078,7 +1106,7 @@ namespace bozo::libs::snd989
             {
                 h->pm = pm;
                 for (int v = voiceHead; v >= 0; v = V[v].next)
-                    if (V[v].owner == h)
+                    if (V[v].owner == h && V[v].tone)
                     {
                         V[v].pm = pm;
                         sd().setParam(entry(v, kPitch), voicePitch(V[v].tone, V[v].pb, pm, V[v].note, V[v].fine));
@@ -1206,15 +1234,17 @@ namespace bozo::libs::snd989
         }
 
         // ---- MIDI (Part B) ----
-        static uint32_t varlen(const uint8_t *p, int &len)
+        // Every read of a sequence stops at its data's end (room): it may be damaged, or a save state's.
+        uint32_t varlen(const uint8_t *p, int &len) const
         {
+            const int most = static_cast<int>(std::min<size_t>(room(p), 5));
             uint32_t v = 0;
             len = 0;
-            for (;;)
+            while (len < most)
             {
                 const uint8_t c = p[len++];
                 v = v << 7 | (c & 0x7Fu);
-                if (!(c & 0x80) || len >= 5)
+                if (!(c & 0x80))
                     break;
             }
             return v;
@@ -1400,7 +1430,7 @@ namespace bozo::libs::snd989
             const int32_t pb = static_cast<int16_t>(static_cast<int32_t>(raw * 65535u / 16383u) - 32768);
             h->chBend[ch] = pb;
             for (int v = voiceHead; v >= 0; v = V[v].next)
-                if (tok(BendStep), V[v].owner == h && (tok(BendOwner), V[v].ch == ch))
+                if (tok(BendStep), V[v].owner == h && V[v].tone && (tok(BendOwner), V[v].ch == ch))
                 {
                     tok(BendMatch);
                     V[v].pb = pb;
@@ -1435,13 +1465,21 @@ namespace bozo::libs::snd989
             {
                 ++events;
                 tok(SeqEvent);
-                const uint8_t *p = h->ptr;
-                if (p[0] & 0x80)
+                size_t left = room(h->ptr);
+                if (!left) // past its data without an end event: the sequence stops
+                    return true;
+                const auto skip = [&](size_t n) {
+                    n = std::min(n, left);
+                    h->ptr += n;
+                    left -= n;
+                };
+                if (h->ptr[0] & 0x80)
                 {
-                    h->runStatus = p[0];
-                    h->ptr += 1;
-                    p = h->ptr;
+                    h->runStatus = h->ptr[0];
+                    skip(1);
                 }
+                uint8_t p[5] = {}; // the event's bytes
+                std::memcpy(p, h->ptr, std::min(left, sizeof p));
                 const uint8_t s = h->runStatus;
                 const int ch = s & 0x0F;
                 if (s == 0xFF)
@@ -1463,34 +1501,34 @@ namespace bozo::libs::snd989
                     {
                         tok(EvTempo);
                         h->tempo = uint32_t(p[2]) << 16 | uint32_t(p[3]) << 8 | p[4];
-                        h->ptr += 5;
+                        skip(5);
                         h->step = stepFor(h->tempo, h->ppq);
                     }
                 }
                 else if (s == 0xF0)
                 {
-                    const uint8_t *q = p;
-                    while (*q != 0xF7)
-                        ++q;
-                    h->ptr = q + 1;
+                    size_t n = 0;
+                    while (n < left && h->ptr[n] != 0xF7)
+                        ++n;
+                    skip(n + 1);
                 }
                 else
                 {
                     switch (s & 0xF0)
                     {
-                    case 0x80: tok(EvNoteOff); noteOff(h, ch, s8(p[0])); h->ptr += 2; break;
+                    case 0x80: tok(EvNoteOff); noteOff(h, ch, s8(p[0])); skip(2); break;
                     case 0x90:
                         tok(EvNoteOn);
                         if (p[1] == 0)
                             noteOff(h, ch, s8(p[0]));
                         else if (!(h->mute >> ch & 1u))
                             noteOn(h, ch, s8(p[0]), p[1]);
-                        h->ptr += 2;
+                        skip(2);
                         break;
-                    case 0xB0: tok(EvCtl); stop = controller(h, ch, p[0], p[1]) || stop; h->ptr += 2; break;
-                    case 0xC0: tok(EvProgram); h->prog[ch] = p[0]; h->ptr += 1; break;
-                    case 0xD0: noteOff(h, ch, s8(p[0])); h->ptr += 1; break;
-                    case 0xE0: tok(EvBend); pitchBend(h, ch, p[0], p[1]); h->ptr += 2; break;
+                    case 0xB0: tok(EvCtl); stop = controller(h, ch, p[0], p[1]) || stop; skip(2); break;
+                    case 0xC0: tok(EvProgram); h->prog[ch] = p[0]; skip(1); break;
+                    case 0xD0: noteOff(h, ch, s8(p[0])); skip(1); break;
+                    case 0xE0: tok(EvBend); pitchBend(h, ch, p[0], p[1]); skip(2); break;
                     default: break;
                     }
                 }
@@ -1520,8 +1558,11 @@ namespace bozo::libs::snd989
         }
 
         // ---- streams (Part C) ----
-        static uint32_t markBlocks(uint8_t *iop, uint32_t bytes, uint32_t last)
+        static uint32_t markBlocks(std::vector<uint8_t> &half, uint32_t bytes, uint32_t last)
         {
+            uint8_t *const iop = half.data();
+            if (half.size() < 32 || bytes > half.size() || (bytes != 16 && bytes < 32)) // no blocks to mark
+                return bytes;
             if (bytes == 16)
             {
                 std::memcpy(iop + 16, iop, 16);
@@ -1606,13 +1647,13 @@ namespace bozo::libs::snd989
             std::memcpy(r.iop.data(), data.data(), std::min<size_t>(data.size(), r.iop.size()));
             b->nextLbn += sectors;
             if ((r.flags & 0xC) != 8)
-                r.bytes = markBlocks(r.iop.data(), r.bytes, r.last);
+                r.bytes = markBlocks(r.iop, r.bytes, r.last);
             r.flags |= 0x80;
         }
         void transfer(Buffer *b, Request &r)
         {
-            e.m_ram.resize(std::max<size_t>(e.m_ram.size(), r.iop.size()));
-            std::memcpy(e.m_ram.data(), r.iop.data(), r.iop.size());
+            // (The RAM keeps its size and place: the mixer's input may be playing from it.)
+            std::memcpy(e.m_ram.data(), r.iop.data(), std::min(e.m_ram.size(), r.iop.size()));
             sd().voiceTrans(0, 0, 0, r.spu, b->size / 2);
         }
         // The disc pipeline's start (Part C 3.5), done at once (the reference's reads complete at once): the data
@@ -1623,7 +1664,9 @@ namespace bozo::libs::snd989
             const uint32_t sectors = L->off <= 2000 ? 1 : 2;
             if (e.m_disc)
                 e.m_disc(L->nextLbn, sectors, head.data());
-            const uint8_t *hd = head.data() + L->off;
+            uint8_t hd[20] = {}; // the header, zero when it does not lie in the sectors read
+            if (L->off <= head.size() - sizeof hd)
+                std::memcpy(hd, head.data() + L->off, sizeof hd);
             const uint32_t size = be32(hd + 12), rate = be32(hd + 16);
             L->rate = rate;
             L->pitch = static_cast<uint32_t>((static_cast<uint64_t>(rate) * 4096u) / 48000u);
@@ -1710,6 +1753,8 @@ namespace bozo::libs::snd989
             Buffer *R = b->R;
             auto one = [&](Buffer *c, int32_t progPan) {
                 const int v = c->voice;
+                if (v < 0)
+                    return;
                 Voice &x = V[v];
                 x.volL = x.volR = 0;
                 x.group = c->group;
@@ -2346,7 +2391,7 @@ namespace bozo::libs::snd989
                 if (b && idx >= 0 && idx < b->soundCount)
                 {
                     const uint8_t *snd = b->sound(idx);
-                    const int32_t type = static_cast<int32_t>(le32(snd));
+                    const int32_t type = snd ? static_cast<int32_t>(le32(snd)) : 0;
                     if (type >= 1 && type <= 3)
                         r = playProgram(b, snd, i32(a[2]), i32(a[3]), static_cast<int16_t>(a[4]), static_cast<int16_t>(a[5]));
                     else if (type == 4)
@@ -2720,6 +2765,80 @@ namespace bozo::libs::snd989
                 ioBuffer(a, r.b);
             }
             a.end();
+            if (a.loading())
+                checkLoaded();
+        }
+
+        // What the model relies on without looking, after a load: its indexes in their tables, its lists and its free
+        // list's tree whole (no loop, no way out), and the bank records its voices and handlers read whole in a bank.
+        void checkLoaded() const
+        {
+            using state::require;
+            // The free list: every used node once in the tree, its children pointing back.
+            std::array<bool, 65> seen{};
+            std::vector<int> walk;
+            const auto visit = [&](int n) {
+                require(n >= -1 && n < static_cast<int>(nodes.size()), "a 989SND memory node out of range");
+                if (n < 0)
+                    return;
+                require(nodes[n].used && !seen[n], "989SND's memory tree is damaged");
+                seen[n] = true;
+                walk.push_back(n);
+            };
+            visit(root);
+            for (size_t k = 0; k < walk.size(); ++k)
+                for (const int child : {nodes[walk[k]].left, nodes[walk[k]].right})
+                {
+                    visit(child);
+                    require(child < 0 || nodes[child].parent == walk[k], "989SND's memory tree is damaged");
+                }
+            for (size_t n = 0; n < nodes.size(); ++n)
+                require(nodes[n].used == seen[n], "989SND's memory tree is damaged");
+
+            for (const Voice &v : V)
+            {
+                require(v.next >= -1 && v.next < kVoices, "a 989SND voice out of range");
+                require(v.ch >= 0 && v.ch < 16, "a 989SND voice's channel out of range");
+                require(!v.tone || room(v.tone) >= kToneBytes, "a 989SND voice's tone past its bank");
+                require(!v.prog || room(v.prog) >= kProgramBytes, "a 989SND voice's program past its bank");
+            }
+            require(voiceHead >= -1 && voiceHead < kVoices, "a 989SND voice out of range");
+            int voices = 0;
+            for (int v = voiceHead; v >= 0; v = V[v].next)
+                require(++voices <= kVoices, "989SND's voice list loops");
+
+            const auto handlers = [&](const auto &table, int type) {
+                for (const Handler &h : table)
+                {
+                    require(h.type == type, "a 989SND handler of another table's type");
+                    require(h.effect >= -1 && h.effect < kEffectNodes, "a 989SND effect out of range");
+                    require(!h.sound || room(h.sound) >= kSoundBytes, "a 989SND handler's sound past its bank");
+                }
+            };
+            handlers(H, 0);
+            handlers(M, 1);
+            handlers(S, 4);
+            size_t active = 0;
+            const Handler *last = nullptr;
+            for (const Handler *h = hHead; h; last = h, h = h->next)
+            {
+                require(++active <= H.size() + M.size() + S.size(), "989SND's handler list loops");
+                require(h->type == 4 || h->sound, "a 989SND handler plays no sound");
+            }
+            require(last == hTail, "989SND's handler list has another end");
+
+            for (const auto &b : buffers)
+            {
+                require(b->voice >= -1 && b->voice < kVoices, "a 989SND stream's voice out of range");
+                for (const Request &r : b->req)
+                    require(r.iop.size() == b->size / 2 && r.iop.size() <= e.m_ram.size(), "a 989SND stream buffer of another size");
+            }
+            for (const Pending &k : keyOns)
+                require(k.b != nullptr, "a 989SND stream that is not there");
+            for (const Buffer *b : pendingStarts)
+                require(b != nullptr, "a 989SND stream that is not there");
+            for (const Refill &r : refills)
+                require(r.b && (r.i == 0 || r.i == 1), "a 989SND stream that is not there");
         }
     };
 
@@ -2738,7 +2857,9 @@ namespace bozo::libs::snd989
     {
         a.begin("snd989-engine");
         state::pod(a, timing);
+        state::flags(a, timing.streamInitRephase);
         state::fields(a, lead, m_ram, m_clock, m_now, m_nextDue, m_ticks, m_started, m_dumped, m_movieBuffer, m_bankRephased);
+        state::require(a, m_ram.size() == 2u * kIopRamBytes, "989SND's memory has another size");
         m_mixer->serialize(a, m_ram.data(), m_ram.size());
         m_libsd->serialize(a);
         m_impl->serialize(a);

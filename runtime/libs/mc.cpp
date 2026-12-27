@@ -73,6 +73,28 @@ namespace bozo::libs
             return slash == std::string::npos ? path : path.substr(slash + 1);
         }
 
+        // The host's place for a card's entry in `folder`; empty when the name would leave it. The names are the
+        // guest's, or a save state's (somebody else's file, the other player's in a session): a card's code cannot name
+        // a file outside its folder ("..", a drive, an alternate stream).
+        fs::path hostPath(const std::string &folder, const std::string &path)
+        {
+            const fs::path name(path), relative = name.relative_path();
+            if (name.has_root_name() || relative.empty())
+                return {};
+            for (const fs::path &part : relative)
+            {
+                // Windows drops a name's trailing dots and spaces: ".. " is ".." to it.
+                const std::string s = part.string();
+                if (!s.empty() && s.find_first_not_of(". ") == std::string::npos)
+                    return {};
+#ifdef _WIN32
+                if (s.find(':') != std::string::npos)
+                    return {};
+#endif
+            }
+            return fs::path(folder) / relative;
+        }
+
         // A name pattern with '*' and '?' (libmc's GetDir).
         bool matches(const char *p, const char *s)
         {
@@ -372,10 +394,11 @@ namespace bozo::libs
                 if (McCard::Entry *e = l.mc.card(it->second.port).find(it->second.path))
                 {
                     const uint32_t at = it->second.position, size = g.arg(2);
-                    if (e->data.size() < at + size)
-                        e->data.resize(at + size);
+                    const uint8_t *from = size ? g.in(g.arg(1), size) : nullptr;
+                    if (e->data.size() < size_t{at} + size)
+                        e->data.resize(size_t{at} + size);
                     if (size)
-                        std::memcpy(e->data.data() + at, g.in(g.arg(1), size), size);
+                        std::memcpy(e->data.data() + at, from, size);
                     e->modified = l.mc.date;
                     it->second.position += size;
                     l.mc.card(it->second.port).changed(it->second.path);
@@ -647,14 +670,9 @@ namespace bozo::libs
         std::error_code ec;
         for (const auto &[path, e] : entries_)
         {
-            // The names come from the guest's card, and in a session from the other player's state: never outside `folder`.
-            const fs::path relative = fs::path(path).relative_path();
-            bool inside = !relative.empty() && !fs::path(path).has_root_name();
-            for (const fs::path &part : relative)
-                inside = inside && part != ".." && part != ".";
-            if (!inside)
+            const fs::path p = hostPath(folder, path);
+            if (p.empty())
                 continue;
-            const fs::path p = fs::path(folder) / relative;
             if (e.directory)
                 fs::create_directories(p, ec);
             else
@@ -689,7 +707,9 @@ namespace bozo::libs
         if (!e)
             return;
         std::error_code ec;
-        const fs::path p = fs::path(host_) / path;
+        const fs::path p = hostPath(host_, path);
+        if (p.empty())
+            return;
         if (e->directory)
             fs::create_directories(p, ec);
         else
@@ -706,7 +726,8 @@ namespace bozo::libs
         if (host_.empty())
             return;
         std::error_code ec;
-        fs::remove(fs::path(host_) / path, ec);
+        if (const fs::path p = hostPath(host_, path); !p.empty())
+            fs::remove(p, ec);
     }
 
     void McCard::rename(const std::string &from, const std::string &to)
@@ -730,7 +751,9 @@ namespace bozo::libs
         if (host_.empty())
             return;
         std::error_code ec;
-        fs::rename(fs::path(host_) / from, fs::path(host_) / to, ec);
+        const fs::path was = hostPath(host_, from), is = hostPath(host_, to);
+        if (!was.empty() && !is.empty())
+            fs::rename(was, is, ec);
     }
 
     void McCard::erase()

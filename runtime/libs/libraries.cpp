@@ -2,6 +2,7 @@
 #include "bozo/libs/libraries.h"
 
 #include "bozo/ee/dispatcher.h"
+#include "bozo/state.h"
 
 #include <algorithm>
 #include <cstring>
@@ -284,6 +285,8 @@ namespace bozo::libs
         d_ = &d;
         d.kernel().nativeRebuild = [this](uint32_t kind, const std::array<uint32_t, 3> &args) {
             std::function<void(uint64_t)> fn;
+            if (kind == kDeadlineTimerFire && args[0] >= TimerState::kCounters) // a counter that is not there
+                return fn;
             if (const auto f = deadlineKinds_.find(kind); f != deadlineKinds_.end())
                 fn = [this, f = f->second, args](uint64_t due) { f(*this, args, due); };
             return fn;
@@ -309,6 +312,13 @@ namespace bozo::libs
             throw std::invalid_argument("unknown native deadline kind");
         d_->kernel().scheduleNative(key, cycle, kind, args,
                                     [this, f = f->second, args](uint64_t due) { f(*this, args, due); });
+    }
+
+    Libraries::Pending Libraries::restored(const Resume &r)
+    {
+        state::require(resumeKinds_.contains(r.kind), "an unknown library continuation kind");
+        state::require(r.kind != kResumeTimerHandlerEnd || r.a[0] < TimerState::kCounters, "a timer that is not there");
+        return pending(r);
     }
 
     Libraries::Pending Libraries::pending(const Resume &r)

@@ -582,5 +582,17 @@ void gpu_serialize(bozo::state::Archive &a)
            g_setMask, g_checkMask, g_dispX, g_dispY, g_dispMode, g_dispOff, g_info);
     bozo::state::pod(a, g_load);
     bozo::state::pod(a, g_store);
+    bozo::state::flags(a, g_load.active, g_store.active);
     a.end();
+    // The values the registers can hold (gpu_packet, gpu_gp1)
+    using bozo::state::require;
+    require(a, (g_twMaskX | g_twMaskY | g_twOffX | g_twOffY) < 32, "a GPU texture window out of range");
+    for (const int x : {g_clipX1, g_clipX2}) require(a, x >= 0 && x < 1024, "a GPU drawing area out of range");
+    for (const int y : {g_clipY1, g_clipY2}) require(a, y >= 0 && y < 512, "a GPU drawing area out of range");
+    for (const int o : {g_offX, g_offY}) require(a, o >= -1024 && o < 1024, "a GPU drawing offset out of range");
+    require(a, g_dispX < 1024 && g_dispY < 512, "a GPU display area out of range");
+    for (const Xfer &t : {g_load, g_store})
+        require(a, !t.active || (t.x >= 0 && t.x < 1024 && t.y >= 0 && t.y < 512 && t.w >= 1 && t.w <= 1024 && t.h >= 1 &&
+                              t.h <= 512 && t.i >= 0 && t.i < t.w * t.h),
+                "a GPU transfer out of range");
 }
