@@ -5,7 +5,7 @@
 // from a one-file disc, three calls deep in a VSync with a tail jump between. run() runs once a process, so ctest runs
 // this in order:
 //   save   DIR  40 VBlanks; a state saved at VBlank 10; each VBlank's words recorded into DIR/record.txt
-//   load   DIR  the run starts from that state: the VBlanks after it as recorded
+//   load   DIR  the run starts from that state without frame logging: the VBlanks after it as recorded
 //   reload DIR  a load asked at VBlank 25 (after one of a missing file, at 20, which fails and changes nothing): the
 //               run goes back to the state and the VBlanks after it are again as recorded
 //   refuse-SECTION DIR  the state with a value of that section changed to one the runtime cannot have: not loaded
@@ -69,7 +69,7 @@ int main(int argc, char **argv)
     program.bind = bindCase;
     bozo::ps1::Options options;
     options.cue = dir + "/case.cue";
-    options.outDir = dir;
+    if (mode != "load") options.outDir = dir;
     options.frameLimit = 40;
     options.stateTag = "state-case";
 
