@@ -30,8 +30,6 @@ namespace bozo::libs
                 out.ly = 0x00;
             if (out.buttons & kPadDown)
                 out.ly = 0xFF;
-            // The reference's order puts R1 after L2 (match1p: L1 at byte 16, R1 at byte 18); L2 and R2 are never pressed
-            // in the reference runs, so their places (17, 19) are the remaining ones.
             for (int i = 0; i < 12; ++i)
                 out.pressure[static_cast<size_t>(i)] = (out.buttons & kPadPressureOrder[i]) ? 0xFF : 0x00;
         }

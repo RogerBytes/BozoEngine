@@ -1357,8 +1357,33 @@ namespace bozo::host
             else
                 std::fprintf(stderr, "[state] %s\n", message.c_str());
         };
+        // Before the first frame (a run started from a state) there is nothing worth a backup: loaded at once.
+        if (!load.empty() && stats_.frames)
+        {
+            if (const std::string why = unsaveable(); !why.empty())
+            {
+                if (!loadWaitUntil_)
+                    loadWaitUntil_ = stats_.frames + kLoadWaitFrames;
+                if (stats_.frames < loadWaitUntil_)
+                {
+                    // Tried again at the next safe point.
+                    std::lock_guard lock(stateMutex_);
+                    if (loadFrom_.empty())
+                        loadFrom_ = load;
+                    d_->safePointDue.store(true, std::memory_order_relaxed);
+                    load.clear();
+                }
+                else if (const std::string busy = d_->unloadable(); !busy.empty())
+                {
+                    report(false, std::format("load of {} given up: {}", load, busy));
+                    load.clear();
+                    loadWaitUntil_ = 0;
+                }
+            }
+        }
         if (!load.empty())
         {
+            loadWaitUntil_ = 0;
             state::Archive backup;
             bool backedUp = false;
             bool touched = false; // the file's state started to replace the running one

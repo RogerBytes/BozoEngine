@@ -1365,18 +1365,25 @@ namespace bozo::ee
 
 namespace bozo::ee
 {
-    std::string Dispatcher::unsaveable() const
+    std::string Dispatcher::unloadable() const
     {
         if (inGuest_ || current_ || outcallDepth_ || syscall_ || rt_.stopDeferred || stopJump_)
             return "guest code is running (not at the dispatcher's safe point)";
         if (stacksKept())
             return "native code waits in the middle";
+        return {};
+    }
+
+    std::string Dispatcher::unsaveable() const
+    {
+        if (std::string why = unloadable(); !why.empty())
+            return why;
         return kernel_.unsaveable();
     }
 
     void Dispatcher::serialize(state::Archive &a)
     {
-        if (const std::string why = unsaveable(); !why.empty())
+        if (const std::string why = a.loading() ? unloadable() : unsaveable(); !why.empty())
             throw state::Error("save state: " + why);
         // The console's flat space as it always was (32 MB of RAM, the scratchpad, VU0's data memory): a state from a
         // port with no more RAM loads as it is. RAM past 32 MB (BOZO_EE_RAM_MB) follows in a section of its own: a bit

@@ -103,7 +103,8 @@ namespace bozo::libs
 
     void Libraries::serialize(state::Archive &a)
     {
-        if (const std::string why = unsaveable(); !why.empty())
+        // A load replaces the waits, the handlers' ends and the movie: what cannot be saved of them is no reason to refuse it.
+        if (const std::string why = unsaveable(); !a.loading() && !why.empty())
             throw state::Error("save state: " + why);
         a.begin("libraries");
         heap.serialize(a);
@@ -221,6 +222,11 @@ namespace bozo::libs
 
         a.begin("mpeg");
         MpegState &m = mpeg;
+        if (a.loading())
+        {
+            m.decoder.reset();
+            m.decoded.clear();
+        }
         fields(a, m.active, m.mp, m.work, m.size, m.block, m.callbacks, m.strCallbacks, m.callbacksAdded, m.consumed,
                m.pending, m.pendingAt, m.ring, m.ringSize, m.ringBias, m.linearBase, m.programEnd, m.aborted, m.es,
                m.scanned, m.starts, m.pictureStarts, m.sequenceEnd, m.headerOpen, m.cuts, m.sent, m.flushed,
