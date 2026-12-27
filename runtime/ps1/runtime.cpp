@@ -593,10 +593,9 @@ namespace
     void end_frame(Ctx *c)
     {
         ++g_frame;
-        const uint32_t ramHash = fnv(g_ram, kRamSize);
         if (g_frames)
             std::fprintf(g_frames, "frame %u ram %08x scratch %08x gte %08x gp0words %u polys %u rects %u lines %u fills %u loads %u otags %u gteops %llu ticks %llu fn %08x vram %08x audio %016llx\n",
-                         g_frame, ramHash, fnv(g_scratch, sizeof g_scratch), gte_state_hash(), g_gs.words, g_gs.polys, g_gs.rects,
+                         g_frame, fnv(g_ram, kRamSize), fnv(g_scratch, sizeof g_scratch), gte_state_hash(), g_gs.words, g_gs.polys, g_gs.rects,
                          g_gs.lines, g_gs.fills, g_gs.loads, g_gs.otags, (unsigned long long)c->gte_ops,
                          (unsigned long long)c->ticks, c->fn, gpu_vram_hash(),
                          (unsigned long long)spu_audio_hash());
