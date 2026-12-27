@@ -10,13 +10,17 @@
 #include <algorithm>
 #include <fstream>
 
+#ifdef BOZO_HAVE_LIBDEFLATE
+#include <libdeflate.h>
+#endif
+
 namespace bozo::render::packs
 {
-    // zlib's CRC-32, eight bytes a step (slicing by 8: the same value as a byte at a time, about four times as fast). A
-    // leaf's binding checks a whole leaf (up to 4.5 MB) on the game's thread right after its read, twice (the meshes', the
-    // 2D's): a byte at a time it took about 17 ms, a hitch at each load.
     uint32_t crc32(const uint8_t *data, size_t size, uint32_t crc)
     {
+#ifdef BOZO_HAVE_LIBDEFLATE
+        return size == 0 ? crc : libdeflate_crc32(crc, data, size);
+#else
         static uint32_t s_table[8][256];
         static const bool s_made = []
         {
@@ -46,6 +50,7 @@ namespace bozo::render::packs
         for (; size; --size, ++data)
             c = s_table[0][(c ^ *data) & 0xffu] ^ (c >> 8);
         return c ^ 0xffffffffu;
+#endif
     }
 
     const MeshObject *MeshFile::object(uint32_t offset) const

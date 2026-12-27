@@ -5,9 +5,9 @@
 
 namespace
 {
-    uint32_t reference(const uint8_t *data, size_t size)
+    uint32_t reference(const uint8_t *data, size_t size, uint32_t seed = 0)
     {
-        uint32_t crc = 0xFFFFFFFFu;
+        uint32_t crc = ~seed;
         for (size_t i = 0; i < size; ++i)
         {
             crc ^= data[i];
@@ -49,6 +49,28 @@ int main()
         if (got != want)
         {
             std::printf("FAIL split at %zu: 0x%08x, expected 0x%08x\n", split, got, want);
+            ++failures;
+        }
+    }
+    constexpr uint32_t seed = 0x12345678u;
+    if (bozo::render::packs::crc32(nullptr, 0, seed) != seed)
+    {
+        std::printf("FAIL empty piece changed the running CRC\n");
+        ++failures;
+    }
+    uint8_t large[65536 + 32];
+    for (size_t i = 0; i < sizeof(large); ++i)
+        large[i] = static_cast<uint8_t>((i * 37u) ^ (i >> 7));
+    for (size_t offset = 0; offset < 16; ++offset)
+    {
+        const uint8_t *data = large + offset;
+        const size_t size = sizeof(large) - offset;
+        const uint32_t first = bozo::render::packs::crc32(data, 8191, seed);
+        const uint32_t got = bozo::render::packs::crc32(data + 8191, size - 8191, first);
+        const uint32_t want = reference(data, size, seed);
+        if (got != want)
+        {
+            std::printf("FAIL seeded offset %zu: 0x%08x, expected 0x%08x\n", offset, got, want);
             ++failures;
         }
     }

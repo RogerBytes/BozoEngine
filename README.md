@@ -72,6 +72,11 @@ ctest --test-dir build
 checkers (`bozo-run`, `bozo-replay`) need zlib; `-DBOZO_BUILD_TOOLS=OFF` leaves them out.
 `tools/bench_lock.sh` shares one machine between game runs, builds and benchmarks.
 
+For faster mesh pack checksums on supported CPUs, configure with `-DBOZO_USE_LIBDEFLATE=ON`.
+CMake looks for an installed libdeflate CMake package and prefers its static library. If only a shared
+library is available, ship it with the port or install it on the target system. The default build and
+builds without the package use the built-in CRC-32 implementation.
+
 ## Why
 
 - **Own it.** Code written by The Bozos, MIT-licensed, nothing copied from other projects (see "Clean room" in the
