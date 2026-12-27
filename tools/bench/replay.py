@@ -6760,14 +6760,16 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                         fc0 = pine.frame_count()
                         fc = fc0 + max(0, t_frame - port_frame - 2)
                         try:
-                            pine.trace(t_lo, t_hi, fc, fc + 6, tstate['path'])
+                            span = int(getattr(args, 'pcsx2_trace_frames', None) or 6)
+                            pine.trace(t_lo, t_hi, fc, fc + span, tstate['path'])
                             tstate['on'] = True
+                            tstate['span'] = span
                             lines.append(f'PCSX2 TRACE: 0x{t_lo:x}-0x{t_hi:x} logged from the port\'s frame {port_frame} '
-                                         f'(PCSX2\'s frames {fc}-{fc + 6})')
+                                         f'(PCSX2\'s frames {fc}-{fc + span})')
                         except RuntimeError as e:
                             tstate['done'] = True
                             lines.append(f'PCSX2 TRACE: not set ({e}: a build without it?)')
-                    elif tstate.get('on') and port_frame >= t_frame + 3:
+                    elif tstate.get('on') and port_frame >= t_frame + max(3, tstate.get('span', 6) - 3):
                         pine.trace_clear()
                         tstate['on'], tstate['done'] = False, True
                         import insn_trace
@@ -7898,6 +7900,8 @@ def main():
     parser.add_argument('--cause-twin', metavar='ADDR',
                         help="--cause: PCSX2's own address of the word (its heap laid out otherwise; given by the step "
                              "before)")
+    parser.add_argument('--pcsx2-trace-frames', type=int, metavar='N',
+                        help="with --pcsx2-trace: PCSX2's frames logged (6 by default)")
     parser.add_argument('--pcsx2-trace', metavar='FN[-END]@FRAME',
                         help="with --bench-pcsx2: the instructions of FN (to END, else 4 KB) in PCSX2 around the port's "
                              "FRAME, each float operation set beside the same rounded to nearest and toward zero")
