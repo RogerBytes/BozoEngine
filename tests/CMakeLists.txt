@@ -860,6 +860,15 @@ endif()
 add_test(NAME net COMMAND bozo-net-tests)
 set_tests_properties(net PROPERTIES TIMEOUT 120)
 
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(bozo-executable-hash-tests net/executable_hash_tests.cpp)
+  target_link_libraries(bozo-executable-hash-tests PRIVATE bozo_netplay)
+  if(MINGW)
+    target_link_options(bozo-executable-hash-tests PRIVATE -static)
+  endif()
+  add_test(NAME net_executable_hash COMMAND bozo-executable-hash-tests)
+endif()
+
 # Online co-op end to end: two headless instances of a tiny test program (net/loopback_fixture.py, recompiled here) on the
 # free host, one hosting and one joining over UDP on 127.0.0.1, each fed its own scripted pad, must end on identical EE RAM;
 # also over a lossy link, with a deliberate desync (found and repaired) and a guest of another build (refused, told
