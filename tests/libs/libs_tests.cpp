@@ -666,7 +666,7 @@ void tamperedSounds() {
     eq("the state as saved",loads(saved.data()),1);
     const char *names[]={"snd989","libsd"};
     const uint32_t values[]={0xFFFFFFFFu,0x7FFFFFFFu,0x30u,0u,0x10000u,0x80u};
-    const char *step=std::getenv("BOZO_STATE_TAMPER_STEP"); // 4: every word (minutes)
+    const char *step=std::getenv("BOZO_STATE_TAMPER_STEP"); // 4: every word (10 minutes and more)
     for(const char *name:names) {
         std::string head(8,'\0'); // its name's length, its name, its size
         head[0]=char(std::strlen(name));head+=name;
@@ -682,6 +682,7 @@ void tamperedSounds() {
             std::memcpy(&file[begin+i],&values[n%std::size(values)],4);
             loaded+=loads(file);
         }
+        if(step)std::printf("%s: %zu bytes, %zu states changed, %zu of them loaded\n",name,size_t(size),n,loaded);
         eq("some words matter, some do not",loaded>0&&loaded<n,1);
     }
 }

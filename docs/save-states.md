@@ -130,4 +130,4 @@ game --headless --frames 3000 --load-state s.state --load-state-at 2500 --dump-r
 
 `a.bin`, `b.bin` and `c.bin` must be identical. `tests/runtime/state_tests.cpp` covers the archive, the files and a
 dispatcher saved and loaded, and states with values changed; `audio_tests.cpp` and `libs_tests.cpp` change the mixer's,
-the libraries' and 989SND's (`BOZO_STATE_TAMPER_STEP=4`: every word of 989SND's, several minutes).
+the libraries' and 989SND's (`BOZO_STATE_TAMPER_STEP=4`: every word of 989SND's, 10 minutes and more).

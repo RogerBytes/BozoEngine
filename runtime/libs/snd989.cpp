@@ -678,19 +678,22 @@ namespace bozo::libs::snd989
         // ---- the active voice list ----
         void linkVoice(int v)
         {
-            V[v].next = -1;
             V[v].state = 1;
             if (voiceHead < 0)
             {
+                V[v].next = -1;
                 voiceHead = v;
                 return;
             }
             int p = voiceHead;
-            while (V[p].next >= 0)
+            while (p != v && V[p].next >= 0)
             {
                 tok(LinkStep);
                 p = V[p].next;
             }
+            if (p == v) // already in the list (a save state's stream on a voice that plays): twice would close a loop
+                return;
+            V[v].next = -1;
             V[p].next = v;
         }
         void unlinkVoice(int v)
@@ -2805,7 +2808,10 @@ namespace bozo::libs::snd989
             require(voiceHead >= -1 && voiceHead < kVoices, "a 989SND voice out of range");
             int voices = 0;
             for (int v = voiceHead; v >= 0; v = V[v].next)
+            {
                 require(++voices <= kVoices, "989SND's voice list loops");
+                require(V[v].state == 1, "a 989SND voice plays and is free"); // given again, it would be listed twice
+            }
 
             const auto handlers = [&](const auto &table, int type) {
                 for (const Handler &h : table)
@@ -2823,6 +2829,7 @@ namespace bozo::libs::snd989
             for (const Handler *h = hHead; h; last = h, h = h->next)
             {
                 require(++active <= H.size() + M.size() + S.size(), "989SND's handler list loops");
+                require(h->used, "a 989SND handler plays and is free");
                 require(h->type == 4 || h->sound, "a 989SND handler plays no sound");
             }
             require(last == hTail, "989SND's handler list has another end");
