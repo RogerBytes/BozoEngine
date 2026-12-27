@@ -164,6 +164,7 @@ RECORD_BENCH_ENV = {
     'PS2X_CD_RPC_S': '426000',
     'PS2X_PAD_PCSX2': '1',
     'PS2X_PS2_IDS': '1',
+    'SC3_SOFDEC_PREP': '1',  # (27/12) the films' preparation as Sofdec's in PCSX2 (sc3_movies.cpp)
 }
 SILENT_SINK = 'bozo_bench_silent'
 
