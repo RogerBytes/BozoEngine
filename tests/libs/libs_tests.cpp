@@ -360,6 +360,53 @@ void nativeCardDirectories() {
     m.call("sceMcChdir",{0,0,0x110000,0});eq("parent directory",m.result(),0);
     eq("parent restored root",m.libs.mc.currentDirectory[0].empty(),1);
 }
+void cardDirectoryPages()
+{
+    Machine m;
+    m.call("sceMcGetInfo", {0, 0, 0, 0, 0});
+    m.result();
+    auto &card = m.libs.mc.card(0);
+    card.create("SAVE2", true, {});
+    card.create("SAVE2/x.bin", false, {});
+    card.create("SAVE", true, {});
+    card.create("SAVE/z.bin", false, {}).data.resize(1024 * 1024, 0x5a);
+    card.create("SAVE/more", true, {});
+    card.create("SAVE/more/x.bin", false, {});
+    card.create("SAVE/a.bin", false, {}).data.resize(19);
+    card.create("SAVE.dat", false, {});
+    eq("root excludes descendants", card.list("") == std::vector<std::string>{"SAVE2", "SAVE", "SAVE.dat"}, 1);
+    eq("only direct children of SAVE",
+       card.list("SAVE") == std::vector<std::string>{"SAVE/z.bin", "SAVE/more", "SAVE/a.bin"}, 1);
+    eq("nested directory", card.list("SAVE/more") == std::vector<std::string>{"SAVE/more/x.bin"}, 1);
+    eq("common prefix alone has no children", card.list("SAV").empty(), 1);
+
+    constexpr uint32_t table = 0x120000;
+    uint8_t *out = m.rt->memory.ram() + table;
+    const auto query = [&](const char *name, uint32_t mode, uint32_t limit) {
+        std::memset(out, 0xcc, 128);
+        m.string(0x110000, name);
+        m.call("sceMcGetDir", {0, 0, 0x110000, mode, limit, table});
+        return m.result();
+    };
+    const auto checkFile = [&](const char *name, uint32_t size) {
+        uint32_t actual;
+        std::memcpy(&actual, out + 16, sizeof actual);
+        eq("file size in metadata", actual, size);
+        eq("file name in metadata", std::strcmp(reinterpret_cast<char *>(out + 32), name), 0);
+        eq("one record only", out[64], 0xcc);
+    };
+    eq("empty page", query("SAVE/*.bin", 0, 0), 0);
+    eq("empty page writes nothing", out[0], 0xcc);
+    eq("first matching file", query("SAVE/*.bin", 1, 1), 1);
+    checkFile("z.bin", 1024 * 1024);
+    eq("skip nonmatching entries", query("SAVE/*.bin", 1, 1), 1);
+    checkFile("a.bin", 19);
+    eq("wildcard exhausted", query("SAVE/*.bin", 1, 1), 0);
+    eq("exact lookup resets cursor", query("SAVE/z.bin", 0, 1), 1);
+    checkFile("z.bin", 1024 * 1024);
+    eq("exact lookup exhausted", query("SAVE/z.bin", 1, 1), -4);
+    eq("missing directory", query("SAV/*", 0, 1), -4);
+}
 void nativeCardFlushPersistence() {
     const auto root=std::filesystem::temp_directory_path()/
         ("bozo-mc-flush-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -1072,6 +1119,7 @@ int main()
     nativeIsoFiles();
     nativeDualLayerIso();
     nativeCardDirectories();
+    cardDirectoryPages();
     liveScriptInput();
     recordInput();
     scriptSticks();
