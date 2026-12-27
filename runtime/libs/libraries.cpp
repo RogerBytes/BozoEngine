@@ -4,6 +4,7 @@
 #include "bozo/ee/dispatcher.h"
 
 #include <algorithm>
+#include <cstring>
 #include <stdexcept>
 
 namespace bozo::libs
@@ -49,10 +50,29 @@ namespace bozo::libs
 
     uint32_t Guest::stringLength(uint32_t address, uint32_t limit) const
     {
-        uint32_t n = 0;
-        while (n < limit && read8(address + n) != 0)
-            ++n;
-        return n;
+        if (!limit || rt_.memory.hasResolver())
+        {
+            uint32_t n = 0;
+            while (n < limit && read8(address + n) != 0)
+                ++n;
+            return n;
+        }
+
+        const int64_t offset = GuestMemory::flatOffset(address, 1);
+        if (offset < 0)
+            throw BadAccess{address, 1};
+        const uint8_t *start = rt_.memory.flat() + offset;
+        if (!*start)
+            return 0;
+
+        const uint32_t end = offset < kFlatScratchpadOffset ? kFlatScratchpadOffset
+                           : offset < kFlatVu0Offset ? kFlatVu0Offset : kFlatBytes;
+        const uint32_t count = std::min(limit, end - static_cast<uint32_t>(offset));
+        if (const void *nul = std::memchr(start + 1, 0, count - 1))
+            return static_cast<uint32_t>(static_cast<const uint8_t *>(nul) - start);
+        if (count < limit)
+            throw BadAccess{address + count, 1};
+        return count;
     }
 
     std::string Guest::string(uint32_t address, uint32_t limit) const

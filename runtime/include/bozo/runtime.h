@@ -69,6 +69,7 @@ namespace bozo
             resolver_ = resolver;
             resolverUser_ = user;
         }
+        bool hasResolver() const { return resolver_ != nullptr; }
         uint8_t *resolve(uint32_t flatOffset, uint32_t size) const
         {
             return resolver_ ? resolver_(resolverUser_, flatOffset, size) : nullptr;
