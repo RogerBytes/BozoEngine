@@ -1064,4 +1064,38 @@ namespace bozo::libs
         cd.head = lbn + n;
         return startEe + iop * 8;
     }
+
+    // (27/12, bench: PS2X_SOFDEC_PREP=1) Sofdec (CRI's film player)'s preparation of a film, as PCSX2 shows it (SC3,
+    // A577-A580, both films alike): the player in its state 1 (preparing) from its start; its file server asks the drive
+    // for its input buffer (bufferSectors from the film's first sector) in the field kSofdecStartFields after the start's,
+    // as the game's own reads start in theirs; the decoder ready (state 2, playing) kSofdecReadyFields after the read's
+    // last sector. A port that answers Sofdec itself (no IPU, its own decoder) takes the film's ready cycle from here and
+    // holds the film's clock until it; the read goes through PCSX2's drive (its position and read-ahead moved on).
+    bool sofdecPreparation()
+    {
+        static const bool on = [] {
+            const char *e = std::getenv("PS2X_SOFDEC_PREP");
+            const char *old = std::getenv("SC3_SOFDEC_PREP"); // (27/12) the first name, kept for the recordings made with it
+            return (e && *e == '1') || (old && *old == '1');
+        }();
+        return on;
+    }
+
+    uint64_t sofdecReadyAt(Libraries &l, uint32_t lbn, uint32_t bufferSectors)
+    {
+        constexpr uint64_t kSofdecStartFields = 3u; // the start's field to its first piece's (THX 1199 -> 1202, intro 3632 -> 3635)
+        constexpr uint64_t kSofdecReadyFields = 6u; // the read's end to the decoder's readiness (its first pictures decoded)
+        constexpr uint64_t kStartOffset = 54000u * 8u; // in that field, where the game's own reads start (readEnds)
+        ee::Dispatcher *d = l.dispatcher();
+        if (!d)
+            return 0;
+        const ee::Kernel &k = d->kernel();
+        const uint64_t now = d->now(), field = k.field();
+        uint64_t vsync = k.nextVblankStart();
+        while (vsync <= now && field)
+            vsync += field;
+        const uint64_t start = vsync + (kSofdecStartFields - 1u) * field + kStartOffset;
+        const uint64_t end = pcsx2DriveRead(l.cd, start, lbn, bufferSectors);
+        return end + kSofdecReadyFields * field;
+    }
 }
