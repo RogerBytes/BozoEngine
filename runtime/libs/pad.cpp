@@ -59,8 +59,10 @@ namespace bozo::libs
         }
     }
 
-    int padPlayer(int port, int slot, bool multitap)
+    int padPlayer(int port, int slot, bool multitap, int multitapPort)
     {
+        if (multitap && multitapPort == 1)
+            return port == 0 ? (slot == 0 ? 0 : -1) : port == 1 && slot >= 0 && slot < 3 ? slot + 1 : -1;
         if (port == 0)
             return multitap ? (slot >= 0 && slot < 4 ? slot : -1) : (slot == 0 ? 0 : -1);
         return port == 1 && slot == 0 && !multitap ? 1 : -1;
@@ -232,7 +234,7 @@ namespace bozo::libs
         PadInputState current(Libraries &l, int p, int s)
         {
             PadInputState st;
-            const int player = padPlayer(p, s, l.pad.multitap);
+            const int player = padPlayer(p, s, l.pad.multitap, l.pad.multitapPort);
             if (player >= 0 && l.pad.input)
                 l.pad.input->read(l.framesEnded, player, st);
             st.connected = (s == 0 && (p == 0 || p == 1)) || (player >= 0 && st.connected);
@@ -346,7 +348,13 @@ namespace bozo::libs
             g.ret(1);
         }
 
-        void getSlotMax(Libraries &l, Guest &g) { g.ret(g.arg(0) == 0u && l.pad.multitap ? 4 : g.arg(0) <= 1u ? 1 : 0); }
+        // Whether `port` is the one the multitap is plugged in.
+        bool multitapIn(const Libraries &l, uint32_t port) { return port == static_cast<uint32_t>(l.pad.multitapPort); }
+
+        void getSlotMax(Libraries &l, Guest &g)
+        {
+            g.ret(multitapIn(l, g.arg(0)) && l.pad.multitap ? 4 : g.arg(0) <= 1u ? 1 : 0);
+        }
 
         // scePadGetState(port, slot): 6 (stable), 5 (executing a command), 0 (nothing there: a slot without a multitap,
         // or a multitap slot whose player has no controller).
@@ -420,7 +428,8 @@ namespace bozo::libs
                 for (int i = 0; i < 6; ++i)
                     pt->direct[i] = g.read8(g.arg(2) + static_cast<uint32_t>(i));
                 // The motors the alignment gives each byte: 0 the small one (on / off), 1 the large one (0-255).
-                const int player = padPlayer(static_cast<int>(g.arg(0)), static_cast<int>(g.arg(1)), l.pad.multitap);
+                const int player = padPlayer(static_cast<int>(g.arg(0)), static_cast<int>(g.arg(1)), l.pad.multitap,
+                                             l.pad.multitapPort);
                 if (l.pad.input && player >= 0)
                 {
                     bool small = false;
@@ -503,23 +512,23 @@ namespace bozo::libs
             g.ret(1);
         }
 
-        // libmtap: a multitap in port 1 only. sceMtapGetModVersion: MTAPMAN 3.0, the major version sceMtapInit
+        // libmtap: one multitap, in PadState::multitapPort. sceMtapGetModVersion: MTAPMAN 3.0, the major version sceMtapInit
         // expects.
         void mtapInit(Libraries &, Guest &g) { g.ret(1); }
         void mtapPortOpen(Libraries &l, Guest &g)
         {
-            const bool open = l.pad.multitapAttached && g.arg(0) == 0u;
+            const bool open = l.pad.multitapAttached && multitapIn(l, g.arg(0));
             if (open)
                 l.pad.multitap = true;
             g.ret(open ? 1 : 0);
         }
         void mtapPortClose(Libraries &l, Guest &g)
         {
-            if (g.arg(0) == 0u)
+            if (multitapIn(l, g.arg(0)))
                 l.pad.multitap = false;
             g.ret(1);
         }
-        void mtapGetConnection(Libraries &l, Guest &g) { g.ret(g.arg(0) == 0u && l.pad.multitap ? 1 : 0); }
+        void mtapGetConnection(Libraries &l, Guest &g) { g.ret(multitapIn(l, g.arg(0)) && l.pad.multitap ? 1 : 0); }
         void mtapChangeThreadPriority(Libraries &, Guest &g) { g.ret(1); }
         void mtapGetModVersion(Libraries &, Guest &g) { g.ret(0x0300); }
     }

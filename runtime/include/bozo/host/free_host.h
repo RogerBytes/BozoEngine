@@ -207,11 +207,12 @@ namespace bozo::host
         bool nativeGraphics() const override { return instructionHandler_ != nullptr; }
         bool nativeInstruction(uint8_t *ram, R5900Context *ctx, Runtime *rt, uint32_t pc) override
         {
-            return instructionHandler_ && instructionHandler_(ram, ctx, rt, pc);
+            return siteHandler_ && siteHandler_(ram, ctx, rt, pc);
         }
 
     private:
-        port::InstructionHandler instructionHandler_ = nullptr;
+        port::InstructionHandler instructionHandler_ = nullptr; // set: native graphics
+        port::InstructionHandler siteHandler_ = nullptr;        // the native instruction sites'
         struct Diagnostics;
         std::unique_ptr<Diagnostics> diagnostics_;
         void measureState();
