@@ -554,6 +554,29 @@ void nativeMultitap() {
     m.libs.pad.multitapAttached=false;
     eq("unplugged multitap does not open",m.call("sceMtapPortOpen",{0}),0);
     eq("unplugged multitap is not connected",m.call("sceMtapGetConnection",{0}),0);
+    // Plugged in port 2: player 1 on port 1, players 2-4 on port 2's slots.
+    m.libs.pad.multitapAttached=true;m.libs.pad.multitapPort=1;
+    bozo::libs::ScriptInput script;std::string error;
+    script.load(0,"0:CROSS/9",error);script.load(1,"0:SQUARE/9",error);script.load(2,"0:CIRCLE/9",error);
+    m.libs.pad.input=&script;
+    eq("no multitap in port 1",m.call("sceMtapPortOpen",{0}),0);
+    eq("port 2 slot 1 empty without it",m.call("scePadGetState",{1,1}),0);
+    eq("multitap in port 2",m.call("sceMtapPortOpen",{1}),1);
+    eq("port 2 connected",m.call("sceMtapGetConnection",{1}),1);
+    eq("port 1 not",m.call("sceMtapGetConnection",{0}),0);
+    eq("four slots on port 2",m.call("scePadGetSlotMax",{1}),4);
+    eq("one on port 1",m.call("scePadGetSlotMax",{0}),1);
+    const auto pressed=[&](uint32_t port,uint32_t slot){m.call("scePadRead",{port,slot,0x100200});const uint8_t *d=m.rt->memory.ram()+0x100200;return uint16_t(~((d[2]<<8)|d[3]));};
+    const auto swapped=[](uint16_t b){return uint16_t((b<<8)|(b>>8));};
+    const uint16_t one=pressed(0,0),two=pressed(1,0),three=pressed(1,1);
+    eq("three players apart",(one&&two&&three&&one!=two&&two!=three&&one!=three)?1:0,1);
+    eq("player 1 on port 1",(one==bozo::libs::kPadCross||swapped(one)==bozo::libs::kPadCross)?1:0,1);
+    eq("player 2 on port 2 slot 0",(two==bozo::libs::kPadSquare||swapped(two)==bozo::libs::kPadSquare)?1:0,1);
+    eq("player 3 on port 2 slot 1",(three==bozo::libs::kPadCircle||swapped(three)==bozo::libs::kPadCircle)?1:0,1);
+    eq("player 4 has no controller",m.call("scePadGetState",{1,2}),0);
+    eq("port 1 slot 1 is empty",m.call("scePadGetState",{0,1}),0);
+    m.call("sceMtapPortClose",{1});
+    eq("player 2 still on port 2 without it",pressed(1,0),two);
 }
 void nativeIsoFiles() {
     std::vector<uint8_t> iso(24*2048);

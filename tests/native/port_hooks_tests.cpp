@@ -57,6 +57,7 @@ namespace
 
     void programA(uint8_t *, R5900Context *ctx, Runtime *) { lastCall = 0xA + ctx->r[4].uw[0]; }
     void programB(uint8_t *, R5900Context *, Runtime *) { lastCall = 0xB; }
+    bool site(uint8_t *, R5900Context *, Runtime *, uint32_t pc) { return pc == 0x100004; }
 }
 
 int main()
@@ -71,6 +72,24 @@ int main()
     }
     bozo::host::FreeOptions options;
     options.elf = elf.string();
+    // The native instruction sites: with the port's graphics native, or alone (nativeSites).
+    for (int kind = 0; kind < 3; ++kind)
+    {
+        bozo::port::Registry registry;
+        if (kind == 1)
+            registry.nativeGraphics(site);
+        if (kind == 2)
+            registry.nativeSites(site);
+        bozo::host::FreeHost host(options);
+        bozo::ee::Dispatcher d(host);
+        std::string error;
+        expect(host.setUp(d, nullptr, 0, &registry, error), "set up with sites");
+        R5900Context ctx;
+        uint8_t *ram = d.runtime().memory.ram();
+        expect(host.nativeInstruction(ram, &ctx, &d.runtime(), 0x100004) == (kind != 0), "the port's site is asked");
+        expect(!host.nativeInstruction(ram, &ctx, &d.runtime(), 0x100008), "a site it declines stays the game's");
+        expect(host.nativeGraphics() == (kind == 1), "only nativeGraphics makes the graphics native");
+    }
     {
         bozo::port::Registry registry;
         registry.vu0Program(0x40, programA);
