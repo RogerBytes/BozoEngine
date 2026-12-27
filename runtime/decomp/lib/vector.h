@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT
-// The 4-float vector math of libvu0 as plain C++ (libvu0.cpp, from DC's decomp/src/vector.h): VU0 macro mode
+// The 4-float vector math of libvu0 (libvu0.cpp, from DC's decomp/src/vector.h): VU0 macro mode
 // arithmetic, PS2 rounding (bozo/decomp/ps2float.h).
 #pragma once
 
 #include "bozo/decomp/call.h"
 #include "bozo/decomp/ps2float.h"
+#include "bozo/ops_vu0.h"
+
+#include <bit>
 
 namespace bozo::decomp::lib
 {
@@ -40,6 +43,20 @@ namespace bozo::decomp::lib
     // VU0's accumulator (each product rounded, then the sum).
     inline Vec4 apply(const Mat4 &m, const Vec4 &p)
     {
+#ifdef BOZO_VU0_SIMD
+        namespace simd = bozo::vu0::simd;
+        __m128i bad = _mm_setzero_si128();
+        const auto product = [&bad](const Vec4 &row, float scale)
+        {
+            return simd::mul(std::bit_cast<__m128i>(row), _mm_castps_si128(_mm_set1_ps(scale)), bad);
+        };
+        __m128i acc = product(m.row[0], p.x);
+        acc = simd::add(acc, product(m.row[1], p.y), bad);
+        acc = simd::add(acc, product(m.row[2], p.z), bad);
+        acc = simd::add(acc, product(m.row[3], p.w), bad);
+        if (_mm_movemask_epi8(bad) == 0)
+            return std::bit_cast<Vec4>(acc);
+#endif
         Vec4 r;
         for (int i = 0; i < 4; ++i)
             r[i] = vu::madd(vu::madd(vu::madd(vu::mul(m.row[0][i], p.x), m.row[1][i], p.y), m.row[2][i], p.z),
