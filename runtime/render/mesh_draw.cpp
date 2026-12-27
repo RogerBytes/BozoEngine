@@ -12,6 +12,10 @@
 #include <cstring>
 #include <string>
 
+#if defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64)
+#include <xmmintrin.h>
+#endif
+
 namespace bozo::render
 {
     Material::Blend meshBlend(uint64_t alpha)
@@ -51,6 +55,23 @@ namespace bozo::render
                          noClip, flat, opaque, noAtest, noTex);
     }
 
+    static bool insideClipVolume(const Vertex &v, const float c[16])
+    {
+        float coord[4];
+        for (int i = 0; i < 4; ++i)
+            coord[i] = c[i] * v.x + c[4 + i] * v.y + c[8 + i] * v.z + c[12 + i];
+#if defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64)
+        const __m128 xyzw = _mm_loadu_ps(coord);
+        const __m128 w = _mm_shuffle_ps(xyzw, xyzw, _MM_SHUFFLE(3, 3, 3, 3));
+        const __m128 upper = _mm_cmpgt_ps(_mm_sub_ps(w, xyzw), _mm_setzero_ps());
+        const __m128 lower = _mm_cmpgt_ps(_mm_add_ps(w, xyzw), _mm_setzero_ps());
+        return (_mm_movemask_ps(_mm_and_ps(upper, lower)) & 7) == 7;
+#else
+        const auto &[x, y, z, w] = coord;
+        return w - x > 0 && w + x > 0 && w - y > 0 && w + y > 0 && w - z > 0 && w + z > 0;
+#endif
+    }
+
     bool clipMeshTriangles(const Vertex *vertices, size_t count, const float matrix[16], const float clip[16], bool hasClip, std::vector<Vertex> &out)
     {
         const float *m = matrix, *c = clip;
@@ -82,8 +103,7 @@ namespace bozo::render
         };
         bool change = false;
         for (size_t t = 0; t < count && !change; ++t)
-            for (int p = 0; p < planeCount && !change; ++p)
-                change = !(distance(vertices[t], p) > 0.0f);
+            change = !(distance(vertices[t], 0) > 0.0f) || (hasClip && !insideClipVolume(vertices[t], c));
         if (!change)
             return false;
         out.clear();
