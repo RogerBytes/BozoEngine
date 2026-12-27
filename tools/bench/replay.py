@@ -6764,12 +6764,16 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             pine.trace(t_lo, t_hi, fc, fc + span, tstate['path'])
                             tstate['on'] = True
                             tstate['span'] = span
+                            tstate['f1'] = fc + span
                             lines.append(f'PCSX2 TRACE: 0x{t_lo:x}-0x{t_hi:x} logged from the port\'s frame {port_frame} '
                                          f'(PCSX2\'s frames {fc}-{fc + span})')
                         except RuntimeError as e:
                             tstate['done'] = True
                             lines.append(f'PCSX2 TRACE: not set ({e}: a build without it?)')
-                    elif tstate.get('on') and port_frame >= t_frame + max(3, tstate.get('span', 6) - 3):
+                    # (27/12, A593-A595: PCSX2 40 frames behind the port's moments there, the trace closed at its
+                    # frame 386 of 381-421) closed once PCSX2 itself is past the window, or at the port's end
+                    elif tstate.get('on') and (pine.frame_count() > tstate.get('f1', 0)
+                                               or n + 1 >= len(order)):
                         pine.trace_clear()
                         tstate['on'], tstate['done'] = False, True
                         import insn_trace
