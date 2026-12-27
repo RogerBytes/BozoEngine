@@ -21,6 +21,7 @@
 // reference no state changes anything with (a deep path of dtoa's, a kernel call's error return) must then be read
 // through the table in the routine's source (BOZO_DECOMP_LIB_DIR: call.ref(n), hi, lo, callee or tailCallRef with its
 // number); one that is neither is reported (a literal stands in for it).
+#include "bozo/decomp/ps2float.h"
 #include "bozo/decomp/shared.h"
 #include "shared_check.h"
 
@@ -33,6 +34,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <map>
+#include <random>
 #include <set>
 #include <string>
 #include <vector>
@@ -410,6 +412,56 @@ namespace
         for (uint32_t v : a)
             call.ctx->r[(i < 4 ? 4 : 8) + (i & 3)].ud[0] = v, ++i;
     }
+
+    void matrixTransforms()
+    {
+        const SharedRoutine *apply = routineNamed("sceVu0ApplyMatrix");
+        check(apply != nullptr, "sceVu0ApplyMatrix registered");
+        if (!apply)
+            return;
+        alignas(16) uint8_t ram[256]{};
+        R5900Context ctx{};
+        Call call;
+        call.ram = ram;
+        call.ctx = &ctx;
+        call.rt = nullptr;
+        args(call, {0x10, 0x40, 0x80});
+        const auto compare = [&](const Mat4 &m, const Vec4 &p)
+        {
+            std::memcpy(ram + 0x40, &m, sizeof(m));
+            std::memcpy(ram + 0x80, &p, sizeof(p));
+            apply->body(call);
+            Vec4 expected;
+            for (int i = 0; i < 4; ++i)
+            {
+                float acc = ps2::vu::mul(m.row[0][i], p.x);
+                for (int j = 1; j < 4; ++j)
+                    acc = ps2::vu::madd(acc, m.row[j][i], p[j]);
+                expected[i] = acc;
+            }
+            return std::memcmp(ram + 0x10, &expected, sizeof(expected)) == 0;
+        };
+        Mat4 edge{};
+        edge.row[0] = {1, -0.0f, ps2::value(0x7f800001), ps2::value(0x00ffffff)};
+        edge.row[1] = {-1, -0.0f, 0, 0};
+        check(compare(edge, {1, 1, 0, 0}), "VU0 matrix cancellation and exponent 255");
+        edge.row[0].z = ps2::value(1);
+        check(compare(edge, {0.5f, 0, 0, 0}), "VU0 matrix product underflow");
+        std::mt19937 rng(0x121588);
+        for (int n = 0; n < 10000; ++n)
+        {
+            const auto number = [&]() {
+                return n % 2 ? ps2::value(rng()) : static_cast<float>(static_cast<int>(rng() % 2001) - 1000) / 37.0f;
+            };
+            const auto vec = [&]() { return Vec4{number(), number(), number(), number()}; };
+            if (!compare(Mat4{{vec(), vec(), vec(), vec()}}, vec()))
+            {
+                check(false, "sceVu0ApplyMatrix differs from scalar VU0 arithmetic");
+                return;
+            }
+        }
+    }
+
     void bytes(const Call &call, uint32_t at, uint32_t n)
     {
         for (uint32_t i = 0; i < n; ++i)
@@ -738,6 +790,7 @@ int main(int argc, char **argv)
         check(r->refKinds != nullptr, r->name);
     std::printf("%zu shared routines\n", routines);
     sourcesUseCall();
+    matrixTransforms();
     writesExact();
     unalignedNative();
     if (argc < 2)
