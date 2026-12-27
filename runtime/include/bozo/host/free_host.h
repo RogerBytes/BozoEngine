@@ -272,6 +272,10 @@ namespace bozo::host
         std::mutex stateMutex_;
         std::string saveTo_, loadFrom_;
         std::string saveWaiting_; // why the pending save waits (reported once)
+        // A pending load waits this many game frames at most for a moment the running state can be saved (its backup,
+        // should the file not fit), then goes on without one: a movie may play for minutes.
+        static constexpr uint64_t kLoadWaitFrames = 60;
+        uint64_t loadWaitUntil_ = 0; // the frame the wait ends (0: no load waits)
         void atSafePoint();
         void atSafePointState();
         std::atomic<bool> lockstep_{false};
