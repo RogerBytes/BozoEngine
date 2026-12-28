@@ -1466,7 +1466,7 @@ def _auto_base(drop=()):
     """The run's own arguments without the cause's and the automatic steps' own."""
     base = list(sys.argv[1:])
     for opt in ('--cause', '--cause-window', '--cause-depth', '--cause-twin', '--pcsx2-trace', '--pcsx2-watch-read', '--store-regs', '--cause-reg', '--cause-writer',
-                '--spr-value', '--cause-when', '--cause-history', '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole', '--auto-need', '--auto-lo', '--auto-hi', '--auto-mid', '--until', '--auto-base-diffs') + tuple(drop):
+                '--spr-value', '--cause-word', '--cause-when', '--cause-history', '--give-words', '--auto-check', '--auto-set', '--auto-n', '--auto-i', '--auto-fast', '--auto-whole', '--auto-need', '--auto-lo', '--auto-hi', '--auto-mid', '--until', '--auto-base-diffs') + tuple(drop):
         while opt in base:
             j = base.index(opt)
             del base[j:j + 2]
@@ -1935,7 +1935,7 @@ def cause_when(args, game, script_path, lines, pcsx2_run, port_run):
     if not getattr(args, 'cause_no_auto', False):
         base = _auto_base(drop=('--cause-when', '--trace-fn', '--dumps', '--cause-writer', '--spr-writes', '--resume-at'))
         _auto_queue(f'0-cause-writer-{fn_q:x}-{fq}.cmd',
-                    base + ['--cause-writer', f'{fn_q:x}@{fq}', '--trace-fn', f'{fn_q:x}-{fn_q + 0x400:x}@{fq}',
+                    base + ['--cause-writer', f'{fn_q:x}@{fq}', '--cause-word', f'{a4:x}', '--trace-fn', f'{fn_q:x}-{fn_q + 0x400:x}@{fq}',
                             '--pcsx2-trace', f'{fn_q:x}-{fn_q + 0x400:x}@{fq}', '--dumps',
                             f'{fq - 1},{fq},{fq + 1}', '--until', str(fq + 1), '--resume-at', str(max(0, fq - 90))],
                     lines, f'the port\'s writer 0x{fn_q:x} of 0x{a4:x} at {fq}: the words it read apart, its operations')
@@ -2373,7 +2373,18 @@ def follow_register(args, lines):
                          f'computes as PCSX2 (ARITH): its scratchpad loads set side by side')
             spr_loads_beside(args, fn, frame, lines)
             return
-        base = _auto_base(drop=('--cause-writer', '--trace-fn', '--dumps'))
+        base = _auto_base(drop=('--cause-writer', '--trace-fn', '--dumps', '--cause-word'))
+        # (28/12, A637: 0x150610 read 0x47689c, the counter it was asked about (read, then written one more): followed
+        # again, the chain going round) the word the writer was followed for left out: its own store, not its cause
+        own = getattr(args, 'cause_word', None)
+        if own is not None:
+            own_a = int(own, 16) & ~3
+            if own_a in words:
+                lines.append(f'CAUSE: 0x{own_a:x}, the word 0x{fn:x} writes (followed for it), read too: not followed again')
+                words = [w for w in words if w != own_a]
+            if not words:
+                lines.append(f'CAUSE: the writer 0x{fn:x} read no other word apart: its timing (its caller) to look at')
+                return
         lines.append(f'CAUSE: the scratchpad\'s writer 0x{fn:x} read {len(words)} word(s) apart at {frame}: '
                      + ' '.join(f'0x{a:x}' for a in words[:8]) + ': each followed')
         # (23/12, Harry: the same paths made again and again; 0x4750e0, 0x4750e4, 0x4750e8... each followed to the same
@@ -7985,6 +7996,8 @@ def main():
                         help="the port's passes one after the other (by default run 3 and its sync test side by side)")
     parser.add_argument('--no-sync-test', action='store_true', help="without the port's second pass of the match (sync test)")
     parser.add_argument('--no-why', action='store_true', help="at a stop, without the port's pass finding who wrote the word")
+    parser.add_argument('--cause-word', metavar='ADDR',
+                        help="(the chain) the word a --cause-writer step follows the writer for: not followed again")
     parser.add_argument('--cause-recheck', action='store_true',
                         help="(the bench's checks) a --cause-when made again after its history was found incomplete: "
                              "not made again a second time")
