@@ -321,10 +321,28 @@ namespace bozo::libs
             static const uint64_t n = [] { const char *e = std::getenv("PS2X_CD_RPC_N"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
             return kind == 'S' ? s : n;
         }
+        // (28/12, bench: PS2X_CD_RPC_S_IOP=1, A696 beside A684) an S command's reply as PCSX2 gives it: the IOP's CD
+        // server answers about 6,500 IOP cycles after the request, but not before the IOP's own work after each vblank
+        // start is done, about 60,000 IOP cycles into the field (requests at +4,400 answered at +55,800 and +64,600,
+        // one at +58,500 at +65,000; a constant 426,000 EE cycles answered the late one 0.45 field late, and the boot's
+        // file loads came a field early, 4 fields over the boot)
+        uint64_t rpcSWait(Libraries &l, Guest &g)
+        {
+            static const bool iop = [] { const char *e = std::getenv("PS2X_CD_RPC_S_IOP"); return e && *e == '1'; }();
+            if (!iop || !l.dispatcher())
+                return rpcCycles('S');
+            const ee::Kernel &k = l.dispatcher()->kernel();
+            const uint64_t now = l.now(g), field = k.field();
+            uint64_t vblank = k.nextVblankStart();
+            while (field && vblank > now)
+                vblank -= field; // the last vblank start at or before now
+            const uint64_t busyEnd = vblank + 60000u * 8u, soonest = now + 6500u * 8u;
+            return (busyEnd > soonest ? busyEnd : soonest) - now;
+        }
         template <void (*F)(Libraries &, Guest &), char K> void withRpc(Libraries &l, Guest &g)
         {
             F(l, g);
-            blockForCycles(l, g, rpcCycles(K));
+            blockForCycles(l, g, K == 'S' ? rpcSWait(l, g) : rpcCycles(K));
         }
 
         void ncmdDiskReady(Libraries &l, Guest &g) { g.ret(l.now(g) < l.cd.readEnd ? 6 : 2); }
