@@ -1146,7 +1146,11 @@ namespace bozo::libs
     void sofdecNoteSoundStart(uint64_t eeCycle)
     {
         if (!g_sofdecGridIop)
+        {
             g_sofdecGridIop = eeCycle / 8 + 198039u;
+            std::fprintf(stderr, "[bench] sofdec: the ADX driver's output started at EE cycle %llu (frame %llu)\n",
+                         static_cast<unsigned long long>(eeCycle), static_cast<unsigned long long>(bozo::g_benchFrame));
+        }
     }
 
     uint64_t sofdecEndTicks(uint64_t playVblankEe, uint64_t fieldEe, uint64_t samples)
@@ -1160,6 +1164,13 @@ namespace bozo::libs
         if (last > block)
             block += (last - block + kBlock - 1) / kBlock * kBlock;
         const uint64_t seen = (block - play + field - 1) / field; // the first vblank at or after that block
+        // (28/12) beside PCSX2's (A684-A690: the THX's playing vblank 704 591 451 IOP cycles after the grid's origin,
+        // its last block 582 743 into its field before the one that sees it; the intro's 415 880)
+        std::fprintf(stderr, "[bench] sofdec end: playing vblank %llu IOP cycles after the grid's origin, last block %llu "
+                             "into its field, seen %llu fields after\n",
+                     static_cast<unsigned long long>(play - g_sofdecGridIop),
+                     static_cast<unsigned long long>(block - (play + (seen - 1) * field)),
+                     static_cast<unsigned long long>(seen));
         return seen + 1;
     }
 
