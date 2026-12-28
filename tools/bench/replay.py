@@ -1005,7 +1005,9 @@ def events_beside(args, game, script_path, lines):
     p_reads = [(int(m.group(1)), int(m.group(2)), int(m.group(3))) for m in
                (re.match(r'frame (\d+) cdread lsn (\d+) sectors (\d+)', l) for l in open(path, errors='replace')) if m]
     saved = list(getattr(args, 'port_env', None) or [])
-    args.port_env = saved + ['PS2X_EVENT_LOG=1']
+    # (28/12, A684: PS2X_EVENT_LOG=1's texture and kernel events, 240,000 lines by the THX film's frame 1271, held the
+    # port to a frame a second) only the disc's reads and the IOP's requests this comparison reads: PS2X_EVENT_LOG=cd
+    args.port_env = saved + ['PS2X_EVENT_LOG=cd']
     try:
         end = int(getattr(args, 'until', 0) or 0) + 50 or 10 ** 6
         run_e, _ = port_replay_run(args, game, script_path, end, [], f'replay-{args.name}-events')

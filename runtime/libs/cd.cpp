@@ -400,7 +400,7 @@ namespace bozo::libs
                     year = tm->tm_year % 100;
                 }
             }
-            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
             if (eventLog) // the bench (20/12, E13): the console's clock as the game reads it, set beside PCSX2's
                 std::fprintf(stderr, "[bench] event clock %02d-%02d-%02d %02d:%02d:%02d frame %llu\n", year, month, day, hour, min,
                              sec, static_cast<unsigned long long>(bozo::g_benchFrame));
@@ -707,7 +707,7 @@ namespace bozo::libs
             cd.readEnd = l.now(g) + g.cycles + seek + (cd.timedCompletion ? transfer : 0);
             {
                 // (24/12, bench: PS2X_EVENT_LOG=1) the read's end in fields from now, beside PCSX2's "cdreaddone"
-                static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+                static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
                 if (eventLog && l.dispatcher())
                 {
                     const uint64_t field = l.dispatcher()->kernel().field();
@@ -736,11 +736,11 @@ namespace bozo::libs
 
         // sceCdRead(lbn, sectors, buffer, mode): the sectors are in the buffer when it returns, after a drive's time;
         // 1 (0 when the disc cannot be read).
-        // PS2X_EVENT_LOG=1 (the bench, 20/12): each disc read logged with its frame, set beside PCSX2's
+        // PS2X_EVENT_LOG=1 (the bench, 20/12; =cd, 28/12: the disc's and the IOP requests' events alone): each disc read logged with its frame, set beside PCSX2's
         // (its fork's event log) to tell which load came a frame apart
         void benchCdEvent(uint32_t lbn, uint32_t n, uint32_t spin)
         {
-            static const bool on = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            static const bool on = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
             if (on)
                 std::fprintf(stderr, "[bench] event cdread lsn %u sectors %u frame %llu spin %u\n", lbn, n,
                              static_cast<unsigned long long>(bozo::g_benchFrame), spin);
@@ -782,7 +782,7 @@ namespace bozo::libs
             const bool busy = now < cd.readEnd;
             {
                 // (25/12, bench: PS2X_EVENT_LOG=1) each sceCdSync: its mode, the drive busy or not, when
-                static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+                static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
                 // only when its answer changes (25/12: a busy poll answered 88,000 times within one frame)
                 static int lastBusy = -1;
                 static uint32_t lastMode = ~0u;

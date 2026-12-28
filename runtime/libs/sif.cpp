@@ -146,7 +146,7 @@ namespace bozo::libs
             const uint32_t ssize = g.arg(4), recv = g.arg(5), rsize = g.arg(6);
             // PS2X_EVENT_LOG=1 (the bench, 20/12, A1e): each request to the IOP logged with its frame, set beside the
             // RPC calls PCSX2's SIF1 carried (its fork's event log)
-            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
             if (eventLog)
             {
                 const auto b = l.sif.bound.find(client);
