@@ -7979,6 +7979,12 @@ def main():
     args = parser.parse_args()
     # (26/12, Harry: the random state copied at START, "une idée à la con") nothing given by default: the same clock
     # on both sides from the boot: the recording's seed given to PCSX2 at its making (state.txt seed lines)
+    if getattr(args, 'cause_when', None) and not getattr(args, 'full', False):
+        # (28/12, A631/A633: "PCSX2 never stored 0x1d", the run resumed from a checkpoint at 3527, the store at 694 made
+        # before it: in the state loaded, not in the watch's log) a word's whole history wanted: PCSX2 from the boot
+        args.full = True
+        lines_note = '--cause-when: PCSX2 from the boot (--full), the word\'s stores before a checkpoint seen too'
+        print(lines_note, flush=True)
     if getattr(args, 'full', False):
         # (26/12, A551-A552) --full is --auto-resume's whole run: its outcome kept (auto.json), or the next test, not
         # knowing a whole run was made, made another whole one
