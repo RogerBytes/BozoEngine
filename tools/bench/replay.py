@@ -1824,7 +1824,18 @@ def cause_when(args, game, script_path, lines, pcsx2_run, port_run):
                                 _word_in(int(m.group(3), 16), 2 * min(8, int(m.group(2))), a4 - int(m.group(1), 16))))
     lines.append(f'WHEN: stores of 0x{a4:x}: PCSX2 {len(mine)} (the whole run), the port {len(port_st)} (its pass up to '
                  f'{frame})')
-    last_q = next((x for x in reversed(port_st) if x[3] == qv), None)
+    # (28/12, the films' end: which code set the state word, when) each side's changes of value, the first 40
+    for side, st in (('PCSX2', mine), ('the port', port_st)):
+        ch, last_v = [], None
+        for x in st:
+            if x[3] is not None and x[3] != last_v:
+                ch.append(x)
+                last_v = x[3]
+        if ch:
+            lines.append(f'WHEN: {side}\'s changes of 0x{a4:x} ({len(ch)}): ' + ', '.join(
+                (f'{x[3]:x} at vsync {x[0]} (pc 0x{x[1]:x}, ra 0x{x[2]:x})' if side == 'PCSX2' else
+                 f'{x[3]:x} at frame {x[0]} (function 0x{x[1]:x}, from 0x{x[2]:x})') for x in ch[:40]))
+    last_q =next((x for x in reversed(port_st) if x[3] == qv), None)
     if last_q is None:
         lines.append(f'WHEN: the port\'s value {qv:08x} not stored in its pass (written before its resume point, or by '
                      f'a copy the watch does not see)')
