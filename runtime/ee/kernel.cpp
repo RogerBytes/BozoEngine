@@ -229,7 +229,9 @@ namespace bozo::ee
         ++picks_;
         if (benchThreadLog())
             if (const Thread *l = thread(id))
-                std::fprintf(stderr, "[bench] thread %d prio %u entry 0x%x frame %llu vsync %llu\n", id, l->priority, l->entry,
+                std::fprintf(stderr, "[bench] thread %d prio %u entry 0x%x pc 0x%x ra 0x%x cycle %llu frame %llu vsync %llu\n", id,
+                             l->priority, l->entry, l->frames.empty() ? 0u : l->frames[0]->ctx.pc,
+                             l->frames.empty() ? 0u : l->frames[0]->ctx.r[31].uw[0], static_cast<unsigned long long>(lastCycle_),
                              static_cast<unsigned long long>(bozo::g_benchFrame),
                              static_cast<unsigned long long>(bozo::g_benchVsync));
         if (Thread *t = thread(id); t && (t->state == ThreadState::Ready || t->pseudo))
@@ -467,7 +469,8 @@ namespace bozo::ee
     {
         emit(kOpBlock, {static_cast<uint32_t>(id), reason, object, bits, mode, completion ? 1u : 0u}, token);
         if (benchThreadLog())
-            std::fprintf(stderr, "[bench] block thread %d reason %u object 0x%x frame %llu vsync %llu\n", id, reason, object,
+            std::fprintf(stderr, "[bench] block thread %d reason %u object 0x%x cycle %llu frame %llu vsync %llu\n", id, reason, object,
+                         static_cast<unsigned long long>(lastCycle_),
                          static_cast<unsigned long long>(bozo::g_benchFrame), static_cast<unsigned long long>(bozo::g_benchVsync));
         Thread *t = thread(id);
         if (!t)
