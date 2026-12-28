@@ -20,7 +20,7 @@ cmake -S "$work/make/$name" -B "$work/make/build" -G Ninja -DCMAKE_BUILD_TYPE=Re
 if [ "$(uname -s)" = Linux ]; then
   # SDL3 leaves out, without a word of failure, what the machine has no headers of.
   for part in SDL_VIDEO_DRIVER_X11 SDL_VIDEO_DRIVER_WAYLAND SDL_AUDIO_DRIVER_PIPEWIRE SDL_AUDIO_DRIVER_PULSEAUDIO \
-      SDL_AUDIO_DRIVER_ALSA SDL_USE_LIBUDEV SDL_INPUT_LINUXEV; do
+      SDL_AUDIO_DRIVER_ALSA SDL_INPUT_LINUXEV HAVE_LIBUDEV_H HAVE_DBUS_DBUS_H; do
     grep -rqE "^#define $part 1" "$work/make/build/_deps/sdl3-build" ||
       { [ -n "${SDL_PARTS_OPTIONAL:-}" ] && echo "SDL3 without $part"; } || { echo "SDL3 has no $part" >&2; exit 1; }
   done
