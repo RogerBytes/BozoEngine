@@ -1835,6 +1835,34 @@ def cause_when(args, game, script_path, lines, pcsx2_run, port_run):
             lines.append(f'WHEN: {side}\'s changes of 0x{a4:x} ({len(ch)}): ' + ', '.join(
                 (f'{x[3]:x} at vsync {x[0]} (pc 0x{x[1]:x}, ra 0x{x[2]:x})' if side == 'PCSX2' else
                  f'{x[3]:x} at frame {x[0]} (function 0x{x[1]:x}, from 0x{x[2]:x})') for x in ch[:40]))
+    # (28/12, Harry: "la remontée ne peut pas servir à rendre le banc stable ?") the bench's own checks before any
+    # conclusion: a word the port counts up by one (a counter) seen in PCSX2 jumping values, or PCSX2's history not
+    # reaching back to the boot, says the history is incomplete (A631/A633: 0x16 then 0x1e, a resumed run): no conclusion
+    # drawn from it; the test made again from the boot, once
+    def _changes(st):
+        out, last = [], None
+        for x in st:
+            if x[3] is not None and x[3] != last:
+                out.append(x[3])
+                last = x[3]
+        return out
+    ch_port, ch_pcsx2 = _changes(port_st), _changes(mine)
+    counter = len(ch_port) >= 4 and all((b - a) & 0xFFFFFFFF == 1 for a, b in zip(ch_port, ch_port[1:]))
+    jumps = [(a, b) for a, b in zip(ch_pcsx2, ch_pcsx2[1:]) if counter and a != 0 and (b - a) & 0xFFFFFFFF > 1]
+    if jumps:
+        lines.append(f'BENCH CHECK: 0x{a4:x} counts up by one in the port, PCSX2\'s history jumps '
+                     + ', '.join(f'{a:x} to {b:x}' for a, b in jumps[:4])
+                     + ': stores missing from PCSX2\'s watch, this history not used')
+        if not getattr(args, 'cause_recheck', False) and not getattr(args, 'cause_no_auto', False):
+            _auto_queue(f'0-cause-recheck-{a4:x}-{frame}.cmd',
+                        _auto_base(drop=('--resume-at',)) + ['--cause-when', f'{a4:x}@{frame}', '--until',
+                                                             str(getattr(args, 'until', None) or frame + 2),
+                                                             '--full', '--cause-recheck'], lines,
+                        f'0x{a4:x}\'s history again from the boot (a check of the bench)')
+        else:
+            lines.append('BENCH CHECK: already made again from the boot: the watch itself to look at (PINE watch, '
+                         'its log), no conclusion drawn')
+        return
     last_q =next((x for x in reversed(port_st) if x[3] == qv), None)
     if last_q is None:
         lines.append(f'WHEN: the port\'s value {qv:08x} not stored in its pass (written before its resume point, or by '
@@ -7957,6 +7985,9 @@ def main():
                         help="the port's passes one after the other (by default run 3 and its sync test side by side)")
     parser.add_argument('--no-sync-test', action='store_true', help="without the port's second pass of the match (sync test)")
     parser.add_argument('--no-why', action='store_true', help="at a stop, without the port's pass finding who wrote the word")
+    parser.add_argument('--cause-recheck', action='store_true',
+                        help="(the bench's checks) a --cause-when made again after its history was found incomplete: "
+                             "not made again a second time")
     parser.add_argument('--full', action='store_true',
                         help='--auto-resume: this run from the boot (a whole one), its checkpoints the new ones')
     parser.add_argument('--no-defaults', action='store_true',
