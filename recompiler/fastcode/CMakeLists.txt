@@ -17,6 +17,9 @@ if(MINGW)
   target_link_options(bozo-split PRIVATE -static)
 endif()
 
+bozo_compiled(bozo-split)
+bozo_compiled(RAM bozo-fastcode)
+
 # The pieces need GCC (registers of their own through all of a function) and an x86-64 PC.
 option(BOZO_FAST_CODE "Make the recompiled game code from pieces compiled once (off: the C++ compiler compiles all of it)" ON)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_CROSSCOMPILING AND

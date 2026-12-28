@@ -1,6 +1,6 @@
 # BozoEngine: The Bozos' static recompiler and runtime for PlayStation 2 games.
 cmake_minimum_required(VERSION 3.20)
-project(BozoEngine VERSION 0.7.111 LANGUAGES CXX)
+project(BozoEngine VERSION 0.7.112 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,6 +37,7 @@ option(BOZO_APP "Build the real-time platform layer (bozo_app: SDL3 window, Open
 # configured or built, and a PS2 port builds exactly as before.
 option(BOZO_PS1 "Build the PS1 target (bozo_ps1; with BOZO_APP, bozo_ps1_app)" OFF)
 
+include(cmake/compiled.cmake)
 add_subdirectory(recompiler)
 add_subdirectory(runtime)
 if(BOZO_BUILD_TOOLS)
@@ -44,6 +45,7 @@ if(BOZO_BUILD_TOOLS)
   add_subdirectory(tools/run)
 endif()
 add_subdirectory(tools/externals)
+bozo_make_compiled()
 
 include(CTest)
 if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)

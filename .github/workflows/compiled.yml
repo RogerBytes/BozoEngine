@@ -1,0 +1,61 @@
+# The engine and SDL3 compiled for each platform, and tested so (docs/compiled-libraries.md): release.yml puts them in the
+# release's archive. Also on a pull request that touches how they are made.
+name: Compiled libraries
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths: ['cmake/**', 'tools/release/**', '.github/workflows/**', '**/CMakeLists.txt']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-python
+      - name: The build kits' compiler (objects of a newer one would not suit them)
+        run: |
+          mkdir toolchain && cd toolchain
+          while read -r sum file; do curl -fsSLO --retry 3 "https://repo.msys2.org/mingw/ucrt64/$file"; done < ../tools/release/toolchain.sha256
+          sha256sum -c ../tools/release/toolchain.sha256
+          pacman -U --noconfirm ./*.pkg.tar.zst
+          g++ --version | head -1
+      - name: Build and test
+        run: |
+          tools/release/source_archive.sh HEAD dev dist
+          tools/release/compiled.sh dist/BozoEngine-dev.tar.gz work dist/windows-x64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiled-windows-x64
+          path: dist/windows-x64.tar.gz
+          if-no-files-found: error
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: What SDL3 is made with (its docs/README-linux.md)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config libasound2-dev libpulse-dev libpipewire-0.3-dev libjack-dev \
+            libsndio-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
+            libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev libdbus-1-dev \
+            libibus-1.0-dev libudev-dev libwayland-dev libdecor-0-dev liburing-dev
+      - name: Build and test
+        run: |
+          tools/release/source_archive.sh HEAD dev dist
+          tools/release/compiled.sh dist/BozoEngine-dev.tar.gz work dist/linux-x64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiled-linux-x64
+          path: dist/linux-x64.tar.gz
+          if-no-files-found: error

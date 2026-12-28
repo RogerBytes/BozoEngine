@@ -5,7 +5,12 @@ on:
 permissions:
   contents: write
 jobs:
+  compiled:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/compiled.yml
   release:
+    needs: compiled
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +29,13 @@ jobs:
           ctest --test-dir build/release --output-on-failure
       - name: Source archive
         run: tools/release/source_archive.sh "$GITHUB_SHA" "$VERSION" dist
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: compiled-*
+          path: compiled-parts
+          merge-multiple: true
+      - name: The compiled libraries of each platform in it
+        run: tools/release/add_compiled.sh "dist/BozoEngine-$VERSION.tar.gz" compiled-parts/windows-x64.tar.gz compiled-parts/linux-x64.tar.gz
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
