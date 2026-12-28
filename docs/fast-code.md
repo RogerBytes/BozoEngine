@@ -45,8 +45,8 @@ time with the compiler, 66 to 73 s with pieces). MotoGP 4 shows it, 9,000 frames
 
 | MotoGP 4's code | To build | To run | |
 |---|---|---|---|
-| The compiler | 640 s | 76 to 78 s | |
-| Pieces, no `BUSY` | 10 s | 83 s | +9% |
+| The compiler | 600 s | 76 to 78 s | |
+| Pieces, no `BUSY` | 12 s | 83 s | +9% |
 | Pieces, 50 busy functions | 17 s | 80 to 84 s | +7% |
 | Pieces, 150 busy functions | 39 s | 80 to 82 s | +6% |
 
