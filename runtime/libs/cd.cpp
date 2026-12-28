@@ -1083,6 +1083,17 @@ namespace bozo::libs
         return on;
     }
 
+    // (28/12, bench, A602-A603) Sofdec's clock is its sound's: the samples the IOP has played (48 000 a second, 800.8 a
+    // field), read at 0x3c9a18 in SC3. It stays at 0 for the first fields of the playing state (PCSX2: playing at the vsync
+    // 1242, 0 at 1243 and 1244, 512 at 1245, then +800.8 a field: started 2.36 fields after the playing state), and the
+    // film ends (decoder 6, player 3) at the first field its clock has passed the sound's length (THX: 1683783 at 3347,
+    // ended at 3348). A port that plays the film itself runs its film's clock that much after the playing state, and ends
+    // the film when that clock passes its sound's length (not when its own mixer has taken the last sample).
+    double sofdecClockDelayFields()
+    {
+        return sofdecPreparation() ? 2.36 : 0.0;
+    }
+
     uint64_t sofdecReadyAt(Libraries &l, uint32_t lbn, uint32_t bufferSectors)
     {
         constexpr uint64_t kSofdecStartFields = 3u; // the start's field to its first piece's (THX 1199 -> 1202, intro 3632 -> 3635)

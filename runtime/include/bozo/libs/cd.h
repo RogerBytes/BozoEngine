@@ -186,5 +186,6 @@ namespace bozo::libs
     // (27/12, bench) Sofdec's preparation of a film as PCSX2 shows it (cd.cpp): whether it is on (PS2X_SOFDEC_PREP=1), and
     // the EE cycle a film started now at `lbn` is ready (its input buffer read through PCSX2's drive, then its decoder).
     bool sofdecPreparation();
+    double sofdecClockDelayFields();
     uint64_t sofdecReadyAt(Libraries &l, uint32_t lbn, uint32_t bufferSectors = 512);
 }
