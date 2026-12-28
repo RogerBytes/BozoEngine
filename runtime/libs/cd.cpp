@@ -1128,6 +1128,41 @@ namespace bozo::libs
         return sofdecPreparation() ? 585.2 : 0.0;
     }
 
+    // (28/12, bench, A684-A690) Sofdec's end, read on PCSX2 and CRI's ADX IOP driver (CRI_ADXI.IRX 9.44: its PSM sends
+    // the sound to SPU2 core 1 by AutoDMA, sceSdBlockTrans, in blocks of 512 stereo samples, 393 216 IOP cycles each at
+    // 48 kHz): the blocks' grid starts 198 039 IOP cycles after the game's request that starts the driver's output (its
+    // RPC 0x40c, SC3 at PCSX2's 805 324 588: the first block 31 850 later, the second 166 189 after it, then every
+    // 393 216, at 199 987 mod 393 216 for the rest of the run). A film's sound is heard from 1 461 700 IOP cycles after
+    // its playing state's vblank (Sofdec's clock, (vsync - that) / 768, A685-A690: 1 461 231 for the THX, 1 462 128
+    // for the intro); the driver fills each block one block ahead of what is heard, and the end is the first block
+    // whose fill finds the sound's last sample already given (heard + 512 >= the length); Sofdec sees it at the next
+    // vblank start and the film ends at the field after (THX: 2106 fields after its playing state, intro: 14609, as
+    // PCSX2: no margin fitted).
+    namespace
+    {
+        uint64_t g_sofdecGridIop = 0; // a block's start (IOP cycles); 0 until the driver's output starts
+    }
+
+    void sofdecNoteSoundStart(uint64_t eeCycle)
+    {
+        if (!g_sofdecGridIop)
+            g_sofdecGridIop = eeCycle / 8 + 198039u;
+    }
+
+    uint64_t sofdecEndTicks(uint64_t playVblankEe, uint64_t fieldEe, uint64_t samples)
+    {
+        constexpr uint64_t kBlock = 393216u, kSample = 768u, kLead = 512u, kHeardAfter = 1461700u;
+        if (!g_sofdecGridIop || !fieldEe || samples <= kLead)
+            return 0;
+        const uint64_t play = playVblankEe / 8, field = fieldEe / 8;
+        const uint64_t last = play + kHeardAfter + kSample * (samples - kLead); // heard + 512 = the length
+        uint64_t block = g_sofdecGridIop;
+        if (last > block)
+            block += (last - block + kBlock - 1) / kBlock * kBlock;
+        const uint64_t seen = (block - play + field - 1) / field; // the first vblank at or after that block
+        return seen + 1;
+    }
+
     uint64_t sofdecReadyAt(Libraries &l, uint32_t lbn, uint32_t bufferSectors)
     {
         constexpr uint64_t kSofdecStartFields = 3u; // the start's field to its first piece's (THX 1199 -> 1202, intro 3632 -> 3635)

@@ -2,6 +2,7 @@
 // DMA, with no IOP. What TMB calls: sceSifInitRpc, sceSifBindRpc, sceSifCallRpc, sceSifCheckStatRpc, sceSifGetSreg,
 // sceSifSetSreg, sceSifInitIopHeap, sceSifAllocIopHeap, sceSifFreeIopHeap, sceSifLoadModule, sceSifRebootIop,
 // sceSifSyncIop (and, inside port overrides only, sceSifSetDma and sceSifDmaStat).
+#include "bozo/libs/cd.h"
 #include "bozo/libs/libraries.h"
 #include <stdexcept>
 #include "bozo/ee/dispatcher.h"
@@ -153,6 +154,13 @@ namespace bozo::libs
                 std::fprintf(stderr, "[bench] event rpc sid 0x%x fno %u ssize %u frame %llu ee %llu\n",
                              b != l.sif.bound.end() ? b->second : 0u, fno, ssize, static_cast<unsigned long long>(bozo::g_benchFrame),
                              static_cast<unsigned long long>(l.now(g)));
+            }
+            {
+                // (28/12, bench: PS2X_SOFDEC_PREP) CRI's ADX IOP driver (its RPC server 0x90000200): its request 0x40c
+                // starts its output to SPU2, the AutoDMA blocks' grid (cd.cpp sofdecEndTicks)
+                const auto b = l.sif.bound.find(client);
+                if (fno == 0x40cu && b != l.sif.bound.end() && b->second == 0x90000200u && sofdecPreparation())
+                    sofdecNoteSoundStart(l.now(g));
             }
             g.write32(client + 0x0C, mode);
             g.write32(client + 0x10, fno);

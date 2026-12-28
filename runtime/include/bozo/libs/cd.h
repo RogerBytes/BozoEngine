@@ -188,5 +188,9 @@ namespace bozo::libs
     bool sofdecPreparation();
     double sofdecClockDelayFields();
     double sofdecEndMarginSamples();
+    // (28/12, bench) the IOP sound driver's output blocks (CRI's ADX driver, its PSM on core 1's AutoDMA): their grid set
+    // from the game's request that starts it, and the field a film's sound is seen ended (cd.cpp)
+    void sofdecNoteSoundStart(uint64_t eeCycle);
+    uint64_t sofdecEndTicks(uint64_t playVblankEe, uint64_t fieldEe, uint64_t samples);
     uint64_t sofdecReadyAt(Libraries &l, uint32_t lbn, uint32_t bufferSectors = 512);
 }
