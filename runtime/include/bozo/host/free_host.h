@@ -227,7 +227,6 @@ namespace bozo::host
         // Ends the run when no frame ended for opt_.stallFields fields (a wait that never ends), saying where.
         void watchdog(R5900Context *ctx);
         uint64_t lastFrameCycle_ = 0;
-        uint64_t lastFrameVblanks_ = 0; // the vblanks started by the last frame end (port::framePadOnlyWithoutVblank)
         int64_t lastHostClockNs_ = 0; // hostTimeClock: the previous frame end, host time
         HostClock hostClock_;         // hostTimeClock: the EE clock's lag behind it, and its payment
         uint64_t lastStallAdvance_ = 0; // advanceLibrariesWhileStalled: the EE cycle of the last advance

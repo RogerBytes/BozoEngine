@@ -941,10 +941,7 @@ namespace bozo::host
                 std::fprintf(stderr, "[bench] frame %llu cycles %llu\n", static_cast<unsigned long long>(frame + 1),
                              static_cast<unsigned long long>(d_->now(ctx) - lastFrameCycle_));
         }
-        const uint64_t vblanks = d_->kernel().vblankCount();
-        const bool waited = port::framePadOnlyWithoutVblank() && vblanks != lastFrameVblanks_;
-        lastFrameVblanks_ = vblanks;
-        if (!waited && ctx && d_->currentDepth() == 0 && opt_.framePeriodCycles && d_->now(ctx)-lastFrameCycle_ < opt_.framePeriodCycles)
+        if (ctx && d_->currentDepth() == 0 && opt_.framePeriodCycles && d_->now(ctx)-lastFrameCycle_ < opt_.framePeriodCycles)
             port::accountCycles(&d_->runtime(),ctx,opt_.framePeriodCycles-(d_->now(ctx)-lastFrameCycle_));
         if (opt_.hostTimeClock && opt_.realTime && !lockstep_.load(std::memory_order_relaxed) && ctx && d_->currentDepth() == 0)
         {

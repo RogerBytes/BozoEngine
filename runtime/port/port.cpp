@@ -5,7 +5,6 @@
 #include "bozo/libs/libraries.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <atomic>
 #include <format>
 #include <set>
@@ -87,12 +86,6 @@ namespace bozo::port
     }
 
     uint64_t vblankCount(Runtime *rt) { return kernel(rt).vblankCount(); }
-
-    bool framePadOnlyWithoutVblank()
-    {
-        static const bool on = [] { const char *e = std::getenv("PS2X_FRAME_PAD_PCSX2"); return e && *e == '1'; }();
-        return on;
-    }
 
     int32_t currentThread(Runtime *rt)
     {
