@@ -3104,6 +3104,8 @@ void main()
             g.Uniform1i(program.locShaderBlend, shaderBlend ? 1 : 0);
             g.Uniform1i(program.locTruncatedAdd, subtractiveOverOne ? 2 : truncatedAdd ? 1 : 0);
             g.Uniform1i(program.locTruncatedAlpha, truncatedAlpha ? 1 : 0);
+            // A blend that takes neither Cd nor Ad (Cs x FIX, a glow's reductions) reads no target: no copy of it.
+            const bool readsTarget = shaderBlend && (m.blendA == 1u || m.blendB == 1u || m.blendC == 1u || m.blendD == 1u);
             if (shaderBlend)
             {
                 g.Disable(gl::kBlend);
@@ -3112,7 +3114,7 @@ void main()
                 // A whole-target copy for each blended batch, the multisampled frame resolved first, was most of a
                 // frame's GPU time at high render scales with anti-aliasing (12 a frame in a battle: 15 GB moved).
                 const bool byParts = !m.lines && batch.count > 3u;
-                if (!byParts)
+                if (readsTarget && !byParts)
                 {
                     if (drawingTarget) g.BindFramebuffer(gl::kFramebuffer, gpu.auxiliary[drawingTarget].fbo);
                     else gpu.resolve(false);
@@ -3120,14 +3122,18 @@ void main()
                 g.ActiveTexture(gl::kTexture0 + 3);
                 if (!gpu.blendDestination) g.GenTextures(1, &gpu.blendDestination);
                 g.BindTexture(gl::kTexture2D, gpu.blendDestination);
-                if (gpu.blendDestinationWidth != drawWidth || gpu.blendDestinationHeight != drawHeight)
+                // As large as the largest target so far (read by pixel, from the same corner). Made again at each change of
+                // size it was a whole frame's texture a frame: a glow's 256 x 256 reductions, then its layers on the frame.
+                if (readsTarget && (gpu.blendDestinationWidth < drawWidth || gpu.blendDestinationHeight < drawHeight))
                 {
-                    g.TexImage2D(gl::kTexture2D, 0, gl::kRgba8, drawWidth, drawHeight, 0, gl::kRgba, gl::kUnsignedByte, nullptr);
-                    gpu.blendDestinationWidth = drawWidth; gpu.blendDestinationHeight = drawHeight;
+                    gpu.blendDestinationWidth = std::max(gpu.blendDestinationWidth, drawWidth);
+                    gpu.blendDestinationHeight = std::max(gpu.blendDestinationHeight, drawHeight);
+                    g.TexImage2D(gl::kTexture2D, 0, gl::kRgba8, gpu.blendDestinationWidth, gpu.blendDestinationHeight, 0,
+                                 gl::kRgba, gl::kUnsignedByte, nullptr);
                 }
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, gl::kNearest);
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMagFilter, gl::kNearest);
-                if (!byParts)
+                if (readsTarget && !byParts)
                 {
                     g.CopyTexSubImage2D(gl::kTexture2D, 0, 0, 0, 0, 0, drawWidth, drawHeight);
                     g.BindFramebuffer(gl::kFramebuffer, drawingTarget ? gpu.auxiliary[drawingTarget].fbo : gpu.drawFbo());
@@ -3490,7 +3496,7 @@ void main()
                 g.UseProgram(program.shader);
                 continue;
             }
-            if (shaderBlend && !m.lines && batch.count > 3u)
+            if (readsTarget && !m.lines && batch.count > 3u)
             {
                 // The GS blends each primitive over the ones before it; the shader reads the copy taken before the
                 // batch. Overlapping triangles go in separate parts, the copy taken again (their rectangle) between.
