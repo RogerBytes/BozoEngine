@@ -8714,7 +8714,7 @@ def main():
     # went otherwise in the match, at another frame each time: a defect of the port, told here). The pictures compared
     # with PCSX2's are those two runs agree on.
     reference = run1
-    if match_clock and match_screens:
+    if match_clock and match_screens and not trace_only:
         in_passes = [f for f in shots if f not in absent]
 
         def same(r1, r2):
