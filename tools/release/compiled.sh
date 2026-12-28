@@ -36,6 +36,25 @@ cmake --build "$work/use/build" -j "$jobs"
 # CTEST_ARGS="-LE gpu" on a machine without a graphics card.
 # shellcheck disable=SC2086
 ctest --test-dir "$work/use/build" --output-on-failure ${CTEST_ARGS:-}
+
+echo "== a port that gives one of the engine's targets options has that one compiled"
+mkdir -p "$work/late"
+cat > "$work/late/CMakeLists.txt" <<END
+cmake_minimum_required(VERSION 3.20)
+project(late CXX)
+add_subdirectory("$(cd "$work/use/$name" && (pwd -W 2>/dev/null || pwd))" bozo)
+target_compile_options(bozo_audio PRIVATE -O2)
+END
+cmake -S "$work/late" -B "$work/late/build" -G Ninja -DCMAKE_BUILD_TYPE=Release | tee "$work/late.log"
+grep -q "as the release compiled them" "$work/late.log"
+grep -q "compiling bozo_audio (this project" "$work/late.log"
+[ "$(grep -c "BozoEngine: compiling" "$work/late.log")" = 1 ]
+cmake --build "$work/late/build" --target bozo_audio -j "$jobs"
+grep -qE "^build .*bozo_audio.dir/.*: CXX_COMPILER" "$work/late/build/build.ninja"
+if grep -qE "^build .*bozo_runtime_core.dir/.*: CXX_COMPILER" "$work/late/build/build.ninja"; then
+  echo "bozo_runtime_core is compiled too" >&2; exit 1
+fi
+
 mkdir -p "$(dirname "$out")"
 tar -czf "$out" -C "$work/make/build" compiled
 ls -l "$out"
