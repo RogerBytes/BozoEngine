@@ -941,6 +941,21 @@ namespace bozo::libs
     }
 
     namespace {
+        // (28/12, bench: PS2X_CD_FS_TIMED=1) the file calls (sceOpen, sceRead, sceLseek, sceClose) are RPCs to the IOP's
+        // file server on the PS2: the caller waits for the reply, sceRead the drive's reading too. Answered at once
+        // natively, a game reading its files by them (SC3's boot, through its newlib) went one field faster per file
+        // than PCSX2 (A638-A640: open to close 2 fields here, 3 in PCSX2, each file of the boot). Timed as the CD
+        // server's S commands (rpcCycles), sceRead's sectors through PCSX2's drive (pcsx2DriveRead, its head moved).
+        bool fsTimed()
+        {
+            static const bool on = [] { const char *e = std::getenv("PS2X_CD_FS_TIMED"); return e && *e == '1'; }();
+            return on;
+        }
+        void fsWait(Libraries &l, Guest &g, uint64_t extra = 0)
+        {
+            if (fsTimed())
+                blockForCycles(l, g, rpcCycles('S') + extra);
+        }
         void fsInit(Libraries &, Guest &g) { g.ret(0); }
         void fsOpen(Libraries &l, Guest &g) {
             uint8_t sector[kSectorBytes];
@@ -948,8 +963,9 @@ namespace bozo::libs
             uint32_t lbn=0, bytes=0;
             if (!l.cd.disc.findFile(g.string(g.arg(0)),lbn,bytes)) { g.ret(-1); return; }
             const int32_t id=l.cd.nextFile++; l.cd.files.emplace(id,CdState::File{lbn,bytes,0}); g.ret(id);
+            fsWait(l, g);
         }
-        void fsClose(Libraries &l, Guest &g) { g.ret(l.cd.files.erase(g.sarg(0)) ? 0 : -1); }
+        void fsClose(Libraries &l, Guest &g) { g.ret(l.cd.files.erase(g.sarg(0)) ? 0 : -1); fsWait(l, g); }
         // sceIoctl(fd, request, arg): request 1 is the status a file opened with O_NOWAIT (0x8001) is polled with: 1
         // while an operation runs. The native sceOpen / sceRead have finished as they return: *arg = 0, done (Amplitude
         // polls it after each, 0x1af6a0 and 0x28f528). Any other request: -1.
@@ -986,6 +1002,7 @@ namespace bozo::libs
             const int64_t pos=base+g.sarg(1);
             if (pos<0 || pos>INT32_MAX) { g.ret(-1); return; }
             f.position=static_cast<uint32_t>(pos); g.ret(static_cast<int32_t>(pos));
+            fsWait(l, g);
         }
         void fsRead(Libraries &l, Guest &g) {
             auto it=l.cd.files.find(g.sarg(0));
@@ -998,6 +1015,12 @@ namespace bozo::libs
             std::vector<uint8_t> data(size_t(count)*kSectorBytes);
             if (!discRead(l,f.sector+f.position/kSectorBytes,count,data.data())) { g.ret(-1); return; }
             g.write(g.arg(1),data.data()+skip,bytes); f.position+=bytes; g.ret(static_cast<int32_t>(bytes));
+            if (fsTimed())
+            {
+                const uint64_t now = l.now(g);
+                const uint64_t end = pcsx2DriveRead(l.cd, now, f.sector + (f.position - bytes) / kSectorBytes, count);
+                fsWait(l, g, end > now ? end - now : 0);
+            }
 
         }
         void fsWrite(Libraries &, Guest &g) {
