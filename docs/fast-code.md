@@ -41,10 +41,19 @@ x86-64.
 A statement's piece reads its registers from the context and writes them back; the compiler keeps values in the PC's
 registers over many statements. The recompiled code is therefore slower, about 1.4 times in Amplitude, where it is 12%
 of the program's work. Three runs of a 9,000-frame song could not tell the two builds apart (70 to 75 s of processor
-time with the compiler, 66 to 73 s with pieces). A game that spends more of its time in recompiled code may show it.
+time with the compiler, 66 to 73 s with pieces). MotoGP 4 shows it, 9,000 frames, processor time:
 
-`BUSY` (optional) names a file listing the functions the game spends its time in, one address or name per line; the
-compiler makes those. Take them from a profile (`bozo/app/profiler.h`) of the scenes that cost the most.
+| MotoGP 4's code | To build | To run | |
+|---|---|---|---|
+| The compiler | 600 s | 76 to 78 s | |
+| Pieces, no `BUSY` | 12 s | 83 s | +9% |
+| Pieces, 50 busy functions | 17 s | 80 to 84 s | +7% |
+| Pieces, 150 busy functions | 39 s | 80 to 82 s | +6% |
+
+`BUSY` names a file listing the functions the game spends its time in, one address or name per line; the compiler makes
+those. Take them from a profile (`bozo/app/profiler.h`) of the scenes that cost the most. It gets part of the difference
+back, not all of it: MotoGP 4's time is spread over 867 functions. Measure the game before releasing it with pieces; a
+release that must run at its fastest is built with `-DBOZO_FAST_CODE=OFF`.
 
 ## VU programs
 
