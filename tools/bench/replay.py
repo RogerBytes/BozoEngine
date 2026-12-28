@@ -8518,7 +8518,15 @@ def main():
                       if not any(b <= t < b + size for b, size in check_blocks)]
     vblank_values = {}
     clock_values = {}
-    if match_clock and match_screens:
+    # (28/12, A688: a trace of PCSX2 up to the port's 18272 ran the port four times, 6 minutes each) a test that only
+    # traces or watches PCSX2 (--pcsx2-trace, --pcsx2-watch-read) up to --until: no match clock, sync test or menus pass
+    trace_only = bool((getattr(args, 'pcsx2_trace', None) or getattr(args, 'pcsx2_watch_read', None))
+                      and getattr(args, 'until', None))
+    if trace_only:
+        args.no_menu_check = True
+        args.no_sync_test = True
+        print('a trace of PCSX2 alone (--until): the port\'s match clock, sync test and menus passes left out', flush=True)
+    if match_clock and match_screens and not trace_only:
         # from the match screen's first frame (14/12: from its first press only, PCSX2 11 frames behind by its loads at
         # that press had no earlier frame of the port to be caught up to)
         first = min(anchors[k][0] for k in match_screens)
