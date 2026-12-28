@@ -1094,14 +1094,15 @@ namespace bozo::libs
         return sofdecPreparation() ? 2.36 : 0.0;
     }
 
-    // (28/12, bench, A613/A623) the film's end: its clock past the sound's length (its ADX header's sample count) by
+    // (28/12, bench, A613/A623/A625) the film's end: its clock past the sound's length (its ADX header's sample count) by
     // more than this. In PCSX2, THX (1 683 209 samples): still playing at the 2105th field of its playing state, ended at
-    // the 2106th; intro (11 696 412): still playing at the 14608th, ended at the 14609th. With the clock started
-    // sofdecClockDelayFields() after the playing state (800.8 samples a field), both hold for a margin between 592 and
-    // 597 samples: 594 taken (measured on two films; the IOP's play-out of the sound's last buffer, to read in its code).
-    uint32_t sofdecEndMarginSamples()
+    // the 2106th; intro (11 696 412): ended at the 14609th. With the clock (fields - 2.36) x 800.8, the THX's 2105th field
+    // is 585.11 samples past its length, the intro's 14609th 585.31: only a margin between them keeps both films on their
+    // field (594, A625: the intro a field late). A margin this narrow says the rule is not the real one: Sofdec's end comes
+    // from the IOP's play-out of the sound (its last buffer, its position read once a field), to read in the IOP's code.
+    double sofdecEndMarginSamples()
     {
-        return sofdecPreparation() ? 594u : 0u;
+        return sofdecPreparation() ? 585.2 : 0.0;
     }
 
     uint64_t sofdecReadyAt(Libraries &l, uint32_t lbn, uint32_t bufferSectors)

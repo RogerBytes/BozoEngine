@@ -187,6 +187,6 @@ namespace bozo::libs
     // the EE cycle a film started now at `lbn` is ready (its input buffer read through PCSX2's drive, then its decoder).
     bool sofdecPreparation();
     double sofdecClockDelayFields();
-    uint32_t sofdecEndMarginSamples();
+    double sofdecEndMarginSamples();
     uint64_t sofdecReadyAt(Libraries &l, uint32_t lbn, uint32_t bufferSectors = 512);
 }
