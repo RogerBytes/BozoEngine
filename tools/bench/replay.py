@@ -4001,6 +4001,20 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
     except (OSError, ValueError):
         cache = {}
     hit = cache.get(key)
+    # (28/12, Harry: the tests long again) a pass made further (a later --until) with the same program, recording and
+    # options serves a shorter test: its first frames are the same pass (the port is deterministic). Found by the
+    # key made without the frames and shots, the pass's own frames at least these, its shots all those asked.
+    base = hashlib.sha1(json.dumps([stamp, [plan[2], 'screens-before'] if plan else None, open(script_path, 'rb').read().hex(), name,
+                                    sorted(set(ram)), [list(w) for w in watch], [list(w) for w in watch_frames],
+                                    [a for a, _ in getattr(args, 'skips', None) or []],
+                                    bool(getattr(args, 'field_per_frame', False)),
+                                    sorted(getattr(args, 'port_env', None) or []), state_lines(game)]).encode()).hexdigest()
+    if not hit:
+        longer = [h for h in cache.values() if h.get('base') == base and h.get('frames', 0) >= frames
+                  and set(shots) <= set(h.get('shots', [])) and os.path.isdir(h['run'])]
+        if longer:
+            hit = dict(min(longer, key=lambda h: h['frames']))
+            hit['screens'] = [x for x in hit['screens'] if x[0] <= frames]
     # a pass whose memories the replay used and removed (run 2's, to spare the disk) is made again
     # (18/12, C5) or kept with what the replay drew from those memories (accept: run 2's derived.pkl.gz)
     if hit and os.path.isdir(hit['run']) and (all(os.path.isfile(os.path.join(hit['run'], 'ram', f'ram_{f}.bin'))
@@ -4023,7 +4037,8 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
             cache = json.load(open(cache_path))
         except (OSError, ValueError):
             cache = {}
-        cache[key] = {'run': run, 'screens': [list(x) for x in screens]}
+        cache[key] = {'run': run, 'screens': [list(x) for x in screens], 'base': base, 'frames': frames,
+                      'shots': sorted(shots)}
         with open(cache_path, 'w') as fh:
             json.dump(cache, fh)
     return run, before + screens
