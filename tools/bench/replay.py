@@ -7744,6 +7744,9 @@ def main():
                         help="PCSX2's memory compared with the port's (the words the game changes there) at the "
                              "presses given the random state and before the screenshots, from the port's frame given "
                              "(default: the last screen): which port frame PCSX2 is on, and how alike they are")
+    parser.add_argument('--pcsx2-env', action='append', metavar='NAME=VALUE',
+                        help='(28/12) an environment variable for PCSX2 (the fork\'s bench switches, e.g. '
+                             'PCSX2_BENCH_IOP_PC=219-229: the IOP\'s pc in the event log over those vsyncs)')
     parser.add_argument('--pcsx2-set', action='append', metavar='SECTION/KEY=VALUE',
                         help="one of PCSX2's settings for this run only (PCSX2.ini; put back after), e.g. "
                              "EmuCore/CPU/VU0.Roundmode=0")
@@ -8026,6 +8029,9 @@ def main():
     if '--no-defaults' in sys.argv and '--auto-resume' not in sys.argv and '--full' not in sys.argv:
         sys.argv += ['--auto-resume']
     args = parser.parse_args()
+    for kv in getattr(args, 'pcsx2_env', None) or []:  # (28/12) inherited by PCSX2, started from this process
+        k, _, v = kv.partition('=')
+        os.environ[k] = v
     # (26/12, Harry: the random state copied at START, "une idée à la con") nothing given by default: the same clock
     # on both sides from the boot: the recording's seed given to PCSX2 at its making (state.txt seed lines)
     if getattr(args, 'pcsx2_trace', None) and getattr(args, 'until', None):
