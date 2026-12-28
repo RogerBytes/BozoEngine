@@ -88,11 +88,21 @@ class Pine:
 
     def load_state_file(self, path):
         self._call(BENCH_LOAD_STATE_FILE, self._path(path))
+        # (28/12, A631: 0x47689c's stores 0x17-0x1d missing in PCSX2's watch log, the run's checkpoints loaded again
+        # between them) the watches set again after a load: none lost
+        watches, pc = list(getattr(self, '_watches', [])), getattr(self, '_watch_pc', None)
+        if watches:
+            self._call(BENCH_WATCH_CLEAR)
+            for op, address, size, wpath in watches:
+                self._call(op, struct.pack('<II', address, size) + self._path(wpath))
+            if pc:
+                self._call(BENCH_WATCH_PC, struct.pack('<II', *pc))
 
     def watch(self, address, size, path):
         """Every EE store into [address, address+size) logged to path ("frame F store PC ra RA watch START"),
         PCSX2 not paused (the bench's build)."""
         self._call(BENCH_WATCH, struct.pack('<II', address, size) + self._path(path))
+        self._watches = getattr(self, '_watches', []) + [(BENCH_WATCH, address, size, path)]
 
     def pad(self, port, bind, value):
         """A pad binding set in PCSX2 at once (its DualShock2's input index, 0.0 to 1.0), as a press would."""
@@ -128,13 +138,16 @@ class Pine:
     def watch_read(self, address, size, path):
         """Every EE load from [address, address+size) logged to path (the same file as the stores' watch)."""
         self._call(BENCH_WATCH_READ, struct.pack('<II', address, size) + self._path(path))
+        self._watches = getattr(self, '_watches', []) + [(BENCH_WATCH_READ, address, size, path)]
 
     def watch_pc(self, lo, hi):
         """Only the watched stores whose pc is in [lo, hi) logged (hi 0: all)."""
         self._call(BENCH_WATCH_PC, struct.pack('<II', lo, hi))
+        self._watch_pc = (lo, hi)
 
     def watch_clear(self):
         self._call(BENCH_WATCH_CLEAR)
+        self._watches, self._watch_pc = [], None
 
     def _recv(self, n):
         out = b''
