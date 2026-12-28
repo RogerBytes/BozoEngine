@@ -33,7 +33,7 @@ compiled. FFmpeg's two users (`mpeg_ffmpeg.cpp`, `ipu_stream.cpp`) are always co
 
 `.github/workflows/compiled.yml`, for each platform: the release's source archive is unpacked and built
 (`tools/release/compiled.sh`, `BOZO_MAKE_COMPILED`), then unpacked again beside the result, and the engine's tests are
-built on it and run. The release waits for both platforms. On Windows the compiler is the one of the ports' build kits
+built on it and run (not the `gpu` ones, which need a graphics card: run `compiled.sh` on a PC for those). The release waits for both platforms. On Windows the compiler is the one of the ports' build kits
 (`tools/release/toolchain.sha256`): move it when the kits move, never before them, or their builds compile everything
 again.
 

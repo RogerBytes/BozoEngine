@@ -8,6 +8,8 @@ on:
     paths: ['cmake/**', 'tools/release/**', '.github/workflows/**', '**/CMakeLists.txt']
 permissions:
   contents: read
+env:
+  CTEST_ARGS: -LE gpu # no graphics card there
 jobs:
   windows:
     runs-on: windows-latest

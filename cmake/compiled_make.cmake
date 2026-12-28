@@ -1,4 +1,5 @@
 # compiled/<platform> of a release from a finished build (cmake/compiled.cmake, bozo_make_compiled).
+cmake_minimum_required(VERSION 3.20)
 include(${LIST})
 file(REMOVE_RECURSE ${out})
 set(seen "")

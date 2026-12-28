@@ -33,7 +33,9 @@ cmake -S "$work/use/$name" -B "$work/use/build" -G Ninja -DCMAKE_BUILD_TYPE=Rele
   tee "$work/use.log"
 grep -q "as the release compiled them" "$work/use.log" || { echo "the compiled libraries were not taken" >&2; exit 1; }
 cmake --build "$work/use/build" -j "$jobs"
-ctest --test-dir "$work/use/build" --output-on-failure
+# CTEST_ARGS="-LE gpu" on a machine without a graphics card.
+# shellcheck disable=SC2086
+ctest --test-dir "$work/use/build" --output-on-failure ${CTEST_ARGS:-}
 mkdir -p "$(dirname "$out")"
 tar -czf "$out" -C "$work/make/build" compiled
 ls -l "$out"
