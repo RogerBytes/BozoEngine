@@ -205,6 +205,21 @@ namespace bozo::ee
         running_ = 0;
     }
 
+    // (28/12, bench: PS2X_THREAD_LOG=<first>-<last> frames) the threads the kernel switches to (priority, entry) and
+    // those that block (reason, object): the order the game's threads run in a frame, set beside PCSX2's
+    static bool benchThreadLog()
+    {
+        static const std::pair<uint64_t, uint64_t> span = [] {
+            const char *e = std::getenv("PS2X_THREAD_LOG");
+            if (!e || !*e)
+                return std::pair<uint64_t, uint64_t>{1, 0};
+            char *end = nullptr;
+            const uint64_t a = std::strtoull(e, &end, 10);
+            return std::pair<uint64_t, uint64_t>{a, *end == '-' ? std::strtoull(end + 1, nullptr, 10) : a};
+        }();
+        return bozo::g_benchFrame >= span.first && bozo::g_benchFrame <= span.second;
+    }
+
     void Kernel::setRunning(int32_t id)
     {
         if (running_ == id)
@@ -212,23 +227,11 @@ namespace bozo::ee
         deschedule(false); // preempted: it runs again before the threads of its priority
         running_ = id;
         ++picks_;
-        {
-            // (28/12, bench: PS2X_THREAD_LOG=<first>-<last> frames) each thread the kernel switches to, with its
-            // priority and entry: the order the game's threads run in a frame, set beside PCSX2's
-            static const std::pair<uint64_t, uint64_t> span = [] {
-                const char *e = std::getenv("PS2X_THREAD_LOG");
-                if (!e || !*e)
-                    return std::pair<uint64_t, uint64_t>{1, 0};
-                char *end = nullptr;
-                const uint64_t a = std::strtoull(e, &end, 10);
-                return std::pair<uint64_t, uint64_t>{a, *end == '-' ? std::strtoull(end + 1, nullptr, 10) : a};
-            }();
-            if (bozo::g_benchFrame >= span.first && bozo::g_benchFrame <= span.second)
-                if (const Thread *l = thread(id))
-                    std::fprintf(stderr, "[bench] thread %d prio %u entry 0x%x frame %llu vsync %llu\n", id, l->priority,
-                                 l->entry, static_cast<unsigned long long>(bozo::g_benchFrame),
-                                 static_cast<unsigned long long>(bozo::g_benchVsync));
-        }
+        if (benchThreadLog())
+            if (const Thread *l = thread(id))
+                std::fprintf(stderr, "[bench] thread %d prio %u entry 0x%x frame %llu vsync %llu\n", id, l->priority, l->entry,
+                             static_cast<unsigned long long>(bozo::g_benchFrame),
+                             static_cast<unsigned long long>(bozo::g_benchVsync));
         if (Thread *t = thread(id); t && (t->state == ThreadState::Ready || t->pseudo))
         {
             removeFromQueue(*t);
@@ -463,6 +466,9 @@ namespace bozo::ee
                        uint64_t token, int32_t fixedResult)
     {
         emit(kOpBlock, {static_cast<uint32_t>(id), reason, object, bits, mode, completion ? 1u : 0u}, token);
+        if (benchThreadLog())
+            std::fprintf(stderr, "[bench] block thread %d reason %u object 0x%x frame %llu vsync %llu\n", id, reason, object,
+                         static_cast<unsigned long long>(bozo::g_benchFrame), static_cast<unsigned long long>(bozo::g_benchVsync));
         Thread *t = thread(id);
         if (!t)
             return;
