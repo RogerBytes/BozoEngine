@@ -1090,7 +1090,13 @@ namespace bozo::ee
 
     void Dispatcher::setSyncVAtVblank(bool on)
     {
-        syncVAtVblank_ = on;
+        // (28/12, bench: PS2X_SYNCV_AT_VBLANK=1) the sync-V callback at each vblank's start whatever the port asks, as
+        // libgraph's handler runs it on the PS2. SC3 (A679 beside A676): its callback (0x12cf40) marks the lines at the
+        // vblank (T3, the mark its frame's wait counts from); run at the port's frame end instead (0.5 field after the
+        // vblank), the game started its frame clock 0.53 million cycles late, its budget's wait ran past the next
+        // vblank, and its loader saw each read's end a field before PCSX2's game.
+        static const bool forced = [] { const char *e = std::getenv("PS2X_SYNCV_AT_VBLANK"); return e && *e == '1'; }();
+        syncVAtVblank_ = on || forced;
         updateVblankHandler();
     }
 
