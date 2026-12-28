@@ -193,6 +193,24 @@ def main():
         sys.argv = [sys.argv[0]] + (['--default'] if '--default' in sys.argv else [])
         pcsx2_settings.main()
         return 0
+    # --disc-files [TEXT] (28/12): the game's disc listed, and its files whose name holds TEXT (e.g. .IRX, the IOP's
+    # modules) copied to runs/<game>/disc/, through the queue (its allowed tools): a module's code read on the PC
+    if '--disc-files' in sys.argv:
+        at = sys.argv.index('--disc-files')
+        text = sys.argv[at + 1].upper() if at + 1 < len(sys.argv) and not sys.argv[at + 1].startswith('--') else None
+        game = bench_game.load(None)
+        iso = game.get('pcsx2', {}).get('iso', '')
+        folder = os.path.join(game['runs'], 'disc')
+        os.makedirs(folder, exist_ok=True)
+        with open(iso, 'rb') as f:
+            for name, lba, size in ps2_disc.walk(iso):
+                print(f'{name} lba {lba} size {size}')
+                if text and text in name.upper() and size < 64 * 1024 * 1024:
+                    f.seek(lba * ps2_disc.SECTOR)
+                    with open(os.path.join(folder, name.replace('/', '_')), 'wb') as out:
+                        out.write(f.read(size))
+        print(f'copied to {folder}')
+        return 0
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--frames', type=int, help="the game's frame to stop at (default 3000; with a route, its end)")
     parser.add_argument('--timeout', type=float, default=600.0, help='seconds before giving up (default 600)')

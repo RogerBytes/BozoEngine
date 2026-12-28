@@ -50,6 +50,26 @@ def read_file(path, name):
         return iso.read(size)
 
 
+def walk(path):
+    """Every file of the disc: [(NAME with its folders, lba, size)] (28/12: the IOP modules read for their code)."""
+    out = []
+    with open(path, 'rb') as iso:
+        iso.seek(16 * SECTOR)
+        volume = iso.read(SECTOR)
+        if volume[1:6] != b'CD001':
+            raise ValueError(f'{path}: not an ISO 9660 image')
+        root = volume[156:156 + 34]
+        todo = [('', struct.unpack_from('<I', root, 2)[0], struct.unpack_from('<I', root, 10)[0])]
+        while todo:
+            prefix, lba, size = todo.pop()
+            for name, (l, s, d) in _directory(iso, lba, size).items():
+                if d:
+                    todo.append((prefix + name + '/', l, s))
+                else:
+                    out.append((prefix + name, l, s))
+    return sorted(out)
+
+
 def boot_elf(path):
     """(the executable's name, its bytes), from SYSTEM.CNF's BOOT2 line."""
     config = read_file(path, 'SYSTEM.CNF')
