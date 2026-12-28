@@ -8023,6 +8023,18 @@ def main():
     args = parser.parse_args()
     # (26/12, Harry: the random state copied at START, "une idée à la con") nothing given by default: the same clock
     # on both sides from the boot: the recording's seed given to PCSX2 at its making (state.txt seed lines)
+    if getattr(args, 'pcsx2_trace', None) and getattr(args, 'until', None):
+        # (28/12, A646/A647: a trace of 60 frames cut at the run's end, --until 30: the window asked never reached) the
+        # run made long enough for the trace's window (PCSX2 may be some frames behind the port's moments: a margin)
+        try:
+            t_at = int(args.pcsx2_trace.rpartition('@')[2])
+            t_need = t_at + int(getattr(args, 'pcsx2_trace_frames', None) or 6) + 10
+            if int(args.until) < t_need:
+                print(f'--pcsx2-trace: --until {args.until} raised to {t_need}, the trace\'s window within the run',
+                      flush=True)
+                args.until = t_need
+        except ValueError:
+            pass
     if getattr(args, 'cause_when', None) and not getattr(args, 'full', False):
         # (28/12, A631/A633: "PCSX2 never stored 0x1d", the run resumed from a checkpoint at 3527, the store at 694 made
         # before it: in the state loaded, not in the watch's log) a word's whole history wanted: PCSX2 from the boot
