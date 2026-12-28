@@ -6816,7 +6816,10 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                     t_lo_s, _, t_hi_s = t_s.partition('-')
                     t_lo = int(t_lo_s, 16)
                     t_hi = int(t_hi_s, 16) if t_hi_s else t_lo + 0x1000
-                    t_frame = int(t_f)
+                    # (28/12, A684/A688: two traces empty, their port frame taken for PCSX2's vsync) @vN: PCSX2's own
+                    # vsync N (its frame count, its event log's "frame N"), set at the first moment before it
+                    t_vsync = int(t_f[1:]) if t_f.startswith('v') else None
+                    t_frame = -10 ** 9 if t_vsync is not None else int(t_f)
                     tstate = args.__dict__.setdefault('_trace_state', {})
                     # (20/12, 999995: the moments are not every frame, the first past FRAME was 1882) set at the
                     # last moment before it, PCSX2's frames for FRAME counted ahead from its frame count now
@@ -6825,7 +6828,7 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                             and (port_frame >= t_frame - 1 or nxt >= t_frame - 1)):
                         tstate['path'] = os.path.join(run, 'pcsx2_trace.txt')
                         fc0 = pine.frame_count()
-                        fc = fc0 + max(0, t_frame - port_frame - 2)
+                        fc = fc0 + max(0, t_frame - port_frame - 2) if t_vsync is None else max(fc0, t_vsync)
                         try:
                             span = int(getattr(args, 'pcsx2_trace_frames', None) or 6)
                             pine.trace(t_lo, t_hi, fc, fc + span, tstate['path'])
