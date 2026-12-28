@@ -225,6 +225,11 @@ namespace bozo::render
         } alphaFunc = AlphaFunc::Greater;
         // TEST.ZTST GREATER (else GEQUAL), with depthTest.
         bool depthGreater = false;
+        // A depth past the Z buffer's range stays at its end instead of wrapping to the other one (the GS keeps 24 bits).
+        // For geometry the port cuts at the camera's near plane itself: a corner on the plane can come out a few steps
+        // past the range (more so in the frames drawn between the game's, whose camera is not the one it was cut for),
+        // and wrapped it lay behind everything: the ground at the camera's feet flickered.
+        bool depthClamp = false;
         // Depth offset toward the camera for the depth test (glPolygonOffset): the slope part scales with how steep the
         // triangle is in depth, the units part is in the depth buffer's steps. 0, 0: none (as the GS). For marks laid
         // on a surface at its own depth (a decal), against a depth that anti-aliasing took at a sample point off the

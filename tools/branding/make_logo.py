@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 # Output folder and the Exo 2 font (OFL, Google Fonts: Exo2[wght].ttf): BOZO_LOGO_OUT, BOZO_LOGO_FONT.
 OUT = os.environ.get('BOZO_LOGO_OUT', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'docs', 'branding'))
-FONT = os.environ.get('BOZO_LOGO_FONT', r'D:\tmb_kit\downloads\exo2-1796e344\Exo2[wght].ttf')
+FONT = os.environ.get('BOZO_LOGO_FONT', r'D:\bozo_kit\downloads\exo2-1796e344\Exo2[wght].ttf')
 SS = 4  # supersampling
 
 INK = (232, 239, 255)

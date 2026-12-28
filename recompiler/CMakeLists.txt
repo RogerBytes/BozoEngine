@@ -16,3 +16,6 @@ if(MINGW)
   # A self-contained executable: no dependency on the toolchain's DLLs being on PATH.
   target_link_options(bozo-recomp PRIVATE -static)
 endif()
+bozo_compiled(bozo_recomp_lib bozo-recomp)
+
+add_subdirectory(fastcode)

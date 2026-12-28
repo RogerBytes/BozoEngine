@@ -52,7 +52,8 @@ namespace bozo::libs
 
     // The player a socket is (libraries.md section 6): with the multitap, port 1's slots are players 1-4 and port 2
     // has no player (its pad is there, idle); without, port 1 slot 0 is player 1 and port 2 slot 0 player 2. -1: none.
-    int padPlayer(int port, int slot, bool multitap);
+    // With the multitap in port 2 (multitapPort 1): port 1 slot 0 is player 1, port 2's slots 0-2 players 2-4.
+    int padPlayer(int port, int slot, bool multitap, int multitapPort = 0);
 
     // A frame-keyed script: "frame:BUTTON/frames" entries separated by commas (harness.md section 1); the button is
     // held for reads at frames [frame, frame + frames). Buttons: CROSS CIRCLE SQUARE TRIANGLE L1 R1 L2 R2 UP DOWN
@@ -162,10 +163,14 @@ namespace bozo::libs
         bool initialized = false;
         uint64_t reads = 0;
         std::array<std::array<uint64_t, 4>, 2> socketReads{}; // the reads that found a controller, by port and slot
-        // A multitap opened in port 1 (sceMtapPortOpen): players 2-4 on its slots 1-3, port 2's pad idle.
+        // A multitap opened (sceMtapPortOpen) in multitapPort. In port 1: players 2-4 on its slots 1-3, port 2's pad
+        // idle; in port 2: players 2-4 on its slots 0-2.
         bool multitap = false;
-        // Whether sceMtapPortOpen finds a multitap in port 1 (a port or the settings can unplug it).
+        // Whether sceMtapPortOpen finds a multitap in multitapPort (a port or the settings can unplug it).
         bool multitapAttached = true;
+        // The port it is plugged in, 0 or 1: the one the game looks at, set by its port before the game runs (MotoGP 4
+        // opens port 2's). Not in the save states.
+        int multitapPort = 0;
         // libpad2 (pad2.cpp): its sockets, by number, each on a port and slot.
         struct Pad2Socket
         {

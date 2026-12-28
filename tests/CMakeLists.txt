@@ -30,6 +30,40 @@ endif()
 
 add_test(NAME instructions COMMAND bozo-instr-tests)
 
+# The same cases as fast code (recompiler/fastcode): every shape's piece against what each case expects.
+if(BOZO_FAST_CODE_WORKS)
+  set(BOZO_FAST_CODE ON)
+  bozo_add_game_code(bozo_instr_fast ${gen_dir}/instr_000.cpp ${gen_dir}/instr_table.cpp)
+  target_link_libraries(bozo_instr_fast PRIVATE bozo_runtime_headers)
+  target_compile_options(bozo_instr_fast PRIVATE -w)
+  add_executable(bozo-instr-fast-tests instr/run_main.cpp instr/cases.cpp support/stub_runtime.cpp)
+  target_include_directories(bozo-instr-fast-tests PRIVATE instr support ${gen_dir})
+  target_link_libraries(bozo-instr-fast-tests PRIVATE bozo_instr_fast bozo_runtime_headers)
+  if(MINGW)
+    target_link_options(bozo-instr-fast-tests PRIVATE -static)
+  endif()
+  add_test(NAME instructions_fast COMMAND bozo-instr-fast-tests)
+endif()
+
+# Generated programs split into busy and rare ones (recompiler/fastcode/split.cpp): with both compiled, and with a body
+# given for the rare ones.
+bozo_split_programs(split_both BUSY *_fast SOURCES split/split_programs.cpp)
+bozo_split_programs(split_body BUSY *_fast RARE_BODY "return 99" SOURCES split/split_programs.cpp)
+foreach(kind both body)
+  add_executable(bozo-split-${kind}-tests split/split_main.cpp ${split_${kind}})
+  target_include_directories(bozo-split-${kind}-tests PRIVATE split)
+  if(MINGW)
+    target_link_options(bozo-split-${kind}-tests PRIVATE -static)
+  endif()
+  if(kind STREQUAL "both" OR BOZO_FAST_CODE)
+    add_test(NAME split_programs_${kind} COMMAND bozo-split-${kind}-tests)
+  endif()
+endforeach()
+target_compile_definitions(bozo-split-body-tests PRIVATE SPLIT_RARE_BODY)
+add_test(NAME split_programs_unknown COMMAND bozo-split --out ${CMAKE_CURRENT_BINARY_DIR}/split_unknown --busy program_9
+  ${CMAKE_CURRENT_SOURCE_DIR}/split/split_programs.cpp)
+set_tests_properties(split_programs_unknown PROPERTIES WILL_FAIL ON)
+
 # Optional: with -DBOZO_TEST_ELF=<a game's executable> (never part of the repository), check that every word of its
 # code decodes.
 if(BOZO_TEST_ELF)
@@ -327,6 +361,12 @@ if(MINGW)
   target_link_options(bozo-mipmap-tests PRIVATE -static)
 endif()
 add_test(NAME render_mipmap COMMAND bozo-mipmap-tests)
+add_executable(bozo-mesh-clip-tests render/mesh_clip_tests.cpp)
+target_link_libraries(bozo-mesh-clip-tests PRIVATE bozo_render)
+if(MINGW)
+  target_link_options(bozo-mesh-clip-tests PRIVATE -static)
+endif()
+add_test(NAME render_mesh_clip COMMAND bozo-mesh-clip-tests)
 add_executable(bozo-mesh-pack-crc-tests render/mesh_pack_crc_tests.cpp)
 target_link_libraries(bozo-mesh-pack-crc-tests PRIVATE bozo_render)
 if(MINGW)
@@ -720,6 +760,14 @@ add_test(NAME state COMMAND bozo-state-tests)
 # The PS1 target (docs/ps1-target.md section 6), with BOZO_PS1: libgpu's driver natives over the soft backend, and the
 # lifter on a hand-assembled program, its C++ compiled and run.
 if(BOZO_PS1)
+  add_executable(bozo-ps1-bios-memory-tests ps1/bios_memory_tests.cpp)
+  target_link_libraries(bozo-ps1-bios-memory-tests PRIVATE bozo_ps1)
+  if(MINGW)
+    target_link_options(bozo-ps1-bios-memory-tests PRIVATE -static)
+  endif()
+  add_test(NAME ps1_bios_memory COMMAND bozo-ps1-bios-memory-tests)
+  set_tests_properties(ps1_bios_memory PROPERTIES TIMEOUT 10 FAIL_REGULAR_EXPRESSION "FAIL:"
+    PASS_REGULAR_EXPRESSION "watch: store8 a0210004 <- 00000022, was 00000011")
   add_executable(bozo-ps1-libgpu-tests ps1/libgpu_tests.cpp)
   target_link_libraries(bozo-ps1-libgpu-tests PRIVATE bozo_ps1)
   if(MINGW)
@@ -801,7 +849,7 @@ if(BOZO_PS1)
   set_tests_properties(ps1_module PROPERTIES TIMEOUT 10)
 
   # Save states on a lifted program from a one-file disc (tests/ps1/state_case.py): saved, loaded at the start, loaded
-  # during a run. run() runs once a process: three tests, in order.
+  # during a run, refused with a value changed. run() runs once a process: a test each, in order.
   set(ps1_state_dir ${CMAKE_CURRENT_BINARY_DIR}/ps1_state)
   add_custom_command(
     OUTPUT ${ps1_state_dir}/s_00.cpp ${ps1_state_dir}/s_table.cpp ${ps1_state_dir}/s_funcs.h ${ps1_state_dir}/case.cue
@@ -822,6 +870,10 @@ if(BOZO_PS1)
   add_test(NAME ps1_state_reload COMMAND bozo-ps1-state-tests reload ${ps1_state_dir})
   set_tests_properties(ps1_state_save PROPERTIES TIMEOUT 10 FIXTURES_SETUP ps1_state)
   set_tests_properties(ps1_state_load ps1_state_reload PROPERTIES TIMEOUT 10 FIXTURES_REQUIRED ps1_state)
+  foreach(section gpu memcard runtime)
+    add_test(NAME ps1_state_refuse_${section} COMMAND bozo-ps1-state-tests refuse-${section} ${ps1_state_dir})
+    set_tests_properties(ps1_state_refuse_${section} PROPERTIES TIMEOUT 10 FIXTURES_REQUIRED ps1_state)
+  endforeach()
 
   # Root counter interrupts on a lifted program from a one-file disc (tests/ps1/rcnt_case.py): one to an interrupt
   # handler in the kernel's chain, one to the kernel's timer event
@@ -859,6 +911,15 @@ if(MINGW)
 endif()
 add_test(NAME net COMMAND bozo-net-tests)
 set_tests_properties(net PROPERTIES TIMEOUT 120)
+
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(bozo-executable-hash-tests net/executable_hash_tests.cpp)
+  target_link_libraries(bozo-executable-hash-tests PRIVATE bozo_netplay)
+  if(MINGW)
+    target_link_options(bozo-executable-hash-tests PRIVATE -static)
+  endif()
+  add_test(NAME net_executable_hash COMMAND bozo-executable-hash-tests)
+endif()
 
 # Online co-op end to end: two headless instances of a tiny test program (net/loopback_fixture.py, recompiled here) on the
 # free host, one hosting and one joining over UDP on 127.0.0.1, each fed its own scripted pad, must end on identical EE RAM;

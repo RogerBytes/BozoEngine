@@ -3,8 +3,10 @@
 #include "bozo/libs/libraries.h"
 #include "bozo/libs/crt_math.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -63,6 +65,60 @@ namespace
         }
         void string(uint32_t at, const char *s) { std::memcpy(rt->memory.ram() + at, s, std::strlen(s) + 1); }
     };
+
+    void guestStringLength()
+    {
+        Machine m;
+        bozo::libs::Guest g(*m.rt, &m.ctx);
+        eq("zero limit skips invalid address", g.stringLength(0xffffffffu, 0), 0);
+        g.fill(0x10003, 0xff, 4096);
+        g.write8(0x11003, 0);
+        eq("unaligned string", g.stringLength(0x10003), 4096);
+        eq("limit before terminator", g.stringLength(0x10003, 17), 17);
+        eq("empty string", g.stringLength(0x11003), 0);
+
+        auto fault = [&](uint32_t address, uint32_t expected) {
+            try
+            {
+                g.stringLength(address);
+                eq("expected string fault", 0, 1);
+            }
+            catch (const bozo::libs::BadAccess &bad)
+            {
+                eq("first unreadable address", bad.address, expected);
+                eq("string fault size", bad.bytes, 1);
+            }
+        };
+        fault(0xffffffffu, 0xffffffffu);
+        auto boundary = [&](uint32_t end) {
+            g.write(end - 4, "abc", 4);
+            eq("terminator at region end", g.stringLength(end - 4), 3);
+            g.write8(end - 1, 'd');
+            eq("limit at region end", g.stringLength(end - 4, 4), 4);
+            eq("last readable byte", g.stringLength(end - 1, 1), 1);
+            fault(end - 4, end);
+        };
+        for (uint32_t base : {0u, 0x20000000u, 0x30000000u, 0x80000000u, 0xa0000000u})
+            boundary(base + bozo::kRamSize);
+        boundary(bozo::kScratchpadBase + bozo::kScratchpadBytes);
+        boundary(bozo::kVu0DataBase + bozo::kVu0DataBytes);
+
+        struct Resolver
+        {
+            uint32_t calls = 0;
+            uint8_t nul = 0;
+        } resolver;
+        m.rt->memory.setResolver(
+            [](void *user, uint32_t offset, uint32_t size) -> uint8_t * {
+                auto &r = *static_cast<Resolver *>(user);
+                eq("resolver byte size", size, 1);
+                eq("resolver byte offset", offset, 0x10003 + r.calls++);
+                return offset == 0x10005 ? &r.nul : nullptr;
+            },
+            &resolver);
+        eq("resolver terminator after flat bytes", g.stringLength(0x80010003, 8), 2);
+        eq("resolver stops at terminator", resolver.calls, 3);
+    }
 
     void linearPssDemux()
     {
@@ -360,6 +416,53 @@ void nativeCardDirectories() {
     m.call("sceMcChdir",{0,0,0x110000,0});eq("parent directory",m.result(),0);
     eq("parent restored root",m.libs.mc.currentDirectory[0].empty(),1);
 }
+void cardDirectoryPages()
+{
+    Machine m;
+    m.call("sceMcGetInfo", {0, 0, 0, 0, 0});
+    m.result();
+    auto &card = m.libs.mc.card(0);
+    card.create("SAVE2", true, {});
+    card.create("SAVE2/x.bin", false, {});
+    card.create("SAVE", true, {});
+    card.create("SAVE/z.bin", false, {}).data.resize(1024 * 1024, 0x5a);
+    card.create("SAVE/more", true, {});
+    card.create("SAVE/more/x.bin", false, {});
+    card.create("SAVE/a.bin", false, {}).data.resize(19);
+    card.create("SAVE.dat", false, {});
+    eq("root excludes descendants", card.list("") == std::vector<std::string>{"SAVE2", "SAVE", "SAVE.dat"}, 1);
+    eq("only direct children of SAVE",
+       card.list("SAVE") == std::vector<std::string>{"SAVE/z.bin", "SAVE/more", "SAVE/a.bin"}, 1);
+    eq("nested directory", card.list("SAVE/more") == std::vector<std::string>{"SAVE/more/x.bin"}, 1);
+    eq("common prefix alone has no children", card.list("SAV").empty(), 1);
+
+    constexpr uint32_t table = 0x120000;
+    uint8_t *out = m.rt->memory.ram() + table;
+    const auto query = [&](const char *name, uint32_t mode, uint32_t limit) {
+        std::memset(out, 0xcc, 128);
+        m.string(0x110000, name);
+        m.call("sceMcGetDir", {0, 0, 0x110000, mode, limit, table});
+        return m.result();
+    };
+    const auto checkFile = [&](const char *name, uint32_t size) {
+        uint32_t actual;
+        std::memcpy(&actual, out + 16, sizeof actual);
+        eq("file size in metadata", actual, size);
+        eq("file name in metadata", std::strcmp(reinterpret_cast<char *>(out + 32), name), 0);
+        eq("one record only", out[64], 0xcc);
+    };
+    eq("empty page", query("SAVE/*.bin", 0, 0), 0);
+    eq("empty page writes nothing", out[0], 0xcc);
+    eq("first matching file", query("SAVE/*.bin", 1, 1), 1);
+    checkFile("z.bin", 1024 * 1024);
+    eq("skip nonmatching entries", query("SAVE/*.bin", 1, 1), 1);
+    checkFile("a.bin", 19);
+    eq("wildcard exhausted", query("SAVE/*.bin", 1, 1), 0);
+    eq("exact lookup resets cursor", query("SAVE/z.bin", 0, 1), 1);
+    checkFile("z.bin", 1024 * 1024);
+    eq("exact lookup exhausted", query("SAVE/z.bin", 1, 1), -4);
+    eq("missing directory", query("SAV/*", 0, 1), -4);
+}
 void nativeCardFlushPersistence() {
     const auto root=std::filesystem::temp_directory_path()/
         ("bozo-mc-flush-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -415,6 +518,173 @@ void nativeCardStateKeepsHostFolder() {
         eq("write after a state on the host",std::filesystem::exists(root/"mc0"/"after"),1);
     }
     std::error_code ec;std::filesystem::remove_all(root,ec);
+}
+// A card's names are the guest's, or a save state's (somebody else's file, the other player's in a session): what a card
+// kept in a host folder writes, removes and renames stays in that folder.
+void nativeCardStaysInItsFolder() {
+    namespace fs=std::filesystem;
+    const auto root=fs::temp_directory_path()/
+        ("bozo-mc-names-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(root/"mc0"/"SAVE");
+    const auto put=[](const fs::path &p){std::ofstream(p,std::ios::binary)<<"mine";};
+    const auto mine=[](const fs::path &p){
+        std::ifstream in(p,std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)),{})=="mine";};
+    put(root/"victim");put(root/"mc0"/"SAVE"/"kept");
+    bozo::libs::McCard card;card.format((root/"mc0").string(),{});
+    const std::string outside[]={"../victim","SAVE/../../victim","SAVE/../../../"+root.filename().string()+"/victim",
+        (root/"victim").string(),(root/"victim").generic_string(),"..\\victim",".. /victim","SAVE/.. /../victim"};
+    for(const std::string &name:outside) {
+        card.create(name,false,{}).data.assign(3,0x55);
+        card.changed(name);eq(("not written: "+name).c_str(),mine(root/"victim"),1);
+        card.rename("SAVE/kept",name);
+        eq(("not renamed to: "+name).c_str(),mine(root/"victim"),1);
+        card.create(name,false,{});card.rename(name,"SAVE/taken");
+        eq(("not taken: "+name).c_str(),mine(root/"victim"),1);
+        card.create(name,false,{});card.remove(name);eq(("not removed: "+name).c_str(),mine(root/"victim"),1);
+        card.create("../made-"+std::to_string(name.size()),true,{});
+        card.changed("../made-"+std::to_string(name.size()));
+    }
+    size_t beside=0;
+    for([[maybe_unused]] const auto &e:fs::directory_iterator(root))++beside;
+    eq("nothing made beside the card's folder",(long long)beside,2);
+    card.create("SAVE/new..x",false,{}).data.assign(4,'n');card.changed("SAVE/new..x");
+    eq("a name with dots in it is a file's",fs::exists(root/"mc0"/"SAVE"/"new..x"),1);
+    std::error_code ec;fs::remove_all(root,ec);
+}
+// The libraries' saved state with values a load must refuse: indexes, places and sizes used later without a look.
+void tamperedLibraries() {
+    using bozo::libs::Libraries;
+    Machine to; // each load replaces what the last one left
+    const auto loads=[&](const std::vector<uint8_t> &data) {
+        bozo::state::Archive a(data);
+        try{to.libs.serialize(a);}catch(const bozo::state::Error &){return 0;}
+        return 1;
+    };
+    const auto with=[&](auto change) {
+        Machine from;change(from.libs);
+        bozo::state::Archive a;from.libs.serialize(a);return loads(a.data());
+    };
+    eq("a state as saved",with([](Libraries &){}),1);
+    eq("the last timer and alarm",with([](Libraries &l){l.timers.counters[127].alarm=63;l.timers.alarms[63]=127;}),1);
+    eq("an alarm that is not there",with([](Libraries &l){l.timers.counters[5].alarm=64;}),0);
+    eq("an alarm before the first",with([](Libraries &l){l.timers.counters[5].alarm=-2;}),0);
+    eq("an alarm of no timer",with([](Libraries &l){l.timers.alarms[5]=128;}),0);
+    eq("a VU0 image that is not there",with([](Libraries &l){l.vu0.image=static_cast<bozo::libs::Vu0Image>(3);}),0);
+    eq("a stream read larger than the memory",with([](Libraries &l){l.cd.pendingSectors=0x10000000u;}),0);
+    eq("a card file's position",with([](Libraries &l){l.mc.files[3]={0,"A",0x7FFFFFFFu,3};}),1);
+    eq("a card file's position out of range",with([](Libraries &l){l.mc.files[3]={0,"A",0xFFFFFFF0u,3};}),0);
+    eq("a movie's cuts",with([](Libraries &l){l.mpeg.es.resize(9);l.mpeg.cuts={0,4,9};l.mpeg.sent=1;l.mpeg.scanned=9;}),1);
+    eq("a movie's cuts out of order",with([](Libraries &l){l.mpeg.es.resize(9);l.mpeg.cuts={4,0};}),0);
+    eq("a movie's cut past its data",with([](Libraries &l){l.mpeg.es.resize(9);l.mpeg.cuts={4,10};}),0);
+    eq("more pictures sent than cut",with([](Libraries &l){l.mpeg.sent=1;}),0);
+    eq("a movie scanned past its data",with([](Libraries &l){l.mpeg.scanned=1;}),0);
+    eq("a movie's ring without a size",with([](Libraries &l){l.mpeg.ring=0x100000;}),0);
+
+    // The IOP heap's one free block (its start, then its bytes), made longer than the memory.
+    Machine from;bozo::state::Archive a;from.libs.serialize(a);
+    const uint32_t block[2]={bozo::libs::IopHeap::kStart,bozo::libs::IopHeap::kEnd-bozo::libs::IopHeap::kStart};
+    std::vector<uint8_t> file=a.data();
+    const auto *want=reinterpret_cast<const uint8_t *>(block);
+    const auto at=std::search(file.begin(),file.end(),want,want+sizeof block);
+    eq("the IOP heap's block in the state",at!=file.end(),1);
+    if(at!=file.end()) {
+        at[7]=0x80;eq("an IOP heap block past the memory",loads(file),0);
+    }
+    // Every other word: loaded or refused, nothing else.
+    const uint32_t values[]={0xFFFFFFFFu,0x7FFFFFFFu,0x80u,0u,0x10000u};
+    size_t n=0,loaded=0;
+    for(size_t i=0;i+4<=a.data().size();i+=std::max<size_t>(5,a.data().size()/2000),++n) {
+        file=a.data();std::memcpy(&file[i],&values[n%std::size(values)],4);
+        loaded+=loads(file);
+    }
+    eq("some words matter, some do not",loaded>0&&loaded<n,1);
+}
+// 989SND's saved state, with a bank and its sounds playing, changed a word at a time: the engine refuses it or plays on
+// from it, and never leaves its tables and banks.
+void tamperedSounds() {
+    using bozo::libs::snd989::Engine;
+    std::vector<uint8_t> bank(0x40+2*28+8+24),samples(0x400),midi(16+0x40+32);
+    const auto put=[](std::vector<uint8_t> &v,size_t at,uint32_t value,int bytes) {
+        for(int i=0;i<bytes;++i)v[at+i]=uint8_t(value>>(8*i));};
+    const uint32_t sounds=0x40,program=sounds+2*28,tone=program+8;
+    put(bank,0x0c,0x1234,4);put(bank,0x14,2,2);put(bank,0x16,1,2);put(bank,0x1c,sounds,4);put(bank,0x20,program,4);
+    put(bank,sounds,1,4);put(bank,sounds+0x0e,60,1);put(bank,sounds+0x10,1024,2);       // sound 0: the program
+    put(bank,sounds+28,4,4);put(bank,sounds+28+0x0c,0x77,4);put(bank,sounds+28+0x10,1024,2); // sound 1: the sequence
+    put(bank,program,1,1);put(bank,program+1,127,1);put(bank,program+4,tone,4);
+    put(bank,tone,64,1);put(bank,tone+1,127,1);put(bank,tone+2,60,1);put(bank,tone+7,127,1);
+    put(bank,tone+8,0x00FF,2);put(bank,tone+10,0x1FC0,2);
+    for(size_t i=0;i<samples.size();++i)samples[i]=i%16==0?0:i%16==1?(i<16?4:i+16>samples.size()?3:2):0x71;
+    put(midi,0,2,4);put(midi,4,1,4);put(midi,8,16,4);put(midi,12,0x40+32,4);
+    put(midi,16,0x2044494Du,4);put(midi,16+8,0x77,4);put(midi,16+0x10,0x1234,4);put(midi,16+0x18,0x40,4);
+    put(midi,16+0x20,500000,4);put(midi,16+0x24,480,2);
+    const uint8_t events[]={0,0xC0,0,0,0x90,60,100,0x83,0x60,64,100,0x83,0x60,0xE0,0,0x50,0x83,0x60,0x80,60,0,0,0xFF,0x2F,0};
+    std::copy(std::begin(events),std::end(events),midi.begin()+16+0x40);
+
+    // The disc: a sound file (VAGp, its size and rate) at 100, blocks of the same tone after its header.
+    const auto disc=[](uint32_t lbn,uint32_t sectors,uint8_t *out) {
+        for(uint32_t i=0;i<sectors*2048u;++i) {
+            const uint32_t at=(lbn-100)*2048u+i;
+            const uint8_t head[20]={'V','A','G','p',0,0,0,32,0,0,0,0,0,0x20,0,0,0,0,0xBB,0x80};
+            out[i]=at<20?head[at]:at<48?0:at%16==0?0:at%16==1?2:0x71;
+        }
+        return true;
+    };
+    Engine from;
+    from.setDisc(disc);
+    constexpr uint64_t kFrame=4920115;
+    uint32_t program0=0,sequence=0,stream=0,ignored=0;
+    const uint32_t none[7]={};
+    from.command(0x00,none,kFrame/2,ignored);
+    from.bankLoaded(0x40000,bank,samples,midi);
+    const uint32_t playProgram[7]={0x40000,0,0x400,0},playSequence[7]={0x40000,1,0x400,0};
+    from.command(0x11,playProgram,kFrame,program0);
+    from.command(0x11,playSequence,2*kFrame,sequence);
+    eq("the program plays",program0!=0,1);eq("the sequence plays",sequence!=0&&sequence!=0xFFFFFFFFu,1);
+    const uint32_t streams[7]={2,0x8000},playStream[7]={100,100,0x400u<<16,0,1,0,0};
+    from.command(0x2a,streams,3*kFrame,ignored);
+    from.command(0x2c,playStream,3*kFrame+1000,stream);
+    eq("the stream plays",stream!=0,1);
+    from.advanceTo(4*kFrame);
+    eq("voices sound",from.mixer().stats().voicesPlaying>=4,1);
+    bozo::state::Archive saved;from.serialize(saved);
+
+    Engine to;
+    to.setDisc(disc);
+    const auto loads=[&](const std::vector<uint8_t> &file) {
+        bozo::state::Archive a(file);
+        try{to.serialize(a);}catch(const bozo::state::Error &){return 0;}
+        uint32_t result=0;
+        const uint32_t change[7]={program0,0x1F,0x300,90,5,5},bend[7]={sequence,0x1F,0x300,90,5,5},
+                       quieter[7]={stream,3,0x200,90};
+        to.advanceTo(5*kFrame);
+        for(const uint32_t *a:{change,bend,quieter})to.command(0x21,a,6*kFrame,result);
+        to.command(0x11,playProgram,7*kFrame,result);to.command(0x11,playSequence,7*kFrame,result);
+        to.advanceTo(9*kFrame);to.bankUnloaded(0x40000);to.command(0x34,none,9*kFrame,result);to.advanceTo(10*kFrame);
+        return 1;
+    };
+    eq("the state as saved",loads(saved.data()),1);
+    const char *names[]={"snd989","libsd"};
+    const uint32_t values[]={0xFFFFFFFFu,0x7FFFFFFFu,0x30u,0u,0x10000u,0x80u};
+    const char *step=std::getenv("BOZO_STATE_TAMPER_STEP"); // 4: every word (10 minutes and more)
+    for(const char *name:names) {
+        std::string head(8,'\0'); // its name's length, its name, its size
+        head[0]=char(std::strlen(name));head+=name;
+        const auto at=std::search(saved.data().begin(),saved.data().end(),head.begin(),head.end());
+        uint64_t size=0;
+        const size_t begin=size_t(at-saved.data().begin())+head.size()+8;
+        eq("the section in the state",at!=saved.data().end(),1);
+        if(at==saved.data().end())continue;
+        std::memcpy(&size,&saved.data()[begin-8],8);
+        size_t n=0,loaded=0;
+        for(size_t i=0;i+4<=size;i+=step?std::strtoul(step,nullptr,10):std::max<size_t>(4,size/120/4*4+4),++n) {
+            std::vector<uint8_t> file=saved.data();
+            std::memcpy(&file[begin+i],&values[n%std::size(values)],4);
+            loaded+=loads(file);
+        }
+        if(step)std::printf("%s: %zu bytes, %zu states changed, %zu of them loaded\n",name,size_t(size),n,loaded);
+        eq("some words matter, some do not",loaded>0&&loaded<n,1);
+    }
 }
 void scriptSticks() {
     bozo::libs::ScriptInput input;std::string error;
@@ -507,6 +777,29 @@ void nativeMultitap() {
     m.libs.pad.multitapAttached=false;
     eq("unplugged multitap does not open",m.call("sceMtapPortOpen",{0}),0);
     eq("unplugged multitap is not connected",m.call("sceMtapGetConnection",{0}),0);
+    // Plugged in port 2: player 1 on port 1, players 2-4 on port 2's slots.
+    m.libs.pad.multitapAttached=true;m.libs.pad.multitapPort=1;
+    bozo::libs::ScriptInput script;std::string error;
+    script.load(0,"0:CROSS/9",error);script.load(1,"0:SQUARE/9",error);script.load(2,"0:CIRCLE/9",error);
+    m.libs.pad.input=&script;
+    eq("no multitap in port 1",m.call("sceMtapPortOpen",{0}),0);
+    eq("port 2 slot 1 empty without it",m.call("scePadGetState",{1,1}),0);
+    eq("multitap in port 2",m.call("sceMtapPortOpen",{1}),1);
+    eq("port 2 connected",m.call("sceMtapGetConnection",{1}),1);
+    eq("port 1 not",m.call("sceMtapGetConnection",{0}),0);
+    eq("four slots on port 2",m.call("scePadGetSlotMax",{1}),4);
+    eq("one on port 1",m.call("scePadGetSlotMax",{0}),1);
+    const auto pressed=[&](uint32_t port,uint32_t slot){m.call("scePadRead",{port,slot,0x100200});const uint8_t *d=m.rt->memory.ram()+0x100200;return uint16_t(~((d[2]<<8)|d[3]));};
+    const auto swapped=[](uint16_t b){return uint16_t((b<<8)|(b>>8));};
+    const uint16_t one=pressed(0,0),two=pressed(1,0),three=pressed(1,1);
+    eq("three players apart",(one&&two&&three&&one!=two&&two!=three&&one!=three)?1:0,1);
+    eq("player 1 on port 1",(one==bozo::libs::kPadCross||swapped(one)==bozo::libs::kPadCross)?1:0,1);
+    eq("player 2 on port 2 slot 0",(two==bozo::libs::kPadSquare||swapped(two)==bozo::libs::kPadSquare)?1:0,1);
+    eq("player 3 on port 2 slot 1",(three==bozo::libs::kPadCircle||swapped(three)==bozo::libs::kPadCircle)?1:0,1);
+    eq("player 4 has no controller",m.call("scePadGetState",{1,2}),0);
+    eq("port 1 slot 1 is empty",m.call("scePadGetState",{0,1}),0);
+    m.call("sceMtapPortClose",{1});
+    eq("player 2 still on port 2 without it",pressed(1,0),two);
 }
 void nativeIsoFiles() {
     std::vector<uint8_t> iso(24*2048);
@@ -1034,6 +1327,7 @@ static void debugCalls()
 
 int main()
 {
+    guestStringLength();
     libmKernels();
     padCalls();
     pad2Calls();
@@ -1049,6 +1343,7 @@ int main()
     nativeIsoFiles();
     nativeDualLayerIso();
     nativeCardDirectories();
+    cardDirectoryPages();
     liveScriptInput();
     recordInput();
     scriptSticks();
@@ -1167,6 +1462,9 @@ int main()
     memoryCard();
     nativeCardFlushPersistence();
     nativeCardStateKeepsHostFolder();
+    nativeCardStaysInItsFolder();
+    tamperedLibraries();
+    tamperedSounds();
     heapAndRand();
     cdStream();
     std::printf("%s\n", g_failures ? "FAILED" : "all passed");

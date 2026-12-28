@@ -74,6 +74,28 @@ namespace bozo::libs
             return slash == std::string::npos ? path : path.substr(slash + 1);
         }
 
+        // The host's place for a card's entry in `folder`; empty when the name would leave it. The names are the
+        // guest's, or a save state's (somebody else's file, the other player's in a session): a card's code cannot name
+        // a file outside its folder ("..", a drive, an alternate stream).
+        fs::path hostPath(const std::string &folder, const std::string &path)
+        {
+            const fs::path name(path), relative = name.relative_path();
+            if (name.has_root_name() || relative.empty())
+                return {};
+            for (const fs::path &part : relative)
+            {
+                // Windows drops a name's trailing dots and spaces: ".. " is ".." to it.
+                const std::string s = part.string();
+                if (!s.empty() && s.find_first_not_of(". ") == std::string::npos)
+                    return {};
+#ifdef _WIN32
+                if (s.find(':') != std::string::npos)
+                    return {};
+#endif
+            }
+            return fs::path(folder) / relative;
+        }
+
         // A name pattern with '*' and '?' (libmc's GetDir).
         bool matches(const char *p, const char *s)
         {
@@ -198,41 +220,47 @@ namespace bozo::libs
                 return;
             }
             McCard &card = l.mc.card(port);
-            std::vector<std::pair<std::string, McCard::Entry>> found;
             const std::string dir = parentOf(name), pattern = baseOf(name);
             const bool wildcard = pattern.find_first_of("*?") != std::string::npos;
-            if (wildcard && (dir.empty() || card.find(dir)))
+            uint32_t &cursor = l.mc.directoryCursor[port];
+            if (g.arg(3) == 0)
+                cursor = 0;
+            uint32_t index = 0;
+            int32_t n = 0;
+            const auto emit = [&](const std::string &entryName, const McCard::Entry &e) {
+                if (index++ < cursor || n >= maxent)
+                    return;
+                putEntry(g, table + 64u * static_cast<uint32_t>(n), entryName, e);
+                ++n;
+            };
+            const McCard::Entry *folder = wildcard && !dir.empty() ? card.find(dir) : nullptr;
+            const bool folderMissing = wildcard && !dir.empty() && !folder;
+            if (wildcard && !folderMissing)
             {
                 McCard::Entry self;
                 self.directory = true;
                 self.attributes = kAttrDirectory;
                 self.created = self.modified = l.mc.date;
-                if (const McCard::Entry *d = dir.empty() ? nullptr : card.find(dir))
-                    self.created = d->created, self.modified = d->modified;
+                if (folder)
+                    self.created = folder->created, self.modified = folder->modified;
                 if (matches(pattern.c_str(), "."))
-                    found.emplace_back(".", self);
+                    emit(".", self);
                 if (matches(pattern.c_str(), ".."))
-                    found.emplace_back("..", self);
-                for (const std::string &p : card.list(dir))
-                    if (matches(pattern.c_str(), baseOf(p).c_str()))
-                        found.emplace_back(baseOf(p), *card.find(p));
+                    emit("..", self);
+                if (n < maxent)
+                    for (const std::string &p : card.list(dir))
+                    {
+                        const std::string base = baseOf(p);
+                        if (matches(pattern.c_str(), base.c_str()))
+                            emit(base, *card.find(p));
+                        if (n >= maxent)
+                            break;
+                    }
             }
             else if (!wildcard)
                 if (const McCard::Entry *e = card.find(name))
-                    found.emplace_back(baseOf(name), *e);
-            if(g.arg(3)==0)l.mc.directoryCursor[port]=0;
-            uint32_t index=0;
-            int32_t n = 0;
-            for (const auto &[entryName, e] : found)
-            {
-                if(index++<l.mc.directoryCursor[port])continue;
-                if (n >= maxent)
-                    break;
-                putEntry(g, table + 64u * static_cast<uint32_t>(n), entryName, e);
-                ++n;
-            }
-            l.mc.directoryCursor[port]+=uint32_t(n);
-            const bool folderMissing = wildcard && !dir.empty() && !card.find(dir);
+                    emit(pattern, *e);
+            cursor += static_cast<uint32_t>(n);
             finish(l, kFnGetDir, n ? n : wildcard && !folderMissing ? 0 : -4);
             g.ret(0);
         }
@@ -399,10 +427,11 @@ namespace bozo::libs
                 if (McCard::Entry *e = l.mc.card(it->second.port).find(it->second.path))
                 {
                     const uint32_t at = it->second.position, size = g.arg(2);
-                    if (e->data.size() < at + size)
-                        e->data.resize(at + size);
+                    const uint8_t *from = size ? g.in(g.arg(1), size) : nullptr;
+                    if (e->data.size() < size_t{at} + size)
+                        e->data.resize(size_t{at} + size);
                     if (size)
-                        std::memcpy(e->data.data() + at, g.in(g.arg(1), size), size);
+                        std::memcpy(e->data.data() + at, from, size);
                     e->modified = l.mc.date;
                     it->second.position += size;
                     l.mc.card(it->second.port).changed(it->second.path);
@@ -641,9 +670,15 @@ namespace bozo::libs
     std::vector<std::string> McCard::list(const std::string &directory) const
     {
         std::vector<std::pair<uint64_t, std::string>> found;
-        for (const auto &[path, e] : entries_)
-            if (parentOf(path) == directory)
+        const std::string prefix = directory.empty() ? std::string() : directory + "/";
+        auto it = directory.empty() ? entries_.begin() : entries_.lower_bound(prefix);
+        for (; it != entries_.end() && it->first.starts_with(prefix); ++it)
+        {
+            const auto &[path, e] = *it;
+            const size_t slash = path.rfind('/');
+            if ((slash == std::string::npos ? 0 : slash) == directory.size())
                 found.emplace_back(e.order, path);
+        }
         std::sort(found.begin(), found.end());
         std::vector<std::string> out;
         for (auto &f : found)
@@ -668,14 +703,9 @@ namespace bozo::libs
         std::error_code ec;
         for (const auto &[path, e] : entries_)
         {
-            // The names come from the guest's card, and in a session from the other player's state: never outside `folder`.
-            const fs::path relative = fs::path(path).relative_path();
-            bool inside = !relative.empty() && !fs::path(path).has_root_name();
-            for (const fs::path &part : relative)
-                inside = inside && part != ".." && part != ".";
-            if (!inside)
+            const fs::path p = hostPath(folder, path);
+            if (p.empty())
                 continue;
-            const fs::path p = fs::path(folder) / relative;
             if (e.directory)
                 fs::create_directories(p, ec);
             else
@@ -710,7 +740,9 @@ namespace bozo::libs
         if (!e)
             return;
         std::error_code ec;
-        const fs::path p = fs::path(host_) / path;
+        const fs::path p = hostPath(host_, path);
+        if (p.empty())
+            return;
         if (e->directory)
             fs::create_directories(p, ec);
         else
@@ -727,7 +759,8 @@ namespace bozo::libs
         if (host_.empty())
             return;
         std::error_code ec;
-        fs::remove(fs::path(host_) / path, ec);
+        if (const fs::path p = hostPath(host_, path); !p.empty())
+            fs::remove(p, ec);
     }
 
     void McCard::rename(const std::string &from, const std::string &to)
@@ -751,7 +784,9 @@ namespace bozo::libs
         if (host_.empty())
             return;
         std::error_code ec;
-        fs::rename(fs::path(host_) / from, fs::path(host_) / to, ec);
+        const fs::path was = hostPath(host_, from), is = hostPath(host_, to);
+        if (!was.empty() && !is.empty())
+            fs::rename(was, is, ec);
     }
 
     void McCard::erase()

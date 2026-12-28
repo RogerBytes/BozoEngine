@@ -48,7 +48,11 @@ namespace bozo::port
         Function find(uint32_t address) const;
         // Native instruction replacements run inline, including in delay slots. They must not block or change pc/ra.
         void nativeGraphics(InstructionHandler handler) { instructionHandler_ = handler; }
+        // The same for a port that changes the game's own code at those sites and leaves its graphics to the console's
+        // interfaces: the handler alone. Not with nativeGraphics.
+        void nativeSites(InstructionHandler handler) { siteHandler_ = handler; }
         InstructionHandler instructionHandler() const { return instructionHandler_; }
+        InstructionHandler siteHandler() const { return siteHandler_; }
         // A native VU0 microprogram, by its entry in VU0's code memory (VCALLMS and VCALLMSR). A port with any replaces
         // the built-in table entirely; a later one for an entry replaces it. Runs inline: must not block or change pc/ra.
         void vu0Program(uint32_t entry, Function fn);
@@ -73,6 +77,7 @@ namespace bozo::port
         std::vector<BozoFunctionEntry> vu0Programs_;
         uint8_t *vu0Code_ = nullptr;
         InstructionHandler instructionHandler_ = nullptr;
+        InstructionHandler siteHandler_ = nullptr;
         bool transfersAlwaysDone_ = false;
         bool syncVAtVblank_ = false;
     };

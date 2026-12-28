@@ -57,6 +57,7 @@ namespace
 
     void programA(uint8_t *, R5900Context *ctx, Runtime *) { lastCall = 0xA + ctx->r[4].uw[0]; }
     void programB(uint8_t *, R5900Context *, Runtime *) { lastCall = 0xB; }
+    bool site(uint8_t *, R5900Context *, Runtime *, uint32_t pc) { return pc == 0x100004; }
 }
 
 int main()
@@ -71,6 +72,24 @@ int main()
     }
     bozo::host::FreeOptions options;
     options.elf = elf.string();
+    // The native instruction sites: with the port's graphics native, or alone (nativeSites).
+    for (int kind = 0; kind < 3; ++kind)
+    {
+        bozo::port::Registry registry;
+        if (kind == 1)
+            registry.nativeGraphics(site);
+        if (kind == 2)
+            registry.nativeSites(site);
+        bozo::host::FreeHost host(options);
+        bozo::ee::Dispatcher d(host);
+        std::string error;
+        expect(host.setUp(d, nullptr, 0, &registry, error), "set up with sites");
+        R5900Context ctx;
+        uint8_t *ram = d.runtime().memory.ram();
+        expect(host.nativeInstruction(ram, &ctx, &d.runtime(), 0x100004) == (kind != 0), "the port's site is asked");
+        expect(!host.nativeInstruction(ram, &ctx, &d.runtime(), 0x100008), "a site it declines stays the game's");
+        expect(host.nativeGraphics() == (kind == 1), "only nativeGraphics makes the graphics native");
+    }
     {
         bozo::port::Registry registry;
         registry.vu0Program(0x40, programA);
@@ -146,6 +165,27 @@ int main()
             bozo::state::Archive file(saved.data());
             libs.serialize(file);
             expect(libs.unsaveable().empty(), "a load drops it");
+
+            // A handler whose end belongs to a timer that is not there: the load refuses the state.
+            for (const uint32_t slot : {127u, 128u})
+            {
+                libs.queueHandler(bozo::ee::QueuedHandler{}, bozo::libs::Resume{bozo::libs::kResumeTimerHandlerEnd, {slot, 0, 0}});
+                bozo::state::Archive with;
+                libs.serialize(with);
+                bozo::state::Archive reading(with.data());
+                bool loaded = true;
+                try
+                {
+                    libs.serialize(reading);
+                }
+                catch (const bozo::state::Error &)
+                {
+                    loaded = false;
+                }
+                expect(loaded == (slot == 127u), "a timer's handler end: its timer exists");
+                bozo::state::Archive back(saved.data());
+                libs.serialize(back);
+            }
         }
 
         const int16_t frames[4] = {100, -100, 200, -200};

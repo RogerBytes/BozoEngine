@@ -7,6 +7,7 @@
 #include "bozo/audio/libsd.h"
 #include "bozo/audio/mixer.h"
 #include "bozo/audio/port_stream.h"
+#include "bozo/state.h"
 #include "mixer_scenario.h"
 
 #include <cstdio>
@@ -573,8 +574,93 @@ static void testGaussian()
     Mixer::setGaussianInterpolation(false);
 }
 
+// A mixer's saved state with one value changed: refused when the mixer would index or divide by it unchecked.
+static void testTamperedState()
+{
+    using bozo::state::Archive;
+    std::vector<uint8_t> iop(64u * 1024u);
+    Mixer from;
+    from.startInput(0, iop.data(), 4096u, 1024u, true);
+    Archive saved;
+    from.serialize(saved, iop.data(), iop.size());
+    // The section's header (its name's length, its name, its size), the counters, then the sound memory, the digest and
+    // the groups (audio_state.cpp).
+    constexpr size_t kGroup = 21u + 50u + 8u + Mixer::kSoundMemory + 12u, kGroupBytes = 3377u;
+    constexpr size_t kInput = kGroup + 3355u;
+    eq("the mixer's layout", static_cast<long long>(saved.data().size()), kGroup + 2u * kGroupBytes);
+    const auto loads = [&](size_t at, uint64_t value, size_t bytes, size_t inputBytes) {
+        std::vector<uint8_t> file = saved.data();
+        std::memcpy(&file[at], &value, bytes);
+        Mixer to;
+        Archive a(file);
+        int16_t out[2 * 1024];
+        try
+        {
+            to.serialize(a, iop.data(), inputBytes);
+        }
+        catch (const bozo::state::Error &)
+        {
+            to.render(out, 1024); // refused part way: it still mixes
+            return 0;
+        }
+        to.render(out, 1024);
+        to.advanceTo(768u);
+        to.advanceTo(768u * 1024u);
+        to.render(out, 1024);
+        return 1;
+    };
+    eq("the state as saved", loads(kInput, 0u, 8u, iop.size()), 1);
+    eq("clocked by the state alone", loads(21u + 40u, 1u, 1u, iop.size()), 1);
+    eq("a sound memory of another size", loads(21u + 50u, 4096u, 8u, iop.size()), 0);
+    eq("a voice past its block", loads(kGroup + 56u, 28u << 12u, 4u, iop.size()), 0);
+    eq("a voice in no known phase", loads(kGroup + 45u, 5u, 1u, iop.size()), 0);
+    eq("an input that ends past the memory", loads(kInput, iop.size() - 1024u, 8u, iop.size()), 0);
+    eq("an input of a memory that is not there", loads(kInput, 0u, 8u, 0u), 0);
+    eq("an input longer than the memory", loads(kInput + 8u, 0x40000000u, 4u, iop.size()), 0);
+    eq("an input of part of a block", loads(kInput + 8u, 1023u, 4u, iop.size()), 0);
+    eq("an input of no samples", loads(kInput + 8u, 0u, 8u, iop.size()), 0);
+    eq("an input past its end", loads(kInput + 12u, 1024u, 4u, iop.size()), 0);
+    eq("an input without a buffer", loads(kInput, ~0ull, 8u, iop.size()), 0);
+
+    // libsd's sound data input: the halves waiting, an index past which it would write.
+    struct Host final : bozo::audio::LibsdHost
+    {
+        std::vector<uint8_t> ram = std::vector<uint8_t>(4096u);
+        uint64_t iopCycle() override { return 0u; }
+        uint8_t *iopRam() override { return ram.data(); }
+        uint32_t iopRamBytes() override { return static_cast<uint32_t>(ram.size()); }
+        void interruptCall(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) override {}
+    } host;
+    Mixer m;
+    bozo::audio::Libsd sd(m, host);
+    Archive settings;
+    sd.serialize(settings);
+    int two = 0, three = 0;
+    for (size_t i = 21u; i + 4u <= settings.data().size(); i += 4u)
+        for (const uint8_t pending : {uint8_t{2}, uint8_t{3}})
+        {
+            std::vector<uint8_t> file = settings.data();
+            uint32_t was;
+            std::memcpy(&was, &file[i], 4);
+            if (was)
+                continue;
+            file[i] = pending;
+            Archive a(file);
+            try
+            {
+                sd.serialize(a);
+                ++(pending == 2 ? two : three);
+            }
+            catch (const bozo::state::Error &)
+            {
+            }
+        }
+    eq("more halves waiting than there are: one count for each core", two - three, 2);
+}
+
 int main()
 {
+    testTamperedState();
     testPortStream();
     testInputFetchAhead();
     testAttack();

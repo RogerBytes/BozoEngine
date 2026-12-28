@@ -372,6 +372,8 @@ These tests run with `BOZO_PS1`.
   - a run started from that state: each VBlank after it as recorded;
   - a load asked during a run: first of a missing file, which fails and changes nothing, then of the state. The
     run goes back to VBlank 10, and each VBlank after it is as recorded.
+- `ps1_state_refuse_gpu`, `_memcard`, `_runtime`: that state with one value the runtime cannot have in the section
+  (a texture window's mask, an open file's slot, the calls to enter again): refused, nothing runs from it.
 - `ps1_root_counters`: root counter interrupts on a hand-assembled program, lifted and run from a one-file disc
   (`tests/ps1/rcnt_case.py`). Counter 1 counts lines to 131 and its interrupt goes to a handler the program queued
   with SysEnqIntRP, which counts and acknowledges it. Counter 2 counts the system clock / 8 to 17,640 and its

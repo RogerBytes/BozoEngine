@@ -102,6 +102,10 @@ namespace bozo::app::video
         // In an ultrawide shape, the HUD kept within a 16:9 area in the middle (widescreen_hud = 16:9) instead of at
         // the screen's edges (edges, the default), for a port that offers the ultrawide shapes.
         bool widescreenHud16x9 = false;
+        // The shape the HUD keeps within, for a port that offers a choice of them (offerHudShapes; the flag above is then
+        // unused): 0 the picture's own (its edges), else hudShapeName's 1-6. hudShape gives the one to use: a shape the
+        // picture has no room for counts as the picture's own (kept, for when the picture is wide enough again).
+        int widescreenHudShape = 0;
         // At the game's frame rate, wait for the monitor unless --no-vsync was given.
         // Interpolation uses its own swap interval (monitor always syncs, fixed rates never do).
         bool vsync = defaultVsync();
@@ -157,6 +161,21 @@ namespace bozo::app::video
     // The widescreen picture's shape the settings ask for: 0 when off; an ultrawide one (21:9 is 64/27) when chosen and
     // offered; 16/10 when 16:10 is chosen and offered; else 16/9.
     float widescreenAspect(const Settings &settings);
+    // A port that places its HUD within any shape no wider than the picture says so (any thread, before the window opens):
+    // the Video tab then offers the shapes by their ratios in place of "Screen edges" and "16:9", those the picture has
+    // room for, and no HUD row with the widescreen off.
+    void offerHudShapes(bool offered);
+    bool hudShapesOffered();
+    // A HUD shape's name and aspect (1-6: 4:3, 16:10, 16:9, 21:9, 32:9, 48:9; nullptr / 0 for others).
+    const char *hudShapeName(int shape);
+    float hudShapeAspect(int shape);
+    // The shapes to offer in the picture `settings` ask for, the narrowest first, the last the picture's own: in 16:9 and
+    // 16:10 4:3 and itself, in an ultrawide shape every one up to it. Empty with the widescreen off.
+    std::vector<int> hudShapes(const Settings &settings);
+    // The shape the HUD keeps within: the one chosen when it is among those, else the picture's own; 0 with the widescreen
+    // off. setHudShape chooses one (the picture's own kept as 0: the HUD stays at the edges of a wider one).
+    int hudShape(const Settings &settings);
+    void setHudShape(Settings &settings, int shape);
     // widescreen / PS2X_WIDESCREEN: on or 16:9, 16:10, off (false for anything else).
     bool parseWidescreen(std::string_view text, bool &on, bool &sixteenTen);
     // The same with the ultrawide shapes: 21:9, 32:9, 48:9 set `ultrawide` (1-3); the others set it to 0 (off keeps it).

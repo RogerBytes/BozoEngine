@@ -3,6 +3,7 @@
 // sceCdStStart, sceCdStRead, sceCdStStop, sceCdStPause, sceCdStResume.
 #include "bozo/libs/libraries.h"
 
+#include "bozo/app/frame_waits.h"
 #include "bozo/ee/dispatcher.h"
 #include "bozo/ops_mem.h"
 
@@ -104,6 +105,7 @@ namespace bozo::libs
     {
         if (!f_)
             return false;
+        const app::FrameWait wait(app::FrameWait::Files);
         std::memset(out, 0, static_cast<size_t>(count) * kSectorBytes);
         if (lbn < sectors_)
         {

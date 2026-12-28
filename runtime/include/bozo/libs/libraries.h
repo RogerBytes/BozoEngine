@@ -155,6 +155,7 @@ namespace bozo::libs
         uint32_t totalFree() const;
         size_t blocks() const { return used_.size(); }
         void serialize(state::Archive &a);
+        bool blocksWithin(uint32_t end) const; // every block, free or used, ends at `end` or before
 
     private:
         std::map<uint32_t, uint32_t> free_; // address -> bytes
@@ -326,6 +327,7 @@ namespace bozo::libs
             Resume resume; // kind kResumeNone with `run` set: not saveable
         };
         Pending pending(const Resume &r);
+        Pending restored(const Resume &r); // a save state's: state::Error when it cannot go on
         bool restartCall_ = false;
         std::map<int32_t, Pending> continuations_;
         std::map<uint64_t, Pending> handlerEnds_;

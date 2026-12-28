@@ -3,7 +3,9 @@
 #include "bozo/ee/dispatcher.h"
 #include "bozo/state.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <stdexcept>
 
@@ -252,6 +254,143 @@ namespace
         check(fired == 1, "a native deadline rebuilt from its kind runs");
     }
 
+    // Archives nobody wrote so (a damaged or crafted file): refused, never read past what they hold.
+    void tamperedArchives()
+    {
+        state::Archive w;
+        uint32_t v = 7;
+        std::vector<uint8_t> bytes(16, 1);
+        w.begin("outer");
+        w.begin("inner");
+        state::fields(w, v);
+        w.end();
+        w.end();
+        w.begin("next");
+        state::fields(w, bytes);
+        w.end();
+        // "outer"'s header (8 + 5 + 8), then "inner"'s (8 + 5 + 8): the inner size, made longer than the section it
+        // is in but not than the file.
+        const size_t innerSize = 21 + 13, count = 21 + 21 + 4 + 20;
+        std::vector<uint8_t> file = w.data();
+        check(file[innerSize] == 4 && file[count] == 16, "the archive's layout");
+        file[innerSize] = 5;
+        check(throws([&] {
+                  state::Archive x(file);
+                  x.begin("outer");
+                  x.begin("inner");
+              }),
+              "a section longer than the one around it");
+        // A count of more elements than bytes left, refused before they are allocated.
+        for (const uint64_t n : {uint64_t{17}, uint64_t{1} << 32, uint64_t{1} << 63, ~uint64_t{0}})
+        {
+            file = w.data();
+            std::memcpy(&file[count], &n, 8);
+            check(throws([&] {
+                      state::Archive x(file);
+                      x.begin("outer");
+                      x.begin("inner");
+                      state::fields(x, v);
+                      x.end();
+                      x.end();
+                      x.begin("next");
+                      std::vector<uint64_t> read;
+                      state::fields(x, read);
+                  }),
+                  "a count of more elements than bytes left");
+        }
+        // Bools: any byte but 0 is true, in arrays and in structures read as their bytes.
+        struct Pod
+        {
+            uint8_t before;
+            bool flag;
+        };
+        const std::vector<uint8_t> raw{0xFE, 0, 2, 9, 0x80};
+        state::Archive x(raw);
+        bool pair[2] = {};
+        std::array<bool, 1> one{};
+        Pod p{};
+        state::fields(x, pair, one);
+        state::pod(x, p);
+        state::flags(x, p.flag);
+        const auto byte = [](const bool &b) { return *reinterpret_cast<const unsigned char *>(&b); };
+        check(byte(pair[0]) == 1 && byte(pair[1]) == 0 && byte(one[0]) == 1 && p.before == 9 && byte(p.flag) == 1,
+              "a bool is 0 or 1 whatever the file holds");
+    }
+
+    // A kernel's state that cannot be one.
+    void tamperedKernels()
+    {
+        const auto refused = [](const char *what, auto change) {
+            NullHost h1, h2;
+            ee::Dispatcher d1(h1), d2(h2);
+            d1.boot(0x100000, 0x1FFFFF0u);
+            ee::Kernel &k = d1.kernel();
+            const int32_t t = k.createThread(0x100100, 0x1000000, 0x4000, 10, 0x123456, 0, 0);
+            k.startThread(t, 77, false);
+            state::Archive good;
+            k.serialize(good);
+            check(!throws([&] {
+                      state::Archive r(good.data());
+                      d2.kernel().serialize(r);
+                  }),
+                  "an untouched kernel loads");
+            change(k, *k.thread(t));
+            state::Archive bad;
+            k.serialize(bad);
+            check(throws([&] {
+                      state::Archive r(bad.data());
+                      d2.kernel().serialize(r);
+                  }),
+                  what);
+        };
+        refused("a thread under another's id", [](ee::Kernel &, ee::Thread &t) { t.id = 99; });
+        refused("a thread without a context", [](ee::Kernel &, ee::Thread &t) { t.frames.clear(); });
+        refused("a thread with an empty context", [](ee::Kernel &, ee::Thread &t) { t.frames[0].reset(); });
+        refused("a thread in no known state", [](ee::Kernel &, ee::Thread &t) { t.state = static_cast<ee::ThreadState>(77); });
+
+        // The field's length in lines, a divisor; and every other word of the section: loaded or refused, and what was
+        // loaded runs its events.
+        NullHost h1;
+        ee::Dispatcher d1(h1);
+        d1.boot(0x100000, 0x1FFFFF0u);
+        d1.kernel().startThread(d1.kernel().createThread(0x100100, 0x1000000, 0x4000, 10, 0x123456, 0, 0), 77, false);
+        state::Archive a;
+        d1.kernel().serialize(a);
+        const uint64_t field = d1.kernel().field();
+        const uint32_t lines = 525;
+        std::vector<uint8_t> pattern(12);
+        std::memcpy(&pattern[0], &field, 8);
+        std::memcpy(&pattern[8], &lines, 4);
+        std::vector<uint8_t> file = a.data();
+        const auto at = std::search(file.begin(), file.end(), pattern.begin(), pattern.end());
+        check(at != file.end(), "the field's length in the kernel's section");
+        if (at != file.end())
+            std::fill(at + 8, at + 12, uint8_t{0});
+        NullHost h2;
+        ee::Dispatcher d2(h2);
+        check(throws([&] {
+                  state::Archive r(file);
+                  d2.kernel().serialize(r);
+              }),
+              "a field of no lines");
+        const uint32_t values[] = {0xFFFFFFFFu, 0x7FFFFFFFu, 0x80u, 0u, 0x10000u};
+        size_t n = 0, loaded = 0;
+        for (size_t i = 22; i + 4 <= a.data().size(); i += 5, ++n)
+        {
+            file = a.data();
+            std::memcpy(&file[i], &values[n % std::size(values)], 4);
+            state::Archive r(file);
+            if (!throws([&] { d2.kernel().serialize(r); }))
+            {
+                ++loaded;
+                d2.kernel().best();
+                d2.kernel().sliceContender();
+                d2.kernel().nextEvent();
+            }
+        }
+        check(loaded > 0 && loaded < n, "some words matter, some do not");
+    }
+
     // Optional sections (Section::absent): a file written before a section existed still loads; the section's absent
     // runs instead. A required section that is missing still fails.
     void optionalSections()
@@ -297,6 +436,8 @@ int main()
     try
     {
         archives();
+        tamperedArchives();
+        tamperedKernels();
         optionalSections();
         files();
         runtimes();

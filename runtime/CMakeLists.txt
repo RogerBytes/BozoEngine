@@ -99,6 +99,23 @@ add_library(bozo_render STATIC
 target_link_libraries(bozo_render PUBLIC bozo_runtime_headers)
 target_compile_options(bozo_render PRIVATE -Wall -Wextra)
 
+option(BOZO_USE_LIBDEFLATE "Use an installed libdeflate for mesh pack CRCs when available" OFF)
+if(BOZO_USE_LIBDEFLATE)
+  find_package(libdeflate CONFIG QUIET)
+  if(TARGET libdeflate::libdeflate_static)
+    set(bozo_crc_library libdeflate::libdeflate_static)
+  elseif(TARGET libdeflate::libdeflate_shared)
+    set(bozo_crc_library libdeflate::libdeflate_shared)
+  else()
+    set(bozo_crc_library "")
+    message(STATUS "libdeflate unavailable, using built-in mesh pack CRCs")
+  endif()
+  if(bozo_crc_library)
+    target_link_libraries(bozo_render PRIVATE ${bozo_crc_library})
+    set_source_files_properties(render/mesh_pack.cpp PROPERTIES COMPILE_DEFINITIONS BOZO_HAVE_LIBDEFLATE)
+  endif()
+endif()
+
 # The port API (bozo/port.h): what a game port's overrides build on (phase 4), and translation files
 # (bozo/text/translation.h).
 add_library(bozo_port STATIC
@@ -205,7 +222,7 @@ if(BOZO_APP)
   set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
   set(SDL_TESTS OFF CACHE BOOL "" FORCE)
   set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
-  set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+  set(SDL_INSTALL ${BOZO_MAKE_COMPILED} CACHE BOOL "" FORCE)
   set(SDL_AUDIO ON CACHE BOOL "" FORCE)  # the audio device (milestone M3)
   set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
   set(SDL_GPU OFF CACHE BOOL "" FORCE)
@@ -215,7 +232,10 @@ if(BOZO_APP)
     URL https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz
     URL_HASH SHA256=f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f
     DOWNLOAD_EXTRACT_TIMESTAMP ON)
-  FetchContent_MakeAvailable(SDL3)
+  bozo_compiled_sdl(bozo_have_sdl)
+  if(NOT bozo_have_sdl)
+    FetchContent_MakeAvailable(SDL3)
+  endif()
 
   # Dear ImGui (MIT licence), pinned to v1.92.7-docking (commit b1bcb12a, the version the fork's TMB used), for the
   # settings window (F2) and the overlay (F3), through ImGui's own SDL3 and OpenGL 3 backends. Downloaded at configure
@@ -227,6 +247,7 @@ if(BOZO_APP)
     URL_HASH SHA256=123926eb22d4990dea06bec0739d92f7790c8ee505b3d903fe2de7e5940f2c27
     DOWNLOAD_EXTRACT_TIMESTAMP ON)
   FetchContent_MakeAvailable(imgui) # no CMakeLists.txt of its own: only fetched
+  bozo_compiled_imgui(${imgui_SOURCE_DIR})
   add_library(bozo_ui STATIC
     app/settings_tabs.cpp
     ${imgui_SOURCE_DIR}/imgui.cpp
@@ -298,6 +319,11 @@ else()
   endif()
   message(STATUS "libmpeg: no FFmpeg (movies answered from a log)")
 endif()
+
+# Taken compiled from a release's compiled/ when it suits (cmake/compiled.cmake).
+bozo_compiled(RAM bozo_runtime_core bozo_decomp bozo_audio bozo_libs bozo_render bozo_port bozo_host bozo_net bozo_netplay
+  bozo_netplay_ui bozo_app)
+bozo_compiled(bozo_profiler bozo_observe bozo_ui)
 
 # The PS1 target (docs/ps1-target.md), opt-in.
 if(BOZO_PS1)

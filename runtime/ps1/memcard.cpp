@@ -250,6 +250,7 @@ namespace
 
     int32_t transfer(OpenFile &f, uint32_t guest, uint32_t len, bool write)
     {
+        if (!present(f.slot)) return -1; // opened in a save state, on a card this run does not have
         Card &card = g_cards[f.slot];
         uint32_t done = 0;
         while (done < len && f.pos < f.size)
@@ -463,4 +464,8 @@ void memcard_serialize(bozo::state::Archive &a)
     for (OpenFile &f : g_files) fields(a, f.used, f.slot, f.first, f.size, f.pos);
     fields(a, g_search.slot, g_search.pattern, g_search.next);
     a.end();
+    for (const OpenFile &f : g_files)
+        bozo::state::require(a, !f.used || (f.slot >= 0 && f.slot < 2 && f.first >= 1 && f.first < kBlocks && f.size <= kCardSize),
+                             "a memory card file that cannot be");
+    bozo::state::require(a, g_search.next >= 1, "a memory card search outside the card");
 }

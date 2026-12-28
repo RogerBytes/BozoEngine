@@ -1214,5 +1214,27 @@ namespace bozo::ee
         else
             handlerThreads_.clear();
         a.end();
+        if (a.loading())
+            checkLoaded();
+    }
+
+    // What the kernel relies on without looking: every thread under its own id with a context, ready ids that exist, a
+    // field length to divide by. The mask of the queues is the queues'.
+    void Kernel::checkLoaded()
+    {
+        for (const auto &[id, t] : threads_)
+        {
+            state::require(t && t->id == id && !t->frames.empty(), "a thread without its context");
+            state::require(t->state <= ThreadState::WaitSuspended, "a thread in an unknown state");
+            for (const auto &f : t->frames)
+                state::require(f != nullptr, "a thread without its context");
+        }
+        for (uint32_t p = 0; p < kPriorities; ++p)
+        {
+            for (const int32_t id : ready_[p])
+                state::require(threads_.contains(id), "a ready thread that does not exist");
+            noteQueue(p);
+        }
+        state::require(lines_ != 0 && fieldCycles_ <= (1ull << 32) && hblank() != 0, "a field length out of range");
     }
 }

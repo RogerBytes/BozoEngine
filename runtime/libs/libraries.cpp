@@ -3,8 +3,10 @@
 
 #include "bozo/ee/dispatcher.h"
 #include "bozo/ops_mem.h"
+#include "bozo/state.h"
 
 #include <algorithm>
+#include <cstring>
 #include <stdexcept>
 
 namespace bozo::libs
@@ -50,10 +52,29 @@ namespace bozo::libs
 
     uint32_t Guest::stringLength(uint32_t address, uint32_t limit) const
     {
-        uint32_t n = 0;
-        while (n < limit && read8(address + n) != 0)
-            ++n;
-        return n;
+        if (!limit || rt_.memory.hasResolver())
+        {
+            uint32_t n = 0;
+            while (n < limit && read8(address + n) != 0)
+                ++n;
+            return n;
+        }
+
+        const int64_t offset = GuestMemory::flatOffset(address, 1);
+        if (offset < 0)
+            throw BadAccess{address, 1};
+        const uint8_t *start = rt_.memory.flat() + offset;
+        if (!*start)
+            return 0;
+
+        const uint32_t end = offset < kFlatScratchpadOffset ? kFlatScratchpadOffset
+                           : offset < kFlatVu0Offset ? kFlatVu0Offset : kFlatBytes;
+        const uint32_t count = std::min(limit, end - static_cast<uint32_t>(offset));
+        if (const void *nul = std::memchr(start + 1, 0, count - 1))
+            return static_cast<uint32_t>(static_cast<const uint8_t *>(nul) - start);
+        if (count < limit)
+            throw BadAccess{address + count, 1};
+        return count;
     }
 
     std::string Guest::string(uint32_t address, uint32_t limit) const
@@ -268,6 +289,8 @@ namespace bozo::libs
         d_ = &d;
         d.kernel().nativeRebuild = [this](uint32_t kind, const std::array<uint32_t, 3> &args) {
             std::function<void(uint64_t)> fn;
+            if (kind == kDeadlineTimerFire && args[0] >= TimerState::kCounters) // a counter that is not there
+                return fn;
             if (const auto f = deadlineKinds_.find(kind); f != deadlineKinds_.end())
                 fn = [this, f = f->second, args](uint64_t due) { f(*this, args, due); };
             return fn;
@@ -293,6 +316,13 @@ namespace bozo::libs
             throw std::invalid_argument("unknown native deadline kind");
         d_->kernel().scheduleNative(key, cycle, kind, args,
                                     [this, f = f->second, args](uint64_t due) { f(*this, args, due); });
+    }
+
+    Libraries::Pending Libraries::restored(const Resume &r)
+    {
+        state::require(resumeKinds_.contains(r.kind), "an unknown library continuation kind");
+        state::require(r.kind != kResumeTimerHandlerEnd || r.a[0] < TimerState::kCounters, "a timer that is not there");
+        return pending(r);
     }
 
     Libraries::Pending Libraries::pending(const Resume &r)

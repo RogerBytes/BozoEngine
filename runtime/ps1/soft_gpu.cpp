@@ -288,6 +288,16 @@ namespace
             rec.v[0] = {x0, y0, (uint8_t)r, (uint8_t)g, (uint8_t)b, (uint8_t)(uv & 0xFF), (uint8_t)((uv >> 8) & 0xFF)};
             scene_primitive(rec);
         }
+        if (!textured && !semi && !g_checkMask && g_clipX1 >= 0 && g_clipY1 >= 0 && g_clipX2 < 1024 && g_clipY2 < 512)
+        {
+            const int left = std::max(x0, g_clipX1), right = std::min(x0 + w, g_clipX2 + 1);
+            const int top = std::max(y0, g_clipY1), bottom = std::min(y0 + h, g_clipY2 + 1);
+            if (left >= right || top >= bottom) return;
+            const uint16_t color = rgb15(p[0]) | (g_setMask ? 0x8000 : 0);
+            for (int y = top; y < bottom; ++y)
+                std::fill(g_vram[y] + left, g_vram[y] + right, color);
+            return;
+        }
         for (int dy = 0; dy < h; ++dy)
             for (int dx = 0; dx < w; ++dx)
             {
@@ -572,5 +582,17 @@ void gpu_serialize(bozo::state::Archive &a)
            g_setMask, g_checkMask, g_dispX, g_dispY, g_dispMode, g_dispOff, g_info);
     bozo::state::pod(a, g_load);
     bozo::state::pod(a, g_store);
+    bozo::state::flags(a, g_load.active, g_store.active);
     a.end();
+    // The values the registers can hold (gpu_packet, gpu_gp1)
+    using bozo::state::require;
+    require(a, (g_twMaskX | g_twMaskY | g_twOffX | g_twOffY) < 32, "a GPU texture window out of range");
+    for (const int x : {g_clipX1, g_clipX2}) require(a, x >= 0 && x < 1024, "a GPU drawing area out of range");
+    for (const int y : {g_clipY1, g_clipY2}) require(a, y >= 0 && y < 512, "a GPU drawing area out of range");
+    for (const int o : {g_offX, g_offY}) require(a, o >= -1024 && o < 1024, "a GPU drawing offset out of range");
+    require(a, g_dispX < 1024 && g_dispY < 512, "a GPU display area out of range");
+    for (const Xfer &t : {g_load, g_store})
+        require(a, !t.active || (t.x >= 0 && t.x < 1024 && t.y >= 0 && t.y < 512 && t.w >= 1 && t.w <= 1024 && t.h >= 1 &&
+                              t.h <= 512 && t.i >= 0 && t.i < t.w * t.h),
+                "a GPU transfer out of range");
 }
