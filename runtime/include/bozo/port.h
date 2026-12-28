@@ -140,6 +140,11 @@ namespace bozo::port
     constexpr uint64_t kEeClockHz = 294912000ull;
     // The vblanks started so far.
     uint64_t vblankCount(Runtime *rt);
+    // (28/12, bench: PS2X_FRAME_PAD_PCSX2=1) a frame end fills the field (the host's framePeriodCycles, a port's own
+    // field) only when no vblank started since the frame end before: a game that waited for its vblank already spent
+    // the field there (on the PS2 nothing waits at the frame end itself; SC3's boot, A669: the field charged right after
+    // its wait put its loader's step at the field's end, PCSX2 runs it 0.2 field after the vblank).
+    bool framePadOnlyWithoutVblank();
     // The running thread's id and its current priority (0: none).
     int32_t currentThread(Runtime *rt);
     uint32_t currentPriority(Runtime *rt);
