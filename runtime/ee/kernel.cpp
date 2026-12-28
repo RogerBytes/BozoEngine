@@ -1,4 +1,5 @@
 // BozoEngine's EE kernel. See bozo/ee/kernel.h and docs/specs/kernel.md.
+#include "bozo/ops_mem.h"
 #include "bozo/ee/kernel.h"
 #include <cstdio>
 #include <cstdlib>
@@ -211,6 +212,22 @@ namespace bozo::ee
         deschedule(false); // preempted: it runs again before the threads of its priority
         running_ = id;
         ++picks_;
+        {
+            // (28/12, bench: PS2X_THREAD_LOG=<first>-<last> frames) each thread the kernel switches to, with its
+            // priority and entry: the order the game's threads run in a frame, set beside PCSX2's
+            static const std::pair<uint64_t, uint64_t> span = [] {
+                const char *e = std::getenv("PS2X_THREAD_LOG");
+                if (!e || !*e)
+                    return std::pair<uint64_t, uint64_t>{1, 0};
+                char *end = nullptr;
+                const uint64_t a = std::strtoull(e, &end, 10);
+                return std::pair<uint64_t, uint64_t>{a, *end == '-' ? std::strtoull(end + 1, nullptr, 10) : a};
+            }();
+            if (bozo::g_benchFrame >= span.first && bozo::g_benchFrame <= span.second)
+                if (const Thread *l = thread(id))
+                    std::fprintf(stderr, "[bench] thread %d prio %u entry 0x%x frame %llu\n", id, l->priority, l->entry,
+                                 static_cast<unsigned long long>(bozo::g_benchFrame));
+        }
         if (Thread *t = thread(id); t && (t->state == ThreadState::Ready || t->pseudo))
         {
             removeFromQueue(*t);
