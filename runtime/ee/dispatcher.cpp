@@ -1439,6 +1439,7 @@ namespace bozo
     uint32_t g_writeWatchAt = 0, g_writeWatchBytes = 0;
     uint32_t g_readWatchFn = 0;
     uint64_t g_benchFrame = 1;
+    uint64_t g_benchVsync = 0;
     static uint64_t g_readWatchFirst = 0, g_readWatchLast = 0;
     static uint32_t g_readWatchFnSet = 0;
     static uint32_t g_readWatchLo = 0, g_readWatchHi = 0; // PS2X_READ_WATCH_FN=<lo>-<hi>:...: ctx->pc in [lo, hi]
@@ -1538,8 +1539,9 @@ namespace bozo
             return;
         uint32_t w[4] = {};
         std::memcpy(w, value, size < 16 ? size : 16);
-        std::fprintf(stderr, "[bench] read 0x%08x size %u value 0x%08x %08x %08x %08x frame %llu by function 0x%08x\n",
-                     addr, size, w[0], w[1], w[2], w[3], static_cast<unsigned long long>(g_benchFrame), ctx->pc);
+        std::fprintf(stderr, "[bench] read 0x%08x size %u value 0x%08x %08x %08x %08x frame %llu by function 0x%08x vsync %llu\n",
+                     addr, size, w[0], w[1], w[2], w[3], static_cast<unsigned long long>(g_benchFrame), ctx->pc,
+                     static_cast<unsigned long long>(g_benchVsync));
     }
 
     void writeWatched(R5900Context *ctx, uint32_t addr, uint32_t size, uint64_t value)
@@ -1557,9 +1559,9 @@ namespace bozo
             }
             g_causeNext = g_causeCount = 0;
         }
-        std::fprintf(stderr, "[bench] write 0x%08x size %u value 0x%llx by function 0x%08x from 0x%08x frame %llu\n", addr,
-                     size, static_cast<unsigned long long>(value), ctx->pc, ctx->r[31].uw[0],
-                     static_cast<unsigned long long>(g_benchFrame));
+        std::fprintf(stderr, "[bench] write 0x%08x size %u value 0x%llx by function 0x%08x from 0x%08x frame %llu vsync %llu\n",
+                     addr, size, static_cast<unsigned long long>(value), ctx->pc, ctx->r[31].uw[0],
+                     static_cast<unsigned long long>(g_benchFrame), static_cast<unsigned long long>(g_benchVsync));
         // PS2X_WRITE_WATCH_REGS=1 (the bench, 21/12: a value written from a register its function got from its caller,
         // the function's loads all the same on both sides) the float registers and the FPU accumulator at the write,
         // beside PCSX2's own trace of the same store (its "fpr" field)

@@ -225,8 +225,9 @@ namespace bozo::ee
             }();
             if (bozo::g_benchFrame >= span.first && bozo::g_benchFrame <= span.second)
                 if (const Thread *l = thread(id))
-                    std::fprintf(stderr, "[bench] thread %d prio %u entry 0x%x frame %llu\n", id, l->priority, l->entry,
-                                 static_cast<unsigned long long>(bozo::g_benchFrame));
+                    std::fprintf(stderr, "[bench] thread %d prio %u entry 0x%x frame %llu vsync %llu\n", id, l->priority,
+                                 l->entry, static_cast<unsigned long long>(bozo::g_benchFrame),
+                                 static_cast<unsigned long long>(bozo::g_benchVsync));
         }
         if (Thread *t = thread(id); t && (t->state == ThreadState::Ready || t->pseudo))
         {
@@ -1024,6 +1025,7 @@ namespace bozo::ee
     void Kernel::vblankEnd()
     {
         nextEnd_ = nextStart_ + kVblankLength;
+        ++bozo::g_benchVsync; // PCSX2 counts its frames here (Counters.cpp VSyncEnd): the bench's logs, on its count
         raise(false, kIntcVblankEnd);
     }
 

@@ -82,6 +82,7 @@ namespace bozo
     // load of those frames, with the block it is in (ctx->pc), the writes of PS2X_WRITE_WATCH between them.
     extern uint32_t g_readWatchFn;
     extern uint64_t g_benchFrame;
+    extern uint64_t g_benchVsync; // the vblank ends counted (PCSX2's frame count: Counters.cpp VSyncEnd), for the bench's logs
     void readWatched(R5900Context *ctx, uint32_t addr, uint32_t size, const void *value);
     void benchFrameEnd(uint64_t frames);
 
