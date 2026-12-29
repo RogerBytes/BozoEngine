@@ -168,7 +168,21 @@ namespace bozo::libs
             if (binding!=l.sif.bound.end()) {
                 const auto provider=l.sif.servers.find(binding->second);
                 if (provider!=l.sif.servers.end()) {
+                    l.sif.lastServeIop = 0;
                     provider->second(l,g,NativeRpcRequest{fno,send,ssize,recv,rsize});
+                    // (29/12, bench: PS2X_IOP_RPC_TIMED=1) PCSX2's sound driver (0x81000201, request 0 of 4096 bytes at
+                    // its boot) answers 46,700 IOP cycles after the call (its key-offs, its waits), the port's compiled
+                    // module at once: a waiting call (mode without SIF_RPC_M_NOWAIT) blocks its thread for the IOP
+                    // cycles the compiled handler took by its own clock
+                    static const bool timed = [] { const char *e = std::getenv("PS2X_IOP_RPC_TIMED"); return e && *e == '1'; }();
+                    if (eventLog)
+                        std::fprintf(stderr, "[bench] event rpcserved sid 0x%x fno %u iop %llu mode %u\n", binding->second, fno,
+                                     static_cast<unsigned long long>(l.sif.lastServeIop), mode);
+                    if (timed && !(mode & 1u) && l.sif.lastServeIop)
+                    {
+                        g.ret(0);
+                        blockForCycles(l, g, l.sif.lastServeIop * 8, 0);
+                    }
                     if (const uint32_t callback=g.arg(7)) {
                         ee::QueuedHandler handler;
                         handler.kind=ee::kInvokeRpcCallback; handler.pc=callback;

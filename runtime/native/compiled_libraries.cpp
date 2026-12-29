@@ -194,8 +194,10 @@ namespace bozo::native::irx
                                                                          const libs::NativeRpcRequest &request)
                 {
                     syncEe(libraries.now(guest));
+                    const uint64_t servedFrom = cycle;
                     copy(buffer, guest.in(request.send, request.sendBytes), request.sendBytes);
                     const uint32_t reply = serve(ownerTask, function, gp, request.command, buffer, request.sendBytes);
+                    libraries.sif.lastServeIop = cycle - servedFrom;
                     if (request.receiveBytes)
                     {
                         try

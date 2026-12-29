@@ -52,6 +52,9 @@ namespace bozo::libs
         // Native service providers registered by a port or reusable library. No IOP/device backend.
         using RpcHandler = std::function<void(Libraries &, Guest &, const NativeRpcRequest &)>;
         std::map<uint32_t, RpcHandler> servers;
+        // (29/12, bench) the IOP cycles the last native server's request took (its handler's work and waits, by the
+        // compiled modules' clock), 0 for a provider that does not count them
+        uint64_t lastServeIop = 0;
         // Native EE services that compiled IOP modules bind (sceSifBindRpc) and call (sceSifCallRpc) by service id: the
         // command, the bytes sent, and the reply to fill (the caller's receive size). The call completes when it returns.
         using EeRpcHandler = std::function<void(uint32_t, std::span<const uint8_t>, std::span<uint8_t>)>;
