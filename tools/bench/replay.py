@@ -1652,6 +1652,11 @@ def _one_per_block(words, gap=0x40):
 def _auto_queue(name, argv, lines, said):
     """(21/12) a follow-up request queued by the bench itself (not again once done)."""
     qdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'queue')
+    if '--port-follow' in sys.argv:
+        # (29/12, A744: "0-cause-when-0-1" queued from a follow ran the follow again, its options not read) the old
+        # circuit's next steps are not requests of the follow: said, not queued, until the follow takes them
+        lines.append(f'AUTO: next step not queued (the follow does not take it yet): {said}')
+        return False
     # (23/12, 0x46e894, 0x473e10... read apart by the vsync handler 0x12e1c0 at 1197, then 1194, then 1193: the same
     # words followed a few frames back per step, 15 minutes a frame) a word's step already made a few frames later:
     # its history looked at instead (--cause-history: memories every 30 frames from the start, the first apart)
