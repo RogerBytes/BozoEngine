@@ -101,12 +101,14 @@ void main()
     vec2 s = c.xy / c.w;
     vec2 ndc = vec2((s.x - uScreen.x) / uScreen.z * 2.0 - 1.0, 1.0 - (s.y - uScreen.y) / uScreen.w * 2.0);
     // GS Z as XYZF2 holds it: past the Z buffer's range it wraps (24 bits kept), as on the GS, rather than clamps
-    // (uDepthClamp: clamps).
+    // (uDepthClamp: clamped by the GPU, pixel by pixel, GL_DEPTH_CLAMP).
     float gz = c.z / c.w;
     if (uDepthClamp == 0)
         gz -= (uDepthMax + 1.0) * floor(gz / (uDepthMax + 1.0));
     float z = clamp(gz / uDepthMax, 0.0, 1.0);
-    gl_Position = vec4(ndc * w, (1.0 - 2.0 * z) * w, w);
+    // Unclamped with uDepthClamp: straight along the triangle even where a corner is behind the camera (c.w < 0), whose
+    // clamped depth cut the triangle's near end off or put it behind what is further.
+    gl_Position = vec4(ndc * w, uDepthClamp != 0 ? w - 2.0 * c.z / uDepthMax : (1.0 - 2.0 * z) * w, w);
     float q = uUseQ != 0 && aQ > 0.0 ? aQ : 1.0;
     vUvQ = vec3(vec2(aUv.x * uUvMap.x + uUvMap.y, aUv.y * uUvMap.z + uUvMap.w) * q, q);
     vFog = aFog;
@@ -3150,6 +3152,10 @@ void main()
                 g.Uniform1i(program.locTex, 0);
             }
             g.Uniform1i(program.locDepthClamp, m.depthClamp ? 1 : 0);
+            if (m.depthClamp)
+                g.Enable(gl::kDepthClamp);
+            else
+                g.Disable(gl::kDepthClamp);
             g.Uniform1i(program.locAlphaWeighted, weighted ? 1 : 0);
             // Renderer::setSharpPixels: set below, for a texture drawn as it is (not a frame, a level, a larger copy).
             g.Uniform1i(program.locSharpPixels, 0);
@@ -3577,6 +3583,7 @@ void main()
             readDepthTiles(w, h, screen, m_shown ? m_shown->serial : 0);
         g.DepthMask(gl::kTrue);
         g.Disable(gl::kDepthTest);
+        g.Disable(gl::kDepthClamp);
         g.BindFramebuffer(gl::kFramebuffer, gpu.presentTo);
         g.Viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
 
