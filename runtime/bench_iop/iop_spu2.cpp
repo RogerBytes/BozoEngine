@@ -896,6 +896,15 @@ namespace bozo::bench_iop
         const auto &ch = dma_.channel(channel);
         const int core = channel == 7 ? 1 : 0;
         const uint32_t halfwords = (ch.bcr >> 16) * (ch.bcr & 0xFFFFu) * 2u;
+        if (log && std::getenv("PS2X_BENCH_IOP_SPULOG"))
+        {
+            static uint64_t started = 0;
+            if (++started <= 40 || started % 2000 == 0)
+                std::fprintf(log, "[bench-iop] spu dma #%llu ch%d chcr 0x%08x bcr 0x%08x madr 0x%06x admas 0x%x tsa 0x%x iop %llu\n",
+                             static_cast<unsigned long long>(started), channel, ch.chcr, ch.bcr, ch.madr,
+                             cores_[static_cast<size_t>(core)].admaCtrl, cores_[static_cast<size_t>(core)].tsa,
+                             static_cast<unsigned long long>(cycle));
+        }
         switch (ch.chcr)
         {
         case 0x01000201: dmaWrite(core, ch.madr, halfwords, cycle); break;
