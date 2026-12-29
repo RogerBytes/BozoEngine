@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+// The bench's IOP processor (bench-only, never part of a player's game): a MIPS R3000A as documented for the
+// PlayStation's CPU, which the PS2's IOP is (the "psx-spx" hardware notes and the MIPS R3000 manual). Written from that
+// documentation; the bench checks its timing against PCSX2's events. Its memory and devices are the host's (Bus).
+#pragma once
+#include <cstdint>
+
+namespace bozo::bench_iop
+{
+    // The memory and devices the processor sees: physical addresses (the segment bits already removed).
+    class Bus
+    {
+      public:
+        virtual ~Bus() = default;
+        virtual uint32_t read32(uint32_t address) = 0;
+        virtual uint16_t read16(uint32_t address) = 0;
+        virtual uint8_t read8(uint32_t address) = 0;
+        virtual void write32(uint32_t address, uint32_t value) = 0;
+        virtual void write16(uint32_t address, uint16_t value) = 0;
+        virtual void write8(uint32_t address, uint8_t value) = 0;
+        // An interrupt line to the processor (COP0 Cause bit 10, the IOP's interrupt controller's output)
+        virtual bool interruptPending() = 0;
+    };
+
+    class Cpu
+    {
+      public:
+        explicit Cpu(Bus &bus) : bus_(bus) { reset(); }
+
+        void reset();
+        // Runs until `cycles` have passed (the processor's own clock, 36.864 MHz); returns the cycles run.
+        uint64_t run(uint64_t cycles);
+        // One instruction; its cycles.
+        uint32_t step();
+
+        uint32_t gpr[32] = {};
+        uint32_t hi = 0, lo = 0;
+        uint32_t pc = 0;
+        uint32_t cop0[32] = {};
+        uint64_t cycle = 0; // cycles since the reset
+
+        // COP0 registers' numbers
+        static constexpr uint32_t kBadVaddr = 8, kSr = 12, kCause = 13, kEpc = 14, kPrid = 15;
+
+      private:
+        enum Exception : uint32_t
+        {
+            kInterrupt = 0,
+            kAddressLoad = 4,
+            kAddressStore = 5,
+            kBusInstruction = 6,
+            kBusData = 7,
+            kSyscall = 8,
+            kBreak = 9,
+            kReserved = 10,
+            kCopUnusable = 11,
+            kOverflow = 12,
+        };
+        void raise(Exception code, uint32_t badAddress = 0);
+        void execute(uint32_t op);
+        void branchTo(uint32_t target);
+        uint32_t load32(uint32_t address);
+        void setReg(uint32_t r, uint32_t value);
+
+        static uint32_t physical(uint32_t address) { return address & 0x1FFFFFFFu; }
+        bool isolated() const { return (cop0[kSr] & 0x10000u) != 0; } // SR.IsC: stores go to the cache, not memory
+
+        Bus &bus_;
+        uint32_t nextPc_ = 0;      // the instruction after the current one (a branch's delay slot)
+        uint32_t currentPc_ = 0;   // the instruction executing
+        bool inDelaySlot_ = false; // the current instruction is a branch's delay slot
+        bool branchTaken_ = false; // the current instruction is a branch: its target set
+        // The R3000A's load delay: a load's value reaches its register after the next instruction
+        uint32_t loadReg_ = 0, loadValue_ = 0;
+        uint32_t pendingReg_ = 0, pendingValue_ = 0;
+    };
+}
