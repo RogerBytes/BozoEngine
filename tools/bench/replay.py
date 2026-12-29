@@ -4391,8 +4391,14 @@ def follow_script(rec, frames_txt, lines):
         v, c, _ = line.split()
         counter[int(v)] = int(c)
     entries, unkeyed = [], []
+    end = max(counter) + 1 if counter else 0
     for start, button, n in p2m2.presses(held):
+        if start >= end:
+            continue  # past the reference's end (--until): not played
+        n = min(n, end - start)
         keys = [counter.get(k - 1) for k in range(start, start + n + 1)]
+        if keys and keys[-1] is None:
+            keys[-1] = keys[-2] + 1 if len(keys) > 1 and keys[-2] is not None else None
         if None in keys or any(b != a + 1 for a, b in zip(keys, keys[1:])):
             unkeyed.append((start, button, n, keys[:4]))
             continue
