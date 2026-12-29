@@ -34,6 +34,10 @@ namespace bozo::bench_iop
         // A DMA register read or written (true when the address is one).
         bool read(uint32_t address, uint32_t &value) const;
         bool write(uint32_t address, uint32_t value);
+        // A byte or halfword access (a BCR's block count written alone, at +6): the register's word, the bytes shifted
+        // into place; the rest of the word kept (a DICR's flags not acknowledged by the bytes not written)
+        bool read(uint32_t address, uint32_t bytes, uint32_t &value) const;
+        bool write(uint32_t address, uint32_t bytes, uint32_t value);
 
         // The EE's side of SIF1: the words the EE's DMA puts in the FIFO; the IOP's channel 10 takes them while armed.
         void eeSend(const uint32_t *words, size_t count);

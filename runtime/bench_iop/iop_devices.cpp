@@ -139,7 +139,7 @@ namespace bozo::bench_iop
     bool Devices::read(uint32_t a, uint32_t bytes, uint32_t &v)
     {
         (void)bytes;
-        if (dma.read(a, v) || cdvd.read(a, v) || spu2.read(a, bytes, v, now_) || sio2.read(a, bytes, v))
+        if (dma.read(a, bytes, v) || cdvd.read(a, v) || spu2.read(a, bytes, v, now_) || sio2.read(a, bytes, v))
             return true;
         if (counterRead(a, v))
             return true;
@@ -178,7 +178,7 @@ namespace bozo::bench_iop
     bool Devices::write(uint32_t a, uint32_t bytes, uint32_t v)
     {
         (void)bytes;
-        if (dma.write(a, v) || cdvd.write(a, v) || spu2.write(a, bytes, v, now_) || sio2.write(a, bytes, v))
+        if (dma.write(a, bytes, v) || cdvd.write(a, v) || spu2.write(a, bytes, v, now_) || sio2.write(a, bytes, v))
             return true;
         if (counterWrite(a, v))
             return true;

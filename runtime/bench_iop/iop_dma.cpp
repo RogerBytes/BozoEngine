@@ -39,6 +39,31 @@ namespace bozo::bench_iop
         return true;
     }
 
+    bool Dma::read(uint32_t a, uint32_t bytes, uint32_t &v) const
+    {
+        uint32_t word = 0;
+        if (!read(a & ~3u, word))
+            return false;
+        v = bytes >= 4 ? word : word >> (8u * (a & 3u));
+        return true;
+    }
+
+    bool Dma::write(uint32_t a, uint32_t bytes, uint32_t v)
+    {
+        if (bytes >= 4)
+            return write(a, v);
+        const uint32_t aligned = a & ~3u;
+        uint32_t old = 0;
+        if (!read(aligned, old))
+            return false;
+        const uint32_t shift = 8u * (a & 3u);
+        const uint32_t mask = (bytes == 2 ? 0xFFFFu : 0xFFu) << shift;
+        uint32_t keep = old & ~mask;
+        if (aligned == 0x1f8010f4u || aligned == 0x1f801574u)
+            keep &= ~0x7F000000u; // flags in the bytes not written: not acknowledged
+        return write(aligned, keep | ((v << shift) & mask));
+    }
+
     namespace
     {
         // A DICR write: the low 24 bits are taken as written, a flag (bits 24-30) written as 1 is acknowledged, and
