@@ -1124,6 +1124,14 @@ namespace bozo::ee
         // goes 0 -> 2 in that vsync. Here: the callback's first run comes at once too when one is set where there was
         // none. (A753: "and a vblank has passed" never held: the port starts the game at its first field, before any
         // vblank, the console after the BIOS's 148; the status bit is raised by then on the console, always.)
+        {
+            // (29/12, the bench's steps, A785: libgraph's AddIntcHandler(2, ...) a step of PCSX2's, none here) the
+            // native install told as that step, beside PCSX2's "add 2"
+            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+            if (cycleLog && !old && pc)
+                std::fprintf(stderr, "[bench] intc 2 handler 0x%x added cycle %llu (sceGsSyncVCallback, native)\n", pc,
+                             static_cast<unsigned long long>(kernel_.lastCycle()));
+        }
         static const bool pending = [] { const char *e = std::getenv("PS2X_SYNCV_INSTALL_PENDING"); return e && *e == '1'; }();
         if (pending && !old && pc)
         {
