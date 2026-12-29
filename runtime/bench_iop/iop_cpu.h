@@ -40,6 +40,29 @@ namespace bozo::bench_iop
         uint64_t run(uint64_t cycles);
         // One instruction; its cycles.
         uint32_t step();
+        // The kernel's idle loop (`j .` or `b .` with a nop in its delay slot, in RAM or ROM): nothing but time passes
+        // there until an interrupt, so `cycles` of it (rounded down to whole turns) are counted at once, the processor
+        // left exactly as running them would. False when the processor is not at such a loop's jump, an interrupt can
+        // be taken now, or a load is in flight.
+        bool skipIdle(uint64_t cycles)
+        {
+            if (branchTaken_ || loadReg_ || cycles < 2 || (pc & 3u))
+                return false;
+            if ((cop0[kSr] & 1u) && (cop0[kSr] & 0x400u) && bus_.interruptPending())
+                return false;
+            const uint8_t *p = direct(physical(pc));
+            if (!p || nextPc_ != pc + 4u)
+                return false;
+            uint32_t op, slot;
+            std::memcpy(&op, p, 4);
+            std::memcpy(&slot, p + 4, 4);
+            const bool jumpSelf = (op >> 26) == 2u && (((pc & 0xF0000000u) | ((op & 0x03FFFFFFu) << 2)) == pc);
+            const bool branchSelf = op == 0x1000FFFFu; // beq $0, $0, .
+            if (!(jumpSelf || branchSelf) || slot != 0)
+                return false;
+            cycle += cycles & ~1ull;
+            return true;
+        }
 
         uint32_t gpr[32] = {};
         uint32_t hi = 0, lo = 0;

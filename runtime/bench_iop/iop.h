@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -36,6 +37,10 @@ namespace bozo::bench_iop
         static constexpr uint32_t kEeCyclesPerIopCycle = 8; // 294.912 MHz / 36.864 MHz
 
         Iop(const std::vector<uint8_t> &bios, EeSide ee);
+
+        // The kernel's idle loop counted at once rather than run turn by turn (Cpu::skipIdle): the same state either
+        // way (tests/bench_iop/idle_skip_test). PS2X_BENCH_IOP_NO_IDLE_SKIP=1 turns it off.
+        bool idleSkip = std::getenv("PS2X_BENCH_IOP_NO_IDLE_SKIP") == nullptr;
 
         // Runs the IOP up to the EE's cycle `eeCycle`.
         void advanceTo(uint64_t eeCycle);

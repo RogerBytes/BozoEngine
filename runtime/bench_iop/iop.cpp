@@ -39,6 +39,9 @@ namespace bozo::bench_iop
         while (cpu_.cycle < target)
         {
             devices_.sync(cpu_.cycle);
+            // the idle loop's time up to the next device event or the end of this run, at once
+            if (idleSkip && cpu_.skipIdle(std::min(target, devices_.nextDue) - cpu_.cycle))
+                continue;
             cpu_.step();
         }
         devices_.advance(cpu_.cycle);
