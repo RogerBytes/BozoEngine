@@ -1132,14 +1132,31 @@ def measure_iop(path):
     return out
 
 
-def measure_loader_gap(path, piece):
+def port_module_sectors(runs_dir):
+    """(29/12, A778) the files the port's own loader reads (its newest timing pass's "event cdmodule" lines): their
+    first sectors; empty when no pass logged them yet."""
+    logs = sorted(glob.glob(os.path.join(runs_dir, '*-timing', 'port.log')), key=os.path.getmtime, reverse=True)
+    for log in logs[:3]:
+        found = {}
+        for l in open(log, errors='replace'):
+            m = re.search(r'event cdmodule \S+ sectors (\d+)-(\d+)', l)
+            if m:
+                found[int(m.group(1))] = int(m.group(2))
+        if found:
+            return found
+    return {}
+
+
+def measure_loader_gap(path, piece, files=None):
     """(29/12, A776) the IOP's module loader in PCSX2's event log (its first 400 reads): within a file read in pieces
     of PS2X_CD_MODULE_PIECE sectors, each next piece's command less the piece before's end ("cdreaddone"), in IOP
     cycles; their median. None when nothing to measure."""
     import statistics
     if not piece:
         return None
-    reads, gaps, last_done = [], [], None
+    # (A778: the BIOS's loader, before the game's IOP reset, waits 12,964 IOP cycles between two pieces, the game's
+    # 15,625: the pieces of the files the port's own loader reads, when known)
+    reads, gaps, last_done, file_start = [], [], None, None
     try:
         for l in open(path, errors='replace'):
             # (A777: the first 400 reads ended in the BIOS's, before the game's loader) the boot's first 600 vsyncs
@@ -1149,7 +1166,11 @@ def measure_loader_gap(path, piece):
             m = re.match(r'frame \d+ cdread lsn (\d+) sectors (\d+) iop (\d+)', l)
             if m:
                 lsn, n, iop = int(m.group(1)), int(m.group(2)), int(m.group(3))
-                if reads and last_done is not None and lsn == reads[-1][0] + reads[-1][1] and reads[-1][1] == piece:
+                contiguous = reads and lsn == reads[-1][0] + reads[-1][1]
+                if not contiguous or (files and lsn in files):
+                    file_start = lsn
+                if contiguous and last_done is not None and reads[-1][1] == piece and \
+                        (not files or file_start in files):
                     gaps.append((iop - last_done) & 0xffffffff)
                 reads.append((lsn, n))
                 last_done = None
@@ -1163,7 +1184,7 @@ def measure_loader_gap(path, piece):
     return int(statistics.median(gaps)) if gaps else None
 
 
-def measure_module_start(path, piece=0):
+def measure_module_start(path, piece=0, files=None):
     """(29/12, A771) the IOP's module loader in PCSX2's event log (the boot, before the game's first own read): a file
     read in pieces (each read the sectors after the one before), then the next file's first read. A module's start =
     the next read's command less its last piece's end (its "cdreaddone", turned to EE cycles by the vsync before it,
@@ -1189,6 +1210,26 @@ def measure_module_start(path, piece=0):
                 dones[len(reads) - 1] = v_ee + ((iop - v_iop) & 0xffffffff) * 8
     except OSError:
         return None
+    if files:
+        # (A778: a file's pieces end 7 then 1 sector where the next file starts on the next sector: contiguity is no
+        # file's bound) the files the port's own loader reads, by their sectors: a file's start = the next read's
+        # command less its last read's end, when that next read is the loader's (a file's or a one-sector directory
+        # read before one)
+        def owner(lsn):
+            return next((a for a, b in files.items() if a <= lsn <= b), None)
+        table = {}
+        for i, (lsn, n, ee) in enumerate(reads):
+            a = owner(lsn)
+            if a is None or i + 1 >= len(reads) or owner(reads[i + 1][0]) == a or i not in dones:
+                continue
+            nxt = reads[i + 1]
+            loader_next = owner(nxt[0]) is not None or (nxt[1] == 1 and i + 2 < len(reads) and owner(reads[i + 2][0]) is not None)
+            if not loader_next or lsn + n - 1 != files[a]:
+                continue
+            gap = nxt[2] - dones[i]
+            if 0 < gap < 1 << 31:
+                table[a] = gap  # the last time the file was loaded before the difference's window
+        return table or None
     if not piece:
         return None
     # (A772: the game's own reads, in 64-sector pieces, and the last module before the game's first read, measured as
@@ -1286,12 +1327,14 @@ def iop_timing_env(args, game, lines):
     # gap measured on the loader's own files of the newest reference, again at each run
     refs_ = sorted(glob.glob(os.path.join(game['runs'], 'reference', '*', '*', 'pcsx2_events.txt')),
                    key=os.path.getmtime, reverse=True)
-    gap_ = measure_loader_gap(refs_[0], int(values.get('PS2X_CD_MODULE_PIECE', 0) or 0)) if refs_ else None
+    gap_ = measure_loader_gap(refs_[0], int(values.get('PS2X_CD_MODULE_PIECE', 0) or 0),
+                              port_module_sectors(game['runs'])) if refs_ else None
     if gap_:
         values['PS2X_CD_MODULE_GAP'] = str(gap_)
     refs = sorted(glob.glob(os.path.join(game['runs'], 'reference', '*', '*', 'pcsx2_events.txt')),
                   key=os.path.getmtime, reverse=True)
-    table = measure_module_start(refs[0], int(values.get('PS2X_CD_MODULE_PIECE', 0) or 0)) if refs else None
+    table = measure_module_start(refs[0], int(values.get('PS2X_CD_MODULE_PIECE', 0) or 0),
+                                 port_module_sectors(game['runs'])) if refs else None
     if table:
         values['PS2X_CD_MODULE_START'] = ','.join(f'{k}:{v}' for k, v in sorted(table.items()))
     given = [k for k in values if not any(e.startswith(k + '=') for e in env)]
