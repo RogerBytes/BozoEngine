@@ -61,6 +61,32 @@ namespace bozo::bench_iop
                            Disc disc)
         : d_(d), dmacStatus_(std::move(dmacStatus))
     {
+        // ROMVER, from the BIOS's ROMDIR (16-byte entries: name, extended size, size; the files laid out from the
+        // image's start, each to 16 bytes): "0200EC20040614", the region its fifth letter
+        for (size_t p = 0; p + 6 <= bios.size() && p < 0x10000; p += 16)
+            if (std::memcmp(&bios[p], "RESET\0", 6) == 0)
+            {
+                size_t at = 0;
+                for (size_t e = p; e + 16 <= bios.size(); e += 16)
+                {
+                    char name[11] = {};
+                    std::memcpy(name, &bios[e], 10);
+                    if (!name[0])
+                        break;
+                    uint32_t size = 0;
+                    std::memcpy(&size, &bios[e + 12], 4);
+                    if (std::strcmp(name, "ROMVER") == 0 && at + 14 <= bios.size())
+                    {
+                        romver_.assign(reinterpret_cast<const char *>(&bios[at]), 14);
+                        pal_ = romver_[4] == 'E' || romver_[4] == 'C';
+                        break;
+                    }
+                    at += (static_cast<size_t>(size) + 15u) & ~static_cast<size_t>(15);
+                }
+                break;
+            }
+        std::fprintf(stderr, "[bench-iop] ROMVER %s: a %s console\n", romver_.empty() ? "not found" : romver_.c_str(),
+                     pal_ ? "PAL" : "NTSC");
         EeSide side;
         side.write = [this](uint32_t a, const void *data, uint32_t n) {
             if (uint8_t *p = d_.runtime().memory.hostPointer(a, n))

@@ -528,6 +528,9 @@ namespace bozo::host
         {
             d.benchSyscallHandles = [this](int32_t n) { return benchIop_->handles(n); };
             d.benchSyscall = [this](int32_t n, R5900Context *ctx) { benchIop_->syscall(n, ctx); };
+            // the console's standard from its BIOS: libgraph's default mode (sceGsResetGraph mode 0), PAL on a PAL
+            // console (29/12, A826: SC3 PAL asks mode 0; the port took NTSC's 59.94 Hz fields, PCSX2 PAL's 50)
+            libs_.palConsole = benchIop_->palConsole();
             // its whole state in the save states (the bench's port states start a tracing near its difference)
             sections_.add(benchIop_->stateSection());
         }

@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <string>
 
 struct R5900Context;
 
@@ -33,6 +34,10 @@ namespace bozo::bench_iop
         static constexpr uint64_t kStepCycles = 2048;      // the EE cycles between two runs of the IOP
         static constexpr uint32_t kDeadlineKey = 0x8B000000u; // the kernel deadline that runs it
         static constexpr uint32_t kDeadlineKind = 0x8B10u;    // its kind in a save state (rebuilt by nativeRebuild)
+        // The console's video standard from its BIOS (ROMVER's region: E, Europe, or C, China, are PAL consoles): what
+        // the game's libgraph takes for its default mode (sceGsResetGraph's mode 0), as on the console
+        bool palConsole() const { return pal_; }
+        std::string romVersion() const { return romver_; }
         // The IOP in the host's save states (FreeHost::stateSections)
         state::Section stateSection();
 
@@ -70,6 +75,8 @@ namespace bozo::bench_iop
         std::unique_ptr<Iop> iop_;
         uint64_t calls_ = 0;
         bool profile_ = false;
+        bool pal_ = false;
+        std::string romver_;
         std::FILE *log_ = nullptr; // the IOP's log (buffered, written at each vblank)
         double iopSeconds_ = 0;
         uint64_t runs_ = 0;
