@@ -4743,12 +4743,100 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
                  f'(PCSX2 vsync {first[1] + off})' + (' (a timer of state.txt)' if first[0] in timer_words else '')
                  + '; its cause traced')
     args.cause = f'{first[0]:x}@{first[1]}'
+    before = len(lines)
     try:
         trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers)
     except (SystemExit, OSError) as e:
         lines.append(f'TRACE: stopped ({str(e)[:200]})')
     finally:
         args.port_env = saved
+    if any('by a timing' in l for l in lines[before:]):
+        # (29/12, Harry: the tracing stopped at "a timing", the rest made by hand in A748-A750) the timing's steps by
+        # themselves: who writes the word on each side, in what context, and when, beside the interrupts' and the
+        # kernel's events of the window
+        follow_timing(args, game, script_path, folder, first[0], lo, hi, off, lines)
+
+
+def follow_timing(args, game, script_path, folder, word, lo, hi, off, lines):
+    """(29/12) a word apart only by its moment: both sides' writes of it in the window (PCSX2: its store watch, the
+    writing instruction and its caller, the vsync; the port: its write watch, the function and its caller, the frame)
+    and both sides' interrupt and kernel events (PCSX2: the interrupt handlers' syscalls with INTC_STAT and INTC_MASK,
+    the vsyncs; the port: the causes masked, enabled, raised while masked, taken with their handlers, the handlers
+    added), in order, side by side (follow/NAME/trace/timing.txt); the first event that is not the same on both sides
+    is said. The events are put in one common vocabulary: add C, on C, off C, write, vblank."""
+    tdir = os.path.join(folder, 'trace', 'timing')
+    shutil.rmtree(tdir, ignore_errors=True)
+    os.makedirs(tdir)
+    try:
+        pcsx2_reference(args, game, lines, window={'dir': tdir, 'from': lo + off - 4, 'to': hi + off, 'names': {},
+                                                   'watch': [word]})
+    except SystemExit as e:
+        lines.append(f'TIMING: PCSX2\'s pass not made ({e})')
+        return
+    saved = list(getattr(args, 'port_env', None) or [])
+    args.port_env = saved + [f'PS2X_WRITE_WATCH={word:x}:4', 'PS2X_CYCLE_LOG=1', 'PS2X_VBLANK_LOG=1', 'PS2X_EVENT_LOG=cd']
+    try:
+        port_run, _ = port_replay_run(args, game, script_path, hi + 1, [], f'follow-{args.name}-timing')
+    except SystemExit as e:
+        lines.append(f'TIMING: the port\'s pass not made ({str(e)[:200]})')
+        return
+    finally:
+        args.port_env = saved
+    p_ev = []
+    try:
+        for l in open(os.path.join(tdir, 'pcsx2_watch_window.txt'), errors='replace'):
+            m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) .*value 0x([0-9a-f]+)', l)
+            if m and int(m.group(1)) <= hi + off:
+                p_ev.append((int(m.group(1)) - off, 'write', f'pc {m.group(2)} ra {m.group(3)} value {m.group(4)}'))
+        names = {0x10: 'add', 0x11: 'remove', 0x14: 'on', 0x16: 'off', 0x1a: 'on', 0x1b: 'off'}
+        for l in open(os.path.join(tdir, 'pcsx2_events.txt'), errors='replace'):
+            m = re.match(r'frame (\d+) syscall 0x([0-9a-f]+) ra 0x([0-9a-f]+) a0 0x([0-9a-f]+) a1 0x([0-9a-f]+) '
+                         r'intc_stat 0x([0-9a-f]+) intc_mask 0x([0-9a-f]+) ee (\d+)', l)
+            if m and int(m.group(2), 16) in names:
+                p_ev.append((int(m.group(1)) - off, f'{names[int(m.group(2), 16)]} {int(m.group(4), 16)}',
+                             f'stat {m.group(6)} mask {m.group(7)} ee {m.group(8)}'))
+                continue
+            m = re.match(r'frame (\d+) vsync ', l)
+            if m:
+                p_ev.append((int(m.group(1)) - off, 'vblank', ''))
+    except OSError as e:
+        lines.append(f'TIMING: PCSX2\'s events not read ({e})')
+    q_ev, frame_now = [], 0
+    for l in open(os.path.join(port_run, 'port.log'), errors='replace'):
+        m = re.search(r'\[bench\] frame (\d+) ', l)
+        if m:
+            frame_now = int(m.group(1))
+        m = re.search(r'write 0x([0-9a-f]+) size \d+ value 0x([0-9a-f]+) by function 0x([0-9a-f]+) from 0x([0-9a-f]+) frame (\d+)', l)
+        if m and int(m.group(1), 16) == word:
+            q_ev.append((int(m.group(5)), 'write', f'function {m.group(3)} from {m.group(4)} value {m.group(2)}'))
+            continue
+        m = re.search(r'\[bench\] intc (\d+) (on|off|taken|merged|handler 0x[0-9a-f]+ added)[^c]*cycle (\d+)', l)
+        if m:
+            kind = m.group(2)
+            tok = ('add' if kind.startswith('handler') else 'vblank' if kind in ('taken', 'merged') and m.group(1) in
+                   ('2', '3') else kind)
+            tok = tok if tok == 'vblank' else f'{tok} {m.group(1)}'
+            if kind in ('taken', 'merged') and m.group(1) not in ('2', '3'):
+                continue
+            q_ev.append((frame_now, tok, f'{kind} cycle {m.group(3)}'))
+    p_ev = [e for e in p_ev if lo - 4 <= e[0] <= hi]
+    q_ev = [e for e in q_ev if lo - 4 <= e[0] <= hi]
+    with open(os.path.join(tdir, 'timing.txt'), 'w', encoding='utf-8') as fh:
+        fh.write('# frame (the port\'s) event detail; PCSX2 first, then the port\n')
+        fh.writelines(f'PCSX2 {f} {t} {d}\n' for f, t, d in p_ev)
+        fh.writelines(f'port  {f} {t} {d}\n' for f, t, d in q_ev)
+    first = next((i for i, (a, b) in enumerate(zip(p_ev, q_ev)) if (a[0], a[1]) != (b[0], b[1])), None)
+    if first is None and len(p_ev) != len(q_ev):
+        first = min(len(p_ev), len(q_ev))
+    if first is None:
+        lines.append(f'TIMING: the same {len(p_ev)} events on both sides ({tdir}/timing.txt)')
+        return
+    a = p_ev[first] if first < len(p_ev) else None
+    b = q_ev[first] if first < len(q_ev) else None
+    lines.append(f'TIMING: the first event apart (no. {first + 1}): PCSX2 '
+                 + (f'"{a[1]}" at the port\'s frame {a[0]} ({a[2]})' if a else 'none') + ', the port '
+                 + (f'"{b[1]}" at its frame {b[0]} ({b[2]})' if b else 'none') + f' ({tdir}/timing.txt)')
+
 
 
 def follow_all(args, game, lines):
@@ -4967,6 +5055,8 @@ def pcsx2_reference(args, game, lines, window=None):
                 pine.events(os.path.join(out, 'pcsx2_events.txt'))  # the window's disc reads and IOP requests
             except RuntimeError:
                 pass
+            for w_addr in window.get('watch', ()):
+                pine.watch(w_addr, 4, os.path.join(out, 'pcsx2_watch_window.txt'))
             if window.get('trace'):
                 # --follow-pcsx2-trace LO-HI@F0-F1 (hexadecimal range, PCSX2's vsyncs): each instruction run there, with
                 # its EE cycle (the order and the moment of the game's code around a difference)
