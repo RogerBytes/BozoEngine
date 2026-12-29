@@ -13,6 +13,7 @@
 #include <array>
 #include <chrono>
 #include <functional>
+#include <map>
 #include <memory>
 
 struct R5900Context;
@@ -64,6 +65,7 @@ namespace bozo::bench_iop
         uint64_t calls_ = 0;
         bool profile_ = false;
         double iopSeconds_ = 0;
+        std::map<uint32_t, uint64_t> pcCount_, accessCount_;
         std::chrono::steady_clock::time_point profileSince_{};
     };
 }
