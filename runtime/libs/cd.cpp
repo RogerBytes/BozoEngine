@@ -1033,7 +1033,21 @@ namespace bozo::libs
             if (!on || !l.cd.driveTime || layer)
                 return;
             const uint64_t now = l.now(g);
-            const uint64_t end = directoryReadEnd(l, now, name);
+            uint64_t end = directoryReadEnd(l, now, name);
+            // (A716: PCSX2's sector 259 in at 644 IOP cycles before vsync 156, the game's next request sent at +52,308,
+            // its drive at +55,654) cdvdman's answer waits for the IOP's vblank work (padman, sio2man, NU_SOUND, the
+            // SIF) when the sector comes in during it: the answer at 50,000 IOP cycles after the vblank start then
+            if (end > now && l.dispatcher() && l.dispatcher()->kernel().field())
+            {
+                const uint64_t field = l.dispatcher()->kernel().field();
+                uint64_t vb = l.dispatcher()->kernel().nextVblankStart();
+                while (vb > end)
+                    vb -= field;
+                while (vb + field <= end)
+                    vb += field;
+                if (end - vb < 50000ull * 8)
+                    end = vb + 50000ull * 8;
+            }
             if (end > now)
                 blockForCycles(l, g, end - now, 1); // the search's own answer (found) when the thread resumes
         }
