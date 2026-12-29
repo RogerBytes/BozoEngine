@@ -4796,6 +4796,32 @@ def compare_sif_packets(events, port_log, shown=4):
     return out
 
 
+def port_state_check(args, game, script_path, at):
+    """(29/12) a state of the port made at frame `at` and the pass resumed from it against the pass from the boot: the
+    EE's memory compared to the byte PORT_STATE_CHECK and 120 frames on (with PS2X_BENCH_IOP: the IOP in the state)"""
+    checks = [at + PORT_STATE_CHECK, at + 120]
+    name = f'statecheck-{args.name}'
+    full_run, _ = port_replay_run(args, game, script_path, checks[-1] + 2, [], name, ram=checks, save_state_at=at)
+    made = os.path.join(game['runs'], 'states', f'{name}_{at}.bin')
+    if not os.path.isfile(made):
+        return [f'state check at {at}: no state written ({full_run})']
+    res_run, _ = port_replay_run(args, game, script_path, checks[-1] + 2, [], name + '-resumed', ram=checks,
+                                 load_state=made)
+    out = []
+    for c in checks:
+        try:
+            a = open(os.path.join(full_run, 'ram', f'ram_{c}.bin'), 'rb').read()
+            b = open(os.path.join(res_run, 'ram', f'ram_{c}.bin'), 'rb').read()
+        except OSError as e:
+            out.append(f'state check at {at}: a memory at {c} missing ({e}; {full_run}, {res_run})')
+            continue
+        apart = [i for i in range(0, min(len(a), len(b)), 4) if a[i:i + 4] != b[i:i + 4]]
+        out.append(f'state check at {at}: frame {c}: ' + ('the same memory as the pass from the boot' if not apart and
+                   len(a) == len(b) else f'{len(apart)} word(s) apart, first ' + ', '.join(
+                       f'0x{i:x} (boot {a[i:i + 4][::-1].hex()}, resumed {b[i:i + 4][::-1].hex()})' for i in apart[:4])))
+    return out
+
+
 def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=None):
     """(29/12) the port plays PCSX2's recording (its reference kept or made: pcsx2_reference), its pads keyed by the
     game's frame counter, and is compared with the reference counter value by counter value: the screen at each, and
@@ -4819,6 +4845,11 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     script_path = os.path.join(folder, 'pad_script.txt')
     with open(script_path, 'w', encoding='utf-8') as fh:
         fh.write(script + '\n')
+    # (29/12, the bench IOP in the save states) --port-state-check F: a state made at F, a pass from it, the memory
+    # compared with the pass from the boot 30 and 120 frames on
+    if getattr(args, 'port_state_check', None):
+        lines.extend(port_state_check(args, game, script_path, int(args.port_state_check)))
+        return None
     ref = []
     for line in open(os.path.join(out, 'frames.txt'), encoding='utf-8'):
         if not line.startswith('#'):
@@ -9894,6 +9925,9 @@ def main():
                         help="with --bench-pcsx2: frames advanced by pausing and resuming PCSX2 (not its lockstep)")
     parser.add_argument('--bench-snapshot', action='store_true',
                         help="with --bench-pcsx2: PCSX2's screenshots through its PINE op (not the hotkey)")
+    parser.add_argument('--port-state-check', metavar='F',
+                        help="with --port-follow: a state of the port made at frame F, the pass resumed from it compared "
+                             "with the pass from the boot (the EE's memory 30 and 120 frames on)")
     parser.add_argument('--follow-run-on', action='store_true',
                         help="with --port-follow: the port runs its frames to the end, not stopped at the first difference")
     parser.add_argument('--port-full', action='store_true',
