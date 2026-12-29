@@ -4482,12 +4482,14 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
                 and getattr(args, 'bench_pcsx2', False) and pine.has_bench()):
             # (20/12) --pcsx2-watch-read ADDR:SIZE[:PCLO-PCHI]: a range's loads in PCSX2 (by the writer's pcs)
             try:
-                parts = args.pcsx2_watch_read.split(':')
                 args._pcsx2_watch_log = getattr(args, '_pcsx2_watch_log', None) or os.path.join(run, 'pcsx2_watch.log')
-                if len(parts) > 2:
-                    plo, _, phi = parts[2].partition('-')
-                    pine_retry(lambda: pine.watch_pc(int(plo, 16), int(phi, 16)))
-                pine_retry(lambda: pine.watch_read(int(parts[0], 16), int(parts[1], 16), args._pcsx2_watch_log))
+                # (29/12) several ranges in one pass of PCSX2: ADDR:SIZE[,ADDR:SIZE...] (one pc range, the first's)
+                for i, one in enumerate(args.pcsx2_watch_read.split(',')):
+                    parts = one.split(':')
+                    if i == 0 and len(parts) > 2:
+                        plo, _, phi = parts[2].partition('-')
+                        pine_retry(lambda: pine.watch_pc(int(plo, 16), int(phi, 16)))
+                    pine_retry(lambda: pine.watch_read(int(parts[0], 16), int(parts[1], 16), args._pcsx2_watch_log))
                 lines.append(f"the bench's PCSX2: loads from {args.pcsx2_watch_read} logged")
             except (RuntimeError, ValueError, IndexError) as e:
                 lines.append(f"the bench's PCSX2: --pcsx2-watch-read not set ({e})")
@@ -4495,13 +4497,15 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
             # (20/12) --pcsx2-watch ADDR:SIZE[:PCLO-PCHI]: a range's stores in PCSX2 (a heap object's twin found by
             # its writer)
             try:
-                parts = args.pcsx2_watch.split(':')
                 args._pcsx2_watch_log = args._pcsx2_watch_log if getattr(args, '_pcsx2_watch_log', None) else \
                     os.path.join(run, 'pcsx2_watch.log')
-                if len(parts) > 2:
-                    plo, _, phi = parts[2].partition('-')
-                    pine_retry(lambda: pine.watch_pc(int(plo, 16), int(phi, 16)))
-                pine_retry(lambda: pine.watch(int(parts[0], 16), int(parts[1], 16), args._pcsx2_watch_log))
+                # (29/12) several ranges in one pass of PCSX2: ADDR:SIZE[,ADDR:SIZE...] (one pc range, the first's)
+                for i, one in enumerate(args.pcsx2_watch.split(',')):
+                    parts = one.split(':')
+                    if i == 0 and len(parts) > 2:
+                        plo, _, phi = parts[2].partition('-')
+                        pine_retry(lambda: pine.watch_pc(int(plo, 16), int(phi, 16)))
+                    pine_retry(lambda: pine.watch(int(parts[0], 16), int(parts[1], 16), args._pcsx2_watch_log))
                 lines.append(f"the bench's PCSX2: stores into {args.pcsx2_watch} logged")
             except (RuntimeError, ValueError, IndexError) as e:
                 lines.append(f"the bench's PCSX2: --pcsx2-watch not set ({e})")
