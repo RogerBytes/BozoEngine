@@ -1009,7 +1009,9 @@ def events_beside(args, game, script_path, lines):
     # port to a frame a second) only the disc's reads and the IOP's requests this comparison reads: PS2X_EVENT_LOG=cd
     args.port_env = saved + ['PS2X_EVENT_LOG=cd']
     try:
-        end = int(getattr(args, 'until', 0) or 0) + 50 or 10 ** 6
+        # (29/12, A726: --full with no --until ran the events' pass 50 frames, 8 reads compared) the record's end then
+        until = int(getattr(args, 'until', 0) or 0)
+        end = until + 50 if until else int(getattr(args, '_record_end', 0) or 0) + 50
         run_e, _ = port_replay_run(args, game, script_path, end, [], f'replay-{args.name}-events')
     finally:
         args.port_env = saved
@@ -8251,6 +8253,7 @@ def main():
         for d in old[:-(KEEP_RESULTS - 1)] if KEEP_RESULTS > 1 else old:
             shutil.rmtree(os.path.join(game['results'], d), ignore_errors=True)
     os.makedirs(out_dir)
+    args._record_end = end  # (29/12) the events' pass of a whole run (--full) goes as far
     lines = [f'record {args.name}: {len(presses)} presses, {len(anchors)} screens, {len(shots)} screenshots, up to the '
              f'port\'s frame {end}']
     print(lines[0], flush=True)
