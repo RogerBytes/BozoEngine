@@ -38,6 +38,8 @@ files and puts them in the pack's folder.
 - **Texels:** as the port's `Texture` holds them. For a PS2 game, alpha is the GS's (`0x80` is 1.0, up to `0xff`).
   The PNG reader (`bozo/render/png_read.h`, written from the specification) reads 8-bit images of every colour
   type that are not interlaced.
+- **Lost alpha:** a PNG that is opaque all over, for a texture with one lower alpha all over, takes the texture's alpha
+  (packs made with tools that drop it). Any other alpha is used as the file has it. A DDS file's is never changed.
 - **Scope:** only a port's texture assets (`Texture::asset`) are replaced, never movie frames, render targets or
   frame reads.
 
