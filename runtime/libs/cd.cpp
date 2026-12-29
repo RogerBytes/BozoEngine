@@ -756,8 +756,10 @@ namespace bozo::libs
                     // ("cdread ... iop C" less its "vsync iop V"): the moment's cause the bench reads by itself
                     const uint64_t drive = cd.driveStart ? cd.driveStart : l.now(g);
                     uint64_t vb = l.dispatcher()->kernel().nextVblankStart();
+                    // (A783: PS2X_BOOT_VBLANK_PHASE puts the first vblank before a field's length: no vblank before it,
+                    // cycle 0 taken as one, never wrapped below 0)
                     while (field && vb > drive)
-                        vb -= field;
+                        vb = vb >= field ? vb - field : 0;
                     while (field && vb + field <= drive)
                         vb += field;
                     std::fprintf(stderr, "[bench] event cdreadat lsn %u after-vblank %llu iop\n", lbn,
@@ -1063,7 +1065,7 @@ namespace bozo::libs
                 uint64_t vb = l.dispatcher()->kernel().nextVblankStart() + field;
                 const uint64_t lead = t.call * 8;
                 while (vb > end + lead)
-                    vb -= field;
+                    vb = vb >= field ? vb - field : 0; // (A783) never below cycle 0
                 vb += (end + lead - vb) / field * field; // (A722) forward too: the kernel's vblank stale at boot
                 const uint64_t ready = vb + (t.work > t.call ? t.work - t.call : 0) * 8;
                 if (end + lead >= vb && end < ready)
@@ -1417,7 +1419,7 @@ namespace bozo::libs
             // it was (its vblanks not yet running), while the drive's are the console's
             uint64_t vb = k.nextVblankStart();
             while (vb > nowEe)
-                vb -= field;
+                vb = vb >= field ? vb - field : 0; // (A783) never below cycle 0
             vb += (nowEe - vb) / field * field;
             const uint64_t vbIop = vb / 8;
             uint64_t work = t.work;
