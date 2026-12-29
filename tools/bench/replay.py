@@ -4468,6 +4468,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     a = runs(ref[:frames])
     pat = re.compile(r'\[bench\] frame (\d+) watch 0x([0-9a-f]+)=0x([0-9a-f]+) 0x([0-9a-f]+)=0x([0-9a-f]+)')
     port, port_frames, done_i, v, p_, difference, pos, rest = [], [], 0, 0, 0, None, 0, ''
+    boot_lengths = []
     log = os.path.join(run, 'port.log')
 
     def take():
@@ -4495,7 +4496,11 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         while done_i < min(upto, len(a)):
             x, y = a[done_i], b[done_i]
             last = final and done_i + 1 >= min(len(a), len(b))
-            if x[0] != y[0] or x[1] != y[1] or (x[2] != y[2] and not last):
+            # (29/12) the first value's length is the boot's: PCSX2 boots its BIOS (fast boot) before the game's first
+            # frame, the port starts at the game; said (boot_lengths), not compared
+            if done_i == 0:
+                boot_lengths[:] = [x[2], y[2]]
+            if x[0] != y[0] or x[1] != y[1] or (x[2] != y[2] and not last and done_i > 0):
                 return (f'FIRST DIFFERENCE at PCSX2 vsync {v} / port frame {p_}: PCSX2 counter {x[0]} screen '
                         f'{x[1]:x} for {x[2]} vsyncs, the port counter {y[0]} screen {y[1]:x} for {y[2]} frames')
             v += x[2]
@@ -4515,6 +4520,9 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         difference = compare(True)
     lines.append(f'the port followed {args.name}: {len(port)} frames in {time.monotonic() - started:.0f} s ({run}); '
                  f'{len(script.split(",")) if script else 0} presses keyed, {len(unkeyed)} not')
+    if boot_lengths:
+        lines.append(f'boot (the counter\'s first value, not compared): PCSX2 {boot_lengths[0]} vsyncs, the port '
+                     f'{boot_lengths[1]} frames')
     lines.append(difference or f'the same over {done_i} counter values ({v} vsyncs)')
     if sheets:
         follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines)
