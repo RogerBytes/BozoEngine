@@ -7,6 +7,7 @@
 #include "iop_bus.h"
 #include "iop_cdvd.h"
 #include "iop_dma.h"
+#include "iop_spu2.h"
 
 #include <array>
 #include <cstdint>
@@ -57,6 +58,8 @@ namespace bozo::bench_iop
         Dma dma;
         // The disc drive (its interrupts on line 2, its sectors on DMA channel 3)
         Cdvd cdvd;
+        // The sound processor (its interrupt on line 9, its transfers on DMA channels 4 and 7)
+        Spu2 spu2;
         FILE *log = stderr;
 
       private:
@@ -78,6 +81,7 @@ namespace bozo::bench_iop
         uint32_t istat_ = 0, imask_ = 0, ictrl_ = 0;
         std::map<uint32_t, uint32_t> plain_; // registers kept as storage only
         std::set<uint32_t> noted_;
+        uint64_t now_ = 0; // the processor's cycle the devices were last brought to
         MemoryBus &bus_;
     };
 }

@@ -108,7 +108,7 @@ namespace bozo::bench_iop
         case 9: sif0(); return;
         case 10: sif1(); return;
         default:
-            if (n == 3 && deviceStarted)
+            if ((n == 3 || n == 4 || n == 7) && deviceStarted)
             {
                 deviceStarted(n);
                 return;
