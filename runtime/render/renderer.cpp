@@ -472,6 +472,7 @@ namespace bozo::render
         noteDrawList(*frame, 3u); // a movie's picture, by its content
         {
             std::lock_guard<std::mutex> lock(m_mutex);
+            frame->gameFrame = m_framesEnded + 1;
             m_backdrop = std::move(frame);
             ++m_publishes; // a movie's picture: shown when it comes (waitForFrame), as a game frame is
         }
@@ -560,6 +561,7 @@ namespace bozo::render
             }
             else if (!m_history.empty())
                 m_history.clear();
+            frame->gameFrame = m_framesEnded + 1;
             m_published = std::move(frame);
             ++m_publishes;
             ++m_gamePublishes;
@@ -578,6 +580,7 @@ namespace bozo::render
         std::unique_lock<std::mutex> lock(m_mutex);
         const bool fresh = m_publishedChanged.wait_for(lock, std::chrono::duration<double>(timeout), [&] { return m_publishes != seen; });
         seen = m_publishes;
+        m_waitedPictureFrame = std::max(m_published ? m_published->gameFrame : 0, m_backdrop ? m_backdrop->gameFrame : 0);
         m_seenGames = m_gamePublishes; // the game frames among what the window presents next (markPresented)
         return fresh;
     }
@@ -619,10 +622,18 @@ namespace bozo::render
         m_presentedChanged.notify_all();
     }
 
-    void Renderer::noteFrameEnded()
+    void Renderer::noteFrameEnded(uint64_t framesEnded)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_frameEndedSincePublish = true;
+        if (framesEnded)
+            m_framesEnded = framesEnded;
+    }
+
+    uint64_t Renderer::waitedPictureFrame() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_waitedPictureFrame;
     }
 
     uint64_t Renderer::gamePublishes() const

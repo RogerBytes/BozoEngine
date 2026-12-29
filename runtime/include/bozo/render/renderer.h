@@ -462,6 +462,7 @@ namespace bozo::render
         };
         struct Frame
         {
+            uint64_t gameFrame = 0; // (29/12) the game's frame this picture is (frames ended when it was published, + 1)
             Screen screen;
             std::vector<Vertex> vertices;
             std::vector<Batch> batches;
@@ -508,7 +509,11 @@ namespace bozo::render
         // True while the game's next frame waits there: a frame that publishes twice (a film's, 26/12) is held inside the
         // frame, so the window must present without waiting for that frame's end.
         // The host, at each game frame's end: the hold applies to a frame's first publish only.
-        void noteFrameEnded();
+        void noteFrameEnded(uint64_t framesEnded = 0);
+        // (29/12, the bench's captures) the game's frame of the picture the window took at its last waitForFrame (the
+        // game's picture or a film's, whichever is later): the captures are named by it, never by the frames ended at
+        // the present (a picture published before its frame ended came out a frame off: replay A705, 22230)
+        uint64_t waitedPictureFrame() const;
         bool holdWaiting() const { return m_holdWaiting.load(std::memory_order_acquire); }
         // The 3D's own resolution against the window rectangle's (0.25 to 4), drawn at that size then filtered to it.
         void setRenderScale(float scale) { m_renderScale.store(std::clamp(scale, 0.25f, 4.0f), std::memory_order_relaxed); }
@@ -629,6 +634,7 @@ namespace bozo::render
         mutable std::mutex m_mutex;
         std::shared_ptr<const Frame> m_published, m_overlayPublished, m_backdrop;
         uint64_t m_publishes = 0, m_serial = 0;
+        uint64_t m_framesEnded = 0, m_waitedPictureFrame = 0;
         uint64_t m_gamePublishes = 0; // the game's frames among m_publishes (a movie's pictures are not)
         std::condition_variable m_publishedChanged;
         bool m_presentHold = false;

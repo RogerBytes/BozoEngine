@@ -848,6 +848,10 @@ namespace bozo::app
             // The frames ended before this present: its picture is at least the last of them (a frame publishes its
             // picture before it counts as ended). The captures by frame use this count, read before the present.
             const uint64_t framesBefore = game.framesEnded();
+            // (29/12, replay A705: frame 22230's picture a neighbouring frame's in one run of three) the captures by frame
+            // in lockstep go by the presented picture's own frame (the renderer's, set when it was published), not by the
+            // frames ended at this present
+            const uint64_t captureAt = lockstep && renderer.waitedPictureFrame() ? renderer.waitedPictureFrame() : framesBefore;
             int pw = 0, ph = 0;
             SDL_GetWindowSizeInPixels(window, &pw, &ph);
             pw = std::max(pw, 1);
@@ -937,7 +941,7 @@ namespace bozo::app
             const unsigned long long ms = static_cast<unsigned long long>(elapsed * 1000.0);
             // The game's picture alone (before the panel).
             bool captureFrame = false;
-            while (nextCapture < captureFrames.size() && framesBefore >= captureFrames[nextCapture])
+            while (nextCapture < captureFrames.size() && captureAt >= captureFrames[nextCapture])
             {
                 captureFrame = true;
                 ++nextCapture;
@@ -945,10 +949,13 @@ namespace bozo::app
             if (captureFrame)
             {
                 char name[64];
-                std::snprintf(name, sizeof(name), "frame_%06llu.png", static_cast<unsigned long long>(framesBefore));
+                std::snprintf(name, sizeof(name), "frame_%06llu.png", static_cast<unsigned long long>(captureAt));
                 writer.capture(captureDir + "/" + name, pw, ph);
+                if (captureAt != framesBefore)
+                    std::fprintf(stderr, "[bench] capture: the picture of frame %llu presented with %llu frames ended\n",
+                                 static_cast<unsigned long long>(captureAt), static_cast<unsigned long long>(framesBefore));
                 if (options.onCaptured)
-                    options.onCaptured(framesBefore);
+                    options.onCaptured(captureAt);
             }
             while (nextScreenshotAt < screenshotAt.size() && elapsed >= screenshotAt[nextScreenshotAt])
             {

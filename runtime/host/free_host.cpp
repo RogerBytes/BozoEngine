@@ -996,7 +996,7 @@ namespace bozo::host
             diagnostics_->sample((frameEndNs_.load(std::memory_order_relaxed) - read) / 1e6);
         soundDue_.store(false, std::memory_order_relaxed);
         ++stats_.frames;
-        render::Renderer::instance().noteFrameEnded(); // PS2X_LOCKSTEP_HOLD: the next publish is a new frame's
+        render::Renderer::instance().noteFrameEnded(stats_.frames); // PS2X_LOCKSTEP_HOLD: the next publish is a new frame's
         framesEnded_.store(stats_.frames, std::memory_order_relaxed);
         bozo::benchFrameEnd(stats_.frames + 1); // the bench's watches: the frame now under way (the port's frame N+1)
         // The press to picture latency: the frame that read the press, done.
@@ -1340,6 +1340,7 @@ namespace bozo::host
             throw state::Error("save state: the file has sections this runtime does not know");
         if (a.loading())
         {
+            render::Renderer::instance().noteFrameEnded(stats_.frames); // (29/12) the next picture's frame number
             framesEnded_.store(stats_.frames, std::memory_order_relaxed);
             libs_.framesEnded = static_cast<uint32_t>(stats_.frames);
             det::frameCounter().store(stats_.frames, std::memory_order_relaxed);
