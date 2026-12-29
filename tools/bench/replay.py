@@ -1132,7 +1132,7 @@ def measure_iop(path):
     return out
 
 
-def measure_module_start(path):
+def measure_module_start(path, piece=0):
     """(29/12, A771) the IOP's module loader in PCSX2's event log (the boot, before the game's first own read): a file
     read in pieces (each read the sectors after the one before), then the next file's first read. A module's start =
     the next read's command less its last piece's end (its "cdreaddone", turned to EE cycles by the vsync before it,
@@ -1158,18 +1158,33 @@ def measure_module_start(path):
                 dones[len(reads) - 1] = v_ee + ((iop - v_iop) & 0xffffffff) * 8
     except OSError:
         return None
-    table = {}
-    k = 0
+    if not piece:
+        return None
+    # (A772: the game's own reads, in 64-sector pieces, and the last module before the game's first read, measured as
+    # modules: 26 M EE cycles after CRI_ADXI, the game's init) the loader's files only: read in more than one piece,
+    # every piece but the last the loader's piece (PS2X_CD_MODULE_PIECE); and only when the loader's next read
+    # follows (a next module's piece, or a directory read of one sector right before one)
+    runs, k = [], 0
     while k < len(reads):
         first = k
         while k + 1 < len(reads) and reads[k + 1][0] == reads[k][0] + reads[k][1]:
             k += 1
-        # a module: read in more than one piece (the game's single reads are not the loader's)
-        if k > first and k + 1 < len(reads) and k in dones:
-            gap = reads[k + 1][2] - dones[k]
-            if 0 < gap < 1 << 31:
-                table.setdefault(reads[first][0], gap)
+        runs.append((first, k))
         k += 1
+    def loader(r):
+        a, b = r
+        return b > a and all(reads[i][1] == piece for i in range(a, b)) and reads[b][1] <= piece
+    table = {}
+    for i, r in enumerate(runs):
+        if not loader(r) or r[1] not in dones or i + 1 >= len(runs):
+            continue
+        nxt = runs[i + 1]
+        follows = loader(nxt) or (nxt[0] == nxt[1] and reads[nxt[0]][1] == 1 and i + 2 < len(runs) and loader(runs[i + 2]))
+        if not follows:
+            continue
+        gap = reads[nxt[0]][2] - dones[r[1]]
+        if 0 < gap < 1 << 31:
+            table.setdefault(reads[r[0]][0], gap)
     return table or None
 
 
@@ -1232,14 +1247,14 @@ def iop_timing_env(args, game, lines):
     # (29/12, A771: the boot's modules loaded 13.6 M EE cycles quicker in the port, the gaps between two modules: the
     # IOP running each module's start in PCSX2, natively at once in the port) each module's start measured on the
     # references' logs, in EE cycles, by its first sector (PS2X_CD_MODULE_START), never set by hand
-    if 'PS2X_CD_MODULE_START' not in values:
-        refs = sorted(glob.glob(os.path.join(game['runs'], 'reference', '*', '*', 'pcsx2_events.txt')),
-                      key=os.path.getmtime, reverse=True)
-        table = measure_module_start(refs[0]) if refs else None
-        if table:
-            values['PS2X_CD_MODULE_START'] = ','.join(f'{k}:{v}' for k, v in sorted(table.items()))
-            with open(path, 'a', encoding='utf-8') as fh:
-                fh.write(f'PS2X_CD_MODULE_START={values["PS2X_CD_MODULE_START"]}\n')
+    # (A772: a value kept in the file outlives a fix of its measure) measured again at each run, from the newest
+    # reference (its first 400 reads: under a second), never kept in iop_timing.txt
+    values.pop('PS2X_CD_MODULE_START', None)
+    refs = sorted(glob.glob(os.path.join(game['runs'], 'reference', '*', '*', 'pcsx2_events.txt')),
+                  key=os.path.getmtime, reverse=True)
+    table = measure_module_start(refs[0], int(values.get('PS2X_CD_MODULE_PIECE', 0) or 0)) if refs else None
+    if table:
+        values['PS2X_CD_MODULE_START'] = ','.join(f'{k}:{v}' for k, v in sorted(table.items()))
     given = [k for k in values if not any(e.startswith(k + '=') for e in env)]
     args.port_env = env + [f'{k}={values[k]}' for k in given]
     lines.append('the IOP\'s timing (measured, ' + path + '): ' + (', '.join(f'{k}={values[k]}' for k in sorted(values))
