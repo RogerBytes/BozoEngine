@@ -202,6 +202,22 @@ namespace bozo::host
 
     namespace
     {
+        // PS2X_NO_NATIVE=<libraries> (the bench): the libraries left to the game's own code, as a mask
+        uint32_t noNativeLibraries()
+        {
+            static const uint32_t mask = [] {
+                uint32_t m = 0;
+                if (const char *e = std::getenv("PS2X_NO_NATIVE"))
+                    if (!libs::parseLibraries(e, m))
+                        m = 0;
+                return m;
+            }();
+            return mask;
+        }
+    }
+
+    namespace
+    {
         // (29/12, the bench) PS2X_PCSX2_LIKE=1: every rule of the engine that imitates PCSX2 on at once, each one still
         // set apart when given (=0 turns one off: the bench's known causes). Off, the game keeps its own speed-ups
         // (loads at the PC's pace, native libraries): nothing here runs. A new rule is added to this list when made.
@@ -432,13 +448,7 @@ namespace bozo::host
                 // PS2X_NO_NATIVE=<libraries> (the bench, "libm,libc"...; off without it): those libraries' functions
                 // left to the game's own code (16/12: libm answers the sine and cosine kernels with another C runtime's
                 // bits than the game's own fdlibm, which PCSX2 runs)
-                static const uint32_t skip = [] {
-                    uint32_t mask = 0;
-                    if (const char *e = std::getenv("PS2X_NO_NATIVE"))
-                        if (!libs::parseLibraries(e, mask))
-                            mask = 0;
-                    return mask;
-                }();
+                static const uint32_t skip = noNativeLibraries();
                 if (skip & static_cast<uint32_t>(f->library))
                 {
                     std::fprintf(stderr, "[bench] %s left to the game's own code (PS2X_NO_NATIVE)\n", name.c_str());
@@ -916,12 +926,21 @@ namespace bozo::host
 
     void FreeHost::frameEnd(Runtime *, R5900Context *ctx) { endFrame(ctx); }
 
-    bool FreeHost::callLibrary(Runtime *, R5900Context *ctx, uint32_t address)
+    bool FreeHost::callLibrary(Runtime *rt, R5900Context *ctx, uint32_t address)
     {
         auto n = names_.find(address);
         const libs::Function *f = n != names_.end() ? libs_.find(n->second) : nullptr;
         if (!f)
             return false;
+        // (29/12, bench: A805) a library PS2X_NO_NATIVE leaves to the game's own code stays so when an override calls
+        // it: the game's code there runs (SC3's sceCdRead override read the disc natively, so the bench IOP never saw
+        // the read: PCSX2's bind to 0x80000595 and its read missing in the port)
+        if (noNativeLibraries() & static_cast<uint32_t>(f->library))
+            if (const RecompiledFunction g = d_->runtime().functions.generated(address))
+            {
+                g(d_->runtime().memory.ram(), ctx, rt);
+                return true;
+            }
         ++stats_.libraryCalls;
         ++stats_.libraryByName[f->name];
         libs_.pin = libs::Pin{};

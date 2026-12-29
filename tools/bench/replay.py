@@ -4747,6 +4747,55 @@ def compare_disc_reads(events, port_log, shown=4):
     return out
 
 
+def compare_sif_packets(events, port_log, shown=4):
+    """(29/12) the EE's SIF command packets to the IOP (binds, calls) on both sides, the bench IOP's
+    (PS2X_BENCH_IOP_SIFLOG) beside PCSX2's (its event log's dma-out sif1), paired in order by their command and
+    first words from the first four both have alike; the gaps between them in IOP cycles (PCSX2's EE cycles / 8)"""
+    def key(cid, payload):
+        return (cid, tuple(payload[:5]))
+    pr = []
+    with open(events, encoding='utf-8', errors='replace') as fh:
+        for line in fh:
+            if ' dma-out sif1 ' not in line or ' words ' not in line or ' cyc ' not in line:
+                continue
+            w = line.split(' words ', 1)[1].split(' cyc ')
+            words = w[0].split()
+            if len(words) < 13:
+                continue
+            pr.append((key(int(words[6], 16), [int(x, 16) for x in words[8:13]]), int(w[1].split()[0]) / 8))
+    po = []
+    for line in open(port_log, encoding='utf-8', errors='replace'):
+        if '[bench-iop] sif EE->IOP cid ' in line and '(iop cycle ' in line:
+            head, _, rest = line.partition(' words ')
+            words = rest.split('(iop cycle ')[0].split()
+            po.append((key(int(head.split('cid ')[1].split()[0], 16), [int(x, 16) for x in words[:5]]),
+                       int(rest.split('(iop cycle ')[1].split(')')[0])))
+    if not po or not pr:
+        return [f'SIF packets: PCSX2 {len(pr)}, the port {len(po)}: not compared']
+    # the first four alike on both sides (PCSX2's log may lack the boot's packets: the port's skipped are said)
+    index = {}
+    for i in range(len(pr) - 3):
+        index.setdefault(tuple(x[0] for x in pr[i:i + 4]), i)
+    found = next(((j, index[k]) for j in range(len(po) - 3) if (k := tuple(x[0] for x in po[j:j + 4])) in index), None)
+    if found is None:
+        return ['SIF packets: no four alike in order on both sides']
+    skipped, start = found
+    pr, po = pr[start:], po[skipped:]
+    n = 0
+    while n < min(len(pr), len(po)) and pr[n][0] == po[n][0]:
+        n += 1
+    gaps = [(po[i][1] - po[i - 1][1]) - (pr[i][1] - pr[i - 1][1]) for i in range(1, n)]
+    out = [f'SIF packets: {n} alike in order from PCSX2\'s packet {start} (the port\'s {skipped} first not in PCSX2\'s log)'
+           + (f', then PCSX2 cid {pr[n][0][0]:#x} {pr[n][0][1][2]:#x} the port cid {po[n][0][0]:#x} {po[n][0][1][2]:#x}'
+              if n < min(len(pr), len(po)) else '')
+           + f'; the port\'s time over them {sum(gaps):+.0f} IOP cycles']
+    for i in sorted(range(len(gaps)), key=lambda k: -abs(gaps[k]))[:shown]:
+        if gaps[i]:
+            out.append(f'  before packet {i + 1} (cid {po[i + 1][0][0]:#x}, word {po[i + 1][0][1][4]:#x}): the port '
+                       f'{gaps[i]:+.0f} IOP cycles (PCSX2 {pr[i + 1][1] - pr[i][1]:.0f}, the port {po[i + 1][1] - po[i][1]})')
+    return out
+
+
 def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=None):
     """(29/12) the port plays PCSX2's recording (its reference kept or made: pcsx2_reference), its pads keyed by the
     game's frame counter, and is compared with the reference counter value by counter value: the screen at each, and
@@ -4966,6 +5015,11 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             lines.extend(compare_disc_reads(os.path.join(out, 'pcsx2_events.txt'), log))
         except Exception as e:  # noqa: BLE001
             lines.append(f'disc reads: not compared ({e})')
+    if any(i.startswith('PS2X_BENCH_IOP_SIFLOG=') for i in items):
+        try:
+            lines.extend(compare_sif_packets(os.path.join(out, 'pcsx2_events.txt'), log))
+        except Exception as e:  # noqa: BLE001
+            lines.append(f'SIF packets: not compared ({e})')
     if sheets:
         # the tracing first: its PCSX2 pass takes the picture of the difference's own vsync, for its sheet
         if difference and not getattr(args, 'no_follow_trace', False) and not getattr(args, '_follow_invalid', False):
