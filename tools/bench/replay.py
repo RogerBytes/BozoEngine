@@ -4659,6 +4659,16 @@ def follow_moments(pcsx2_events, port_log, off, lo, hi, lines):
                      f'elsewhere (the IOP\'s requests, the sound) ({path})')
 
 
+def follow_pcsx2_trace(args):
+    t = getattr(args, 'follow_pcsx2_trace', None)
+    if not t:
+        return None
+    rng, _, frames_ = t.partition('@')
+    a, _, b = rng.partition('-')
+    f0, _, f1 = frames_.partition('-')
+    return int(a, 16), int(b, 16), int(f0), int(f1 or f0)
+
+
 def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, first_frame=1):
     """(29/12, the tracing from the first difference, by itself) up to the difference the counter's values lasted
     as long on both sides: the port's frame f is PCSX2's vsync f + (gap_vsync - gap_frame). PCSX2's memory at the start
@@ -4676,6 +4686,7 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
     try:
         ref_out = os.path.join(game['runs'], 'reference', args.name, pcsx2_commit())
         pcsx2_reference(args, game, lines, window={'dir': pcsx2_run, 'from': lo + off, 'to': hi + off, 'names': names,
+                                                   'trace': follow_pcsx2_trace(args),
                                                    'snap_at': gap_vsync,
                                                    'snap': os.path.join(ref_out, 'snapshots', f'vsync_{gap_vsync}.png')})
     except SystemExit as e:
@@ -4956,6 +4967,11 @@ def pcsx2_reference(args, game, lines, window=None):
                 pine.events(os.path.join(out, 'pcsx2_events.txt'))  # the window's disc reads and IOP requests
             except RuntimeError:
                 pass
+            if window.get('trace'):
+                # --follow-pcsx2-trace LO-HI@F0-F1 (hexadecimal range, PCSX2's vsyncs): each instruction run there, with
+                # its EE cycle (the order and the moment of the game's code around a difference)
+                lo_t, hi_t, f0_t, f1_t = window['trace']
+                pine.trace(lo_t, hi_t, f0_t, f1_t, os.path.join(out, 'pcsx2_trace.txt'))
             # the state loaded while PCSX2 runs (an order run on its CPU thread never comes while it is held: A736),
             # far enough before the window for the hold to come in time
             start = max((h for h in have if h <= window['from'] - 50), default=None)
@@ -8752,6 +8768,9 @@ def main():
                         help="(29/12, PCSX2 the reference) record NAME in the bench's PCSX2 instead: shown with its "
                              "sound, the comparisons' settings, its own input recording from power-on into "
                              "games/<game>/records/NAME/pcsx2.p2m2, ended when PCSX2 is closed")
+    parser.add_argument('--follow-pcsx2-trace', metavar='LO-HI@F0-F1',
+                        help="(29/12) --port-follow: in the tracing's PCSX2 pass, each instruction in [LO, HI) (hex) run "
+                             "during the vsyncs F0-F1, with its EE cycle (trace/pcsx2/pcsx2_trace.txt)")
     parser.add_argument('--no-follow-trace', action='store_true',
                         help="(29/12) --port-follow: no tracing from the first difference")
     parser.add_argument('--follow-records', action='store_true',
