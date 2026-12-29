@@ -1091,9 +1091,10 @@ namespace bozo::ee
         // by every vblank since the boot (INTC_STAT 0xc; pcsx2/Hw.cpp hwIntcIrq sets it whatever the mask), so the
         // handler runs at once, 3,342 EE cycles after the enable, then at each vblank: SC3's frame counter 0x473e08
         // goes 0 -> 2 in that vsync. Here: the callback's first run comes at once too when one is set where there was
-        // none and a vblank has passed.
+        // none. (A753: "and a vblank has passed" never held: the port starts the game at its first field, before any
+        // vblank, the console after the BIOS's 148; the status bit is raised by then on the console, always.)
         static const bool pending = [] { const char *e = std::getenv("PS2X_SYNCV_INSTALL_PENDING"); return e && *e == '1'; }();
-        if (pending && !old && pc && kernel_.vblankCount() > 0)
+        if (pending && !old && pc)
         {
             QueuedHandler h;
             h.kind = kInvokeGsCallback;
