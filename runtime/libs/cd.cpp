@@ -1022,6 +1022,9 @@ namespace bozo::libs
             const uint64_t moment = cdDriveStartEe(l, now, first);
             const uint64_t end = pcsx2DriveRead(cd, moment ? moment : now + 54000ull * 8, first, at - first + 1, 1);
             static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+            if (ev) // (29/12, the bench's steps) the directory's read, as PCSX2's "cdread" lines, in EE cycles
+                std::fprintf(stderr, "[bench] event cdpiece lsn %u sectors %u ee %llu\n", first, at - first + 1,
+                             static_cast<unsigned long long>(moment ? moment : now + 54000ull * 8));
             if (ev)
                 std::fprintf(stderr, "[bench] event cdsearch %s directory sectors %u-%u frame %llu fields %.2f\n", name.c_str(), first, at,
                              static_cast<unsigned long long>(bozo::g_benchFrame),
@@ -1321,11 +1324,16 @@ namespace bozo::libs
             return nowEe;
         uint64_t at = directoryReadEnd(l, nowEe, name);
         const uint32_t sectors = (bytes + kSectorBytes - 1) / kSectorBytes;
+        static const bool pieceEv = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
         for (uint32_t done = 0; done < sectors;)
         {
             const uint32_t piece = std::min<uint32_t>(static_cast<uint32_t>(pieceSectors), sectors - done);
             if (done)
                 at += pieceGap * 8;
+            // (29/12, the bench's steps: each piece's drive command, as PCSX2's "cdread" lines, in EE cycles)
+            if (pieceEv)
+                std::fprintf(stderr, "[bench] event cdpiece lsn %u sectors %u ee %llu\n", lbn + done, piece,
+                             static_cast<unsigned long long>(at));
             at = pcsx2DriveRead(l.cd, at, lbn + done, piece, 1);
             done += piece;
         }

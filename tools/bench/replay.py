@@ -4876,7 +4876,11 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines):
         if m:
             q_steps.setdefault(f'add {m.group(1)} {m.group(2)}', int(m.group(3)))
             continue
-        m = re.search(r'event cdreadend lsn (\d+) sectors \d+ frame \d+ fields [0-9.]+ ee (\d+)', l)
+        # (29/12, A769: the boot's module and directory reads had no step, 1 step before the difference) each read's
+        # drive command in EE cycles, as PCSX2's "cdread" lines: the game's reads (cdreadend's drive), the module
+        # loader's pieces and cdvdman's directory reads (cdpiece)
+        m = re.search(r'event cdreadend lsn (\d+) sectors \d+ frame \d+ fields [0-9.]+ ee \d+ end \d+ drive (\d+)', l) or \
+            re.search(r'event cdpiece lsn (\d+) sectors \d+ ee (\d+)', l)
         if m:
             n = seen.get(m.group(1), 0)
             seen[m.group(1)] = n + 1
