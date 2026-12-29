@@ -2254,6 +2254,8 @@ void main()
 
     void Renderer::matchFrames(const Frame &from, const Frame &to)
     {
+        from.index();
+        to.index();
         Match &m = m_match;
         m.from = from.serial;
         m.to = to.serial;
@@ -2366,15 +2368,15 @@ void main()
             const Batch &b = to.batches[i];
             if (b.key == 0u)
                 continue;
-            if (const auto own = to.keys.find(b.key); own != to.keys.end() && own->second != i)
+            if (const uint32_t own = to.keys.find(b.key); own != Frame::KeyIndex::kNone && own != i)
                 continue; // the object's next batch (below)
-            const auto group = from.bases.find(b.base);
-            if (group == from.bases.end())
+            const auto group = from.ofBase(b.base);
+            if (group.empty())
                 continue; // new: where it is now
             const uint64_t view = viewOf(b.clip);
             int32_t only = -1;
             uint32_t count = 0;
-            for (const uint32_t candidate : group->second)
+            for (const auto &[base, candidate] : group)
                 if (viewOf(from.batches[candidate].clip) == view)
                 {
                     only = static_cast<int32_t>(candidate);
@@ -2399,7 +2401,7 @@ void main()
             std::unordered_map<uint64_t, std::vector<size_t>> unique; // view -> objects matched alone, between
             for (size_t i = 0; i < n; ++i)
                 if (m.kind[i] == kLerp && to.batches[i].hasParts && from.batches[static_cast<size_t>(m.previous[i])].hasParts &&
-                    to.keys.find(to.batches[i].key)->second == i)
+                    to.keys.find(to.batches[i].key) == i)
                     unique[viewOf(to.batches[i].clip)].push_back(i);
             for (auto &[view, list] : unique)
             {
@@ -2446,7 +2448,7 @@ void main()
             float tb[3];
             translation(b, tb);
             const uint64_t view = viewOf(b.clip);
-            const auto group = from.bases.find(b.base);
+            const auto group = from.ofBase(b.base);
             const auto found = moves.find(view);
             const Move *move = found != moves.end() && found->second.known && b.hasParts ? &found->second : nullptr;
             int32_t choice = -1;
@@ -2455,7 +2457,7 @@ void main()
             {
                 int32_t match = -1;
                 float best = 0.0f, second = -1.0f;
-                for (const uint32_t candidate : group->second)
+                for (const auto &[base, candidate] : group)
                 {
                     const Batch &c = from.batches[candidate];
                     if (viewOf(c.clip) != view)
@@ -2506,10 +2508,10 @@ void main()
         // Each object's other batches as its first.
         for (size_t i = 0; i < n; ++i)
             if (to.batches[i].key != 0u)
-                if (const auto own = to.keys.find(to.batches[i].key); own != to.keys.end() && own->second != i)
+                if (const uint32_t own = to.keys.find(to.batches[i].key); own != Frame::KeyIndex::kNone && own != i)
                 {
-                    m.previous[i] = m.previous[own->second];
-                    m.kind[i] = m.kind[own->second];
+                    m.previous[i] = m.previous[own];
+                    m.kind[i] = m.kind[own];
                 }
         for (const auto &[id, view] : views)
             if (view.matched >= 6u && view.moved * 10u >= view.matched * 6u)
@@ -2763,10 +2765,10 @@ void main()
                     if (id == 0u)
                         continue;
                     ++info.trackedTriangles;
-                    const auto found = previous->tracked.find(id);
-                    if (viewCut || unmatched || found == previous->tracked.end() || found->second + 3u > previous->vertices.size())
+                    const uint32_t found = previous->tracked.find(id);
+                    if (viewCut || unmatched || found == Frame::KeyIndex::kNone || found + 3u > previous->vertices.size())
                         continue;
-                    const Vertex *pv = &previous->vertices[found->second];
+                    const Vertex *pv = &previous->vertices[found];
                     Vertex *cv = &m_trackedScratch[3u * t];
                     const float dx = (cv[0].x + cv[1].x + cv[2].x - pv[0].x - pv[1].x - pv[2].x) / 3.0f;
                     const float dy = (cv[0].y + cv[1].y + cv[2].y - pv[0].y - pv[1].y - pv[2].y) / 3.0f;

@@ -7,6 +7,8 @@
 #include "bozo/ee/dispatcher.h"
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <cstring>
 #include <ctime>
 #include <vector>
@@ -79,35 +81,75 @@ namespace bozo::libs
         if (f_)
             std::fclose(f_);
         f_ = std::fopen(path.c_str(), "rb");
+        open_ = f_ != nullptr;
         if (!f_)
         {
             error = "cannot open the disc image " + path;
             return false;
         }
         path_ = path;
+        lost_ = false;
         sectors_ = static_cast<uint32_t>(fileBytes(f_) / kSectorBytes);
         // An ISO 9660 image has its primary volume descriptor at sector 16 ("\1CD001").
         uint8_t pvd[kSectorBytes];
         if (!read(16, 1, pvd) || pvd[0] != 1 || std::string(reinterpret_cast<char *>(pvd + 1), 5) != "CD001")
         {
             error = path + " is not an ISO 9660 image (no primary volume descriptor at sector 16)";
-            std::fclose(f_);
+            if (f_)
+                std::fclose(f_);
             f_ = nullptr;
+            open_ = false;
             return false;
         }
         return true;
     }
 
+    bool DiscImage::readFile(std::FILE *&file, const std::string &path, uint64_t at, uint32_t sectors, uint8_t *out)
+    {
+        const auto once = [&] { return file && seek(file, at) && std::fread(out, kSectorBytes, sectors, file) == sectors; };
+        if (once())
+        {
+            lost_ = false;
+            return true;
+        }
+        const auto from = std::chrono::steady_clock::now();
+        if (!lost_)
+            std::fprintf(stderr, "[disc] cannot read %s: opening it again\n", path.c_str());
+        for (;;)
+        {
+            if (file)
+                std::fclose(file);
+            file = std::fopen(path.c_str(), "rb");
+            const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+            if (once())
+            {
+                std::fprintf(stderr, "[disc] read again after %.1f s\n", waited);
+                lost_ = false;
+                return true;
+            }
+            // An image that opens but ends before these sectors is cut short: waiting does not help.
+            const bool cut = file && fileBytes(file) < at + static_cast<uint64_t>(sectors) * kSectorBytes && fileBytes(file) != 0u;
+            if (lost_ || cut || waited >= kReopenSeconds)
+            {
+                if (!lost_)
+                    std::fprintf(stderr, "[disc] still unreadable after %.1f s\n", waited);
+                lost_ = true;
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+
     bool DiscImage::read(uint32_t lbn, uint32_t count, uint8_t *out)
     {
-        if (!f_)
+        if (!isOpen())
             return false;
         const app::FrameWait wait(app::FrameWait::Files);
         std::memset(out, 0, static_cast<size_t>(count) * kSectorBytes);
         if (lbn < sectors_)
         {
             const uint32_t n = std::min(count, sectors_ - lbn);
-            if (!seek(f_, static_cast<uint64_t>(lbn) * kSectorBytes) || std::fread(out, kSectorBytes, n, f_) != n)
+            if (!readFile(f_, path_, static_cast<uint64_t>(lbn) * kSectorBytes, n, out))
                 return false;
         }
         // What is laid over the disc (addData, addImage), after the image's sectors.
@@ -127,9 +169,9 @@ namespace bozo::libs
             uint8_t *to = out + (first - lbn) * kSectorBytes;
             const uint64_t from = (first - laid->first) * kSectorBytes;
             const size_t n = static_cast<size_t>(last - first);
-            if (!laid->file)
+            if (laid->path.empty())
                 std::memcpy(to, laid->bytes.data() + from, n * kSectorBytes);
-            else if (!seek(laid->file, from) || std::fread(to, kSectorBytes, n, laid->file) != n)
+            else if (!readFile(laid->file, laid->path, from, static_cast<uint32_t>(n), to))
                 return false;
         }
         return true;
@@ -137,7 +179,7 @@ namespace bozo::libs
 
     uint32_t DiscImage::addData(const std::vector<uint8_t> &bytes)
     {
-        if (!f_)
+        if (!open_)
             return 0;
         const uint32_t sector = sectors_ + overlaySectors();
         Laid laid;
@@ -154,7 +196,7 @@ namespace bozo::libs
 
     uint32_t DiscImage::addImage(const std::string &path)
     {
-        if (!f_)
+        if (!open_)
             return 0;
         std::FILE *file = std::fopen(path.c_str(), "rb");
         if (!file)
@@ -169,6 +211,7 @@ namespace bozo::libs
         laid.first = sectors_ + overlaySectors_;
         laid.count = static_cast<uint32_t>(count);
         laid.file = file;
+        laid.path = path;
         overlaySectors_ += laid.count;
         laid_.push_back(std::move(laid));
         return laid_.back().first;
@@ -177,7 +220,7 @@ namespace bozo::libs
     bool DiscImage::replaceFile(const std::string &path, const std::vector<uint8_t> &bytes)
     {
         const auto parts = pathParts(path);
-        if (!f_ || parts.empty())
+        if (!open_ || parts.empty())
             return false;
         replaced_[joined(parts)] = {addData(bytes), static_cast<uint32_t>(bytes.size())};
         return true;
