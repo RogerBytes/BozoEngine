@@ -4815,7 +4815,7 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         lines.append('TIMING: no field map (not traced)')
         return
     d, gap = fieldmap['d'], fieldmap['gap_vsync']
-    v_lo, v_hi = gap - 6, gap + 1
+    v_lo, v_hi = gap - 6, gap + 2
     tdir = os.path.join(folder, 'trace', f'timing_{word:x}')
     shutil.rmtree(tdir, ignore_errors=True)
     os.makedirs(tdir)
@@ -4879,6 +4879,40 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
             kind = m.group(2)
             tok = f'{"add" if kind.startswith("handler") else kind} {m.group(1)}'
             q_ev.append((field + d, tok, f'{kind} cycle {m.group(3)}'))
+    # (29/12, Harry's rule 5: A759-A760's trace ranges chosen by hand) a vsync of the window whose vblank PCSX2 took in
+    # a later vsync: the code where it was at last taken traced by itself (its pc less 0x200 to plus 0x40, those
+    # vsyncs), and the instruction after which PCSX2's cycle jumped the most there said (where it went on without
+    # testing its interrupts)
+    try:
+        vs = sorted({f for f, t, _ in p_ev if t == 'vblank' and v_lo <= f <= v_hi})
+        taken_in = {f for f, t, _ in p_ev if t == 'intc taken'} | {f for f, t, x in p_ev if t == 'intc held'}
+        late = [f for f in vs if f not in taken_in]
+        if late and not getattr(args, '_timing_traced', False):
+            f0 = late[0]
+            site = next(((f, x) for f, t, x in p_ev if t == 'intc taken' and f > f0), None)
+            if site:
+                pc = int(re.search(r'pc ([0-9a-f]+)', site[1]).group(1), 16)
+                args._timing_traced = True
+                tr_dir = os.path.join(tdir, 'late')
+                os.makedirs(tr_dir, exist_ok=True)
+                pcsx2_reference(args, game, lines, window={'dir': tr_dir, 'from': f0 - 2, 'to': site[0], 'names': {},
+                                                           'trace': (max(0, pc - 0x200), pc + 0x40, f0, site[0])})
+                rows = []
+                for l in open(os.path.join(tr_dir, 'pcsx2_trace.txt'), errors='replace'):
+                    m = re.match(r'f (\d+) pc ([0-9a-f]+) code ([0-9a-f]+) .* cyc (\d+)', l)
+                    if m:
+                        rows.append((int(m.group(4)), m.group(2), m.group(3), int(m.group(1))))
+                jumps = [(b[0] - a[0], a) for a, b in zip(rows, rows[1:])]
+                if jumps:
+                    gap_, at = max(jumps)
+                    lines.append(f'TIMING: vsync {f0}\'s vblank taken in vsync {site[0]} at pc 0x{pc:x}; PCSX2\'s cycle '
+                                 f'jumped {gap_} after the instruction at 0x{at[1]} (code {at[2]}, vsync {at[3]}) '
+                                 f'({tr_dir}/pcsx2_trace.txt)')
+                else:
+                    lines.append(f'TIMING: vsync {f0}\'s vblank taken in vsync {site[0]} at pc 0x{pc:x}; the trace '
+                                 f'there is empty ({tr_dir})')
+    except (OSError, SystemExit, AttributeError) as e:
+        lines.append(f'TIMING: the late vblank\'s code not traced ({e})')
     p_ev = [e for e in p_ev if v_lo <= e[0] <= v_hi]
     q_ev = [e for e in q_ev if v_lo <= e[0] <= v_hi]
     with open(os.path.join(tdir, 'timing.txt'), 'w', encoding='utf-8') as fh:
