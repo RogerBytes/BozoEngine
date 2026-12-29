@@ -8603,7 +8603,7 @@ def main():
                              "games/<game>/records/NAME/pcsx2.p2m2, ended when PCSX2 is closed")
     parser.add_argument('--no-follow-trace', action='store_true',
                         help="(29/12) --port-follow: no tracing from the first difference")
-    parser.add_argument('--follow-all', action='store_true',
+    parser.add_argument('--follow-records', action='store_true',
                         help="(29/12) every PCSX2 recording followed by the port, each one's first difference (non-regression)")
     parser.add_argument('--known-causes', action='store_true',
                         help="(29/12) NAME followed as asked, then with each [known_causes] setting of the game: which one moves the first difference")
@@ -9062,7 +9062,7 @@ def main():
     args.resync_frames, args.resync_dir = [], ''
     game = bench_game.load(args.game)
     if getattr(args, 'pcsx2_reference', False) or getattr(args, 'pcsx2_record', False) or \
-            getattr(args, 'port_follow', False) or getattr(args, 'follow_all', False) or \
+            getattr(args, 'port_follow', False) or getattr(args, 'follow_records', False) or \
             getattr(args, 'known_causes', False):
         # (29/12, A736-A738: the reference started the user's own PCSX2, which has none of the bench's calls: every
         # one refused) PCSX2's own runs always on the bench's PCSX2
@@ -9070,13 +9070,13 @@ def main():
             raise SystemExit(f"{probe.BENCH_APPIMAGE} missing (fetch_pcsx2.py)")
         probe.APPIMAGE = probe.BENCH_APPIMAGE
     if getattr(args, 'pcsx2_reference', False) or getattr(args, 'port_follow', False) or \
-            getattr(args, 'follow_all', False) or getattr(args, 'known_causes', False):
+            getattr(args, 'follow_records', False) or getattr(args, 'known_causes', False):
         ref_lines = []
         state_txt = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
         args.skips = load_skips(state_txt)
         if getattr(args, 'known_causes', False):
             known_causes(args, game, ref_lines)
-        elif getattr(args, 'follow_all', False):
+        elif getattr(args, 'follow_records', False):
             follow_all(args, game, ref_lines)
         elif getattr(args, 'port_follow', False):
             port_follow(args, game, ref_lines)
