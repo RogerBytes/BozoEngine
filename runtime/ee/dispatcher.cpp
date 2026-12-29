@@ -1085,6 +1085,23 @@ namespace bozo::ee
         syncVCallback_ = pc;
         syncVGp_ = gp;
         updateVblankHandler();
+        // (29/12, bench: PS2X_SYNCV_INSTALL_PENDING=1, measured in A752) libgraph's sceGsSyncVCallback on the PS2 adds
+        // its handler to INTC cause 2 (VBLANK_S) and enables the cause (PCSX2's events: AddIntcHandler(2, 0x12cf40)
+        // then EnableIntc(2) at vsync 148, INTC_MASK 0x1803 -> 0x1807). The cause was masked, its INTC_STAT bit raised
+        // by every vblank since the boot (INTC_STAT 0xc; pcsx2/Hw.cpp hwIntcIrq sets it whatever the mask), so the
+        // handler runs at once, 3,342 EE cycles after the enable, then at each vblank: SC3's frame counter 0x473e08
+        // goes 0 -> 2 in that vsync. Here: the callback's first run comes at once too when one is set where there was
+        // none and a vblank has passed.
+        static const bool pending = [] { const char *e = std::getenv("PS2X_SYNCV_INSTALL_PENDING"); return e && *e == '1'; }();
+        if (pending && !old && pc && kernel_.vblankCount() > 0)
+        {
+            QueuedHandler h;
+            h.kind = kInvokeGsCallback;
+            h.pc = pc;
+            h.a[0] = 2;
+            h.gp = gp;
+            kernel_.queue(h);
+        }
         return old;
     }
 
