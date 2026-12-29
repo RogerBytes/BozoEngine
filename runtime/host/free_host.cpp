@@ -580,6 +580,16 @@ namespace bozo::host
         const int32_t selfId = self ? self->id : 0;
         const uint32_t ra = gpr(ctx, 31);
         libs_.pin = libs::Pin{};
+        {
+            // (29/12, the bench's steps, A786: PCSX2's ten padman requests between two of the game's steps, 2.7 M EE
+            // cycles; none here, libpad native) each native libpad call but the per-frame reads, with its EE cycle
+            static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+            const std::string_view nm(f.name);
+            if (ev && (static_cast<uint32_t>(f.library) & static_cast<uint32_t>(libs::kPad)) && nm != "scePadRead" &&
+                nm != "scePadGetState" && nm != "scePadGetReqState" && nm != "scePadGetFrameCount")
+                std::fprintf(stderr, "[bench] event padcall %s ee %llu\n", f.name,
+                             static_cast<unsigned long long>(d_->now(ctx)));
+        }
         libs::Guest g(d_->runtime(), ctx);
         try
         {
