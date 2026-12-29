@@ -25,6 +25,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -468,13 +469,28 @@ namespace bozo::render
             std::vector<uint64_t> triangleIds;
             uint64_t serial = 0;
             double time = 0.0; // when it was published (seconds, the host's steady clock); a held backdrop: 1e300
-            // Interpolation, built at publishing while the frame rate is not the game's: key -> its first batch, base ->
-            // each object's first batch, a tracked triangle's id -> its first vertex; the frame's time on the smoothed
-            // clock the window follows, and whether it follows the one before it (false after a pause in publishing: a
-            // load, nothing to interpolate across).
-            std::unordered_map<uint64_t, uint32_t> keys;
-            std::unordered_map<uint64_t, std::vector<uint32_t>> bases;
-            std::unordered_map<uint64_t, uint32_t> tracked;
+            // Interpolation: key -> its first batch, base -> each object's first batch (in batch order), a tracked
+            // triangle's id -> its first vertex. Built by the present thread when it first draws between two frames
+            // (index()), in flat arrays: built at publishing in node maps, a heavy scene spent a quarter of the game
+            // thread's time making and freeing them.
+            struct KeyIndex
+            {
+                static constexpr uint32_t kNone = 0xFFFFFFFFu;
+                void reset(size_t entries);
+                void emplace(uint64_t key, uint32_t value); // the first of a key stays; key 0 is none
+                uint32_t find(uint64_t key) const;          // kNone when it is not there
+
+            private:
+                std::vector<std::pair<uint64_t, uint32_t>> slots_;
+                size_t mask_ = 0;
+            };
+            mutable bool indexed = false;
+            mutable KeyIndex keys, tracked;
+            mutable std::vector<std::pair<uint64_t, uint32_t>> bases; // (base, batch), sorted
+            void index() const; // present thread only
+            std::span<const std::pair<uint64_t, uint32_t>> ofBase(uint64_t base) const;
+            // The frame's time on the smoothed clock the window follows, and whether it follows the one before it (false
+            // after a pause in publishing: a load, nothing to interpolate across).
             double pts = 0.0;
             bool continuous = false;
             // The 2D published with it (publishOverlay before its endFrame): drawn with it while interpolating, so the
