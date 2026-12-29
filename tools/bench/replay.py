@@ -8784,8 +8784,8 @@ def main():
             lines.append('the port\'s pictures differ between runs ' + ', '.join(
                 f'{a} and {b} {"agree" if v else "differ"}' for (a, b), v in agree.items())
                 + (f' (run {odd}\'s: the other two are the reference)' if odd else '')
-                + ' (14/12: the game\'s memory is the same to the byte in such runs; the capture of a picture now and '
-                'then is not the frame\'s own: a defect of the port\'s captures, not of the game)')
+                + ': NOT DETERMINISTIC, to trace (29/12: two runs of the same build must give the same pictures; the '
+                'captures are named by the picture\'s own frame since then, so a difference is the port\'s, not the capture\'s)')
             if odd == 1:
                 reference = run2
             print(lines[-1], flush=True)
@@ -8814,8 +8814,8 @@ def main():
                     fixed.append(f)
             if fixed or off:
                 lines.append(f'the port\'s pictures: {len(fixed)} taken from the two runs agreeing on them '
-                             f'({fixed[:12]}); a run\'s picture a neighbouring frame\'s at {off[:12]} (captured a '
-                             f'frame off)')
+                             f'({fixed[:12]}); a run\'s picture a neighbouring frame\'s at {off[:12]}: NOT DETERMINISTIC '
+                             f'(a run a frame ahead or behind there), to trace')
                 print(lines[-1], flush=True)
     rec_anchors = anchors_of(screens1)
     if [s for _, s in rec_anchors] != [s for _, s in anchors]:
