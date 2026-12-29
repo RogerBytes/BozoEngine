@@ -204,8 +204,9 @@ namespace bozo::bench_iop
 
     void EngineLink::vblankStart(uint64_t vblank)
     {
-        // the IOP's lines of the field that ended, in one write, before the vblank's own lines
-        if (g_link && g_link->log_)
+        // the IOP's lines written every 50 vblanks in one write (each write to the bench's pipe costs under Wine: a
+        // flush at every vblank still took 4 s over 877 frames in A818); the bench reads them once the pass has ended
+        if (g_link && g_link->log_ && vblank % 50 == 0)
             std::fflush(g_link->log_);
         if (g_previousVblank)
             g_previousVblank(vblank);
