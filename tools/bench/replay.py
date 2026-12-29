@@ -4856,11 +4856,17 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                          r'intc_stat 0x([0-9a-f]+) intc_mask 0x([0-9a-f]+) ee (\d+)', l)
             if m and int(m.group(2), 16) in names:
                 p_ev.append((int(m.group(1)), f'{names[int(m.group(2), 16)]} {int(m.group(4), 16)}',
+                             (f'handler 0x{int(m.group(5), 16):x} ' if int(m.group(2), 16) == 0x10 else '') +
                              f'stat {m.group(6)} mask {m.group(7)} ee {m.group(8)}'))
                 continue
             m = re.match(r'frame (\d+) vsync ', l)
             if m:
                 p_ev.append((int(m.group(1)), 'vblank', ''))
+                continue
+            # (29/12, A764: the port ahead by 12 vsyncs in a load) the disc's reads, a step of the game paired by sector
+            m = re.match(r'frame (\d+) cdread lsn (\d+) sectors (\d+) iop (\d+)', l)
+            if m:
+                p_ev.append((int(m.group(1)), 'read', f'lsn {m.group(2)} sectors {m.group(3)} iop {m.group(4)}'))
                 continue
             # (29/12, A758) an INTC interrupt held back by the COP0 Status (DI, an exception level), and its taking
             m = re.match(r'frame (\d+) intc (held|taken) pc 0x([0-9a-f]+) status 0x([0-9a-f]+) intc_stat 0x([0-9a-f]+)'
@@ -4882,6 +4888,10 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         if m and int(m.group(1), 16) == word:
             # placed by the field it came in (the vblank starts before it), as its other events
             q_ev.append((field + d, 'write', f'function {m.group(3)} from {m.group(4)} value {m.group(2)}'))
+            continue
+        m = re.search(r'event cdread lsn (\d+) sectors (\d+) frame', l)
+        if m:
+            q_ev.append((field + d, 'read', f'lsn {m.group(1)} sectors {m.group(2)}'))
             continue
         m = re.search(r'\[bench\] ee (di|ei) pc 0x([0-9a-f]+) cycle (\d+)', l)
         if m:
@@ -4935,12 +4945,25 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         fh.writelines(f'port  {f} {t} {x}\n' for f, t, x in q_ev)
     # the game's own steps (a handler added, a cause enabled or disabled outside a handler) paired in order, by kind:
     # the first one that came at another vsync on one side (the game ahead or behind, whatever the counter says)
-    for kind in ('add',):
-        ps = [e for e in p_ev if e[1].startswith(kind + ' ')]
-        qs = [e for e in q_ev if e[1].startswith(kind + ' ')]
-        for a, b in zip(ps, qs):
-            if a[1] != b[1] or a[0] != b[0]:
-                lines.append(f'TIMING: the game\'s step "{a[1]}" at PCSX2\'s vsync {a[0]} ({a[2]}), the port\'s "{b[1]}" '
+    # (29/12, A764: the port's libgraph handler installed natively, without AddIntcHandler) paired by cause and handler
+    def _steps(ev):
+        out = {}
+        for e in ev:
+            h = re.search(r'handler (0x[0-9a-f]+)', e[2])
+            if e[1].startswith('add ') and h:
+                out.setdefault((e[1], h.group(1)), e)
+            r = re.match(r'lsn (\d+) sectors (\d+)', e[2])
+            if e[1] == 'read' and r:
+                n = sum(1 for k in out if k[0] == 'read' and k[1].startswith(f'lsn {r.group(1)} '))
+                out[('read', f'lsn {r.group(1)} #{n}')] = e
+        return out
+    ps_, qs_ = _steps(p_ev), _steps(q_ev)
+    for kind in ('add', 'read'):
+        both = sorted((k for k in ps_ if k in qs_ and k[0].split()[0] == kind), key=lambda k: ps_[k][0])
+        for k in both:
+            a, b = ps_[k], qs_[k]
+            if a[0] != b[0]:
+                lines.append(f'TIMING: the game\'s first {kind} apart, "{k[0]} {k[1]}": at PCSX2\'s vsync {a[0]} ({a[2]}), the port\'s '
                              f'at vsync {b[0]} ({b[2]}): {"the port ahead" if b[0] < a[0] else "the port behind" if b[0] > a[0] else "another step"} by '
                              f'{abs(a[0] - b[0])} vsync(s)')
                 break
