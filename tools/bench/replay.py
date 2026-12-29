@@ -8625,6 +8625,12 @@ def main():
             args.until = c_frame + 2
     args.resync_frames, args.resync_dir = [], ''
     game = bench_game.load(args.game)
+    if getattr(args, 'pcsx2_reference', False) or getattr(args, 'pcsx2_record', False):
+        # (29/12, A736-A738: the reference started the user's own PCSX2, which has none of the bench's calls: every
+        # one refused) PCSX2's own runs always on the bench's PCSX2
+        if not os.path.isfile(probe.BENCH_APPIMAGE):
+            raise SystemExit(f"{probe.BENCH_APPIMAGE} missing (fetch_pcsx2.py)")
+        probe.APPIMAGE = probe.BENCH_APPIMAGE
     if getattr(args, 'pcsx2_reference', False):
         ref_lines = []
         pcsx2_reference(args, game, ref_lines)
