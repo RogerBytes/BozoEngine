@@ -4828,7 +4828,10 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
     saved = list(getattr(args, 'port_env', None) or [])
     args.port_env = saved + [f'PS2X_WRITE_WATCH={word:x}:4', 'PS2X_CYCLE_LOG=1', 'PS2X_EVENT_LOG=cd']
     try:
-        port_run, _ = port_replay_run(args, game, script_path, fieldmap['frame_hi'] + 2, [], f'follow-{args.name}-timing')
+        # (29/12, A762: the pass ended 4 fields before the window's end, the port's frames there shorter than fields)
+        # long enough for the window: its frames up to the difference, and as many more as the window's vsyncs
+        port_run, _ = port_replay_run(args, game, script_path, fieldmap['frame_hi'] + 2 * (v_hi - v_lo) + 10, [],
+                                      f'follow-{args.name}-timing')
     except SystemExit as e:
         lines.append(f'TIMING: the port\'s pass not made ({str(e)[:200]})')
         return
