@@ -4830,7 +4830,7 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
         follow_timing(args, game, script_path, folder, first[0], lines, fieldmap)
 
 
-def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines):
+def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_field=None):
     """(29/12, A768: the port's boot has no BIOS, the counter's first value a poor anchor; the load 0x10e660 -> 0x1503b0
     73.4 M EE cycles in the port, 83.4 M in PCSX2) the game's own steps from its start to the difference, on both
     sides: the handlers it adds (cause and handler) and the disc's reads (sector, its n-th read), each one's EE cycle
@@ -4867,11 +4867,29 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines):
         lines.append('STEPS: PCSX2\'s reads carry no EE cycle (a PCSX2 build before ed0b6a0): not compared')
         return
     p_cyc = unwrap([c for _, c, _ in p_raw])
+    # (29/12, A770: PCSX2's BIOS reads sector 259 and others at its own boot, which the port never makes: paired with
+    # the game's first such read, a drift of 91 fields from the anchor) each sector's reads paired from the last one
+    # before the difference back: the BIOS's extra reads left unpaired at the start
+    def from_end(keys):
+        total, out = {}, []
+        for k in keys:
+            base = k.rsplit(' #', 1)[0] if k.startswith('read ') else k
+            total[base] = total.get(base, 0) + 1
+        seen_ = {}
+        for k in keys:
+            base = k.rsplit(' #', 1)[0] if k.startswith('read ') else k
+            seen_[base] = seen_.get(base, 0) + 1
+            out.append(f'{base} #-{total[base] - seen_[base] + 1}' if k.startswith('read ') else k)
+        return out
     p_steps = {}
-    for (k, _, v), c in zip(p_raw, p_cyc):
+    for k, (_, _, v), c in zip(from_end([k for k, _, _ in p_raw]), p_raw, p_cyc):
         p_steps.setdefault(k, (c, v))
     q_steps, seen = {}, {}
     for l in open(port_log, errors='replace'):
+        # (29/12) the port's steps up to the same moment as PCSX2's (the pairing counts from the last one)
+        m = re.search(r'\[bench\] vsync (\d+) cycle', l)
+        if m and port_until_field is not None and int(m.group(1)) > port_until_field:
+            break
         m = re.search(r'\[bench\] intc (\d+) handler (0x[0-9a-f]+) added cycle (\d+)', l)
         if m:
             q_steps.setdefault(f'add {m.group(1)} {m.group(2)}', int(m.group(3)))
@@ -4885,6 +4903,8 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines):
             n = seen.get(m.group(1), 0)
             seen[m.group(1)] = n + 1
             q_steps.setdefault(f'read {m.group(1)} #{n}', int(m.group(2)))
+    q_keys = list(q_steps)
+    q_steps = dict(zip(from_end(q_keys), (q_steps[k] for k in q_keys)))
     both = sorted((k for k in p_steps if k in q_steps), key=lambda k: p_steps[k][0])
     if len(both) < 2:
         lines.append(f'STEPS: {len(both)} step(s) on both sides: not compared')
@@ -5048,7 +5068,7 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
     p_ev = [e for e in p_ev if v_lo <= e[0] <= v_hi]
     q_ev = [e for e in q_ev if v_lo <= e[0] <= v_hi]
     follow_steps(os.path.join(getattr(args, '_reference_out', ''), 'pcsx2_events.txt'),
-                 os.path.join(port_run, 'port.log'), gap + 2, tdir, lines)
+                 os.path.join(port_run, 'port.log'), gap + 2, tdir, lines, port_until_field=gap + 2 - d)
     with open(os.path.join(tdir, 'timing.txt'), 'w', encoding='utf-8') as fh:
         fh.write(f'# PCSX2\'s vsync (the port\'s field + {d}) event detail; PCSX2 first, then the port\n')
         fh.writelines(f'PCSX2 {f} {t} {x}\n' for f, t, x in p_ev)
@@ -5190,6 +5210,24 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
     lines.append(f'sheets: {made} (PCSX2 left, the port right) in {sheets}')
 
 
+def reduce_events(ev_path, lines):
+    """(29/12, A770: the reference's event log 3.5 GB, the disk's rule) only the lines the bench reads kept: the
+    vsyncs, the disc's reads, the ADX blocks, the SIF's RPC calls, the INTC syscalls and their taking"""
+    if not os.path.isfile(ev_path) or os.path.getsize(ev_path) < 200 * 1024 * 1024:
+        return
+    keep = re.compile(r'frame \d+ (vsync |cdread|adma |intc |syscall 0x1[0-9a-b] )')
+    before = os.path.getsize(ev_path)
+    try:
+        with open(ev_path, errors='replace') as src, open(ev_path + '.part', 'w', encoding='utf-8') as dst:
+            for l in src:
+                if keep.match(l) or (' dma-out sif1 ' in l and ' 8000000a ' in l):
+                    dst.write(l)
+        os.replace(ev_path + '.part', ev_path)
+        lines.append(f'the reference\'s event log reduced: {before / 1e9:.1f} GB to {os.path.getsize(ev_path) / 1e6:.0f} MB')
+    except OSError as e:
+        lines.append(f'the reference\'s event log not reduced ({e})')
+
+
 def pcsx2_reference(args, game, lines, window=None):
     """(29/12, PCSX2 the reference) --pcsx2-reference NAME: the recording made in PCSX2 (records/NAME/pcsx2.p2m2)
     played by the bench's PCSX2, hidden, with the settings it was made with (pcsx2_settings.json), held at each vsync
@@ -5219,6 +5257,7 @@ def pcsx2_reference(args, game, lines, window=None):
     elif os.path.isfile(done) and open(done).read().split('\n')[0] == stamp and \
             int(open(done).read().split('\n')[1] or 0) >= until:
         lines.append(f'the reference of {args.name}: kept ({out})')
+        reduce_events(os.path.join(out, 'pcsx2_events.txt'), lines)  # (29/12) a reference made before the reduction
         print(lines[-1], flush=True)
         return out
     if not window:
@@ -5421,6 +5460,9 @@ def pcsx2_reference(args, game, lines, window=None):
             pine.record_stop()
         except RuntimeError:
             pass
+        # (29/12, A770: the reference's event log 3.5 GB, the disk's rule) only the lines the bench reads kept: the
+        # vsyncs, the disc's reads, the ADX blocks, the SIF's RPC calls, the INTC syscalls and their taking
+        reduce_events(os.path.join(out, 'pcsx2_events.txt'), lines)
         with open(done, 'w', encoding='utf-8') as fh:
             fh.write(f'{stamp}\n{until}\n')
     finally:
