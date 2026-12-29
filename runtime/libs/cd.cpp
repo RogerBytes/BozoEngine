@@ -18,6 +18,7 @@
 namespace bozo::libs
 {
     uint64_t sofdecGridIop(); // (29/12) the ADX driver's block grid (IOP cycles), 0 before its output starts
+    uint64_t cdDriveStartEe(Libraries &l, uint64_t nowEe, uint32_t lbn); // (29/12) PS2X_CD_IOP_MOMENT's drive start, 0 when off
 
     // ---- DiscImage -----------------------------------------------------------------------------------------------
 
@@ -711,33 +712,8 @@ namespace bozo::libs
                     // 11,800 later when one of the ADX driver's blocks (every 393,216 IOP cycles on its grid) lands in
                     // that work (vsync 186 and 218: a block at +4.6k, the driver's thread run at +18k and again at
                     // +58k before the drive: +69.6k and +69.1k); a read called after that work starts at once
-                    static const bool iopMoment = [] { const char *e = std::getenv("PS2X_CD_IOP_MOMENT"); return e && *e == '1'; }();
-                    if (iopMoment && l.dispatcher() && l.dispatcher()->kernel().field())
-                    {
-                        const ee::Kernel &k = l.dispatcher()->kernel();
-                        const uint64_t field = k.field();
-                        uint64_t vb = k.nextVblankStart();
-                        while (vb > nowEe)
-                            vb -= field;
-                        const uint64_t vbIop = vb / 8;
-                        uint64_t work = 57600;
-                        const uint64_t grid = sofdecGridIop();
-                        if (grid)
-                        {
-                            uint64_t b = grid;
-                            if (vbIop > grid)
-                                b = grid + ((vbIop - grid + 393215u) / 393216u) * 393216u;
-                            if (b < vbIop + 50000u)
-                                work += 11800;
-                        }
-                        const uint64_t served = (vbIop + work) * 8;
-                        startEe = served > nowEe + 2000 * 8 ? served : nowEe + 2000 * 8;
-                        static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
-                        if (ev)
-                            std::fprintf(stderr, "[bench] event cdmoment lsn %u call %llu iop after the vblank, the IOP's work %llu%s\n", lbn,
-                                         static_cast<unsigned long long>(nowEe / 8 - vbIop), static_cast<unsigned long long>(work),
-                                         grid ? "" : " (the ADX grid not known yet)");
-                    }
+                    if (const uint64_t at = cdDriveStartEe(l, nowEe, lbn))
+                        startEe = at;
                     const int64_t start = static_cast<int64_t>(startEe / 8);
                     const uint64_t iop = pcsx2Pieces(cd, start, lbn, n, spin);
                     // (25/12, A323 beside A330) the game's next read starts 1.15 frames later in PCSX2 than in the port
@@ -971,6 +947,87 @@ namespace bozo::libs
     }
 
     namespace {
+        // (29/12, bench: PS2X_CD_SEARCH_TIMED=1, with PS2X_CD_PCSX2_EXACT) the IOP's cdvdman answers sceCdSearchFile by
+        // reading the file's directory from the disc: PCSX2 (partie12, vsync 150-156) reads the root's sector 259 for
+        // the game's search before its first read (299615), a seek from 1768005 of 3,686,400 IOP cycles, 5 fields that
+        // the port's instant search skipped (its boot 4 fields ahead of PCSX2's, the THX film's end a field early). The
+        // caller blocked until the sector is read: the directory's sector holding the name, through PCSX2's drive (its
+        // position moved there), started as the drive starts a read (PS2X_CD_IOP_MOMENT).
+        void searchDriveTime(Libraries &l, Guest &g, const std::string &name, const std::string &leaf, uint32_t layer)
+        {
+            static const bool on = [] { const char *e = std::getenv("PS2X_CD_SEARCH_TIMED"); return e && *e == '1'; }();
+            CdState &cd = l.cd;
+            if (!on || !cd.driveTime || layer)
+                return;
+            const auto slash = name.find_last_of("/\\");
+            const std::string parent = slash == std::string::npos ? std::string() : name.substr(0, slash);
+            uint32_t dir = 0, size = 0;
+            const auto upper = [](std::string v) {
+                const size_t ver = v.find(';');
+                if (ver != std::string::npos) v.resize(ver);
+                for (char &c : v) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                return v;
+            };
+            if (parent.empty() || parent == "\\" || parent == "/" || parent.find_first_not_of("\\/") == std::string::npos)
+            {
+                uint8_t pvd[kSectorBytes];
+                if (!discRead(l, 16, 1, pvd))
+                    return;
+                dir = uint32_t(pvd[158]) | uint32_t(pvd[159]) << 8 | uint32_t(pvd[160]) << 16 | uint32_t(pvd[161]) << 24;
+                size = uint32_t(pvd[166]) | uint32_t(pvd[167]) << 8 | uint32_t(pvd[168]) << 16 | uint32_t(pvd[169]) << 24;
+            }
+            else if (!cd.disc.findFile(parent, dir, size, 0))
+                return;
+            const uint32_t count = std::min<uint32_t>((size + kSectorBytes - 1) / kSectorBytes, 64u);
+            uint32_t at = dir;
+            const std::string want = upper(leaf);
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                uint8_t sec[kSectorBytes];
+                if (!discRead(l, dir + i, 1, sec))
+                    return;
+                bool hit = false;
+                for (uint32_t o = 0; o + 33 < kSectorBytes && sec[o];)
+                {
+                    const uint32_t len = sec[o];
+                    if (len < 34 || o + len > kSectorBytes)
+                        break;
+                    if (upper(std::string(reinterpret_cast<const char *>(sec + o + 33), sec[o + 32])) == want)
+                    {
+                        hit = true;
+                        break;
+                    }
+                    o += len;
+                }
+                if (hit)
+                {
+                    at = dir + i;
+                    break;
+                }
+            }
+            // cdvdman keeps the directory sectors it read (its cache, cleared by an IOP reboot, which the port never
+            // makes): a search reads from the directory's first sector not kept to the one holding the name, and a
+            // search answered from kept sectors costs no drive time
+            static std::vector<uint32_t> kept;
+            uint32_t first = dir;
+            while (first <= at && std::find(kept.begin(), kept.end(), first) != kept.end())
+                ++first;
+            if (first > at)
+                return;
+            for (uint32_t k = first; k <= at; ++k)
+                kept.push_back(k);
+            const uint64_t now = l.now(g);
+            const uint64_t moment = cdDriveStartEe(l, now, first);
+            const uint64_t end = pcsx2DriveRead(cd, moment ? moment : now + 54000ull * 8, first, at - first + 1, 0);
+            static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+            if (ev)
+                std::fprintf(stderr, "[bench] event cdsearch %s directory sectors to %u frame %llu fields %.2f\n", name.c_str(), at,
+                             static_cast<unsigned long long>(bozo::g_benchFrame),
+                             l.dispatcher() && l.dispatcher()->kernel().field()
+                                 ? static_cast<double>(end - now) / static_cast<double>(l.dispatcher()->kernel().field()) : 0.0);
+            if (end > now)
+                blockForCycles(l, g, end - now);
+        }
         void searchLayer(Libraries &l, Guest &g, uint32_t layer)
         {
             // sceCdlFILE: sector, byte length, name[16], date[8].
@@ -985,6 +1042,7 @@ namespace bozo::libs
             const auto leaf = name.substr(slash == std::string::npos ? 0 : slash + 1);
             std::memcpy(result + 8, leaf.data(), std::min<size_t>(16, leaf.size()));
             g.write(g.arg(0), result, sizeof(result)); g.ret(1);
+            searchDriveTime(l, g, name, leaf, layer);
         }
         void searchFile(Libraries &l, Guest &g) { searchLayer(l, g, 0); }
         // sceCdLayerSearchFile(file, name, layer).
@@ -1207,6 +1265,40 @@ namespace bozo::libs
     }
 
     uint64_t sofdecGridIop() { return g_sofdecGridIop; }
+
+    uint64_t cdDriveStartEe(Libraries &l, uint64_t nowEe, uint32_t lbn)
+    {
+        uint64_t startEe = 0;
+        static const bool iopMoment = [] { const char *e = std::getenv("PS2X_CD_IOP_MOMENT"); return e && *e == '1'; }();
+        if (iopMoment && l.dispatcher() && l.dispatcher()->kernel().field())
+        {
+            const ee::Kernel &k = l.dispatcher()->kernel();
+            const uint64_t field = k.field();
+            uint64_t vb = k.nextVblankStart();
+            while (vb > nowEe)
+                vb -= field;
+            const uint64_t vbIop = vb / 8;
+            uint64_t work = 57600;
+            const uint64_t grid = sofdecGridIop();
+            if (grid)
+            {
+                uint64_t b = grid;
+                if (vbIop > grid)
+                    b = grid + ((vbIop - grid + 393215u) / 393216u) * 393216u;
+                if (b < vbIop + 50000u)
+                    work += 11800;
+            }
+            const uint64_t served = (vbIop + work) * 8;
+            startEe = served > nowEe + 2000 * 8 ? served : nowEe + 2000 * 8;
+            static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+            if (ev)
+                std::fprintf(stderr, "[bench] event cdmoment lsn %u call %llu iop after the vblank, the IOP's work %llu%s\n", lbn,
+                             static_cast<unsigned long long>(nowEe / 8 - vbIop), static_cast<unsigned long long>(work),
+                             grid ? "" : " (the ADX grid not known yet)");
+        }
+        return startEe;
+    }
+
 
     void sofdecNoteSoundStart(uint64_t eeCycle)
     {
