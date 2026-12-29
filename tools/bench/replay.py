@@ -1154,7 +1154,10 @@ def iop_timing_env(args, game, lines):
         # most of their reads, then each value's median over all the logs' samples
         import collections
         import statistics
-        logs = sorted(glob.glob(os.path.join(game['runs'], '*pcsx2*', 'pcsx2_events.txt')), key=os.path.getmtime, reverse=True)[:20]
+        # (29/12, A767) the references' logs too (reference/NAME/<PCSX2's commit>/)
+        logs = sorted(glob.glob(os.path.join(game['runs'], '*pcsx2*', 'pcsx2_events.txt')) +
+                      glob.glob(os.path.join(game['runs'], 'reference', '*', '*', 'pcsx2_events.txt')),
+                      key=os.path.getmtime, reverse=True)[:20]
         found = [m['_samples'] for m in (measure_iop(log) for log in logs) if m and '_samples' in m]
         sigs = collections.Counter()
         for f in found:
@@ -4454,6 +4457,11 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     game's frame counter, and is compared with the reference counter value by counter value: the screen at each, and
     how many frames each lasted (PCSX2's vsyncs, the port's frames). The first difference is said."""
     out = pcsx2_reference(args, game, lines)
+    # (29/12, A766-A767: under PS2X_PCSX2_LIKE the IOP rules were off, "nothing measured yet": no PCSX2 event log left
+    # to measure them from) the rules' values measured from the references' event logs, once, before the port runs
+    if not getattr(args, '_iop_given', False):
+        args._iop_given = True
+        iop_timing_env(args, game, lines)
     frame_word, scene_word = game['anchors']['frame'], game['anchors']['scene']
     rec = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.name, 'pcsx2.p2m2')
     script, unkeyed = follow_script(rec, os.path.join(out, 'frames.txt'), lines)
@@ -4892,6 +4900,11 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
             # placed by the field it came in (the vblank starts before it), as its other events
             q_ev.append((field + d, 'write', f'function {m.group(3)} from {m.group(4)} value {m.group(2)}'))
             continue
+        # (29/12, A766) cdvdman's search (its directory read, the drive's time it cost)
+        m = re.search(r'event cdsearch (\S+) directory sectors (\d+)-(\d+) frame \d+ fields ([0-9.]+)', l)
+        if m:
+            q_ev.append((field + d, 'search', f'{m.group(1)} sectors {m.group(2)}-{m.group(3)} fields {m.group(4)}'))
+            continue
         m = re.search(r'event cdread lsn (\d+) sectors (\d+) frame', l)
         if m:
             q_ev.append((field + d, 'read', f'lsn {m.group(1)} sectors {m.group(2)}'))
@@ -5099,7 +5112,7 @@ def pcsx2_reference(args, game, lines, window=None):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots'  # (29/12) watched words, PCSX2's states and pictures
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events'  # (29/12) watched words, PCSX2's states and pictures
     done = os.path.join(out, 'done.txt')
     until = int(getattr(args, 'until', 0) or 0) or len(frames)
     reference_out = out
@@ -5170,8 +5183,8 @@ def pcsx2_reference(args, game, lines, window=None):
             # last failure of each kept and said
             try:
                 if step == 0:
-                    if getattr(args, 'events', False):
-                        pine.events(os.path.join(out, 'pcsx2_events.txt'))
+                    # (29/12, A767) always: the disc's reads and the IOP's requests the IOP rules are measured from
+                    pine.events(os.path.join(out, 'pcsx2_events.txt'))
                     step = 1
                 if step == 1:
                     # (29/12, A736: the lockstep set first, PCSX2's CPU thread held at a vsync never ran the play's
@@ -9486,7 +9499,6 @@ def main():
         state_txt = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
         args.skips = load_skips(state_txt)
         prune_runs(game['runs'])  # (29/12) the new circuit's runs cleaned as the old ones
-        iop_timing_env(args, game, ref_lines)  # (29/12, A766) the IOP rules' measured values in the new circuit too
         if getattr(args, 'known_causes', False):
             known_causes(args, game, ref_lines)
         elif getattr(args, 'follow_records', False):
