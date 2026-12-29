@@ -135,6 +135,15 @@ namespace bozo::bench_iop
         g_previousVblank = ee::Kernel::benchVblankHook;
         ee::Kernel::benchVblankHook = &EngineLink::vblankStart;
         ee::Kernel::benchVblankEndHook = &EngineLink::vblankEnd;
+        // the IOP's deadline rebuilt from a save state (the kernel keeps its kind), other kinds left to the libraries
+        {
+            auto previous = d_.kernel().nativeRebuild;
+            d_.kernel().nativeRebuild = [this, previous](uint32_t kind, const std::array<uint32_t, 3> &args) {
+                if (kind == kDeadlineKind)
+                    return run();
+                return previous ? previous(kind, args) : std::function<void(uint64_t)>{};
+            };
+        }
         schedule(0);
     }
 
@@ -157,7 +166,12 @@ namespace bozo::bench_iop
 
     void EngineLink::schedule(uint64_t from)
     {
-        d_.kernel().scheduleNative(kDeadlineKey, from + kStepCycles, [this](uint64_t due) {
+        d_.kernel().scheduleNative(kDeadlineKey, from + kStepCycles, kDeadlineKind, {}, run());
+    }
+
+    std::function<void(uint64_t)> EngineLink::run()
+    {
+        return [this](uint64_t due) {
             if (profile_)
             {
                 const auto t0 = std::chrono::steady_clock::now();
@@ -172,7 +186,20 @@ namespace bozo::bench_iop
                 ++runs_;
             }
             schedule(due);
-        });
+        };
+    }
+
+    state::Section EngineLink::stateSection()
+    {
+        state::Section s;
+        s.name = "bench-iop";
+        s.serialize = [this](state::Archive &a) {
+            iop_->catchUp();
+            iop_->serialize(a);
+        };
+        // a state made without the bench IOP cannot go on with it (the IOP would start from its reset)
+        s.absent = [] { throw state::Error("save state: made without the bench IOP (PS2X_BENCH_IOP)"); };
+        return s;
     }
 
     void EngineLink::vblankStart(uint64_t vblank)

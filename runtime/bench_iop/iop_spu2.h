@@ -24,11 +24,18 @@
 #include <set>
 #include <vector>
 
+namespace bozo::state
+{
+    class Archive;
+}
+
 namespace bozo::bench_iop
 {
     class Spu2
     {
       public:
+        // (bench) its state, both ways (iop_state.cpp)
+        void serialize(state::Archive &a);
         // `irq` raises the IOP's SPU line (I_STAT bit 9).
         Spu2(MemoryBus &bus, Dma &dma, std::function<void()> irq);
 

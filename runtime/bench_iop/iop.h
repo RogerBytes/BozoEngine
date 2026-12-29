@@ -19,6 +19,11 @@
 #include <memory>
 #include <vector>
 
+namespace bozo::state
+{
+    class Archive;
+}
+
 namespace bozo::bench_iop
 {
     // What the bench's IOP needs from the EE's side
@@ -34,6 +39,8 @@ namespace bozo::bench_iop
     class Iop
     {
       public:
+        // (bench) its state, both ways (iop_state.cpp)
+        void serialize(state::Archive &a);
         static constexpr uint32_t kEeCyclesPerIopCycle = 8; // 294.912 MHz / 36.864 MHz
 
         Iop(const std::vector<uint8_t> &bios, EeSide ee);

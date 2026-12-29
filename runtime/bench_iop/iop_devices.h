@@ -17,11 +17,18 @@
 #include <map>
 #include <set>
 
+namespace bozo::state
+{
+    class Archive;
+}
+
 namespace bozo::bench_iop
 {
     class Devices
     {
       public:
+        // (bench) its state, both ways (iop_state.cpp)
+        void serialize(state::Archive &a);
         // The IOP's interrupt lines (I_STAT bits)
         enum Irq : uint32_t
         {

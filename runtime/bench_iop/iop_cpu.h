@@ -7,6 +7,11 @@
 #include <cstdio>
 #include <cstring>
 
+namespace bozo::state
+{
+    class Archive;
+}
+
 namespace bozo::bench_iop
 {
     // The memory and devices the processor sees: physical addresses (the segment bits already removed).
@@ -33,6 +38,8 @@ namespace bozo::bench_iop
     class Cpu
     {
       public:
+        // (bench) its state, both ways (iop_state.cpp)
+        void serialize(state::Archive &a);
         explicit Cpu(Bus &bus) : bus_(bus) { reset(); }
 
         void reset();

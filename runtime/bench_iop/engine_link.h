@@ -8,6 +8,7 @@
 // cd, mc, snd): their natives answer without an IOP.
 #pragma once
 #include "iop.h"
+#include "bozo/state.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -31,6 +32,9 @@ namespace bozo::bench_iop
       public:
         static constexpr uint64_t kStepCycles = 2048;      // the EE cycles between two runs of the IOP
         static constexpr uint32_t kDeadlineKey = 0x8B000000u; // the kernel deadline that runs it
+        static constexpr uint32_t kDeadlineKind = 0x8B10u;    // its kind in a save state (rebuilt by nativeRebuild)
+        // The IOP in the host's save states (FreeHost::stateSections)
+        state::Section stateSection();
 
         // nullptr when PS2X_BENCH_IOP is not set. `dmacStatus` sets the channel's D_STAT bit (the host's DMA state)
         // before its interrupt is raised; `disc` gives the game's disc (asked once, when the IOP is made).
@@ -57,6 +61,7 @@ namespace bozo::bench_iop
 
       private:
         void schedule(uint64_t from);
+        std::function<void(uint64_t)> run(); // the deadline's work: the IOP run up to it, the next one set
         static void vblankStart(uint64_t);
         static void vblankEnd();
 

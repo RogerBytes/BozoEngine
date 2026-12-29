@@ -19,11 +19,18 @@
 #include <string>
 #include <vector>
 
+namespace bozo::state
+{
+    class Archive;
+}
+
 namespace bozo::bench_iop
 {
     class Sio2
     {
       public:
+        // (bench) its state, both ways (iop_state.cpp)
+        void serialize(state::Archive &a);
         // `irq` raises the IOP's SIO2 line (I_STAT bit 17).
         Sio2(MemoryBus &bus, Dma &dma, std::function<void()> irq);
 

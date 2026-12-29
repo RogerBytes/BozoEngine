@@ -133,6 +133,7 @@ add_library(bozo_bench_iop STATIC
   bench_iop/iop_devices.cpp
   bench_iop/iop_dma.cpp
   bench_iop/iop_cdvd.cpp
+  bench_iop/iop_state.cpp
   bench_iop/iop_spu2.cpp
   bench_iop/iop_sio2.cpp
   bench_iop/iop.cpp

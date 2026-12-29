@@ -11,11 +11,18 @@
 #include <set>
 #include <vector>
 
+namespace bozo::state
+{
+    class Archive;
+}
+
 namespace bozo::bench_iop
 {
     class MemoryBus : public Bus
     {
       public:
+        // (bench) its state, both ways (iop_state.cpp)
+        void serialize(state::Archive &a);
         static constexpr uint32_t kRamBytes = 2u * 1024u * 1024u;
         static constexpr uint32_t kRomBase = 0x1FC00000u, kRomBytes = 4u * 1024u * 1024u;
         static constexpr uint32_t kScratchBase = 0x1F800000u, kScratchBytes = 1024u;

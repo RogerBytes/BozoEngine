@@ -528,6 +528,8 @@ namespace bozo::host
         {
             d.benchSyscallHandles = [this](int32_t n) { return benchIop_->handles(n); };
             d.benchSyscall = [this](int32_t n, R5900Context *ctx) { benchIop_->syscall(n, ctx); };
+            // its whole state in the save states (the bench's port states start a tracing near its difference)
+            sections_.add(benchIop_->stateSection());
         }
         if (!opt_.out.empty())
         {

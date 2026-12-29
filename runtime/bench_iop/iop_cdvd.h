@@ -20,6 +20,11 @@
 #include <set>
 #include <vector>
 
+namespace bozo::state
+{
+    class Archive;
+}
+
 namespace bozo::bench_iop
 {
     struct Disc
@@ -38,6 +43,8 @@ namespace bozo::bench_iop
     class Cdvd
     {
       public:
+        // (bench) its state, both ways (iop_state.cpp)
+        void serialize(state::Archive &a);
         // `irq` raises the IOP's CDVD line (I_STAT bit 2).
         Cdvd(MemoryBus &bus, Dma &dma, std::function<void()> irq);
 

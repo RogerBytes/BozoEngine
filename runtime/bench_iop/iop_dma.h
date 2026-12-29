@@ -22,11 +22,18 @@
 #include <set>
 #include <vector>
 
+namespace bozo::state
+{
+    class Archive;
+}
+
 namespace bozo::bench_iop
 {
     class Dma
     {
       public:
+        // (bench) its state, both ways (iop_state.cpp)
+        void serialize(state::Archive &a);
         std::array<uint64_t, 14> finished{}; // (bench) transfers ended per channel, for the timeline
         uint64_t sif1Words = 0, sif1Calls = 0, sif1Loops = 0; // (bench, profile) words the SIF1 channel took, its runs, their turns
         // `raiseIrq` raises the interrupt controller's DMA line (I_STAT bit 3).
