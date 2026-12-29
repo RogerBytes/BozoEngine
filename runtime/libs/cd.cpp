@@ -1041,11 +1041,12 @@ namespace bozo::libs
             {
                 const uint64_t field = l.dispatcher()->kernel().field();
                 uint64_t vb = l.dispatcher()->kernel().nextVblankStart();
-                while (vb > end)
+                // (A719: sector 259 in 644 IOP cycles before the vblank: cdvdman still parsing it when the vblank's
+                // work starts) an answer due within 5,000 IOP cycles before a vblank start or in its first 50,000
+                vb += field;
+                while (vb > end + 5000ull * 8)
                     vb -= field;
-                while (vb + field <= end)
-                    vb += field;
-                if (end - vb < 50000ull * 8)
+                if (end + 5000ull * 8 >= vb && end < vb + 50000ull * 8)
                     end = vb + 50000ull * 8;
             }
             if (end > now)
