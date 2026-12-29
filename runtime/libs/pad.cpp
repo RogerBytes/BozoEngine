@@ -237,7 +237,7 @@ namespace bozo::libs
             PadInputState st;
             const int player = padPlayer(p, s, l.pad.multitap, l.pad.multitapPort);
             if (player >= 0 && l.pad.input)
-                l.pad.input->read(l.framesEnded, player, st);
+                l.pad.input->read(l.pad.scriptKey(l.framesEnded), player, st);
             st.connected = (s == 0 && (p == 0 || p == 1)) || (player >= 0 && st.connected);
             return st;
         }

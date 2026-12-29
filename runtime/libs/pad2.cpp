@@ -34,7 +34,7 @@ namespace bozo::libs
             PadInputState st;
             player = padPlayer(s.port, s.slot, l.pad.multitap, l.pad.multitapPort);
             if (player >= 0 && l.pad.input)
-                l.pad.input->read(l.framesEnded, player, st);
+                l.pad.input->read(l.pad.scriptKey(l.framesEnded), player, st);
             st.connected = (s.slot == 0 && (s.port == 0 || s.port == 1)) || (player >= 0 && st.connected);
             return st;
         }

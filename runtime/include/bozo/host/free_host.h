@@ -273,6 +273,7 @@ namespace bozo::host
         bool writing_ = false;
         std::string endReason_;
         libs::ScriptInput padScript_;
+        void padClockSample(); // (29/12) PS2X_PAD_CLOCK: the game word the pad script follows, read at a frame's end
         state::Sections sections_;
         std::mutex stateMutex_;
         std::string saveTo_, loadFrom_;

@@ -273,6 +273,12 @@ namespace bozo::host
             }
             libs_.pad.input = &padScript_;
         }
+        if (const char *clock = std::getenv("PS2X_PAD_CLOCK"); clock && *clock)
+        {
+            libs_.pad.clockOn = true;
+            libs_.pad.clockAddress = static_cast<uint32_t>(std::strtoul(clock, nullptr, 16)) & 0x1FFFFFCu;
+            std::fprintf(stderr, "[bench] pad script keyed by the game word 0x%08x\n", libs_.pad.clockAddress);
+        }
 
         ElfFile elf;
         if (!elf.load(opt_.elf))
@@ -410,6 +416,16 @@ namespace bozo::host
         if (writing_)
             writer_.close();
         return stats_.frames;
+    }
+
+    void FreeHost::padClockSample()
+    {
+        if (!libs_.pad.clockOn)
+            return;
+        const uint8_t *ram = d_->runtime().memory.ram();
+        uint32_t v = 0;
+        std::memcpy(&v, ram + libs_.pad.clockAddress, 4);
+        libs_.pad.clockKey = v;
     }
 
     void FreeHost::fault(ee::Dispatcher &, R5900Context *ctx, const std::string &what)
@@ -1005,6 +1021,7 @@ namespace bozo::host
         // BOZO_WATCH: the watched bytes that this frame changed, logged.
         diagnostics_->watch(d_->runtime().memory.ram(), stats_.frames);
         libs_.framesEnded = static_cast<uint32_t>(stats_.frames);
+        padClockSample();
         det::frameCounter().store(stats_.frames, std::memory_order_relaxed);
         d_->kernel().frameEnded(); // PS2X_FIELD_PER_FRAME's frame thread
         d_->frameCompleted();
@@ -1343,6 +1360,7 @@ namespace bozo::host
             render::Renderer::instance().noteFrameEnded(stats_.frames); // (29/12) the next picture's frame number
             framesEnded_.store(stats_.frames, std::memory_order_relaxed);
             libs_.framesEnded = static_cast<uint32_t>(stats_.frames);
+            padClockSample();
             det::frameCounter().store(stats_.frames, std::memory_order_relaxed);
             audio_.clear();
             libs_.pad.lastReadNs = 0;

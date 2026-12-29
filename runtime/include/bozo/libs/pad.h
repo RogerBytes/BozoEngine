@@ -142,6 +142,12 @@ namespace bozo::libs
         bool measureLatency = false;
         uint16_t latencyButtons = 0; // player 1's buttons at the last read the latency saw (a new press: one not in them)
         int64_t lastReadNs = 0;
+        // (29/12, the bench: PCSX2's recording followed by the port) PS2X_PAD_CLOCK=ADDRESS (hexadecimal): the pad
+        // script keyed by that game word's value at the end of the frame before (the game's own frame counter), not by
+        // the port's frames ended; the host sets clockKey at each frame's end. Off: framesEnded, as before.
+        bool clockOn = false;
+        uint32_t clockAddress = 0, clockKey = 0;
+        uint32_t scriptKey(uint32_t framesEnded) const { return clockOn ? clockKey : framesEnded; }
 
         struct Port
         {

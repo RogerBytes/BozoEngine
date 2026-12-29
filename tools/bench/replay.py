@@ -4372,6 +4372,98 @@ def end_bench_pcsx2():
     return True
 
 
+def follow_script(rec, frames_txt, lines):
+    """(29/12, the port follows PCSX2) PCSX2's recording as the port's pad script keyed by the game's frame counter
+    (the engine's PS2X_PAD_CLOCK): a button held at the recording's frame k (PCSX2's vsync k) is keyed by the counter's
+    value once frame k-1 ran (frames.txt's line k-1), the port reading it while its own counter had that value at its
+    frame before. A press over vsyncs where the counter did not go up by one each is said (its key not one per vsync:
+    never set by a guess). Returns (script text, the presses that cannot be keyed)."""
+    import p2m2
+    _, held = p2m2.read(rec)
+    counter = {}
+    for line in open(frames_txt, encoding='utf-8'):
+        if line.startswith('#'):
+            continue
+        v, c, _ = line.split()
+        counter[int(v)] = int(c)
+    entries, unkeyed = [], []
+    for start, button, n in p2m2.presses(held):
+        keys = [counter.get(k - 1) for k in range(start, start + n + 1)]
+        if None in keys or any(b != a + 1 for a, b in zip(keys, keys[1:])):
+            unkeyed.append((start, button, n, keys[:4]))
+            continue
+        entries.append((keys[0], button, n))
+    for start, button, n, keys in unkeyed:
+        lines.append(f'press not keyed: {button} at PCSX2 vsync {start} for {n} (the counter then {keys}...)')
+    return ','.join(f'{k}:{b}/{n}' for k, b, n in sorted(entries)), unkeyed
+
+
+def port_follow(args, game, lines):
+    """(29/12) the port plays PCSX2's recording (its reference kept or made: pcsx2_reference), its pads keyed by the
+    game's frame counter, and is compared with the reference counter value by counter value: the screen at each, and
+    how many frames each lasted (PCSX2's vsyncs, the port's frames). The first difference is said."""
+    out = pcsx2_reference(args, game, lines)
+    frame_word, scene_word = game['anchors']['frame'], game['anchors']['scene']
+    rec = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.name, 'pcsx2.p2m2')
+    script, unkeyed = follow_script(rec, os.path.join(out, 'frames.txt'), lines)
+    folder = os.path.join(game['runs'], 'follow', args.name)
+    os.makedirs(folder, exist_ok=True)
+    script_path = os.path.join(folder, 'pad_script.txt')
+    with open(script_path, 'w', encoding='utf-8') as fh:
+        fh.write(script + '\n')
+    ref = []
+    for line in open(os.path.join(out, 'frames.txt'), encoding='utf-8'):
+        if not line.startswith('#'):
+            v, c, sc = line.split()
+            ref.append((int(c), int(sc, 16)))
+    frames = int(getattr(args, 'until', 0) or 0) or len(ref)
+    command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames + 200), '--name',
+               f'follow-{args.name}', '--pad-script', script_path, '--game', game['path'],
+               '--watch', f'{frame_word:x},{scene_word:x}', '--env', f'PS2X_PAD_CLOCK={frame_word:x}']
+    if not GAME_RAND:
+        command.append('--native-rand')
+    if getattr(args, 'skips', None):
+        command += ['--skip', ','.join(f'{a:x}' for a, _ in args.skips)]
+    for item in getattr(args, 'port_env', None) or []:
+        command += ['--env', item]
+    started = time.monotonic()
+    res = subprocess.run(command, capture_output=True, text=True)
+    run = next((l.split('the run:', 1)[1].strip() for l in res.stdout.splitlines() if 'the run:' in l), None)
+    if res.returncode != 0 or not run:
+        raise SystemExit(f'the port did not run:\n{res.stdout[-3000:]}\n{res.stderr[-3000:]}')
+    port = []
+    pat = re.compile(r'\[bench\] frame (\d+) watch 0x([0-9a-f]+)=0x([0-9a-f]+) 0x([0-9a-f]+)=0x([0-9a-f]+)')
+    for line in open(os.path.join(run, 'port.log'), encoding='utf-8', errors='replace'):
+        m = pat.search(line)
+        if m:
+            vals = {int(m.group(2), 16): int(m.group(3), 16), int(m.group(4), 16): int(m.group(5), 16)}
+            port.append((vals.get(frame_word, 0), vals.get(scene_word, 0)))
+    lines.append(f'the port followed {args.name}: {len(port)} frames in {time.monotonic() - started:.0f} s ({run}); '
+                 f'{len(script.split(",")) if script else 0} presses keyed, {len(unkeyed)} not')
+
+    def runs(seq):
+        # [(counter, screen at its first frame, frames it lasted)], in order
+        out_ = []
+        for c, sc in seq:
+            if out_ and out_[-1][0] == c:
+                out_[-1][2] += 1
+            else:
+                out_.append([c, sc, 1])
+        return out_
+    a, b = runs(ref[:frames]), runs(port)
+    v = p_ = 0
+    for i, (x, y) in enumerate(zip(a, b)):
+        if x[0] != y[0] or x[1] != y[1] or (x[2] != y[2] and i + 1 < min(len(a), len(b))):
+            lines.append(f'FIRST DIFFERENCE at PCSX2 vsync {v} / port frame {p_}: PCSX2 counter {x[0]} screen {x[1]:x} '
+                         f'for {x[2]} vsyncs, the port counter {y[0]} screen {y[1]:x} for {y[2]} frames')
+            break
+        v += x[2]
+        p_ += y[2]
+    else:
+        lines.append(f'the same over {min(len(a), len(b))} counter values ({v} vsyncs)')
+    return run
+
+
 def pcsx2_reference(args, game, lines):
     """(29/12, PCSX2 the reference) --pcsx2-reference NAME: the recording made in PCSX2 (records/NAME/pcsx2.p2m2)
     played by the bench's PCSX2, hidden, with the settings it was made with (pcsx2_settings.json), held at each vsync
@@ -8204,6 +8296,9 @@ def main():
                         help="(29/12, PCSX2 the reference) record NAME in the bench's PCSX2 instead: shown with its "
                              "sound, the comparisons' settings, its own input recording from power-on into "
                              "games/<game>/records/NAME/pcsx2.p2m2, ended when PCSX2 is closed")
+    parser.add_argument('--port-follow', action='store_true',
+                        help="(29/12) the port plays NAME's PCSX2 recording (its reference kept or made first), its "
+                             "pads keyed by the game's frame counter, compared counter value by counter value")
     parser.add_argument('--pcsx2-reference', action='store_true',
                         help="(29/12) NAME's recording made in PCSX2 played by the bench's PCSX2 as the reference "
                              "(frames.txt: each vsync's game frame and screen; --events; --until VSYNCS), kept in "
@@ -8655,15 +8750,22 @@ def main():
             args.until = c_frame + 2
     args.resync_frames, args.resync_dir = [], ''
     game = bench_game.load(args.game)
-    if getattr(args, 'pcsx2_reference', False) or getattr(args, 'pcsx2_record', False):
+    if getattr(args, 'pcsx2_reference', False) or getattr(args, 'pcsx2_record', False) or \
+            getattr(args, 'port_follow', False):
         # (29/12, A736-A738: the reference started the user's own PCSX2, which has none of the bench's calls: every
         # one refused) PCSX2's own runs always on the bench's PCSX2
         if not os.path.isfile(probe.BENCH_APPIMAGE):
             raise SystemExit(f"{probe.BENCH_APPIMAGE} missing (fetch_pcsx2.py)")
         probe.APPIMAGE = probe.BENCH_APPIMAGE
-    if getattr(args, 'pcsx2_reference', False):
+    if getattr(args, 'pcsx2_reference', False) or getattr(args, 'port_follow', False):
         ref_lines = []
-        pcsx2_reference(args, game, ref_lines)
+        state_txt = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+        args.skips = load_skips(state_txt)
+        if getattr(args, 'port_follow', False):
+            port_follow(args, game, ref_lines)
+        else:
+            pcsx2_reference(args, game, ref_lines)
+        print('\n'.join(ref_lines), flush=True)
         return
     if getattr(args, 'pcsx2_record', False):
         # (29/12) a recording made in PCSX2: nothing of the port run, the comparisons' PCSX2 settings only
