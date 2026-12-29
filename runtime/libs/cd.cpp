@@ -730,6 +730,16 @@ namespace bozo::libs
                 {
                     const uint64_t field = l.dispatcher()->kernel().field();
                     const uint64_t ahead = cd.readEnd > l.now(g) ? cd.readEnd - l.now(g) : 0;
+                    // (29/12) the drive's start in IOP cycles after the vblank start before it, beside PCSX2's
+                    // ("cdread ... iop C" less its "vsync iop V"): the moment's cause the bench reads by itself
+                    const uint64_t drive = cd.driveStart ? cd.driveStart : l.now(g);
+                    uint64_t vb = l.dispatcher()->kernel().nextVblankStart();
+                    while (field && vb > drive)
+                        vb -= field;
+                    while (field && vb + field <= drive)
+                        vb += field;
+                    std::fprintf(stderr, "[bench] event cdreadat lsn %u after-vblank %llu iop\n", lbn,
+                                 static_cast<unsigned long long>(drive >= vb ? (drive - vb) / 8 : 0));
                     std::fprintf(stderr, "[bench] event cdreadend lsn %u sectors %u frame %llu fields %.2f ee %llu end %llu drive %llu\n", lbn, n,
                                  static_cast<unsigned long long>(bozo::g_benchFrame),
                                  field ? static_cast<double>(ahead) / static_cast<double>(field) : 0.0,

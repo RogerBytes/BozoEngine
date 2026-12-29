@@ -1053,6 +1053,44 @@ def events_beside(args, game, script_path, lines):
         gap = d
     if shown == 0:
         lines.append('    every paired disc read at the same distance: no load came at another time')
+    # (29/12) the moment's cause, by itself: each read's drive start in IOP cycles after the vblank start before it,
+    # both sides (PCSX2: "cdread ... iop C" less its last "vsync iop V"; the port: "cdreadat ... after-vblank A"),
+    # paired in order by sector; the reads whose drive started in another part of the field than PCSX2's (more than
+    # 4,000 IOP cycles apart: the IOP's work after the vblank, the sound's blocks, the request's reply), first ones
+    try:
+        p_at, last_v = [], None
+        for l in open(path, errors='replace'):
+            m = re.match(r'frame (\d+) vsync iop (\d+)', l)
+            if m:
+                last_v = int(m.group(2))
+                continue
+            m = re.match(r'frame (\d+) cdread lsn (\d+) sectors \d+ iop (\d+)', l)
+            if m and last_v is not None:
+                p_at.append((int(m.group(2)), int(m.group(1)), (int(m.group(3)) - last_v) & 0xffffffff))
+        q_at = [(int(m.group(1)), int(m.group(2))) for m in
+                (re.search(r'event cdreadat lsn (\d+) after-vblank (\d+) iop', l)
+                 for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
+        j, apart, rows = 0, 0, []
+        for lsn, qa in q_at:
+            k = next((i for i in range(j, min(len(p_at), j + 64)) if p_at[i][0] == lsn), None)
+            if k is None:
+                continue
+            j = k + 1
+            pa = p_at[k][2]
+            rows.append(f'{lsn} {p_at[k][1]} {pa} {qa}')
+            if abs(pa - qa) > 4000:
+                apart += 1
+                if apart <= 8:
+                    lines.append(f'    MOMENT: disc read of sector {lsn} (PCSX2\'s vsync {p_at[k][1]}): the drive started '
+                                 f'{pa} IOP cycles after the vblank in PCSX2, {qa} in the port ({qa - pa:+d})')
+        with open(os.path.join(run_e, 'cdread_moments.txt'), 'w', encoding='utf-8') as fh:
+            fh.write('sector pcsx2_vsync pcsx2_after_vblank port_after_vblank (IOP cycles)\n')
+            fh.writelines(r + '\n' for r in rows)
+        lines.append(f'EVENTS: the drive\'s start after the vblank: {len(rows)} reads paired, {apart} more than 4,000 IOP '
+                     f'cycles apart (all in {os.path.join(run_e, "cdread_moments.txt")})' if q_at else
+                     'EVENTS: the port\'s drive starts not logged (an engine without "cdreadat")')
+    except OSError as e:
+        lines.append(f'EVENTS: the drive starts not compared ({e})')
     # (20/12, A1e) the requests to the IOP (RPC calls: sounds, files, the pad, the card) the same way, by function
     # number and send size: PCSX2's SIF1 transfers whose command is an RPC call (0x8000000a), the port's calls
     p_rpc = []
