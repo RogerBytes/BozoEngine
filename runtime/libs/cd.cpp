@@ -17,6 +17,8 @@
 
 namespace bozo::libs
 {
+    uint64_t sofdecGridIop(); // (29/12) the ADX driver's block grid (IOP cycles), 0 before its output starts
+
     // ---- DiscImage -----------------------------------------------------------------------------------------------
 
     namespace
@@ -703,6 +705,39 @@ namespace bozo::libs
                     // (A323) the game's driver hands a read of more than 64 sectors to the drive in pieces: the first up
                     // to the next multiple of 16, then 64 at a time; the next piece asked for about 12,964 IOP cycles
                     // after the one before ends (its most common gap over 517 pieces)
+                    // (29/12, A702-A703: PCSX2's IOP sampled by module between each vblank and its drive's start)
+                    // PS2X_CD_IOP_MOMENT=1: the IOP serves the read when its vblank work is done (padman, sio2man,
+                    // NU_SOUND, the SIF: the drive at 57,600 IOP cycles after the vblank start, 57.3k-58.7k seen), or
+                    // 11,800 later when one of the ADX driver's blocks (every 393,216 IOP cycles on its grid) lands in
+                    // that work (vsync 186 and 218: a block at +4.6k, the driver's thread run at +18k and again at
+                    // +58k before the drive: +69.6k and +69.1k); a read called after that work starts at once
+                    static const bool iopMoment = [] { const char *e = std::getenv("PS2X_CD_IOP_MOMENT"); return e && *e == '1'; }();
+                    if (iopMoment && l.dispatcher() && l.dispatcher()->kernel().field())
+                    {
+                        const ee::Kernel &k = l.dispatcher()->kernel();
+                        const uint64_t field = k.field();
+                        uint64_t vb = k.nextVblankStart();
+                        while (vb > nowEe)
+                            vb -= field;
+                        const uint64_t vbIop = vb / 8;
+                        uint64_t work = 57600;
+                        const uint64_t grid = sofdecGridIop();
+                        if (grid)
+                        {
+                            uint64_t b = grid;
+                            if (vbIop > grid)
+                                b = grid + ((vbIop - grid + 393215u) / 393216u) * 393216u;
+                            if (b < vbIop + 50000u)
+                                work += 11800;
+                        }
+                        const uint64_t served = (vbIop + work) * 8;
+                        startEe = served > nowEe + 2000 * 8 ? served : nowEe + 2000 * 8;
+                        static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+                        if (ev)
+                            std::fprintf(stderr, "[bench] event cdmoment lsn %u call %llu iop after the vblank, the IOP's work %llu%s\n", lbn,
+                                         static_cast<unsigned long long>(nowEe / 8 - vbIop), static_cast<unsigned long long>(work),
+                                         grid ? "" : " (the ADX grid not known yet)");
+                    }
                     const int64_t start = static_cast<int64_t>(startEe / 8);
                     const uint64_t iop = pcsx2Pieces(cd, start, lbn, n, spin);
                     // (25/12, A323 beside A330) the game's next read starts 1.15 frames later in PCSX2 than in the port
@@ -1170,6 +1205,8 @@ namespace bozo::libs
     {
         uint64_t g_sofdecGridIop = 0; // a block's start (IOP cycles); 0 until the driver's output starts
     }
+
+    uint64_t sofdecGridIop() { return g_sofdecGridIop; }
 
     void sofdecNoteSoundStart(uint64_t eeCycle)
     {
