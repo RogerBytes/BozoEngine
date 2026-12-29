@@ -4718,6 +4718,9 @@ def known_causes(args, game, lines):
             asked = list(getattr(args, 'port_env', None) or [])
             if any(e.split('=', 1)[0] in keys for e in asked):
                 env_, how = [e for e in asked if e.split('=', 1)[0] not in keys], 'without'
+            elif 'PS2X_PCSX2_LIKE=1' in asked:
+                # (29/12) the rules all on by PS2X_PCSX2_LIKE: this one turned off (=0, the engine keeps it off)
+                env_, how = asked + [f'{k}=0' for k in sorted(keys)], 'without'
             else:
                 env_, how = asked + settings.split(), 'with'
             out_.append(f'({how} {settings})')

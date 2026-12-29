@@ -199,6 +199,36 @@ namespace bozo::host
         }
     };
 
+    namespace
+    {
+        // (29/12, the bench) PS2X_PCSX2_LIKE=1: every rule of the engine that imitates PCSX2 on at once, each one still
+        // set apart when given (=0 turns one off: the bench's known causes). Off, the game keeps its own speed-ups
+        // (loads at the PC's pace, native libraries): nothing here runs. A new rule is added to this list when made.
+        void applyPcsx2Like()
+        {
+            const char *on = std::getenv("PS2X_PCSX2_LIKE");
+            if (!on || *on != '1')
+                return;
+            static const char *const kRules[] = {
+                "PS2X_CD_TIMED",         "PS2X_CD_PCSX2_EXACT",  "PS2X_PAD_PCSX2",        "PS2X_PS2_IDS",
+                "PS2X_SOFDEC_PREP",      "PS2X_SYNCV_AT_VBLANK", "PS2X_CD_IOP_MOMENT",    "PS2X_CD_SEARCH_TIMED",
+                "PS2X_CD_MODULE_TIMED",  "PS2X_IOP_RPC_TIMED",   "PS2X_LIBSD_DMA_TIMED"};
+            for (const char *rule : kRules)
+            {
+                if (std::getenv(rule))
+                    continue;
+#ifdef _WIN32
+                _putenv_s(rule, "1");
+#else
+                setenv(rule, "1", 0);
+#endif
+            }
+            std::fprintf(stderr, "[bench] PS2X_PCSX2_LIKE: the rules that imitate PCSX2 on\n");
+        }
+        // at the program's start, before main: every rule's first read (the kernel's, the libraries') comes after
+        [[maybe_unused]] const bool s_pcsx2Like = (applyPcsx2Like(), true);
+    }
+
     FreeHost::FreeHost(const FreeOptions &options) : diagnostics_(std::make_unique<Diagnostics>()), opt_(options)
     {
         libs_.pad.measureLatency = Diagnostics::interval("BOZO_LATENCY") != 0;

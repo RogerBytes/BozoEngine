@@ -158,13 +158,10 @@ def rest_frame(folder, label, start):
 # The replay's port settings (the bench's queue lines: --port-env), a recording made with them (--record).
 RECORD_BENCH_ENV = {
     'SC3_NO_LOGO_SKIP': '1',
-    'PS2X_CD_TIMED': '1',
-    'PS2X_CD_PCSX2_EXACT': '1',
     'PS2X_NO_NATIVE': 'libc,libm',
     'PS2X_CD_RPC_S': '426000',
-    'PS2X_PAD_PCSX2': '1',
-    'PS2X_PS2_IDS': '1',
-    'PS2X_SOFDEC_PREP': '1',  # (27/12) the films' preparation as Sofdec's in PCSX2 (engine cd.cpp, the port's player)
+    # (29/12) every rule of the engine that imitates PCSX2 at once (the engine's own list: free_host.cpp)
+    'PS2X_PCSX2_LIKE': '1',
 }
 SILENT_SINK = 'bozo_bench_silent'
 
