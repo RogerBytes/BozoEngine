@@ -1023,7 +1023,7 @@ namespace bozo::libs
             const uint64_t end = pcsx2DriveRead(cd, moment ? moment : now + 54000ull * 8, first, at - first + 1, 1);
             static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
             if (ev) // (29/12, the bench's steps) the directory's read, as PCSX2's "cdread" lines, in EE cycles
-                std::fprintf(stderr, "[bench] event cdpiece lsn %u sectors %u ee %llu\n", first, at - first + 1,
+                std::fprintf(stderr, "[bench] event cdpiece lsn %u sectors %u ee %llu dir\n", first, at - first + 1,
                              static_cast<unsigned long long>(moment ? moment : now + 54000ull * 8));
             if (ev)
                 std::fprintf(stderr, "[bench] event cdsearch %s directory sectors %u-%u frame %llu fields %.2f\n", name.c_str(), first, at,
@@ -1337,6 +1337,27 @@ namespace bozo::libs
             at = pcsx2DriveRead(l.cd, at, lbn + done, piece, 1);
             done += piece;
         }
+        // (29/12, A771: the boot's modules 13.6 M EE cycles quicker in the port, the time between two modules) the
+        // IOP's start of the module (its start routine, run in PCSX2, natively at once in the port), measured by the
+        // bench on PCSX2's events by the module's first sector: PS2X_CD_MODULE_START "sector:EE cycles,..."
+        static const std::vector<std::pair<uint32_t, uint64_t>> starts = [] {
+            std::vector<std::pair<uint32_t, uint64_t>> v;
+            const char *e = std::getenv("PS2X_CD_MODULE_START");
+            for (const char *c = e; c && *c;)
+            {
+                char *end = nullptr;
+                const unsigned long sector = std::strtoul(c, &end, 10);
+                if (!end || *end != ':')
+                    break;
+                const unsigned long long cycles = std::strtoull(end + 1, &end, 10);
+                v.emplace_back(static_cast<uint32_t>(sector), static_cast<uint64_t>(cycles));
+                c = end && *end == ',' ? end + 1 : nullptr;
+            }
+            return v;
+        }();
+        for (const auto &[sector, cycles] : starts)
+            if (sector == lbn)
+                at += cycles;
         static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
         if (ev)
             std::fprintf(stderr, "[bench] event cdmodule %s sectors %u-%u frame %llu ee %llu end %llu\n", path.c_str(), lbn, lbn + sectors - 1,

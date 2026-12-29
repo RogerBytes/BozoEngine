@@ -1132,6 +1132,47 @@ def measure_iop(path):
     return out
 
 
+def measure_module_start(path):
+    """(29/12, A771) the IOP's module loader in PCSX2's event log (the boot, before the game's first own read): a file
+    read in pieces (each read the sectors after the one before), then the next file's first read. A module's start =
+    the next read's command less its last piece's end (its "cdreaddone", turned to EE cycles by the vsync before it,
+    8 EE cycles an IOP cycle): what the IOP spent starting it before the loader's next read. By the module's first
+    sector; None when nothing to measure."""
+    reads, dones, vs = [], {}, []
+    try:
+        for l in open(path, errors='replace'):
+            m = re.match(r'frame (\d+) vsync iop (\d+) ee (\d+)', l)
+            if m:
+                vs.append((int(m.group(2)), int(m.group(3))))
+                continue
+            m = re.match(r'frame (\d+) cdread lsn (\d+) sectors (\d+) iop (\d+) ee (\d+)', l)
+            if m:
+                reads.append((int(m.group(2)), int(m.group(3)), int(m.group(5))))
+                if len(reads) > 400:
+                    break
+                continue
+            m = re.match(r'frame (\d+) cdreaddone lsn (\d+) iop (\d+)', l)
+            if m and vs:
+                iop = int(m.group(3))
+                v_iop, v_ee = vs[-1]
+                dones[len(reads) - 1] = v_ee + ((iop - v_iop) & 0xffffffff) * 8
+    except OSError:
+        return None
+    table = {}
+    k = 0
+    while k < len(reads):
+        first = k
+        while k + 1 < len(reads) and reads[k + 1][0] == reads[k][0] + reads[k][1]:
+            k += 1
+        # a module: read in more than one piece (the game's single reads are not the loader's)
+        if k > first and k + 1 < len(reads) and k in dones:
+            gap = reads[k + 1][2] - dones[k]
+            if 0 < gap < 1 << 31:
+                table.setdefault(reads[first][0], gap)
+        k += 1
+    return table or None
+
+
 def iop_timing_env(args, game, lines):
     """(29/12) the IOP rules' values (PS2X_CD_IOP_*, PS2X_CD_MODULE_*) given to the port, measured, never set by hand:
     the bench's own file (runs/<game>/iop_timing.txt) when it is there, else measured from the newest PCSX2 event log
@@ -1147,9 +1188,9 @@ def iop_timing_env(args, game, lines):
     if os.path.isfile(path):
         for line in open(path, encoding='utf-8'):
             k, _, v = line.strip().partition('=')
-            if k.startswith('PS2X_') and v.isdigit():
+            if k.startswith('PS2X_') and (v.isdigit() or re.fullmatch(r'\d+:\d+(,\d+:\d+)*', v)):
                 values[k] = v
-    if not values or len(values) < 5:
+    if not values or len([k for k in values if k != 'PS2X_CD_MODULE_START']) < 5:
         # every PCSX2 event log of the game's runs (newest first, 20 at most) pooled: the read call that comes before
         # most of their reads, then each value's median over all the logs' samples
         import collections
@@ -1188,6 +1229,17 @@ def iop_timing_env(args, game, lines):
                          f'size {sig[1]}; {len(pool["base"])} reads after the vblank, {len(pool["delayed"])} with an ADX '
                          f'block, {len(pool["free"])} called when free, {len(pool["pieces"])} pieces\n')
                 fh.writelines(f'{k}={v}\n' for k, v in values.items())
+    # (29/12, A771: the boot's modules loaded 13.6 M EE cycles quicker in the port, the gaps between two modules: the
+    # IOP running each module's start in PCSX2, natively at once in the port) each module's start measured on the
+    # references' logs, in EE cycles, by its first sector (PS2X_CD_MODULE_START), never set by hand
+    if 'PS2X_CD_MODULE_START' not in values:
+        refs = sorted(glob.glob(os.path.join(game['runs'], 'reference', '*', '*', 'pcsx2_events.txt')),
+                      key=os.path.getmtime, reverse=True)
+        table = measure_module_start(refs[0]) if refs else None
+        if table:
+            values['PS2X_CD_MODULE_START'] = ','.join(f'{k}:{v}' for k, v in sorted(table.items()))
+            with open(path, 'a', encoding='utf-8') as fh:
+                fh.write(f'PS2X_CD_MODULE_START={values["PS2X_CD_MODULE_START"]}\n')
     given = [k for k in values if not any(e.startswith(k + '=') for e in env)]
     args.port_env = env + [f'{k}={values[k]}' for k in given]
     lines.append('the IOP\'s timing (measured, ' + path + '): ' + (', '.join(f'{k}={values[k]}' for k in sorted(values))
@@ -4884,7 +4936,7 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
     p_steps = {}
     for k, (_, _, v), c in zip(from_end([k for k, _, _ in p_raw]), p_raw, p_cyc):
         p_steps.setdefault(k, (c, v))
-    q_steps, seen = {}, {}
+    q_steps, seen, dirs = {}, {}, set()
     for l in open(port_log, errors='replace'):
         # (29/12) the port's steps up to the same moment as PCSX2's (the pairing counts from the last one)
         m = re.search(r'\[bench\] vsync (\d+) cycle', l)
@@ -4903,9 +4955,19 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
             n = seen.get(m.group(1), 0)
             seen[m.group(1)] = n + 1
             q_steps.setdefault(f'read {m.group(1)} #{n}', int(m.group(2)))
+            if l.rstrip().endswith(' dir'):
+                dirs.add(f'read {m.group(1)}')
     q_keys = list(q_steps)
     q_steps = dict(zip(from_end(q_keys), (q_steps[k] for k in q_keys)))
     both = sorted((k for k in p_steps if k in q_steps), key=lambda k: p_steps[k][0])
+    # (29/12, A771: the root's sector 259 read by PCSX2's BIOS at vsync 12, by the port's first search) cdvdman's
+    # directory reads hang on its cache, whose state at the game's start differs by construction (the BIOS's own reads):
+    # said apart (rule 6), never the anchor
+    apart = [k for k in both if k.rsplit(' #', 1)[0] in dirs]
+    both = [k for k in both if k.rsplit(' #', 1)[0] not in dirs]
+    if apart:
+        lines.append(f'STEPS: {len(apart)} directory read(s) apart (cdvdman\'s cache, by construction): '
+                     + ', '.join(f'{k} (PCSX2 vsync {p_steps[k][1]})' for k in apart[:6]))
     if len(both) < 2:
         lines.append(f'STEPS: {len(both)} step(s) on both sides: not compared')
         return
