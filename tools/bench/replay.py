@@ -1142,6 +1142,10 @@ def measure_loader_gap(path, piece):
     reads, gaps, last_done = [], [], None
     try:
         for l in open(path, errors='replace'):
+            # (A777: the first 400 reads ended in the BIOS's, before the game's loader) the boot's first 600 vsyncs
+            f_ = re.match(r'frame (\d+) ', l)
+            if f_ and int(f_.group(1)) > 600:
+                break
             m = re.match(r'frame \d+ cdread lsn (\d+) sectors (\d+) iop (\d+)', l)
             if m:
                 lsn, n, iop = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -1149,8 +1153,6 @@ def measure_loader_gap(path, piece):
                     gaps.append((iop - last_done) & 0xffffffff)
                 reads.append((lsn, n))
                 last_done = None
-                if len(reads) > 400:
-                    break
                 continue
             m = re.match(r'frame \d+ cdreaddone lsn \d+ iop (\d+)', l)
             if m:
@@ -1176,9 +1178,9 @@ def measure_module_start(path, piece=0):
                 continue
             m = re.match(r'frame (\d+) cdread lsn (\d+) sectors (\d+) iop (\d+) ee (\d+)', l)
             if m:
-                reads.append((int(m.group(2)), int(m.group(3)), int(m.group(5))))
-                if len(reads) > 400:
+                if int(m.group(1)) > 600:  # (A777) the boot's first 600 vsyncs, not the first 400 reads
                     break
+                reads.append((int(m.group(2)), int(m.group(3)), int(m.group(5))))
                 continue
             m = re.match(r'frame (\d+) cdreaddone lsn (\d+) iop (\d+)', l)
             if m and vs:
@@ -1277,7 +1279,7 @@ def iop_timing_env(args, game, lines):
     # IOP running each module's start in PCSX2, natively at once in the port) each module's start measured on the
     # references' logs, in EE cycles, by its first sector (PS2X_CD_MODULE_START), never set by hand
     # (A772: a value kept in the file outlives a fix of its measure) measured again at each run, from the newest
-    # reference (its first 400 reads: under a second), never kept in iop_timing.txt
+    # reference (its first 600 vsyncs), never kept in iop_timing.txt
     values.pop('PS2X_CD_MODULE_START', None)
     # (29/12, A776: the loader's gap between two pieces of a file 15,600-16,300 IOP cycles in the boot, against the
     # 12,964 of the pooled measure, which mixed other reads: the port's read-ahead a sector short at each piece) the
