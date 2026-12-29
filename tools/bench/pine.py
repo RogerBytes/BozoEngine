@@ -20,6 +20,7 @@ BENCH_WATCH, BENCH_WATCH_CLEAR, BENCH_WATCH_PC, BENCH_WATCH_READ = 0x2C, 0x2D, 0
 BENCH_PAD, BENCH_SNAPSHOT = 0x26, 0x27
 BENCH_LOCKSTEP, BENCH_STEP, BENCH_HELD = 0x30, 0x31, 0x32
 BENCH_TRACE, BENCH_TRACE_CLEAR, BENCH_EVENTS = 0x33, 0x34, 0x35
+BENCH_RECORD_NEW, BENCH_RECORD_PLAY, BENCH_RECORD_STOP = 0x37, 0x38, 0x39  # (29/12) PCSX2's input recording
 DEFAULT_SLOT = 28011
 STATUS_NAMES = {0: 'running', 1: 'paused', 2: 'shutdown'}
 
@@ -116,6 +117,20 @@ class Pine:
         """The bench's events (disc reads, DMA into EE RAM) by frame to path; '' ends them."""
         data = os.path.abspath(path).encode() if path else b''
         self._call(BENCH_EVENTS, struct.pack('<I', len(data)) + data)
+
+    def record_new(self, path):
+        """(29/12) PCSX2's input recording from power-on into path (.p2m2): the VM reset, each frame's pads written."""
+        data = os.path.abspath(path).encode()
+        self._call(BENCH_RECORD_NEW, struct.pack('<I', len(data)) + data)
+
+    def record_play(self, path):
+        """(29/12) PCSX2's input recording path played from power-on (the VM reset, its pads replayed frame by frame)."""
+        data = os.path.abspath(path).encode()
+        self._call(BENCH_RECORD_PLAY, struct.pack('<I', len(data)) + data)
+
+    def record_stop(self):
+        """(29/12) the input recording stopped (its file closed)."""
+        self._call(BENCH_RECORD_STOP)
 
     def trace_clear(self):
         self._call(BENCH_TRACE_CLEAR)
