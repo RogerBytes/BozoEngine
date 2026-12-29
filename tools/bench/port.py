@@ -547,6 +547,32 @@ def current_build(game, game_dir, quiet=False):
     import fcntl
     lock = open(os.path.join(HERE, 'queue', '.build.lock'), 'w')
     fcntl.flock(lock, fcntl.LOCK_EX)
+    def only_tools(url, old, new):
+        # (29/12, A737: each push of the bench's own tools, in the engine's repository, built the game again) the
+        # commits between the built one and the last touching nothing but tools/ (not part of the game): current.
+        # Asked of GitHub's compare; any doubt (not GitHub, no answer, too many files) builds again.
+        import json, re, urllib.request
+        m = re.match(r'https://github\.com/([^/]+)/([^/]+?)(?:\.git)?$', url)
+        if not m:
+            return False
+        cache = os.path.join(HERE, 'queue', '.tools_only.txt')
+        line = f'{m.group(1)}/{m.group(2)} {old} {new}'
+        if os.path.isfile(cache) and line in open(cache).read().splitlines():
+            return True
+        try:
+            with urllib.request.urlopen(f'https://api.github.com/repos/{m.group(1)}/{m.group(2)}/compare/{old}...{new}',
+                                        timeout=30) as r:
+                data = json.load(r)
+        except Exception:
+            return False
+        files = [f.get('filename', '') for f in data.get('files') or []]
+        if data.get('status') != 'ahead' or not files or len(files) >= 300 or \
+                any(not f.startswith('tools/') for f in files):
+            return False
+        with open(cache, 'a') as fh:
+            fh.write(line + '\n')
+        return True
+
     def behind():
         built = {}
         path = os.path.join(game_dir, 'built_from.ini')
@@ -559,6 +585,8 @@ def current_build(game, game_dir, quiet=False):
             url, branch, key = source.split()
             out = subprocess.run(['git', 'ls-remote', url, f'refs/heads/{branch}'], stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL, universal_newlines=True, timeout=60).stdout.split()
+            if out and built.get(key) and built.get(key) != out[0] and only_tools(url, built[key], out[0]):
+                continue
             if out and built.get(key) != out[0]:
                 late.append(f'{url} {branch}: built {built.get(key) or "(none)"[:12]}, last {out[0][:12]}')
         return late

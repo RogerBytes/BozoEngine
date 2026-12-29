@@ -4442,18 +4442,31 @@ def pcsx2_reference(args, game, lines):
     try:
         pine = Pine(timeout=60.0)
         deadline = time.monotonic() + 120
+        step, errors = 0, {}
         while True:
+            # (29/12, A736/A737: "never answered", not a word of which call) each call once done not asked again, the
+            # last failure of each kept and said
             try:
-                if getattr(args, 'events', False):
-                    pine.events(os.path.join(out, 'pcsx2_events.txt'))
-                # (29/12, A736: the lockstep set first, PCSX2's CPU thread held at a vsync never ran the play's reset
-                # (asked on that thread): every try timed out) the recording played first, the lockstep at once after
-                pine.record_play(rec)
+                if step == 0:
+                    if getattr(args, 'events', False):
+                        pine.events(os.path.join(out, 'pcsx2_events.txt'))
+                    step = 1
+                if step == 1:
+                    # (29/12, A736: the lockstep set first, PCSX2's CPU thread held at a vsync never ran the play's
+                    # reset (asked on that thread)) the recording played first, the lockstep at once after
+                    pine.record_play(rec)
+                    step = 2
                 pine.lockstep(True)
                 break
-            except RuntimeError:
+            except (RuntimeError, OSError) as e:
+                errors[('events', 'record_play', 'lockstep')[step]] = f'{e} at {time.monotonic() - started:.1f} s'
                 if time.monotonic() > deadline or pcsx2.poll() is not None:
-                    raise SystemExit('PCSX2 did not play the recording (its VM never answered)')
+                    try:
+                        st = pine.status()
+                    except Exception as e2:
+                        st = f'unknown ({e2})'
+                    raise SystemExit(f'PCSX2 did not play the recording: {errors}; its status {st}; '
+                                     f'PCSX2 {"ended" if pcsx2.poll() is not None else "running"}')
                 time.sleep(0.5)
         with open(os.path.join(out, 'frames.txt'), 'w', encoding='utf-8') as fh:
             fh.write('# vsync game_frame scene (PCSX2 held at each vsync while playing the recording)\n')
@@ -8465,7 +8478,9 @@ def main():
     args = parser.parse_args()
     # (29/12) the installed game checked once against the branches' last commits (built again when behind, the run
     # refused when it stays behind), and not again by each port run: every run of this comparison on the same build
-    if not os.environ.get('BENCH_BUILD_CHECKED'):
+    # (29/12) PCSX2's own runs (its reference, a recording) need no port build
+    if not os.environ.get('BENCH_BUILD_CHECKED') and '--pcsx2-reference' not in sys.argv and \
+            '--pcsx2-record' not in sys.argv:
         check = subprocess.run([sys.executable, os.path.join(HERE, 'port.py'), '--check-build']
                                + (['--game', args.game] if getattr(args, 'game', None) else []))
         if check.returncode != 0:
