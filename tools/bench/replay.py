@@ -5027,7 +5027,10 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
         pd, qd = p_info.get(k, (None, None))[0], q_info.get(k, (None, None))[0]
         rows.append(f'{k:24s} PCSX2 vsync {p_steps[k][1]:6d} +{p_steps[k][0] - p0:12d}  port +{q_steps[k] - q0:12d}  '
                     f'drift {drift:+12d} ({drift / field:+.2f} fields)'
-                    + (f'  read time PCSX2 {pd} port {qd}' if pd is not None and qd is not None else ''))
+                    + (f'  read time PCSX2 {pd} port {qd}' if pd is not None and qd is not None else '')
+                    # (29/12, A774: only the first and the most apart had their seek's figures) every read's
+                    + (f'\n{"":24s}   seek PCSX2: {p_info[k][1]}\n{"":24s}   seek port:  {q_info[k][1]}'
+                       if k.startswith('read ') and k in p_info and k in q_info else ''))
         if worst is None or abs(drift - last) > abs(worst[0]):
             worst = (drift - last, prev if rows[:-1] else k, k)
         prev, last = k, drift
