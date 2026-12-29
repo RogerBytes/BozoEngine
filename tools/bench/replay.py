@@ -1137,7 +1137,10 @@ def iop_timing_env(args, game, lines):
     the bench's own file (runs/<game>/iop_timing.txt) when it is there, else measured from the newest PCSX2 event log
     of the game's runs; the rules stay off in the engine when nothing could be measured."""
     env = list(getattr(args, 'port_env', None) or [])
-    if not any(e.startswith(('PS2X_CD_IOP_MOMENT=1', 'PS2X_CD_SEARCH_TIMED=1', 'PS2X_CD_MODULE_TIMED=1')) for e in env):
+    # (29/12, A766: under PS2X_PCSX2_LIKE the IOP rules were on without their values, "its rules off" in port.log, the
+    # port's first read 7 vsyncs ahead) the rules' set turned on also by PS2X_PCSX2_LIKE=1
+    if not any(e.startswith(('PS2X_CD_IOP_MOMENT=1', 'PS2X_CD_SEARCH_TIMED=1', 'PS2X_CD_MODULE_TIMED=1',
+                             'PS2X_PCSX2_LIKE=1')) for e in env):
         return
     path = os.path.join(game['runs'], 'iop_timing.txt')
     values = {}
@@ -9483,6 +9486,7 @@ def main():
         state_txt = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
         args.skips = load_skips(state_txt)
         prune_runs(game['runs'])  # (29/12) the new circuit's runs cleaned as the old ones
+        iop_timing_env(args, game, ref_lines)  # (29/12, A766) the IOP rules' measured values in the new circuit too
         if getattr(args, 'known_causes', False):
             known_causes(args, game, ref_lines)
         elif getattr(args, 'follow_records', False):
