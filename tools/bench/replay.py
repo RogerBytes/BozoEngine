@@ -4946,10 +4946,13 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     # (29/12, A783: the port hung at its boot, 10 minutes before it was seen by hand) a port whose log stays still for
     # 120 s is stopped and the pass said HUNG (not valid)
     log_path, last_size, still_since = os.path.join(run, 'port.log'), -1, time.monotonic()
-    while proc.poll() is None and difference is None:
+    # (29/12, the IOP's speed measured over a whole pass) --follow-run-on: the port not stopped at the first difference
+    run_on = getattr(args, 'follow_run_on', False)
+    while proc.poll() is None and (difference is None or run_on):
         time.sleep(2)
         take()
-        difference = compare(False)
+        if difference is None:
+            difference = compare(False)
         size_ = os.path.getsize(log_path) if os.path.isfile(log_path) else 0
         if size_ != last_size:
             last_size, still_since = size_, time.monotonic()
@@ -4958,7 +4961,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             lines.append(f'NOT VALID: the port HUNG (its log still for 120 s at {size_} bytes: {log_path})')
             args._follow_invalid = True
             break
-        if difference:
+        if difference and not run_on:
             open(os.path.join(run, 'stop'), 'w').close()
     proc.wait()
     take()
@@ -9891,6 +9894,8 @@ def main():
                         help="with --bench-pcsx2: frames advanced by pausing and resuming PCSX2 (not its lockstep)")
     parser.add_argument('--bench-snapshot', action='store_true',
                         help="with --bench-pcsx2: PCSX2's screenshots through its PINE op (not the hotkey)")
+    parser.add_argument('--follow-run-on', action='store_true',
+                        help="with --port-follow: the port runs its frames to the end, not stopped at the first difference")
     parser.add_argument('--port-full', action='store_true',
                         help="the port's passes played from the boot even with --resume-at (not from its state)")
     parser.add_argument('--bench-vpad', action='store_true',
