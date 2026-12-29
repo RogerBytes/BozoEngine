@@ -4712,6 +4712,41 @@ def follow_script(rec, frames_txt, lines):
     return ','.join(f'{k}:RAW={b.hex()}/{n}' for k, b, n in entries), unkeyed
 
 
+def compare_disc_reads(events, port_log, shown=4):
+    """(29/12) the bench IOP's disc reads (PS2X_BENCH_IOP_CDLOG) beside PCSX2's (its event log's cdread), paired from
+    the first read whose sector both have in the same order (PCSX2's BIOS reads the ELF first); the gaps between reads
+    in IOP cycles, the largest differences said"""
+    pr = []
+    with open(events, encoding='utf-8', errors='replace') as fh:
+        for line in fh:
+            if ' cdread lsn ' in line:
+                w = line.split()
+                pr.append((int(w[4]), int(w[8])))
+    po = []
+    for line in open(port_log, encoding='utf-8', errors='replace'):
+        if '[bench-iop] cdread lsn ' in line:
+            w = line.split()
+            po.append((int(w[3]), int(w[7])))
+    if not po or not pr:
+        return [f'disc reads: PCSX2 {len(pr)}, the port {len(po)}: not compared']
+    start = next((i for i in range(len(pr)) if [x[0] for x in pr[i:i + 4]] == [x[0] for x in po[:4]]), None)
+    if start is None:
+        return ['disc reads: the port\'s first reads not found in PCSX2\'s']
+    pr = pr[start:]
+    n = 0
+    while n < min(len(pr), len(po)) and pr[n][0] == po[n][0]:
+        n += 1
+    gaps = [(po[i][1] - po[i - 1][1]) - (pr[i][1] - pr[i - 1][1]) for i in range(1, n)]
+    out = [f'disc reads: {n} the same in order from PCSX2\'s read {start}'
+           + (f', then PCSX2 {pr[n][0]} the port {po[n][0]}' if n < min(len(pr), len(po)) else '')
+           + f'; the port\'s time over them {sum(gaps):+d} IOP cycles']
+    for i in sorted(range(len(gaps)), key=lambda k: -abs(gaps[k]))[:shown]:
+        if gaps[i]:
+            out.append(f'  before read {i + 1} (sector {po[i + 1][0]}, after {po[i][0]}): the port {gaps[i]:+d} IOP cycles '
+                       f'(PCSX2 {pr[i + 1][1] - pr[i][1]}, the port {po[i + 1][1] - po[i][1]})')
+    return out
+
+
 def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=None):
     """(29/12) the port plays PCSX2's recording (its reference kept or made: pcsx2_reference), its pads keyed by the
     game's frame counter, and is compared with the reference counter value by counter value: the screen at each, and
@@ -4925,6 +4960,12 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                      f'first value both show; values shown by one side only: '
                      + (', '.join(f'{w} {c} for {n}' for w, c, n in boot_skipped) or 'none'))
     lines.append(difference or f'the same over {done_i} counter values ({v} vsyncs)')
+    # (29/12, rule 5: the disc reads compared by hand once) with the bench's IOP, its disc reads against PCSX2's
+    if any(i.startswith('PS2X_BENCH_IOP_CDLOG=') for i in items):
+        try:
+            lines.extend(compare_disc_reads(os.path.join(out, 'pcsx2_events.txt'), log))
+        except Exception as e:  # noqa: BLE001
+            lines.append(f'disc reads: not compared ({e})')
     if sheets:
         # the tracing first: its PCSX2 pass takes the picture of the difference's own vsync, for its sheet
         if difference and not getattr(args, 'no_follow_trace', False) and not getattr(args, '_follow_invalid', False):
