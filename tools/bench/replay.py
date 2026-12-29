@@ -1132,6 +1132,35 @@ def measure_iop(path):
     return out
 
 
+def measure_loader_gap(path, piece):
+    """(29/12, A776) the IOP's module loader in PCSX2's event log (its first 400 reads): within a file read in pieces
+    of PS2X_CD_MODULE_PIECE sectors, each next piece's command less the piece before's end ("cdreaddone"), in IOP
+    cycles; their median. None when nothing to measure."""
+    import statistics
+    if not piece:
+        return None
+    reads, gaps, last_done = [], [], None
+    try:
+        for l in open(path, errors='replace'):
+            m = re.match(r'frame \d+ cdread lsn (\d+) sectors (\d+) iop (\d+)', l)
+            if m:
+                lsn, n, iop = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                if reads and last_done is not None and lsn == reads[-1][0] + reads[-1][1] and reads[-1][1] == piece:
+                    gaps.append((iop - last_done) & 0xffffffff)
+                reads.append((lsn, n))
+                last_done = None
+                if len(reads) > 400:
+                    break
+                continue
+            m = re.match(r'frame \d+ cdreaddone lsn \d+ iop (\d+)', l)
+            if m:
+                last_done = int(m.group(1))
+    except OSError:
+        return None
+    gaps = [g for g in gaps if g < 1 << 24]
+    return int(statistics.median(gaps)) if gaps else None
+
+
 def measure_module_start(path, piece=0):
     """(29/12, A771) the IOP's module loader in PCSX2's event log (the boot, before the game's first own read): a file
     read in pieces (each read the sectors after the one before), then the next file's first read. A module's start =
@@ -1250,6 +1279,14 @@ def iop_timing_env(args, game, lines):
     # (A772: a value kept in the file outlives a fix of its measure) measured again at each run, from the newest
     # reference (its first 400 reads: under a second), never kept in iop_timing.txt
     values.pop('PS2X_CD_MODULE_START', None)
+    # (29/12, A776: the loader's gap between two pieces of a file 15,600-16,300 IOP cycles in the boot, against the
+    # 12,964 of the pooled measure, which mixed other reads: the port's read-ahead a sector short at each piece) the
+    # gap measured on the loader's own files of the newest reference, again at each run
+    refs_ = sorted(glob.glob(os.path.join(game['runs'], 'reference', '*', '*', 'pcsx2_events.txt')),
+                   key=os.path.getmtime, reverse=True)
+    gap_ = measure_loader_gap(refs_[0], int(values.get('PS2X_CD_MODULE_PIECE', 0) or 0)) if refs_ else None
+    if gap_:
+        values['PS2X_CD_MODULE_GAP'] = str(gap_)
     refs = sorted(glob.glob(os.path.join(game['runs'], 'reference', '*', '*', 'pcsx2_events.txt')),
                   key=os.path.getmtime, reverse=True)
     table = measure_module_start(refs[0], int(values.get('PS2X_CD_MODULE_PIECE', 0) or 0)) if refs else None
