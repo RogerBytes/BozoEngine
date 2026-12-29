@@ -474,6 +474,28 @@ namespace bozo::host
                     disc.layer1Start = layer1;
                 }
                 disc.read = [this](uint32_t lsn, uint8_t *out) { return libs_.cd.disc.read(lsn, 1, out); };
+                // where the BIOS left the drive: the sector after the boot ELF named by SYSTEM.CNF's BOOT2
+                uint32_t lbn = 0, bytes = 0;
+                if (libs_.cd.disc.findFile("SYSTEM.CNF", lbn, bytes) && bytes && bytes < 4096)
+                {
+                    std::vector<uint8_t> cnf((bytes + 2047u) / 2048u * 2048u, 0);
+                    libs_.cd.disc.read(lbn, static_cast<uint32_t>(cnf.size() / 2048u), cnf.data());
+                    const std::string text(cnf.begin(), cnf.begin() + bytes);
+                    const size_t boot = text.find("BOOT2");
+                    const size_t colon = boot == std::string::npos ? boot : text.find(':', boot);
+                    if (colon != std::string::npos)
+                    {
+                        size_t end = text.find_first_of("\r\n", colon);
+                        std::string path = text.substr(colon + 1, end == std::string::npos ? end : end - colon - 1);
+                        while (!path.empty() && (path.front() == '\\' || path.front() == '/' || path.front() == ' '))
+                            path.erase(path.begin());
+                        uint32_t elfLbn = 0, elfBytes = 0;
+                        if (libs_.cd.disc.findFile(path, elfLbn, elfBytes))
+                            disc.bootEnd = elfLbn + (elfBytes + 2047u) / 2048u;
+                        std::fprintf(stderr, "[bench-iop] boot ELF %s: sectors %u to %u (the drive starts after it)\n",
+                                     path.c_str(), elfLbn, disc.bootEnd);
+                    }
+                }
                 return disc;
             },
             [this] {

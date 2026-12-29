@@ -30,6 +30,9 @@ namespace bozo::bench_iop
         bool dvd = true;
         int dualType = 0;         // 0: one layer, 1: parallel tracks, 2: opposite tracks
         uint32_t layer1Start = 0; // the second layer's first sector
+        // The sector after the boot ELF (SYSTEM.CNF's BOOT2), 0 if unknown: the console's BIOS has read the ELF before
+        // the game runs, so the drive starts there, spinning (PCSX2's first read of the game seeks from there)
+        uint32_t bootEnd = 0;
     };
 
     class Cdvd

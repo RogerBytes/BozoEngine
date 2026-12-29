@@ -44,6 +44,11 @@ namespace bozo::bench_iop
     void Cdvd::insert(Disc disc)
     {
         disc_ = std::move(disc);
+        if (disc_.bootEnd)
+        {
+            current_ = disc_.bootEnd;
+            spinning_ = true;
+        }
         engaged_ = true;
         spinning_ = true;
         setReady(kReady);
