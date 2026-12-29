@@ -16,6 +16,15 @@ namespace bozo::bench_iop
 {
     namespace
     {
+        bool spuLogOn()
+        {
+            static const bool on = std::getenv("PS2X_BENCH_IOP_SPULOG") != nullptr;
+            return on;
+        }
+    }
+
+    namespace
+    {
         constexpr uint32_t kTick = 768, kCyclesPerHalfword = 24;
         constexpr int32_t kPredict[16][2] = {{0, 0}, {60, 0}, {115, -52}, {98, -55}, {122, -60}};
 
@@ -341,7 +350,7 @@ namespace bozo::bench_iop
             vc.prev1 = vc.prev2 = 0;
             vc.blockDecoded = false;
             vc.fifoRead = vc.fifoWrite = 0;
-            if (log && std::getenv("PS2X_BENCH_IOP_SPULOG"))
+            if (log && spuLogOn())
                 std::fprintf(log, "[bench-iop] keyon core %d voice %d start 0x%x pitch 0x%x tick %u\n", c, v, vc.start * 2u,
                              vc.pitch, cycles_);
         }
@@ -686,7 +695,7 @@ namespace bozo::bench_iop
                     if ((core.keyOff >> v) & 1u)
                     {
                         core.voices[static_cast<size_t>(v)].env.release();
-                        if (log && std::getenv("PS2X_BENCH_IOP_SPULOG"))
+                        if (log && spuLogOn())
                             std::fprintf(log, "[bench-iop] keyoff core %d voice %d tick %u\n", c, v, cycles_);
                     }
                 core.keyOff = 0;
@@ -846,7 +855,7 @@ namespace bozo::bench_iop
         if ((c.admaCtrl & (ci + 1)) == (ci + 1))
         {
             // AutoDMA: the streamed input, taken a half-buffer at a time as the cores play it
-            if (log && std::getenv("PS2X_BENCH_IOP_SPULOG"))
+            if (log && spuLogOn())
                 std::fprintf(log, "[bench-iop] adma core %d bytes %u iop %llu\n", ci, size * 2u, static_cast<unsigned long long>(cycle));
             c.inputProgress = 0;
             ch.tadr = (madr + size * 2u) & 0x00FFFFFFu;
@@ -905,7 +914,7 @@ namespace bozo::bench_iop
         const auto &ch = dma_.channel(channel);
         const int core = channel == 7 ? 1 : 0;
         const uint32_t halfwords = (ch.bcr >> 16) * (ch.bcr & 0xFFFFu) * 2u;
-        if (log && std::getenv("PS2X_BENCH_IOP_SPULOG"))
+        if (log && spuLogOn())
         {
             static uint64_t started = 0;
             if (++started <= 40 || started % 2000 == 0)

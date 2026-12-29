@@ -14,6 +14,15 @@ namespace bozo::bench_iop
 {
     namespace
     {
+        bool cdLogOn()
+        {
+            static const bool on = std::getenv("PS2X_BENCH_IOP_CDLOG") != nullptr;
+            return on;
+        }
+    }
+
+    namespace
+    {
         constexpr uint32_t kIopHz = 36864000;
         constexpr uint32_t kCdSectorsPerSecond = 75, kDvdSectorsPerSecond = 675;
         constexpr uint32_t kCdMaxRotation = 497, kDvdMaxRotation = 1515;
@@ -510,7 +519,7 @@ namespace bozo::bench_iop
         schedule(kRead, startSeek(seekTo_, dvdMode, !(spindle_ & kSpindleCav) && (oldSpindle & kSpindleCav)));
         sectorRead_ = disc_.read && disc_.read(seekTo_, sector_.data());
         reading_ = true;
-        if (log && std::getenv("PS2X_BENCH_IOP_CDLOG"))
+        if (log && cdLogOn())
             std::fprintf(log, "[bench-iop] cdread lsn %u sectors %u iop %llu\n", seekTo_, sectorCount_,
                          static_cast<unsigned long long>(now_));
         return true;

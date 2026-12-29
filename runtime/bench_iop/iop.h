@@ -92,6 +92,20 @@ namespace bozo::bench_iop
         uint32_t pc() const { return cpu_.pc; }
         FILE *log = stderr;
         FILE *sifLog = nullptr; // PS2X_BENCH_IOP_SIFLOG: each SIF command packet, both ways (cid and its first words)
+        // Every part's log to `f` (the SIF packets' too when PS2X_BENCH_IOP_SIFLOG is set)
+        void setLog(FILE *f)
+        {
+            log = f;
+            if (sifLog)
+                sifLog = f;
+            bus_->log = f;
+            cpu_.faultLog = f;
+            devices_.log = f;
+            devices_.dma.log = f;
+            devices_.cdvd.log = f;
+            devices_.spu2.log = f;
+            devices_.sio2.log = f;
+        }
 
       private:
         void receive(uint32_t tagLo, uint32_t tagHi, std::vector<uint32_t> data);

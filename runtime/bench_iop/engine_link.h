@@ -10,6 +10,7 @@
 #include "iop.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <array>
 #include <chrono>
 #include <functional>
@@ -64,6 +65,7 @@ namespace bozo::bench_iop
         std::unique_ptr<Iop> iop_;
         uint64_t calls_ = 0;
         bool profile_ = false;
+        std::FILE *log_ = nullptr; // the IOP's log (buffered, written at each vblank)
         double iopSeconds_ = 0;
         uint64_t runs_ = 0;
         std::map<uint32_t, uint64_t> pcCount_, accessCount_;

@@ -4,6 +4,11 @@
 
 #include <algorithm>
 #include <chrono>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 #include <map>
 
 #include "bozo/ee/dispatcher.h"
@@ -106,6 +111,16 @@ namespace bozo::bench_iop
             std::fprintf(stderr, "[bench-iop] memory card: %s%s\n", card, iop_->sio2().openCard(card) ? "" : " (not opened)");
         else
             std::fprintf(stderr, "[bench-iop] no memory card (PS2X_BENCH_IOP_CARD)\n");
+        // the IOP's log: stderr's own descriptor, fully buffered and written at each vblank (under Wine each write to
+        // the bench's pipe is a system call: 8 a SIF line, about 3 s a second of the game's time in A815)
+        if (std::FILE *f = fdopen(dup(fileno(stderr)), "w"))
+        {
+            std::setvbuf(f, nullptr, _IOFBF, 1u << 20);
+            log_ = f;
+            iop_->setLog(f);
+        }
+        else
+            log_ = stderr;
         profile_ = std::getenv("PS2X_BENCH_IOP_PROFILE") != nullptr;
         iop_->spu2().profile = profile_;
         if (profile_)
@@ -125,6 +140,13 @@ namespace bozo::bench_iop
 
     EngineLink::~EngineLink()
     {
+        if (log_ && log_ != stderr)
+        {
+            if (iop_)
+                iop_->setLog(stderr);
+            std::fclose(log_);
+            log_ = nullptr;
+        }
         if (g_link == this)
         {
             g_link = nullptr;
@@ -155,6 +177,9 @@ namespace bozo::bench_iop
 
     void EngineLink::vblankStart(uint64_t vblank)
     {
+        // the IOP's lines of the field that ended, in one write, before the vblank's own lines
+        if (g_link && g_link->log_)
+            std::fflush(g_link->log_);
         if (g_previousVblank)
             g_previousVblank(vblank);
         if (!g_link)
@@ -174,31 +199,31 @@ namespace bozo::bench_iop
             const auto now = std::chrono::steady_clock::now();
             const double wall = std::chrono::duration<double>(now - l.profileSince_).count();
             const double spu = l.iop_->spu2().tickSeconds;
-            std::fprintf(stderr, "[bench-iop] profile vblank %llu: %.2f s for 50 fields, the IOP %.2f s (its sound ticks %.2f s), the rest %.2f s\n",
+            std::fprintf(g_link->log_, "[bench-iop] profile vblank %llu: %.2f s for 50 fields, the IOP %.2f s (its sound ticks %.2f s), the rest %.2f s\n",
                          static_cast<unsigned long long>(vblank), wall, l.iopSeconds_, spu, wall - l.iopSeconds_);
             const auto top = [](std::map<uint32_t, uint64_t> &m, const char *what) {
                 std::vector<std::pair<uint64_t, uint32_t>> v;
                 for (const auto &[k, n] : m)
                     v.push_back({n, k});
                 std::sort(v.rbegin(), v.rend());
-                std::fprintf(stderr, "[bench-iop]   %s:", what);
+                std::fprintf(g_link->log_, "[bench-iop]   %s:", what);
                 for (size_t i = 0; i < v.size() && i < 10; ++i)
-                    std::fprintf(stderr, " 0x%08x %llu", v[i].second, static_cast<unsigned long long>(v[i].first));
-                std::fprintf(stderr, "\n");
+                    std::fprintf(g_link->log_, " 0x%08x %llu", v[i].second, static_cast<unsigned long long>(v[i].first));
+                std::fprintf(g_link->log_, "\n");
                 m.clear();
             };
-            std::fprintf(stderr, "[bench-iop]   instructions run %llu, idle cycles skipped %llu, runs %llu, sync calls %llu\n",
+            std::fprintf(g_link->log_, "[bench-iop]   instructions run %llu, idle cycles skipped %llu, runs %llu, sync calls %llu\n",
                          static_cast<unsigned long long>(l.iop_->cpu().steps), static_cast<unsigned long long>(l.iop_->cpu().skipped),
                          static_cast<unsigned long long>(l.runs_), static_cast<unsigned long long>(l.iop_->devices().syncs));
             {
                 Iop &i = *l.iop_;
                 Devices &dv = i.devices();
-                std::fprintf(stderr, "[bench-iop]   TSC millions: syncs %llu (drive %llu, sound %llu, ports %llu, counters %llu), idle skips %llu, instructions %llu, last advances %llu\n",
+                std::fprintf(g_link->log_, "[bench-iop]   TSC millions: syncs %llu (drive %llu, sound %llu, ports %llu, counters %llu), idle skips %llu, instructions %llu, last advances %llu\n",
                              static_cast<unsigned long long>(i.ticksIn[0] / 1000000), static_cast<unsigned long long>(dv.ticksIn[0] / 1000000),
                              static_cast<unsigned long long>(dv.ticksIn[1] / 1000000), static_cast<unsigned long long>(dv.ticksIn[2] / 1000000),
                              static_cast<unsigned long long>(dv.ticksIn[3] / 1000000), static_cast<unsigned long long>(i.ticksIn[1] / 1000000),
                              static_cast<unsigned long long>(i.ticksIn[2] / 1000000), static_cast<unsigned long long>(i.ticksIn[3] / 1000000));
-                std::fprintf(stderr, "[bench-iop]   SIF1: %llu runs, %llu turns, %llu words, FIFO now %zu words\n",
+                std::fprintf(g_link->log_, "[bench-iop]   SIF1: %llu runs, %llu turns, %llu words, FIFO now %zu words\n",
                              static_cast<unsigned long long>(dv.dma.sif1Calls), static_cast<unsigned long long>(dv.dma.sif1Loops),
                              static_cast<unsigned long long>(dv.dma.sif1Words), dv.dma.sif1Queued());
                 dv.dma.sif1Calls = dv.dma.sif1Loops = dv.dma.sif1Words = 0;
@@ -218,17 +243,17 @@ namespace bozo::bench_iop
         {
             Iop &i = *g_link->iop_;
             static uint64_t lastTaken = 0;
-            std::fprintf(stderr, "[bench-iop] vblank %llu: iop cycle %llu pc 0x%08x ra 0x%08x sp 0x%08x epc 0x%08x sr 0x%08x istat 0x%x imask 0x%x interrupts +%llu\n",
+            std::fprintf(g_link->log_, "[bench-iop] vblank %llu: iop cycle %llu pc 0x%08x ra 0x%08x sp 0x%08x epc 0x%08x sr 0x%08x istat 0x%x imask 0x%x interrupts +%llu\n",
                          static_cast<unsigned long long>(vblank), static_cast<unsigned long long>(i.cycle()), i.pc(), i.reg(31),
                          i.reg(29), i.epc(), i.sr(), i.istat(), i.imask(),
                          static_cast<unsigned long long>(i.interruptsTaken() - lastTaken));
             lastTaken = i.interruptsTaken();
             static std::array<uint64_t, 14> lastDma{};
-            std::fprintf(stderr, "[bench-iop]   dicr 0x%08x dicr2 0x%08x, transfers ended since:", i.dicr(), i.dicr2());
+            std::fprintf(g_link->log_, "[bench-iop]   dicr 0x%08x dicr2 0x%08x, transfers ended since:", i.dicr(), i.dicr2());
             for (size_t n = 0; n < 14; ++n)
                 if (i.dmaFinished()[n] != lastDma[n])
-                    std::fprintf(stderr, " ch%zu +%llu", n, static_cast<unsigned long long>(i.dmaFinished()[n] - lastDma[n]));
-            std::fprintf(stderr, "\n");
+                    std::fprintf(g_link->log_, " ch%zu +%llu", n, static_cast<unsigned long long>(i.dmaFinished()[n] - lastDma[n]));
+            std::fprintf(g_link->log_, "\n");
             lastDma = i.dmaFinished();
             if (const char *dump = std::getenv("PS2X_BENCH_IOP_DUMP"); dump && *dump)
                 if (std::FILE *f = std::fopen(dump, "wb"))

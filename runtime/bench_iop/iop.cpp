@@ -155,10 +155,13 @@ namespace bozo::bench_iop
         data.resize(4u * qwords, 0u);
         if (sifLog && data.size() >= 4)
         {
-            std::fprintf(sifLog, "[bench-iop] sif IOP->EE cid 0x%08x to 0x%08x words", data[2], tagHi);
+            // one write a line (the log may be a pipe, each write a system call)
+            char line[256];
+            int n = std::snprintf(line, sizeof line, "[bench-iop] sif IOP->EE cid 0x%08x to 0x%08x words", data[2], tagHi);
             for (size_t i = 4; i < data.size() && i < 10; ++i)
-                std::fprintf(sifLog, " %08x", data[i]);
-            std::fprintf(sifLog, " (iop cycle %llu)\n", static_cast<unsigned long long>(cpu_.cycle));
+                n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %08x", data[i]);
+            std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " (iop cycle %llu)\n", static_cast<unsigned long long>(cpu_.cycle));
+            std::fputs(line, sifLog);
         }
         if (qwords && ee_.write)
             ee_.write(tagHi & 0x1FFFFFFFu, data.data(), 16u * qwords);
