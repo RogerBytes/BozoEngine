@@ -205,7 +205,7 @@ namespace bozo::bench_iop
             l.runs_ = 0;
             l.iop_->devices().syncs = 0;
             top(l.pcCount_, "pc at the runs' ends");
-            top(l.accessCount_, "registers (writes: bit 31)");
+            top(l.accessCount_, "TSC ticks by register (writes: bit 31)");
             l.iopSeconds_ = 0;
             l.iop_->spu2().tickSeconds = 0;
             l.profileSince_ = now;

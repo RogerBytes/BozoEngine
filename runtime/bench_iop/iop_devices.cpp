@@ -22,8 +22,23 @@ namespace bozo::bench_iop
             else
                 spu2.dmaStarted(channel, now_);
         };
-        bus.deviceRead = [this](uint32_t a, uint32_t bytes, uint32_t &v) { return read(a, bytes, v); };
-        bus.deviceWrite = [this](uint32_t a, uint32_t bytes, uint32_t v) { return write(a, bytes, v); };
+        // (bench, profile) the TSC ticks each register's accesses take, everything they set off included
+        bus.deviceRead = [this](uint32_t a, uint32_t bytes, uint32_t &v) {
+            if (!accessCount)
+                return read(a, bytes, v);
+            const uint64_t t = __rdtsc();
+            const bool r = read(a, bytes, v);
+            (*accessCount)[a] += __rdtsc() - t;
+            return r;
+        };
+        bus.deviceWrite = [this](uint32_t a, uint32_t bytes, uint32_t v) {
+            if (!accessCount)
+                return write(a, bytes, v);
+            const uint64_t t = __rdtsc();
+            const bool r = write(a, bytes, v);
+            (*accessCount)[a | 0x80000000u] += __rdtsc() - t;
+            return r;
+        };
         bus.irq = [this] { return irqPending(); };
     }
 
@@ -193,8 +208,6 @@ namespace bozo::bench_iop
     {
         if (clock)
             advance(*clock); // the devices as they are at this instruction
-        if (accessCount)
-            ++(*accessCount)[a];
         if (dma.read(a, bytes, v) || cdvd.read(a, v) || spu2.read(a, bytes, v, now_) || sio2.read(a, bytes, v))
             return true;
         if (counterRead(a, v))
@@ -236,8 +249,6 @@ namespace bozo::bench_iop
         if (clock)
             advance(*clock);
         nextDue = 0; // what is written may move the next event
-        if (accessCount)
-            ++(*accessCount)[a | 0x80000000u];
         if (dma.write(a, bytes, v) || cdvd.write(a, v) || spu2.write(a, bytes, v, now_) || sio2.write(a, bytes, v))
             return true;
         if (counterWrite(a, v))
