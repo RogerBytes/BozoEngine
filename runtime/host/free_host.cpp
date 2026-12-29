@@ -230,7 +230,7 @@ namespace bozo::host
                 "PS2X_CD_TIMED",         "PS2X_CD_PCSX2_EXACT",  "PS2X_PAD_PCSX2",        "PS2X_PS2_IDS",
                 "PS2X_SOFDEC_PREP",      "PS2X_SYNCV_AT_VBLANK", "PS2X_CD_IOP_MOMENT",    "PS2X_CD_SEARCH_TIMED",
                 "PS2X_CD_MODULE_TIMED",  "PS2X_IOP_RPC_TIMED",   "PS2X_LIBSD_DMA_TIMED",  "PS2X_SYNCV_INSTALL_PENDING", "PS2X_EE_DI",
-                "PS2X_FIELD_UNSET_60",   "PS2X_FIELD_RATE_KEEP",   "PS2X_NO_FRAME_PAD"};
+                "PS2X_FIELD_UNSET_60",   "PS2X_FIELD_RATE_KEEP",   "PS2X_NO_FRAME_PAD",     "PS2X_SYNCV_WAIT"};
             for (const char *rule : kRules)
             {
                 if (std::getenv(rule))
@@ -306,6 +306,12 @@ namespace bozo::host
                                                 .count());
             };
         libs_.cd.imagePath = opt_.iso;
+        // (29/12, bench: PS2X_SYNCV_WAIT=1, in PS2X_PCSX2_LIKE; A832) sceGsSyncV waits for the next vblank, as libgraph's
+        // does on the console: SC3 calls it 3 times at its start, PCSX2's game waited ~2.5 fields there (1.8 M IOP
+        // cycles before its bind to 0x80000001); answered at once (and the frames no longer filled to a field) the
+        // port ran 2.4 fields ahead, its DI section over vsync 158's vblank
+        if (const char *e = std::getenv("PS2X_SYNCV_WAIT"); e && *e == '1')
+            libs_.syncVWaitsForVblank = true;
         libs_.mc.hostDirectory = opt_.cardDir;
         for (int player = 0; player < 4; ++player)
         {
