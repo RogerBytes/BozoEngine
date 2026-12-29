@@ -38,6 +38,14 @@ namespace bozo::bench_iop
         void eeSend(const uint32_t *words, size_t count);
         // The EE's side of SIF0: each transfer the IOP sends, with the EE's tag (its low and high words) and the data.
         std::function<void(uint32_t eeTagLo, uint32_t eeTagHi, std::vector<uint32_t> data)> eeReceive;
+        // Whether the EE's SIF0 channel takes a transfer now (not set: always). When it does not, the IOP's channel 9
+        // waits, busy, with its chain where it stopped; eeSif0Resume() goes on once the EE has armed its channel again.
+        std::function<bool()> eeSif0Ready;
+        void eeSif0Resume()
+        {
+            if (busy(9))
+                sif0();
+        }
 
         bool busy(int channel) const { return (ch_[static_cast<size_t>(channel)].chcr & kStart) != 0; }
         size_t sif1Queued() const { return sif1Fifo_.size(); }
@@ -63,6 +71,7 @@ namespace bozo::bench_iop
         // SIF1's transfer in progress: words still to write, and whether its tag ended the chain
         uint32_t sif1Left_ = 0;
         bool sif1InTransfer_ = false, sif1Last_ = false;
+        bool sif0Running_ = false, sif1Running_ = false;
         std::set<int> noted_;
         MemoryBus &bus_;
         std::function<void()> raiseIrq_;

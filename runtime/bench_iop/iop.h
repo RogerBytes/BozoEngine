@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: MIT
+// The bench's IOP (bench-only): the processor, its memory and its devices, booted from a PS2 BIOS and run at the
+// IOP's clock (the EE's divided by 8), with the EE's side of the SIF as the EE's kernel provides it: the SIF system
+// calls (sceSifSetDma, sceSifDmaStat, sceSifSetDChain, sceSifGetReg, sceSifSetReg) and the EE's SIF0 channel, which
+// writes what the IOP sends into the EE's memory and raises the EE's DMAC interrupt 5.
+//
+// The engine reaches the bench's IOP only through this class: it gives the EE's memory and its DMAC interrupt, says
+// where the EE's time is (advanceTo), and sends the vblanks.
+#pragma once
+#include "iop_bus.h"
+#include "iop_cpu.h"
+#include "iop_devices.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include <vector>
+
+namespace bozo::bench_iop
+{
+    // What the bench's IOP needs from the EE's side
+    struct EeSide
+    {
+        // the EE's memory (physical addresses)
+        std::function<void(uint32_t address, const void *data, uint32_t bytes)> write;
+        std::function<void(uint32_t address, void *data, uint32_t bytes)> read;
+        // the EE's DMAC interrupt for a channel (5: SIF0, 6: SIF1)
+        std::function<void(uint32_t channel)> dmacIrq;
+    };
+
+    class Iop
+    {
+      public:
+        static constexpr uint32_t kEeCyclesPerIopCycle = 8; // 294.912 MHz / 36.864 MHz
+
+        Iop(const std::vector<uint8_t> &bios, EeSide ee);
+
+        // Runs the IOP up to the EE's cycle `eeCycle`.
+        void advanceTo(uint64_t eeCycle);
+        // The vblank's start and end lines (I_STAT bits 0 and 11).
+        void vblank(bool start) { devices_.raise(start ? Devices::kVblankStart : Devices::kVblankEnd); }
+
+        // The EE kernel's SIF services
+        struct Transfer
+        {
+            uint32_t source, dest, bytes, attributes;
+        };
+        uint32_t setDma(const Transfer *transfers, uint32_t count); // the transfer's id (0: refused)
+        int32_t dmaStat(uint32_t id) const;                         // -1: finished
+        void setDChain();                                           // the EE's SIF0 channel armed (chain, TIE)
+        uint32_t getReg(uint32_t reg) const;
+        void setReg(uint32_t reg, uint32_t value);
+
+        uint64_t cycle() const { return cpu_.cycle; }
+        uint32_t pc() const { return cpu_.pc; }
+        FILE *log = stderr;
+
+      private:
+        void receive(uint32_t tagLo, uint32_t tagHi, std::vector<uint32_t> data);
+
+        std::unique_ptr<MemoryBus> bus_;
+        Devices devices_;
+        Cpu cpu_;
+        EeSide ee_;
+        bool eeSif0Armed_ = false;
+        uint32_t dmaId_ = 0;
+        uint32_t softRegs_[32] = {}; // the EE kernel's own SIF registers (0x80000000 + n)
+    };
+}

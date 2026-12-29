@@ -136,9 +136,21 @@ namespace bozo::bench_iop
 
     void Dma::sif0()
     {
+        // not re-entered: the EE's side, called back from inside a transfer, may arm its channel again (the loop
+        // below then goes on by itself)
+        if (sif0Running_)
+            return;
+        struct Running
+        {
+            bool &flag;
+            explicit Running(bool &f) : flag(f) { flag = true; }
+            ~Running() { flag = false; }
+        } running(sif0Running_);
         Channel &c = ch_[9];
         for (;;)
         {
+            if (eeSif0Ready && !eeSif0Ready())
+                return; // the EE's channel is not armed: the chain waits where it is
             const uint32_t data = bus_.read32(c.tadr), words = bus_.read32(c.tadr + 4u);
             const uint32_t eeLo = bus_.read32(c.tadr + 8u), eeHi = bus_.read32(c.tadr + 12u);
             c.tadr = (c.tadr + 16u) & 0x00FFFFFFu;
@@ -167,6 +179,14 @@ namespace bozo::bench_iop
 
     void Dma::sif1()
     {
+        if (sif1Running_)
+            return;
+        struct Running
+        {
+            bool &flag;
+            explicit Running(bool &f) : flag(f) { flag = true; }
+            ~Running() { flag = false; }
+        } running(sif1Running_);
         Channel &c = ch_[10];
         while (busy(10))
         {

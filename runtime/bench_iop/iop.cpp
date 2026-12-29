@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: MIT
+// The bench's IOP: see iop.h. The EE side's behaviour is the PS2's as the public notes describe it: the SIF registers
+// (0x1000f200 MSCOM, f210 SMCOM, f220 MSFLG set by the EE, f230 SMFLG cleared by the EE, f240 control), the EE
+// kernel's own SIF registers (0x80000000 + n), and the EE's SIF0 channel in destination chain mode (each tag: the
+// quadword count, the id, the interrupt bit, then the EE address).
+#include "iop.h"
+
+#include <algorithm>
+
+namespace bozo::bench_iop
+{
+    namespace
+    {
+        constexpr uint32_t kIntI = 0x02, kIntO = 0x04, kErt = 0x40; // sceSifSetDma's attributes
+    }
+
+    Iop::Iop(const std::vector<uint8_t> &bios, EeSide ee)
+        : bus_(std::make_unique<MemoryBus>()), devices_(*bus_), cpu_(*bus_), ee_(std::move(ee))
+    {
+        std::copy(bios.begin(), bios.begin() + std::min<size_t>(bios.size(), bus_->rom.size()), bus_->rom.begin());
+        devices_.dma.eeReceive = [this](uint32_t lo, uint32_t hi, std::vector<uint32_t> data) {
+            receive(lo, hi, std::move(data));
+        };
+        devices_.dma.eeSif0Ready = [this] { return eeSif0Armed_; };
+        // the EE's kernel has brought the SIF up before the IOP's boot reads it (SIF_STAT_SIFINIT)
+        devices_.msflg = 0x10000u;
+    }
+
+    void Iop::advanceTo(uint64_t eeCycle)
+    {
+        const uint64_t target = eeCycle / kEeCyclesPerIopCycle;
+        while (cpu_.cycle < target)
+        {
+            cpu_.step();
+            devices_.advance(cpu_.cycle);
+        }
+    }
+
+    uint32_t Iop::setDma(const Transfer *transfers, uint32_t count)
+    {
+        bool eeInterrupt = false;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const Transfer &t = transfers[i];
+            const uint32_t qwords = (t.bytes + 15u) / 16u;
+            std::vector<uint32_t> words(4u + 4u * qwords, 0u);
+            // the IOP's tag: its destination, bit 31 (the IOP's interrupt: SIF_DMA_INT_O) and bit 30 (the end of its
+            // chain: SIF_DMA_ERT) ending the IOP's channel; the word count; two words the IOP does not read
+            words[0] = (t.dest & 0x00FFFFFFu) | ((t.attributes & kIntO) ? 0x80000000u : 0u) |
+                       ((t.attributes & kErt) ? 0x40000000u : 0u);
+            words[1] = 4u * qwords;
+            if (qwords && ee_.read)
+                ee_.read(t.source & 0x1FFFFFFFu, words.data() + 4, 16u * qwords);
+            devices_.dma.eeSend(words.data(), words.size());
+            eeInterrupt = eeInterrupt || (t.attributes & kIntI);
+        }
+        if (eeInterrupt && ee_.dmacIrq)
+            ee_.dmacIrq(6); // SIF_DMA_INT_I: the EE's SIF1 channel interrupts once its data is sent
+        return ++dmaId_ ? dmaId_ : ++dmaId_;
+    }
+
+    int32_t Iop::dmaStat(uint32_t) const
+    {
+        // the EE's SIF1 DMA is done once the IOP has taken everything from the FIFO
+        return devices_.dma.sif1Queued() ? 0 : -1;
+    }
+
+    void Iop::setDChain()
+    {
+        eeSif0Armed_ = true;
+        devices_.dma.eeSif0Resume();
+    }
+
+    uint32_t Iop::getReg(uint32_t reg) const
+    {
+        if (reg & 0x80000000u)
+            return softRegs_[reg & 31u];
+        switch (reg)
+        {
+        case 1: return devices_.mscom;
+        case 2: return devices_.smcom;
+        case 3: return devices_.msflg;
+        case 4: return devices_.smflg;
+        case 5: return devices_.sifCtrl | 0xF0000102u;
+        default: return 0;
+        }
+    }
+
+    void Iop::setReg(uint32_t reg, uint32_t value)
+    {
+        if (reg & 0x80000000u)
+        {
+            softRegs_[reg & 31u] = value;
+            return;
+        }
+        switch (reg)
+        {
+        case 1: devices_.mscom = value; break;
+        case 3: devices_.msflg |= value; break;  // the EE sets its flags for the IOP
+        case 4: devices_.smflg &= ~value; break; // and clears the IOP's it has seen
+        case 5:
+            if (value & (1u << 18))
+                devices_.raise(Devices::kSbus);
+            devices_.sifCtrl = (devices_.sifCtrl & ~0x100u) | (value & 0x100u);
+            break;
+        default:
+            if (log)
+                std::fprintf(log, "[bench-iop] sceSifSetReg(%u, 0x%x): register not modelled\n", reg, value);
+            break;
+        }
+    }
+
+    void Iop::receive(uint32_t tagLo, uint32_t tagHi, std::vector<uint32_t> data)
+    {
+        const uint32_t qwords = tagLo & 0xFFFFu, id = (tagLo >> 28) & 7u;
+        data.resize(4u * qwords, 0u);
+        if (qwords && ee_.write)
+            ee_.write(tagHi & 0x1FFFFFFFu, data.data(), 16u * qwords);
+        // the tag's interrupt bit (the EE's kernel arms the channel with TIE) or an end tag ends the EE's channel
+        if ((tagLo & 0x80000000u) || id == 7u)
+        {
+            eeSif0Armed_ = false;
+            if (ee_.dmacIrq)
+                ee_.dmacIrq(5);
+        }
+    }
+}
