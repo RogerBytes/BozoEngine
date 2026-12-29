@@ -4373,6 +4373,7 @@ def end_bench_pcsx2():
 
 
 REFERENCE_STATE_EVERY = 2000  # (29/12) PCSX2's states in its reference: 11 for a 22,000-vsync recording
+PORT_FOLLOW_STATE_EVERY = 4000  # (29/12) the port's in a follow (38 MB each: 5 for 22,000 frames)
 
 
 def follow_script(rec, frames_txt, lines):
@@ -4429,6 +4430,14 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         command += ['--skip', ','.join(f'{a:x}' for a, _ in args.skips)]
     for item in list(port_env if port_env is not None else (getattr(args, 'port_env', None) or [])) + list(extra_env):
         command += ['--env', item]
+    if sheets:
+        # (29/12, the tests' speed) the port's state every PORT_FOLLOW_STATE_EVERY frames (follow/NAME/port_states,
+        # made again with each follow: no states piling up), for a tracing to start near its difference
+        states = os.path.join(folder, 'port_states')
+        shutil.rmtree(states, ignore_errors=True)
+        os.makedirs(states)
+        command += ['--env', f'PS2X_SAVE_STATE_EVERY={PORT_FOLLOW_STATE_EVERY}',
+                    '--env', f'PS2X_SAVE_STATE_DIR=Z:{os.path.abspath(states).replace('/', chr(92))}']
     started = time.monotonic()
     # (29/12, the tests' speed: stopped at the first difference) the port's log read while it runs, each counter value
     # compared once the next one comes; at the first difference the run is stopped (port.py's stop file)

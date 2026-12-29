@@ -1027,6 +1027,14 @@ namespace bozo::host
         d_->frameCompleted();
         if (!opt_.saveState.empty() && stats_.frames == opt_.saveStateFrame)
             requestSave(opt_.saveState);
+        // (29/12, the bench: a tracing starts near its difference) PS2X_SAVE_STATE_EVERY=N with PS2X_SAVE_STATE_DIR: the
+        // state every N frames ended, as <dir>/frame_F.bin
+        {
+            static const uint64_t every = [] { const char *e = std::getenv("PS2X_SAVE_STATE_EVERY"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+            static const std::string dir = [] { const char *e = std::getenv("PS2X_SAVE_STATE_DIR"); return std::string(e ? e : ""); }();
+            if (every && !dir.empty() && stats_.frames % every == 0)
+                requestSave(dir + "/frame_" + std::to_string(stats_.frames) + ".bin");
+        }
         if (!opt_.loadState.empty() && opt_.loadStateFrame && stats_.frames == opt_.loadStateFrame)
         {
             requestLoad(opt_.loadState);
