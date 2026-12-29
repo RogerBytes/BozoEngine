@@ -328,7 +328,12 @@ namespace bozo::host
         {
             static FreeHost *self = nullptr;
             self = this;
-            ee::Kernel::benchVblankHook = [](uint64_t vblank) {
+            // (29/12, A830) written at the vblank's END: PCSX2 counts its frames at VSyncEnd (Counters.cpp), its frame v
+            // ends after vsync v's start and its handlers (SC3's vblank handler bumps 0x473e08 there: PCSX2's frame 148
+            // ends with 2, the port's start of vblank 66 showed 1, the handler not run yet). The vblank's number: the
+            // starts so far, as before.
+            ee::Kernel::benchVblankEndHook = [] {
+                const uint64_t vblank = self && self->d_ ? self->d_->kernel().vblankCount() : 0;
                 static const std::vector<uint32_t> at = [] {
                     std::vector<uint32_t> v;
                     if (const char *w = std::getenv("PS2X_WATCH"))
