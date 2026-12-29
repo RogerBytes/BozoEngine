@@ -6,6 +6,7 @@
 #include "iop.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace bozo::bench_iop
 {
@@ -24,6 +25,8 @@ namespace bozo::bench_iop
         devices_.dma.eeSif0Ready = [this] { return eeSif0Armed_; };
         // the EE's kernel has brought the SIF up before the IOP's boot reads it (SIF_STAT_SIFINIT)
         devices_.msflg = 0x10000u;
+        if (std::getenv("PS2X_BENCH_IOP_SIFLOG"))
+            sifLog = stderr;
     }
 
     void Iop::advanceTo(uint64_t eeCycle)
@@ -51,6 +54,10 @@ namespace bozo::bench_iop
             words[1] = 4u * qwords;
             if (qwords && ee_.read)
                 ee_.read(t.source & 0x1FFFFFFFu, words.data() + 4, 16u * qwords);
+            if (sifLog && (t.dest & 0x00FFFFFFu) == devices_.smcom && qwords >= 2)
+                std::fprintf(sifLog, "[bench-iop] sif EE->IOP cid 0x%08x words %08x %08x %08x %08x %08x (iop cycle %llu)\n",
+                             words[6], words[8], words[9], words[10], words[11], words[12],
+                             static_cast<unsigned long long>(cpu_.cycle));
             devices_.dma.eeSend(words.data(), words.size());
             eeInterrupt = eeInterrupt || (t.attributes & kIntI);
         }
@@ -114,6 +121,13 @@ namespace bozo::bench_iop
     {
         const uint32_t qwords = tagLo & 0xFFFFu, id = (tagLo >> 28) & 7u;
         data.resize(4u * qwords, 0u);
+        if (sifLog && data.size() >= 4)
+        {
+            std::fprintf(sifLog, "[bench-iop] sif IOP->EE cid 0x%08x to 0x%08x words", data[2], tagHi);
+            for (size_t i = 4; i < data.size() && i < 10; ++i)
+                std::fprintf(sifLog, " %08x", data[i]);
+            std::fprintf(sifLog, " (iop cycle %llu)\n", static_cast<unsigned long long>(cpu_.cycle));
+        }
         if (qwords && ee_.write)
             ee_.write(tagHi & 0x1FFFFFFFu, data.data(), 16u * qwords);
         // the tag's interrupt bit (the EE's kernel arms the channel with TIE) or an end tag ends the EE's channel

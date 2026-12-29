@@ -62,6 +62,7 @@ namespace bozo::bench_iop
         uint64_t cycle() const { return cpu_.cycle; }
         uint32_t pc() const { return cpu_.pc; }
         FILE *log = stderr;
+        FILE *sifLog = nullptr; // PS2X_BENCH_IOP_SIFLOG: each SIF command packet, both ways (cid and its first words)
 
       private:
         void receive(uint32_t tagLo, uint32_t tagHi, std::vector<uint32_t> data);
