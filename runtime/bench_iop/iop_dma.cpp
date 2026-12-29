@@ -133,6 +133,7 @@ namespace bozo::bench_iop
     void Dma::finish(int n)
     {
         ch_[static_cast<size_t>(n)].chcr &= ~kStart;
+        ++finished[static_cast<size_t>(n)];
         if (n < 7)
             raiseIf(dicr_, n, false);
         else // SIF0 and SIF1 (bits 2 and 3 of the second group) cannot be masked: their tag interrupt is always on

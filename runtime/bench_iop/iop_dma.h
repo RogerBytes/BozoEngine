@@ -27,6 +27,7 @@ namespace bozo::bench_iop
     class Dma
     {
       public:
+        std::array<uint64_t, 14> finished{}; // (bench) transfers ended per channel, for the timeline
         // `raiseIrq` raises the interrupt controller's DMA line (I_STAT bit 3).
         Dma(MemoryBus &bus, std::function<void()> raiseIrq);
 
