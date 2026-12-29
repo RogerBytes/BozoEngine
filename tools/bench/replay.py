@@ -994,6 +994,173 @@ def cards_beside(pcsx2_run, port_run, lines):
         lines.append(f'MEMORY CARD: not compared ({e})')
 
 
+def measure_iop(path):
+    """(29/12, the bench's rule: no value set by hand) the IOP's timing from a PCSX2 event log (its fork's: vsyncs,
+    the drive's reads, the RPC calls sent, the ADX driver's AutoDMA blocks), in IOP cycles: the vblank's work before
+    cdvdman serves a read called early in the field (the median drive start after the vblank, no ADX block before
+    it), the more when an ADX block lands in that work, a call's time to the drive when the IOP is free (the median of
+    the drive start less its call, for calls after the work), and the module loader's pieces (the commonest length of
+    reads that follow each other on the disc, and the median gap from one's end to the next's start). None for what
+    the log cannot tell."""
+    import bisect
+    import statistics
+    vs, reads, dones, blocks, calls = [], [], [], [], []
+    try:
+        for line in open(path, errors='replace'):
+            if not line.startswith('frame '):
+                continue
+            m = re.match(r'frame \d+ vsync iop (\d+)', line)
+            if m:
+                vs.append(int(m.group(1)))
+                continue
+            m = re.match(r'frame \d+ cdread lsn (\d+) sectors (\d+) iop (\d+)', line)
+            if m:
+                reads.append((int(m.group(3)), int(m.group(1)), int(m.group(2))))
+                continue
+            m = re.match(r'frame \d+ cdreaddone lsn (\d+) iop (\d+)', line)
+            if m:
+                dones.append((int(m.group(2)), int(m.group(1))))
+                continue
+            m = re.match(r'frame \d+ adma core 1 bytes \d+ iopcyc (\d+)', line)
+            if m:
+                blocks.append(int(m.group(1)))
+                continue
+            if ' dma-out sif1 ' in line and ' 8000000a ' in line and ' cyc ' in line:
+                m = re.match(r'frame \d+ dma-out sif1 addr 0x[0-9a-f]+ size \d+ words((?: [0-9a-f]{8})+)', line)
+                w = [int(x, 16) for x in m.group(1).split()] if m else []
+                if len(w) >= 14 and w[6] == 0x8000000A:
+                    calls.append((int(line.rsplit(' cyc ', 1)[1]) // 8, w[12], w[13]))
+    except OSError:
+        return None
+    # the drive's read request: the RPC call (function, size) that comes right before most reads (the game's sceCdRead
+    # through cdvdfsv); reads after another call (the IOP's own module loader, the BIOS) are not the game's
+    import collections
+    times = [c[0] for c in calls]
+    sig = collections.Counter()
+    read_times = [r[0] for r in reads]
+    for k, (t, fno, size) in enumerate(calls):
+        # a read request is answered by one read: the calls followed by exactly one read before the next call (the
+        # module loader's call is followed by a file's many pieces)
+        nxt = times[k + 1] if k + 1 < len(times) else float('inf')
+        a, b = bisect.bisect_left(read_times, t), bisect.bisect_left(read_times, nxt)
+        if b - a == 1:
+            sig[(fno, size)] += 1
+    if not sig:
+        return None
+    read_call = sig.most_common(1)[0][0]
+    calls = [c[0] for c in calls if c[1:] == read_call]
+    if len(vs) < 3 or not reads:
+        return None
+    out = {}
+    early, delayed, free = [], [], []
+    for t, lsn, n in reads:
+        i = bisect.bisect_right(vs, t) - 1
+        k = bisect.bisect_right(calls, t) - 1
+        if i < 0 or k < 0:
+            continue
+        vb, call = vs[i], calls[k]
+        field = vs[i + 1] - vb if i + 1 < len(vs) else vs[i] - vs[i - 1]
+        if not (0 <= t - call < field // 4):
+            continue  # the drive not started by that call (another driver's, the BIOS's)
+        j = bisect.bisect_left(blocks, vb)
+        block = blocks[j] - vb if blocks and blocks[0] < vb and j < len(blocks) else None
+        if call - vb < 0 or call - vb > field // 2:
+            continue
+        if block is not None and block < t - vb:
+            delayed.append((t - vb, block))
+        early.append((t - vb, call - vb, block))
+    base = [d for d, c, b in early if (b is None or b > d)]
+    if base:
+        work = int(statistics.median(base))
+        out['PS2X_CD_IOP_WORK'] = work
+        late = [d for d, b in delayed if b < work]
+        if late:
+            out['PS2X_CD_IOP_ADX'] = int(statistics.median(late)) - work
+        for t, lsn, n in reads:
+            i = bisect.bisect_right(vs, t) - 1
+            k = bisect.bisect_right(calls, t) - 1
+            if i < 0 or k < 0:
+                continue
+            vb, call = vs[i], calls[k]
+            if call - vb > work and 0 <= t - call < 20000:
+                free.append(t - call)
+        if free:
+            out['PS2X_CD_IOP_CALL'] = int(statistics.median(free))
+    # the loader's pieces: a read starting where the one before ended
+    ends = {lsn: t for t, lsn in dones}
+    pieces, gaps = [], []
+    for (t0, l0, n0), (t1, l1, n1) in zip(reads, reads[1:]):
+        if l1 == l0 + n0 and (l1 in ends):
+            pieces.append(n0)
+            gaps.append((t1 - ends[l1], n0))
+    if pieces:
+        common = statistics.mode(pieces)
+        g = [d for d, n in gaps if n == common and 0 < d < 200000]
+        if g:
+            out['PS2X_CD_MODULE_PIECE'] = common
+            out['PS2X_CD_MODULE_GAP'] = int(statistics.median(g))
+    out['_samples'] = {'sig': read_call, 'base': base, 'delayed': delayed, 'free': free, 'gaps': [d for d, n in gaps], 'pieces': pieces}
+    out['_counts'] = f'read call fno {read_call[0]} size {read_call[1]}; {len(base)} reads after the vblank, {len(delayed)} with an ADX block, {len(free)} called when free, {len(pieces)} pieces'
+    return out
+
+
+def iop_timing_env(args, game, lines):
+    """(29/12) the IOP rules' values (PS2X_CD_IOP_*, PS2X_CD_MODULE_*) given to the port, measured, never set by hand:
+    the bench's own file (runs/<game>/iop_timing.txt) when it is there, else measured from the newest PCSX2 event log
+    of the game's runs; the rules stay off in the engine when nothing could be measured."""
+    env = list(getattr(args, 'port_env', None) or [])
+    if not any(e.startswith(('PS2X_CD_IOP_MOMENT=1', 'PS2X_CD_SEARCH_TIMED=1', 'PS2X_CD_MODULE_TIMED=1')) for e in env):
+        return
+    path = os.path.join(game['runs'], 'iop_timing.txt')
+    values = {}
+    if os.path.isfile(path):
+        for line in open(path, encoding='utf-8'):
+            k, _, v = line.strip().partition('=')
+            if k.startswith('PS2X_') and v.isdigit():
+                values[k] = v
+    if not values or len(values) < 5:
+        # every PCSX2 event log of the game's runs (newest first, 20 at most) pooled: the read call that comes before
+        # most of their reads, then each value's median over all the logs' samples
+        import collections
+        import statistics
+        logs = sorted(glob.glob(os.path.join(game['runs'], '*pcsx2*', 'pcsx2_events.txt')), key=os.path.getmtime, reverse=True)[:20]
+        found = [m['_samples'] for m in (measure_iop(log) for log in logs) if m and '_samples' in m]
+        sigs = collections.Counter()
+        for f in found:
+            sigs[f['sig']] += len(f['base'])  # the game's reads come with the vblank's work (the loader's do not)
+        if sigs:
+            sig = sigs.most_common(1)[0][0]
+            pool = collections.defaultdict(list)
+            for f in found:
+                pool['gaps'] += f['gaps']
+                pool['pieces'] += f['pieces']
+                if f['sig'] == sig:
+                    for k in ('base', 'delayed', 'free'):
+                        pool[k] += f[k]
+            values = {}
+            if pool['base']:
+                work = int(statistics.median(pool['base']))
+                values['PS2X_CD_IOP_WORK'] = str(work)
+                late = [d for d, b in pool['delayed'] if b < work]
+                if late:
+                    values['PS2X_CD_IOP_ADX'] = str(int(statistics.median(late)) - work)
+            if pool['free']:
+                values['PS2X_CD_IOP_CALL'] = str(int(statistics.median(pool['free'])))
+            if pool['pieces']:
+                values['PS2X_CD_MODULE_PIECE'] = str(statistics.mode(pool['pieces']))
+                values['PS2X_CD_MODULE_GAP'] = str(int(statistics.median(g for g in pool['gaps'] if 0 < g < 200000)))
+            with open(path, 'w', encoding='utf-8') as fh:
+                fh.write(f'# measured by replay.py (measure_iop) over {len(found)} PCSX2 event logs: read call fno {sig[0]} '
+                         f'size {sig[1]}; {len(pool["base"])} reads after the vblank, {len(pool["delayed"])} with an ADX '
+                         f'block, {len(pool["free"])} called when free, {len(pool["pieces"])} pieces\n')
+                fh.writelines(f'{k}={v}\n' for k, v in values.items())
+    given = [k for k in values if not any(e.startswith(k + '=') for e in env)]
+    args.port_env = env + [f'{k}={values[k]}' for k in given]
+    lines.append('the IOP\'s timing (measured, ' + path + '): ' + (', '.join(f'{k}={values[k]}' for k in sorted(values))
+                                                              or 'nothing measured yet: its rules stay off'))
+    print(lines[-1], flush=True)
+
+
 def events_beside(args, game, script_path, lines):
     """(20/12) --events: the disc's reads in order on both sides (PCSX2's fork's event log, the port's PS2X_EVENT_LOG
     pass), paired by their sector: the frame each came at; the first read whose distance from PCSX2's (vsyncs less the
@@ -8220,6 +8387,9 @@ def main():
             args.until = c_frame + 2
     args.resync_frames, args.resync_dir = [], ''
     game = bench_game.load(args.game)
+    _iop_lines = []
+    iop_timing_env(args, game, _iop_lines)  # (29/12) the IOP rules' measured values (never set by hand)
+    args._iop_lines = _iop_lines
     prune_runs(game['runs'])
     args.resync_ranges = load_resync(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     folder = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.name)

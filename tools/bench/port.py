@@ -708,6 +708,14 @@ def main():
     for item in getattr(args, 'env', None) or []:
         key, _, value = item.partition('=')
         base_env[key] = value or '1'
+    # (29/12) the IOP rules' measured values (replay.py measure_iop, runs/<game>/iop_timing.txt), never set by hand
+    if any(base_env.get(k) == '1' for k in ('PS2X_CD_IOP_MOMENT', 'PS2X_CD_SEARCH_TIMED', 'PS2X_CD_MODULE_TIMED')):
+        timing = os.path.join(game['runs'], 'iop_timing.txt')
+        if os.path.isfile(timing):
+            for line in open(timing, encoding='utf-8'):
+                k, _, v = line.strip().partition('=')
+                if k.startswith('PS2X_') and v.isdigit():
+                    base_env.setdefault(k, v)
     # Silent by default: the port's sound sent to a silent output of the sound server (a "null sink", made for the
     # bench and removed after it; PULSE_SINK sends a program there). SDL's dummy driver did nothing under Proton (tried),
     # so the sound is still worked out by the game and the port the same way, only nobody hears it.

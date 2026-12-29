@@ -18,6 +18,8 @@
 namespace bozo::libs
 {
     uint64_t sofdecGridIop(); // (29/12) the ADX driver's block grid (IOP cycles), 0 before its output starts
+    struct IopTiming { uint64_t work = 0, adx = 0, call = 0; bool ok = false; };
+    const IopTiming &iopTiming(); // (29/12) the IOP's timing the bench measured (below)
     uint64_t cdDriveStartEe(Libraries &l, uint64_t nowEe, uint32_t lbn); // (29/12) PS2X_CD_IOP_MOMENT's drive start, 0 when off
 
     // ---- DiscImage -----------------------------------------------------------------------------------------------
@@ -1037,18 +1039,22 @@ namespace bozo::libs
             // (A716: PCSX2's sector 259 in at 644 IOP cycles before vsync 156, the game's next request sent at +52,308,
             // its drive at +55,654) cdvdman's answer waits for the IOP's vblank work (padman, sio2man, NU_SOUND, the
             // SIF) when the sector comes in during it: the answer at 50,000 IOP cycles after the vblank start then
-            if (end > now && l.dispatcher() && l.dispatcher()->kernel().field())
+            if (end > now && iopTiming().ok && l.dispatcher() && l.dispatcher()->kernel().field())
             {
-                const uint64_t field = l.dispatcher()->kernel().field();
-                uint64_t vb = l.dispatcher()->kernel().nextVblankStart();
                 // (A719: sector 259 in 644 IOP cycles before the vblank: cdvdman still parsing it when the vblank's
-                // work starts) an answer due within 5,000 IOP cycles before a vblank start or in its first 50,000
-                vb += field;
-                while (vb > end + 5000ull * 8)
+                // work starts) an answer due within a call's time (the IOP's own handling, measured) before a vblank
+                // start or during its work comes when the work ends, less that handling (the request it answers
+                // reaching the drive a call's time later: PCSX2's next read at the work's end)
+                const IopTiming &t = iopTiming();
+                const uint64_t field = l.dispatcher()->kernel().field();
+                uint64_t vb = l.dispatcher()->kernel().nextVblankStart() + field;
+                const uint64_t lead = t.call * 8;
+                while (vb > end + lead)
                     vb -= field;
-                vb += (end + 5000ull * 8 - vb) / field * field; // (A722) forward too: the kernel's vblank stale at boot
-                if (end + 5000ull * 8 >= vb && end < vb + 50000ull * 8)
-                    end = vb + 50000ull * 8;
+                vb += (end + lead - vb) / field * field; // (A722) forward too: the kernel's vblank stale at boot
+                const uint64_t ready = vb + (t.work > t.call ? t.work - t.call : 0) * 8;
+                if (end + lead >= vb && end < ready)
+                    end = ready;
             }
             if (end > now)
                 blockForCycles(l, g, end - now, 1); // the search's own answer (found) when the thread resumes
@@ -1298,7 +1304,11 @@ namespace bozo::libs
     uint64_t cdModuleReadEnd(Libraries &l, uint64_t nowEe, const std::string &path)
     {
         static const bool on = [] { const char *e = std::getenv("PS2X_CD_MODULE_TIMED"); return e && *e == '1'; }();
-        if (!on || !l.cd.driveTime)
+        // (29/12, no value set by hand) the loader's piece and the gap between pieces, measured by the bench on PCSX2's
+        // reads (replay.py measure_iop): PS2X_CD_MODULE_PIECE (sectors), PS2X_CD_MODULE_GAP (IOP cycles)
+        static const uint64_t pieceSectors = [] { const char *e = std::getenv("PS2X_CD_MODULE_PIECE"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+        static const uint64_t pieceGap = [] { const char *e = std::getenv("PS2X_CD_MODULE_GAP"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+        if (!on || !l.cd.driveTime || !pieceSectors)
             return nowEe;
         std::string lower = path.substr(0, std::min<size_t>(7, path.size()));
         for (char &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -1313,9 +1323,9 @@ namespace bozo::libs
         const uint32_t sectors = (bytes + kSectorBytes - 1) / kSectorBytes;
         for (uint32_t done = 0; done < sectors;)
         {
-            const uint32_t piece = std::min<uint32_t>(8u, sectors - done);
+            const uint32_t piece = std::min<uint32_t>(static_cast<uint32_t>(pieceSectors), sectors - done);
             if (done)
-                at += 15625ull * 8;
+                at += pieceGap * 8;
             at = pcsx2DriveRead(l.cd, at, lbn + done, piece, 1);
             done += piece;
         }
@@ -1327,14 +1337,40 @@ namespace bozo::libs
         return at;
     }
 
+    // (29/12, the bench's rule: no value set by hand) the IOP's timing as the bench measured it on PCSX2's events
+    // (replay.py measure_iop: each read's drive start against its vblank, its call and the ADX driver's blocks), in IOP
+    // cycles: PS2X_CD_IOP_WORK (the vblank's work before cdvdman serves a read), PS2X_CD_IOP_ADX (the more when an
+    // ADX block lands in it), PS2X_CD_IOP_CALL (a call to the drive's start when the IOP is free). Missing: 0, and
+    // PS2X_CD_IOP_MOMENT's rules stay off (told once)
+    const IopTiming &iopTiming()
+    {
+        static const IopTiming t = [] {
+            IopTiming v;
+            const auto num = [](const char *name) { const char *e = std::getenv(name); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; };
+            v.work = num("PS2X_CD_IOP_WORK");
+            v.adx = num("PS2X_CD_IOP_ADX");
+            v.call = num("PS2X_CD_IOP_CALL");
+            v.ok = v.work && v.call;
+            if (!v.ok)
+                std::fprintf(stderr, "[bench] the IOP's timing not measured (PS2X_CD_IOP_WORK, PS2X_CD_IOP_CALL): its rules off\n");
+            else
+                std::fprintf(stderr, "[bench] the IOP's timing as measured: work %llu, ADX block %llu, call %llu IOP cycles\n",
+                             static_cast<unsigned long long>(v.work), static_cast<unsigned long long>(v.adx),
+                             static_cast<unsigned long long>(v.call));
+            return v;
+        }();
+        return t;
+    }
+
     uint64_t sofdecGridIop() { return g_sofdecGridIop; }
 
     uint64_t cdDriveStartEe(Libraries &l, uint64_t nowEe, uint32_t lbn)
     {
         uint64_t startEe = 0;
         static const bool iopMoment = [] { const char *e = std::getenv("PS2X_CD_IOP_MOMENT"); return e && *e == '1'; }();
-        if (iopMoment && l.dispatcher() && l.dispatcher()->kernel().field())
+        if (iopMoment && iopTiming().ok && l.dispatcher() && l.dispatcher()->kernel().field())
         {
+            const IopTiming &t = iopTiming();
             const ee::Kernel &k = l.dispatcher()->kernel();
             const uint64_t field = k.field();
             // (A722) the vblank start at or before now, both ways: during the boot the kernel's next vblank stays where
@@ -1344,18 +1380,19 @@ namespace bozo::libs
                 vb -= field;
             vb += (nowEe - vb) / field * field;
             const uint64_t vbIop = vb / 8;
-            uint64_t work = 57600;
+            uint64_t work = t.work;
             const uint64_t grid = sofdecGridIop();
             if (grid)
             {
+                // an ADX block landing within the vblank's work (before the drive would have started) delays it
                 uint64_t b = grid;
                 if (vbIop > grid)
                     b = grid + ((vbIop - grid + 393215u) / 393216u) * 393216u;
-                if (b < vbIop + 50000u)
-                    work += 11800;
+                if (b < vbIop + t.work)
+                    work += t.adx;
             }
             const uint64_t served = (vbIop + work) * 8;
-            startEe = served > nowEe + 2000 * 8 ? served : nowEe + 2000 * 8;
+            startEe = served > nowEe + t.call * 8 ? served : nowEe + t.call * 8;
             static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
             if (ev)
                 std::fprintf(stderr, "[bench] event cdmoment lsn %u call %llu iop after the vblank, the IOP's work %llu%s\n", lbn,
