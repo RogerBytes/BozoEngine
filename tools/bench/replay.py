@@ -4551,7 +4551,10 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     if sheets:
         # the tracing first: its PCSX2 pass takes the picture of the difference's own vsync, for its sheet
         if difference and not getattr(args, 'no_follow_trace', False):
-            follow_trace(args, game, script_path, folder, v, port_frames[min(p_, len(port_frames) - 1)], lines)
+            # the window kept after the boot's value: before it the two sides do not run the same frames (PCSX2's BIOS)
+            boot_end = port_frames[min(boot_lengths[1], len(port_frames) - 1)] if boot_lengths else 0
+            follow_trace(args, game, script_path, folder, v, port_frames[min(p_, len(port_frames) - 1)], lines,
+                         first_frame=boot_end)
         follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines)
     return v if difference else None
 
@@ -4611,7 +4614,7 @@ def follow_moments(pcsx2_events, port_log, off, lo, hi, lines):
                      f'elsewhere (the IOP\'s requests, the sound) ({path})')
 
 
-def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines):
+def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, first_frame=1):
     """(29/12, the tracing from the first difference, by itself) up to the difference the counter's values lasted
     as long on both sides: the port's frame f is PCSX2's vsync f + (gap_vsync - gap_frame). PCSX2's memory at the start
     of each port frame of the window before the difference (its vsync held, from the reference's state before it) and
@@ -4619,7 +4622,7 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines):
     first frame where one is, is given to the automatic tracing of its cause (trace_cause, the same as --cause)."""
     off = gap_vsync - gap_frame
     w = args.cause_window
-    lo, hi = max(1, gap_frame - 2 * w), gap_frame + 1
+    lo, hi = max(1, first_frame, gap_frame - 2 * w), gap_frame + 1
     trace_dir = os.path.join(folder, 'trace')
     shutil.rmtree(trace_dir, ignore_errors=True)  # the last tracing's memories (about 2 GB) not kept
     pcsx2_run = os.path.join(trace_dir, 'pcsx2')
@@ -4646,6 +4649,10 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines):
         args.port_env = saved
         return
     timers = load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    # (29/12, A746: 0x153ef0 "apart" from the first frame: PCSX2's skip patch, "jr ra; nop" written into the game's
+    # code, the port skipping the same function in its recompiled code) the skips' patched words, by design not the
+    # same: said in the result when one is the first apart, never the start of a tracing
+    patched = {a + 4 * i for a, _ in (getattr(args, 'skips', None) or []) for i in range(len(SKIP_WORDS))}
     timer_words = {t + i for t, n in timers for i in range(0, n, 4)}
     first = None
     for f in range(lo, hi + 1):
@@ -4659,8 +4666,12 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines):
         n = min(len(a), len(b), ANALYSIS_REGION[1]) // 4 * 4
         if a[ANALYSIS_REGION[0]:n] == b[ANALYSIS_REGION[0]:n]:
             continue
+        if f == lo:
+            lines.append(f'TRACE: {sum(1 for x in range(ANALYSIS_REGION[0], n, 4) if a[x:x + 4] != b[x:x + 4] and x not in patched)} '
+                         f'word(s) apart at the window\'s first frame {lo}' + (f' ({len(patched)} patched words of the skips '
+                                                                                 f'not counted)' if patched else ''))
         for at in range(ANALYSIS_REGION[0], n, 4):
-            if a[at:at + 4] != b[at:at + 4]:  # (29/12, no tolerance: a timer of state.txt counts too, said as one)
+            if a[at:at + 4] != b[at:at + 4] and at not in patched:  # (no tolerance: a timer counts, said as one)
                 first = (at, f)
                 break
         if first:
