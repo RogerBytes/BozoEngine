@@ -4570,6 +4570,27 @@ def port_replay(args, game, script_path, frames, shots, name, ram=(), watch=(), 
     return run, before + screens
 
 
+
+def bench_iop_env(game, items):
+    """(29/12, the bench's IOP: PS2X_BENCH_IOP) the IOP's memory card: the same card PCSX2 is given (its Mcd001.ps2,
+    built from the game's card saves), written afresh before each pass and named to the port (PS2X_BENCH_IOP_CARD)."""
+    if not any(str(i).startswith('PS2X_BENCH_IOP=') for i in items):
+        return []
+    memcard = bench_game.memcard()
+    folder = os.path.join(game['runs'], 'bench_iop')
+    os.makedirs(folder, exist_ok=True)
+    # one card a pass (the queue's passes run side by side; the game writes to its card)
+    for old in os.listdir(folder):
+        try:
+            if time.time() - os.path.getmtime(os.path.join(folder, old)) > 6 * 3600:
+                os.remove(os.path.join(folder, old))
+        except OSError:
+            pass
+    path = os.path.join(folder, f'Mcd001-{os.getpid()}-{int(time.time() * 1000)}.ps2')
+    with open(path, 'wb') as f:
+        f.write(memcard.build_card(bench_game.card_saves(game['card'], memcard)))
+    return ['PS2X_BENCH_IOP_CARD=Z:' + os.path.abspath(path).replace('/', '\\')]
+
 def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=(), load_state=None,
                     card=None, save_state_at=None):
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name,
@@ -4600,7 +4621,7 @@ def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=
         command += ['--env', f'PS2X_SEED_LOG={function:x}']
     if getattr(args, 'field_per_frame', False):
         command.append('--field-per-frame')
-    for item in getattr(args, 'port_env', None) or []:
+    for item in list(getattr(args, 'port_env', None) or []) + bench_iop_env(game, getattr(args, 'port_env', None) or []):
         command += ['--env', item]
     if watch:
         command += ['--watch-ranges', ','.join(f'{a:x}:{n:x}' for a, n in watch)]
@@ -4728,7 +4749,8 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         command.append('--native-rand')
     if getattr(args, 'skips', None):
         command += ['--skip', ','.join(f'{a:x}' for a, _ in args.skips)]
-    for item in list(port_env if port_env is not None else (getattr(args, 'port_env', None) or [])) + list(extra_env):
+    items = list(port_env if port_env is not None else (getattr(args, 'port_env', None) or [])) + list(extra_env)
+    for item in items + bench_iop_env(game, items):
         command += ['--env', item]
     if sheets:
         # (29/12, the tests' speed) the port's state every PORT_FOLLOW_STATE_EVERY frames (follow/NAME/port_states,
