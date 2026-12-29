@@ -46,6 +46,18 @@ namespace bozo::ee
         // AddIntcHandler gets 4 in PCSX2 (0x46CD00 at frame 3, A429), 1 here
         if (const char *e = std::getenv("PS2X_PS2_IDS"); e && *e == '1')
             nextIntcHandler_ = 4;
+        // (29/12, bench: PS2X_BOOT_INTC=1, measured in A748) the INTC as the BIOS hands it to the game in PCSX2: the
+        // vblank causes masked, their status bits already raised. PCSX2 sets INTC_STAT's bit at every vblank whatever
+        // the mask (pcsx2/Hw.cpp hwIntcIrq, Counters.cpp VBLANK_S/VBLANK_E); masked, nothing acknowledges it. A748's
+        // trace: the game's vblank handler (0x12cf40, called on the kernel's stack) ran at EE cycle 725,389,348, then at
+        // 727,453,019 and every 5,898,240 (one PAL field) after: its first run was no vblank but the cause enabled by
+        // the game, taken at once because already raised (the game's counter 0x473e08 going 0 -> 2 in vsync 148);
+        // here both causes started unmasked, nothing was pending, the first run came at the next vblank.
+        if (const char *e = std::getenv("PS2X_BOOT_INTC"); e && *e == '1')
+        {
+            intcMask_ &= ~((1u << 2) | (1u << 3));
+            intcPending_ |= (1u << 2) | (1u << 3);
+        }
         nextStart_ = fieldCycles_;
         nextEnd_ = nextStart_ + kVblankLength;
         fieldPerFrame_ = std::getenv("PS2X_FIELD_PER_FRAME") != nullptr;
