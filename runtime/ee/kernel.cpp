@@ -19,6 +19,21 @@ namespace bozo::ee
         // The vblank (INTC cause 2) starts every field; its end (cause 3) follows 147,456 EE cycles later (half a
         // millisecond: the reference's model, from the boot log's idle stretches).
         constexpr uint64_t kVblankLength = 147'456ull;
+        // (29/12, bench: PS2X_VBLANK_PCSX2=1, in PS2X_PCSX2_LIKE; A834) the vblank's length as PCSX2 counts it
+        // (Counters.cpp vSyncInfoCalc, interlaced): a frame (two fields) in 1/10000 cycles at the mode's frame rate,
+        // a scanline of it, 24.5 scanlines in PAL, 22.5 otherwise, in its float arithmetic. PAL: 462,422 cycles,
+        // against 147,456 here: SC3's main thread sets its scene (0x4f3808) inside PCSX2's vblank of vsync 434 (its
+        // frame counted at the vblank's end), after this one's end (its scene a frame late).
+        uint64_t pcsx2Vblank(uint64_t field, uint32_t lines)
+        {
+            constexpr double clock = 294'912'000.0;
+            const bool pal = lines == 625;
+            const double fps = pal ? 25.0 : (field == 4'915'200ull ? 30.0 : 59.94 / 2.0);
+            const uint64_t frame = static_cast<uint64_t>(clock * 10000ull / fps);
+            const uint64_t scanline = frame / lines;
+            const uint64_t blank = static_cast<uint64_t>(static_cast<float>(scanline) * (pal ? 24.5f : 22.5f));
+            return blank / 10000u;
+        }
         constexpr uint32_t kIntcVblankStart = 2, kIntcVblankEnd = 3;
         constexpr uint32_t kAlarmKeys = 0x80000000u; // the deadline keys alarms own
 
@@ -70,7 +85,7 @@ namespace bozo::ee
         if (const char *e = std::getenv("PS2X_BOOT_VBLANK_PHASE"); e && *e)
             if (const uint64_t v = std::strtoull(e, nullptr, 10); v > 0 && v <= fieldCycles_)
                 nextStart_ = v;
-        nextEnd_ = nextStart_ + kVblankLength;
+        nextEnd_ = nextStart_ + vblankLength();
         fieldPerFrame_ = std::getenv("PS2X_FIELD_PER_FRAME") != nullptr;
     }
 
@@ -915,6 +930,7 @@ namespace bozo::ee
             const uint64_t before = nextStart_;
             if (c != fieldCycles_ && nextStart_ >= fieldCycles_ && !(keep && drawing))
                 nextStart_ = nextStart_ - fieldCycles_ + c;
+            const bool keepDrawing = keep && drawing;
             // (bench, rule 5) each change of the field's length, where it fell and what it did to the next vblank
             if (keep)
                 std::fprintf(stderr, "[bench] field rate %u/%u at cycle %llu (%s): field %llu -> %llu, next vblank %llu -> %llu\n",
@@ -924,6 +940,9 @@ namespace bozo::ee
                              static_cast<unsigned long long>(nextStart_));
             fieldCycles_ = c;
             lines_ = numerator / denominator < 55 ? 625 : 525;
+            // the vblank to come takes the new mode's length (PCSX2: the next segment's length from the new timing)
+            if (keepDrawing)
+                nextEnd_ = nextStart_ + vblankLength();
         }
     }
 
@@ -1072,7 +1091,7 @@ namespace bozo::ee
             nextStart_ = heldStart_ + fieldCycles_;
             if (nextStart_ <= lastCycle_)
                 nextStart_ = lastCycle_ + 1;
-            nextEnd_ = lastCycle_ + kVblankLength;
+            nextEnd_ = lastCycle_ + vblankLength();
         }
         else
             nextStart_ += fieldCycles_; // a field after this one ((vblanks + 1) x the field while its length never changed)
@@ -1093,9 +1112,18 @@ namespace bozo::ee
             queue(vblankHandler_);
     }
 
+    uint64_t Kernel::vblankLength() const
+    {
+        static const bool pcsx2 = [] {
+            const char *e = std::getenv("PS2X_VBLANK_PCSX2");
+            return e && *e == '1';
+        }();
+        return pcsx2 ? pcsx2Vblank(fieldCycles_, lines_) : kVblankLength;
+    }
+
     void Kernel::vblankEnd()
     {
-        nextEnd_ = nextStart_ + kVblankLength;
+        nextEnd_ = nextStart_ + vblankLength();
         ++bozo::g_benchVsync; // PCSX2 counts its frames here (Counters.cpp VSyncEnd): the bench's logs, on its count
         if (benchVblankEndHook)
             benchVblankEndHook();

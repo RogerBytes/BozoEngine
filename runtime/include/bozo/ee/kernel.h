@@ -349,6 +349,7 @@ namespace bozo::ee
         uint64_t field() const { return fieldCycles_; } // a field's length in EE cycles
         // A horizontal blank's length in EE cycles, from the field rate the game set (525 lines NTSC, 625 PAL).
         uint64_t hblank() const { return fieldCycles_ * 2 / lines_; }
+        uint64_t vblankLength() const; // a vblank's cycles (PS2X_VBLANK_PCSX2: PCSX2's per mode)
         // The next scheduler event's cycle.
         uint64_t nextEvent() const;
         // Native callbacks in the scheduler clock domain. A key owns at most
