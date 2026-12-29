@@ -4533,23 +4533,47 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                 port.append((vals.get(frame_word, 0), vals.get(scene_word, 0)))
                 port_frames.append(int(m.group(1)))
 
+    state = {'i': 0, 'j': 0, 'started': False}
+    boot_skipped = []
+
     def compare(final):
         nonlocal done_i, v, p_
         b = runs(port)
         upto = len(b) if final else len(b) - 1  # the last value still under way
-        while done_i < min(upto, len(a)):
-            x, y = a[done_i], b[done_i]
-            last = final and done_i + 1 >= min(len(a), len(b))
-            # (29/12) the first value's length is the boot's: PCSX2 boots its BIOS (fast boot) before the game's first
-            # frame, the port starts at the game; said (boot_lengths), not compared
-            if done_i == 0:
-                boot_lengths[:] = [x[2], y[2]]
-            if x[0] != y[0] or x[1] != y[1] or (x[2] != y[2] and not last and done_i > 0):
+        while state['i'] < len(a) and state['j'] < upto:
+            x, y = a[state['i']], b[state['j']]
+            if not state['started']:
+                # (29/12, A754) the boot: PCSX2 boots its BIOS before the game, the port starts at the game; the values
+                # each side shows before the first one both show are the boot's, said (boot_lengths), not compared. The
+                # counter only goes up there: the side with the smaller value goes on.
+                if x[0] != y[0]:
+                    if x[0] < y[0]:
+                        boot_skipped.append(('PCSX2', x[0], x[2]))
+                        v += x[2]
+                        state['i'] += 1
+                    else:
+                        boot_skipped.append(('port', y[0], y[2]))
+                        p_ += y[2]
+                        state['j'] += 1
+                    continue
+                state['started'] = True
+                boot_lengths[:] = [v, p_]
+                # the first common value's own length begins at a moment the boot set: not compared either
+                v += x[2]
+                p_ += y[2]
+                state['i'] += 1
+                state['j'] += 1
+                done_i = state['j']
+                continue
+            last = final and (state['i'] + 1 >= len(a) or state['j'] + 1 >= len(b))
+            if x[0] != y[0] or x[1] != y[1] or (x[2] != y[2] and not last):
                 return (f'FIRST DIFFERENCE at PCSX2 vsync {v} / port frame {p_}: PCSX2 counter {x[0]} screen '
                         f'{x[1]:x} for {x[2]} vsyncs, the port counter {y[0]} screen {y[1]:x} for {y[2]} frames')
             v += x[2]
             p_ += y[2]
-            done_i += 1
+            state['i'] += 1
+            state['j'] += 1
+            done_i = state['j']
         return None
 
     while proc.poll() is None and difference is None:
@@ -4590,8 +4614,9 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     except Exception as e:  # noqa: BLE001
         lines.append(f'determinism: not checked ({e})')
     if boot_lengths:
-        lines.append(f'boot (the counter\'s first value, not compared): PCSX2 {boot_lengths[0]} vsyncs, the port '
-                     f'{boot_lengths[1]} frames')
+        lines.append(f'boot (not compared): PCSX2 {boot_lengths[0]} vsyncs, the port {boot_lengths[1]} frames before the '
+                     f'first value both show; values shown by one side only: '
+                     + (', '.join(f'{w} {c} for {n}' for w, c, n in boot_skipped) or 'none'))
     lines.append(difference or f'the same over {done_i} counter values ({v} vsyncs)')
     if sheets:
         # the tracing first: its PCSX2 pass takes the picture of the difference's own vsync, for its sheet
