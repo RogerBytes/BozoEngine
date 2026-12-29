@@ -1190,9 +1190,15 @@ def measure_module_start(path, piece=0, files=None):
     the next read's command less its last piece's end (its "cdreaddone", turned to EE cycles by the vsync before it,
     8 EE cycles an IOP cycle): what the IOP spent starting it before the loader's next read. By the module's first
     sector; None when nothing to measure."""
-    reads, dones, vs = [], {}, []
+    reads, dones, vs, adds = [], {}, [], []
     try:
         for l in open(path, errors='replace'):
+            # (A779: CRI_ADXI, the last module, followed by the game's own read) the game's next step after a file:
+            # its handlers added (AddIntcHandler) too
+            m = re.match(r'frame (\d+) syscall 0x10 .* ee (\d+)', l)
+            if m and int(m.group(1)) <= 600:
+                adds.append(int(m.group(2)))
+                continue
             m = re.match(r'frame (\d+) vsync iop (\d+) ee (\d+)', l)
             if m:
                 vs.append((int(m.group(2)), int(m.group(3))))
@@ -1224,9 +1230,17 @@ def measure_module_start(path, piece=0, files=None):
                 continue
             nxt = reads[i + 1]
             loader_next = owner(nxt[0]) is not None or (nxt[1] == 1 and i + 2 < len(reads) and owner(reads[i + 2][0]) is not None)
-            if not loader_next or lsn + n - 1 != files[a]:
+            if lsn + n - 1 != files[a]:
                 continue
-            gap = nxt[2] - dones[i]
+            if loader_next:
+                gap = nxt[2] - dones[i]
+            else:
+                # the last module before the game's own work: up to the game's next step (a handler added before the
+                # next read), else not measured
+                step = next((e for e in adds if dones[i] < e < nxt[2]), None)
+                if step is None:
+                    continue
+                gap = step - dones[i]
             if 0 < gap < 1 << 31:
                 table[a] = gap  # the last time the file was loaded before the difference's window
         return table or None
