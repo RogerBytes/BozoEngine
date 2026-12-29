@@ -4514,8 +4514,9 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     # (29/12, A755: a port frame of a load spans several fields, the counter 2 -> 12 in one) the port's values at each
     # vblank's start (PS2X_WATCH_AT_VBLANK: once the field before ran), beside PCSX2's at each vsync; the port's frame
     # each vblank came in kept for the tracing's windows
-    pat = re.compile(r'\[bench\] vblank \d+ frame (\d+) watch 0x([0-9a-f]+)=0x([0-9a-f]+) 0x([0-9a-f]+)=0x([0-9a-f]+)')
+    pat = re.compile(r'\[bench\] vblank (\d+) frame (\d+) watch 0x([0-9a-f]+)=0x([0-9a-f]+) 0x([0-9a-f]+)=0x([0-9a-f]+)')
     port, port_frames, done_i, v, p_, difference, pos, rest = [], [], 0, 0, 0, None, 0, ''
+    port_vblanks = []
     boot_lengths = []
     log = os.path.join(run, 'port.log')
 
@@ -4533,9 +4534,10 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         for line in text[:cut].splitlines():
             m = pat.search(line)
             if m:
-                vals = {int(m.group(2), 16): int(m.group(3), 16), int(m.group(4), 16): int(m.group(5), 16)}
+                vals = {int(m.group(3), 16): int(m.group(4), 16), int(m.group(5), 16): int(m.group(6), 16)}
                 port.append((vals.get(frame_word, 0), vals.get(scene_word, 0)))
-                port_frames.append(int(m.group(1)))
+                port_frames.append(int(m.group(2)))
+                port_vblanks.append(int(m.group(1)))
 
     state = {'i': 0, 'j': 0, 'started': False}
     boot_skipped = []
@@ -4627,8 +4629,12 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         if difference and not getattr(args, 'no_follow_trace', False):
             # the window kept after the boot's value: before it the two sides do not run the same frames (PCSX2's BIOS)
             boot_end = port_frames[min(boot_lengths[1], len(port_frames) - 1)] if boot_lengths else 0
-            follow_trace(args, game, script_path, folder, v, port_frames[min(p_, len(port_frames) - 1)], lines,
-                         first_frame=boot_end)
+            k = min(p_, len(port_frames) - 1)
+            # (29/12, A756) PCSX2's vsyncs against the port's fields: the port's field F is PCSX2's frame F + d (the
+            # entry k: the port's values at its vblank K, once its field K-1 ran; PCSX2's line v, once its frame v ran)
+            fieldmap = {'d': v - (port_vblanks[k] - 1), 'frame_hi': port_frames[k] + 1, 'gap_vsync': v}
+            follow_trace(args, game, script_path, folder, v, port_frames[k], lines, first_frame=boot_end,
+                         fieldmap=fieldmap)
         follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines)
     return v if difference else None
 
@@ -4698,7 +4704,7 @@ def follow_pcsx2_trace(args):
     return int(a, 16), int(b, 16), int(f0), int(f1 or f0)
 
 
-def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, first_frame=1):
+def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, first_frame=1, fieldmap=None):
     """(29/12, the tracing from the first difference, by itself) up to the difference the counter's values lasted
     as long on both sides: the port's frame f is PCSX2's vsync f + (gap_vsync - gap_frame). PCSX2's memory at the start
     of each port frame of the window before the difference (its vsync held, from the reference's state before it) and
@@ -4706,6 +4712,14 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
     first frame where one is, is given to the automatic tracing of its cause (trace_cause, the same as --cause)."""
     off = gap_vsync - gap_frame
     w = args.cause_window
+    if fieldmap:
+        # (29/12, A756: frame 3 of the port against PCSX2's vsync 157, a load's frame spanning fields) the memories
+        # paired frame to vsync only where the port's frames are its fields; else straight to the timing, said
+        lines.append('TRACE: the port\'s frames and fields apart around the difference: the memories not paired; '
+                     'the timing traced') if fieldmap['d'] != off else None
+        if fieldmap['d'] != off:
+            follow_timing(args, game, script_path, folder, game['anchors']['frame'], lines, fieldmap)
+            return
     lo, hi = max(1, first_frame, gap_frame - 2 * w), gap_frame + 1
     trace_dir = os.path.join(folder, 'trace')
     shutil.rmtree(trace_dir, ignore_errors=True)  # the last tracing's memories (about 2 GB) not kept
@@ -4767,7 +4781,7 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
         follow_moments(os.path.join(pcsx2_run, 'pcsx2_events.txt'), os.path.join(port_run, 'port.log'), off, lo, hi,
                        lines)
         args.port_env = saved
-        follow_timing(args, game, script_path, folder, game['anchors']['frame'], lo, hi, off, lines)
+        follow_timing(args, game, script_path, folder, game['anchors']['frame'], lines, fieldmap)
         return
     lines.append(f'TRACE: the first word apart: 0x{first[0]:x} at the start of the port\'s frame {first[1]} '
                  f'(PCSX2 vsync {first[1] + off})' + (' (a timer of state.txt)' if first[0] in timer_words else '')
@@ -4782,34 +4796,39 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
         args.port_env = saved
     # (29/12, A751: the first word apart was 0x46e884, not the counter whose values differed) the counter's own
     # writes and the interrupts timed first, the first word apart's after
-    follow_timing(args, game, script_path, folder, game['anchors']['frame'], lo, hi, off, lines)
+    follow_timing(args, game, script_path, folder, game['anchors']['frame'], lines, fieldmap)
     if first[0] != game['anchors']['frame'] and any('by a timing' in l for l in lines[before:]):
         # (29/12, Harry: the tracing stopped at "a timing", the rest made by hand in A748-A750) the timing's steps by
         # themselves: who writes the word on each side, in what context, and when, beside the interrupts' and the
         # kernel's events of the window
-        follow_timing(args, game, script_path, folder, first[0], lo, hi, off, lines)
+        follow_timing(args, game, script_path, folder, first[0], lines, fieldmap)
 
 
-def follow_timing(args, game, script_path, folder, word, lo, hi, off, lines):
-    """(29/12) a word apart only by its moment: both sides' writes of it in the window (PCSX2: its store watch, the
-    writing instruction and its caller, the vsync; the port: its write watch, the function and its caller, the frame)
-    and both sides' interrupt and kernel events (PCSX2: the interrupt handlers' syscalls with INTC_STAT and INTC_MASK,
-    the vsyncs; the port: the causes masked, enabled, raised while masked, taken with their handlers, the handlers
-    added), in order, side by side (follow/NAME/trace/timing.txt); the first event that is not the same on both sides
-    is said. The events are put in one common vocabulary: add C, on C, off C, write, vblank."""
+def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
+    """(29/12) a word apart only by its moment: both sides' writes of it and both sides' interrupt and kernel events
+    (PCSX2: its store watch, the interrupt handlers' syscalls with INTC_STAT and INTC_MASK, the vsyncs; the port: its
+    write watch, the causes masked, enabled, raised while masked, taken, the handlers added, its vblanks), on one axis:
+    PCSX2's vsyncs (the port's field F is PCSX2's frame F + d, fieldmap), the window the 6 vsyncs before the difference
+    and the one after; in order, side by side (follow/NAME/trace/timing_WORD/timing.txt); the first event not the same
+    on both sides is said. One vocabulary: add C, on C, off C, write, vblank."""
+    if not fieldmap:
+        lines.append('TIMING: no field map (not traced)')
+        return
+    d, gap = fieldmap['d'], fieldmap['gap_vsync']
+    v_lo, v_hi = gap - 6, gap + 1
     tdir = os.path.join(folder, 'trace', f'timing_{word:x}')
     shutil.rmtree(tdir, ignore_errors=True)
     os.makedirs(tdir)
     try:
-        pcsx2_reference(args, game, lines, window={'dir': tdir, 'from': lo + off - 4, 'to': hi + off, 'names': {},
+        pcsx2_reference(args, game, lines, window={'dir': tdir, 'from': v_lo - 2, 'to': v_hi + 1, 'names': {},
                                                    'watch': [word]})
     except SystemExit as e:
         lines.append(f'TIMING: PCSX2\'s pass not made ({e})')
         return
     saved = list(getattr(args, 'port_env', None) or [])
-    args.port_env = saved + [f'PS2X_WRITE_WATCH={word:x}:4', 'PS2X_CYCLE_LOG=1', 'PS2X_VBLANK_LOG=1', 'PS2X_EVENT_LOG=cd']
+    args.port_env = saved + [f'PS2X_WRITE_WATCH={word:x}:4', 'PS2X_CYCLE_LOG=1', 'PS2X_EVENT_LOG=cd']
     try:
-        port_run, _ = port_replay_run(args, game, script_path, hi + 1, [], f'follow-{args.name}-timing')
+        port_run, _ = port_replay_run(args, game, script_path, fieldmap['frame_hi'] + 2, [], f'follow-{args.name}-timing')
     except SystemExit as e:
         lines.append(f'TIMING: the port\'s pass not made ({str(e)[:200]})')
         return
@@ -4819,59 +4838,56 @@ def follow_timing(args, game, script_path, folder, word, lo, hi, off, lines):
     try:
         for l in open(os.path.join(tdir, 'pcsx2_watch_window.txt'), errors='replace'):
             m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) .*value 0x([0-9a-f]+)', l)
-            if m and int(m.group(1)) <= hi + off:
-                p_ev.append((int(m.group(1)) - off, 'write', f'pc {m.group(2)} ra {m.group(3)} value {m.group(4)}'))
+            if m:
+                p_ev.append((int(m.group(1)), 'write', f'pc {m.group(2)} ra {m.group(3)} value {m.group(4)}'))
         names = {0x10: 'add', 0x11: 'remove', 0x14: 'on', 0x16: 'off', 0x1a: 'on', 0x1b: 'off'}
         for l in open(os.path.join(tdir, 'pcsx2_events.txt'), errors='replace'):
             m = re.match(r'frame (\d+) syscall 0x([0-9a-f]+) ra 0x([0-9a-f]+) a0 0x([0-9a-f]+) a1 0x([0-9a-f]+) '
                          r'intc_stat 0x([0-9a-f]+) intc_mask 0x([0-9a-f]+) ee (\d+)', l)
             if m and int(m.group(2), 16) in names:
-                p_ev.append((int(m.group(1)) - off, f'{names[int(m.group(2), 16)]} {int(m.group(4), 16)}',
+                p_ev.append((int(m.group(1)), f'{names[int(m.group(2), 16)]} {int(m.group(4), 16)}',
                              f'stat {m.group(6)} mask {m.group(7)} ee {m.group(8)}'))
                 continue
             m = re.match(r'frame (\d+) vsync ', l)
             if m:
-                p_ev.append((int(m.group(1)) - off, 'vblank', ''))
+                p_ev.append((int(m.group(1)), 'vblank', ''))
     except OSError as e:
         lines.append(f'TIMING: PCSX2\'s events not read ({e})')
-    q_ev, frame_now = [], 0
+    q_ev, field = [], 0
     for l in open(os.path.join(port_run, 'port.log'), errors='replace'):
-        m = re.search(r'\[bench\] frame (\d+) ', l)
+        m = re.search(r'\[bench\] vsync (\d+) cycle', l)
         if m:
-            frame_now = int(m.group(1))
-        m = re.search(r'write 0x([0-9a-f]+) size \d+ value 0x([0-9a-f]+) by function 0x([0-9a-f]+) from 0x([0-9a-f]+) frame (\d+)', l)
-        if m and int(m.group(1), 16) == word:
-            q_ev.append((int(m.group(5)), 'write', f'function {m.group(3)} from {m.group(4)} value {m.group(2)}'))
+            field = int(m.group(1))
+            q_ev.append((field + d, 'vblank', f'its vblank {field}'))
             continue
-        m = re.search(r'\[bench\] intc (\d+) (on|off|taken|merged|handler 0x[0-9a-f]+ added)[^c]*cycle (\d+)', l)
+        m = re.search(r'write 0x([0-9a-f]+) size \d+ value 0x([0-9a-f]+) by function 0x([0-9a-f]+) from 0x([0-9a-f]+) '
+                      r'frame \d+ vsync (\d+)', l)
+        if m and int(m.group(1), 16) == word:
+            # placed by the field it came in (the vblank starts before it), as its other events
+            q_ev.append((field + d, 'write', f'function {m.group(3)} from {m.group(4)} value {m.group(2)}'))
+            continue
+        m = re.search(r'\[bench\] intc (\d+) (on|off|handler 0x[0-9a-f]+ added)[^c]*cycle (\d+)', l)
         if m:
             kind = m.group(2)
-            tok = ('add' if kind.startswith('handler') else 'vblank' if kind in ('taken', 'merged') and m.group(1) in
-                   ('2', '3') else kind)
-            tok = tok if tok == 'vblank' else f'{tok} {m.group(1)}'
-            if kind in ('taken', 'merged') and m.group(1) not in ('2', '3'):
-                continue
-            q_ev.append((frame_now, tok, f'{kind} cycle {m.group(3)}'))
-    # the same frames on both sides: from the frame before the window (PCSX2's pass started 4 vsyncs earlier only to be
-    # held in time; the port's log has its whole run)
-    p_ev = [e for e in p_ev if lo - 1 <= e[0] <= hi]
-    q_ev = [e for e in q_ev if lo - 1 <= e[0] <= hi]
+            tok = f'{"add" if kind.startswith("handler") else kind} {m.group(1)}'
+            q_ev.append((field + d, tok, f'{kind} cycle {m.group(3)}'))
+    p_ev = [e for e in p_ev if v_lo <= e[0] <= v_hi]
+    q_ev = [e for e in q_ev if v_lo <= e[0] <= v_hi]
     with open(os.path.join(tdir, 'timing.txt'), 'w', encoding='utf-8') as fh:
-        fh.write('# frame (the port\'s) event detail; PCSX2 first, then the port\n')
-        fh.writelines(f'PCSX2 {f} {t} {d}\n' for f, t, d in p_ev)
-        fh.writelines(f'port  {f} {t} {d}\n' for f, t, d in q_ev)
+        fh.write(f'# PCSX2\'s vsync (the port\'s field + {d}) event detail; PCSX2 first, then the port\n')
+        fh.writelines(f'PCSX2 {f} {t} {x}\n' for f, t, x in p_ev)
+        fh.writelines(f'port  {f} {t} {x}\n' for f, t, x in q_ev)
     first = next((i for i, (a, b) in enumerate(zip(p_ev, q_ev)) if (a[0], a[1]) != (b[0], b[1])), None)
     if first is None and len(p_ev) != len(q_ev):
         first = min(len(p_ev), len(q_ev))
     if first is None:
-        lines.append(f'TIMING: the same {len(p_ev)} events on both sides ({tdir}/timing.txt)')
+        lines.append(f'TIMING: the same {len(p_ev)} events on both sides, vsyncs {v_lo}-{v_hi} ({tdir}/timing.txt)')
         return
     a = p_ev[first] if first < len(p_ev) else None
     b = q_ev[first] if first < len(q_ev) else None
-    lines.append(f'TIMING: the first event apart (no. {first + 1}): PCSX2 '
-                 + (f'"{a[1]}" at the port\'s frame {a[0]} ({a[2]})' if a else 'none') + ', the port '
-                 + (f'"{b[1]}" at its frame {b[0]} ({b[2]})' if b else 'none') + f' ({tdir}/timing.txt)')
-
+    lines.append(f'TIMING: the first event apart (no. {first + 1}, vsyncs {v_lo}-{v_hi}): PCSX2 '
+                 + (f'"{a[1]}" at vsync {a[0]} ({a[2]})' if a else 'none') + ', the port '
+                 + (f'"{b[1]}" at vsync {b[0]} ({b[2]})' if b else 'none') + f' ({tdir}/timing.txt)')
 
 
 def follow_all(args, game, lines):
