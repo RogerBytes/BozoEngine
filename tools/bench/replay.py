@@ -4436,8 +4436,9 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         states = os.path.join(folder, 'port_states')
         shutil.rmtree(states, ignore_errors=True)
         os.makedirs(states)
+        win_states = 'Z:' + os.path.abspath(states).replace('/', '\\')
         command += ['--env', f'PS2X_SAVE_STATE_EVERY={PORT_FOLLOW_STATE_EVERY}',
-                    '--env', f'PS2X_SAVE_STATE_DIR=Z:{os.path.abspath(states).replace('/', chr(92))}']
+                    '--env', f'PS2X_SAVE_STATE_DIR={win_states}']
     started = time.monotonic()
     # (29/12, the tests' speed: stopped at the first difference) the port's log read while it runs, each counter value
     # compared once the next one comes; at the first difference the run is stopped (port.py's stop file)
