@@ -4628,6 +4628,10 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     how many frames each lasted (PCSX2's vsyncs, the port's frames). The first difference is said."""
     out = pcsx2_reference(args, game, lines)
     args._reference_out = out
+    # (29/12, A784: the timing pass ran with --field-per-frame (the old circuit's default: a vblank held while the
+    # game's thread runs, never PCSX2's way), the follow pass without: the port's vblank 26 a field late in the timing
+    # pass only) the follow's passes all with the same settings
+    args.field_per_frame = False
     # (29/12, A766-A767: under PS2X_PCSX2_LIKE the IOP rules were off, "nothing measured yet": no PCSX2 event log left
     # to measure them from) the rules' values measured from the references' event logs, once, before the port runs
     if not getattr(args, '_iop_given', False):
