@@ -64,6 +64,12 @@ namespace bozo::ee
             intcPending_ |= (1u << 2) | (1u << 3);
         }
         nextStart_ = fieldCycles_;
+        // (29/12, bench: PS2X_BOOT_VBLANK_PHASE, A781) the port has no BIOS: its game starts at cycle 0, PCSX2's after
+        // its BIOS, at its own place in a field. The first vblank's cycle, measured by the bench (the next vblank after
+        // the game's first common step, both sides), so that the game's steps fall at the same place in their fields
+        if (const char *e = std::getenv("PS2X_BOOT_VBLANK_PHASE"); e && *e)
+            if (const uint64_t v = std::strtoull(e, nullptr, 10); v > 0 && v <= fieldCycles_)
+                nextStart_ = v;
         nextEnd_ = nextStart_ + kVblankLength;
         fieldPerFrame_ = std::getenv("PS2X_FIELD_PER_FRAME") != nullptr;
     }

@@ -1351,6 +1351,13 @@ def iop_timing_env(args, game, lines):
                                  port_module_sectors(game['runs'])) if refs else None
     if table:
         values['PS2X_CD_MODULE_START'] = ','.join(f'{k}:{v}' for k, v in sorted(table.items()))
+    # (29/12, A781) the port's first vblank, measured by follow_steps on the last run (rule 1)
+    phase_path = os.path.join(game['runs'], 'boot_phase.txt')
+    if os.path.isfile(phase_path):
+        for line in open(phase_path, encoding='utf-8'):
+            k, _, v = line.strip().partition('=')
+            if k == 'PS2X_BOOT_VBLANK_PHASE' and v.isdigit():
+                values[k] = v
     given = [k for k in values if not any(e.startswith(k + '=') for e in env)]
     args.port_env = env + [f'{k}={values[k]}' for k in given]
     lines.append('the IOP\'s timing (measured, ' + path + '): ' + (', '.join(f'{k}={values[k]}' for k in sorted(values))
@@ -4993,7 +5000,8 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
         follow_timing(args, game, script_path, folder, first[0], lines, fieldmap)
 
 
-def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_field=None):
+def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_field=None, phase_file=None,
+                 phase_now=None):
     """(29/12, A768: the port's boot has no BIOS, the counter's first value a poor anchor; the load 0x10e660 -> 0x1503b0
     73.4 M EE cycles in the port, 83.4 M in PCSX2) the game's own steps from its start to the difference, on both
     sides: the handlers it adds (cause and handler) and the disc's reads (sector, its n-th read), each one's EE cycle
@@ -5010,12 +5018,13 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
     p_raw, seen = [], {}
     # (29/12, A772: the module piece 1768194 0.7 field longer in PCSX2) each read's time (its command to its last
     # sector, "cdreaddone" turned to EE cycles by the vsync before it) and its seek's figures ("cdseek"), both sides
-    p_dur, p_seek, last_v, pend = {}, {}, None, {}
+    p_dur, p_seek, last_v, pend, p_vs = {}, {}, None, {}, []
     try:
         for l in open(pcsx2_events, errors='replace'):
             m = re.match(r'frame \d+ vsync iop (\d+) ee (\d+)', l)
             if m:
                 last_v = (int(m.group(1)), int(m.group(2)))
+                p_vs.append(int(m.group(2)))
                 continue
             m = re.match(r'frame \d+ cdseek lsn (\d+) (.*)', l)
             if m:
@@ -5069,8 +5078,11 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
     for i, (k, (_, _, v), c) in enumerate(zip(from_end([k for k, _, _ in p_raw]), p_raw, p_cyc)):
         p_steps.setdefault(k, (c, v))
         p_info.setdefault(k, (p_dur.get(i), p_seek.get(i)))
-    q_steps, seen, dirs, q_info, q_pend = {}, {}, set(), {}, {}
+    q_steps, seen, dirs, q_info, q_pend, q_vs = {}, {}, set(), {}, {}, []
     for l in open(port_log, errors='replace'):
+        m = re.search(r'\[bench\] vsync (\d+) cycle (\d+)', l)
+        if m:
+            q_vs.append(int(m.group(2)))
         m = re.search(r'event cdseek lsn (\d+) (.*)', l)
         if m:
             q_pend[m.group(1)] = m.group(2).strip()
@@ -5116,6 +5128,28 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
         lines.append(f'STEPS: {len(both)} step(s) on both sides: not compared')
         return
     p0, q0 = p_steps[both[0]][0], q_steps[both[0]]
+    # (29/12, A780, rule 5: read by hand) the vblanks' spacing and the grid's phase at the first common step: the
+    # cycles from it to the next vblank, both sides
+    try:
+        # the boot's EE cycles stay under 2^32 (PCSX2's counter): no unwrapping there
+        p_next = next(v for v in p_vs if v > p0)
+        q_next = next(v for v in q_vs if v > q0)
+        p_sp = sorted({b - a for a, b in zip(p_vs, p_vs[1:]) if p0 - 20_000_000 < a < p0 + 20_000_000 and b > a})
+        q_sp = sorted({b - a for a, b in zip(q_vs, q_vs[1:]) if q0 - 20_000_000 < a < q0 + 20_000_000})
+        lines.append(f'STEPS: at "{both[0]}", the next vblank {p_next - p0} EE cycles later in PCSX2, {q_next - q0} in '
+                     f'the port; the vblanks\' spacing around it: PCSX2 {p_sp[:3]}, the port {q_sp[:3]}')
+        # (29/12, A781: the port has no BIOS, its first vblank at its own place) the port's first vblank moved so that
+        # the step's next vblank comes as PCSX2's: measured, kept for the next run (PS2X_BOOT_VBLANK_PHASE)
+        if phase_file and q_sp and p_sp and q_sp[0] == p_sp[0]:
+            field_ = q_sp[0]
+            now_ = phase_now or field_
+            new_ = (now_ + (p_next - p0) - (q_next - q0)) % field_ or field_
+            with open(phase_file, 'w', encoding='utf-8') as fh:
+                fh.write(f'# measured by replay.py (follow_steps) at "{both[0]}": PCSX2 {p_next - p0}, the port '
+                         f'{q_next - q0} EE cycles to the next vblank with the phase {now_}\nPS2X_BOOT_VBLANK_PHASE={new_}\n')
+            lines.append(f'STEPS: the port\'s first vblank for the next run: {new_} (was {now_})')
+    except (StopIteration, IndexError):
+        pass
     field = 294912000 / 50
     rows, worst, last = [], None, 0
     for k in both:
@@ -5290,7 +5324,10 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
     p_ev = [e for e in p_ev if v_lo <= e[0] <= v_hi]
     q_ev = [e for e in q_ev if v_lo <= e[0] <= v_hi]
     follow_steps(os.path.join(getattr(args, '_reference_out', ''), 'pcsx2_events.txt'),
-                 os.path.join(port_run, 'port.log'), gap + 2, tdir, lines, port_until_field=gap + 2 - d)
+                 os.path.join(port_run, 'port.log'), gap + 2, tdir, lines, port_until_field=gap + 2 - d,
+                 phase_file=os.path.join(game['runs'], 'boot_phase.txt'),
+                 phase_now=next((int(e.split('=', 1)[1]) for e in (args.port_env or [])
+                                 if e.startswith('PS2X_BOOT_VBLANK_PHASE=')), None))
     with open(os.path.join(tdir, 'timing.txt'), 'w', encoding='utf-8') as fh:
         fh.write(f'# PCSX2\'s vsync (the port\'s field + {d}) event detail; PCSX2 first, then the port\n')
         fh.writelines(f'PCSX2 {f} {t} {x}\n' for f, t, x in p_ev)

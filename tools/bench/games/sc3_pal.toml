@@ -75,6 +75,7 @@ sources = ["https://github.com/RogerBytes/soulcaliburiii_recomp bench commit",
 # (29/12) the known causes of a difference, each tried by replay.py NAME --known-causes (the follow made again with
 # its setting): the cheapest checks before any tracing. Each one a rule of the engine that imitates PCSX2.
 [known_causes]
+field_unset_60 = "PS2X_FIELD_UNSET_60=1"
 iop_moment = "PS2X_CD_IOP_MOMENT=1"
 search_timed = "PS2X_CD_SEARCH_TIMED=1"
 module_timed = "PS2X_CD_MODULE_TIMED=1"
