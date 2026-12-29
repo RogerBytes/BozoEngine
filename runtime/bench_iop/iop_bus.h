@@ -19,10 +19,12 @@ namespace bozo::bench_iop
         static constexpr uint32_t kRamBytes = 2u * 1024u * 1024u;
         static constexpr uint32_t kRomBase = 0x1FC00000u, kRomBytes = 4u * 1024u * 1024u;
         static constexpr uint32_t kScratchBase = 0x1F800000u, kScratchBytes = 1024u;
+        static constexpr uint32_t kRom1Base = 0x1E000000u, kRom1Bytes = 4u * 1024u * 1024u;
 
         MemoryBus() : ram(kRamBytes, 0), rom(kRomBytes, 0), scratch(kScratchBytes, 0) {}
 
         std::vector<uint8_t> ram, rom, scratch;
+        uint8_t rom1Zero[32] = {}; // ROM1's bytes (writes to it are dropped back to zero on the next read)
         // The devices: a register read or written outside RAM, ROM and the scratchpad (return true when answered)
         std::function<bool(uint32_t address, uint32_t bytes, uint32_t &value)> deviceRead;
         std::function<bool(uint32_t address, uint32_t bytes, uint32_t value)> deviceWrite;
@@ -47,6 +49,9 @@ namespace bozo::bench_iop
                 return &rom[a - kRomBase];
             if (a >= kScratchBase && a + bytes <= kScratchBase + kScratchBytes)
                 return &scratch[a - kScratchBase];
+            // ROM1 (the DVD player's ROM, 0x1E000000): no image of it, read as zeros as PCSX2 does without one
+            if (a >= kRom1Base && a + bytes <= kRom1Base + kRom1Bytes)
+                return &rom1Zero[(a - kRom1Base) & 15u];
             return nullptr;
         }
         uint32_t read(uint32_t a, uint32_t bytes)
@@ -66,8 +71,8 @@ namespace bozo::bench_iop
         }
         void write(uint32_t a, uint32_t bytes, uint32_t v)
         {
-            if (a >= kRomBase && a < kRomBase + kRomBytes)
-                return; // the ROM
+            if ((a >= kRomBase && a < kRomBase + kRomBytes) || (a >= kRom1Base && a < kRom1Base + kRom1Bytes))
+                return; // the ROMs
             if (uint8_t *p = at(a, bytes))
             {
                 for (uint32_t i = 0; i < bytes; ++i)
