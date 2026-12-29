@@ -4389,7 +4389,12 @@ def pcsx2_record(args, game, settings, restore, run, iso, lines):
     settings['InputSources'] = {'SDL': 'true', 'Keyboard': 'true'}
     settings['Pad1'] = pad1
     settings['Pad2'] = {'Type': 'None'}
-    for section in ('SPU2/Output', 'InputSources', 'Pad1', 'Pad2'):
+    # (29/12, the first recording: the pad "did not work normally") the comparisons' hotkeys put on the bench's control
+    # pad (SDL-1: pause, frame advance, save and load a state on its face buttons) taken off: a player's own pad can be
+    # SDL-1, and its buttons then paused PCSX2 or loaded a state
+    settings['Hotkeys'] = {k: '' for k in ('TogglePause', 'FrameAdvance', 'SaveStateToSlot', 'LoadStateFromSlot',
+                                           'ToggleFrameLimit', 'Screenshot')}
+    for section in ('SPU2/Output', 'InputSources', 'Pad1', 'Pad2', 'Hotkeys'):
         for key in settings[section]:
             restore.setdefault(section, {}).setdefault(key, probe.get_ini(probe.INI, section, key))
     probe.set_ini(probe.INI, settings)
