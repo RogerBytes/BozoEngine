@@ -4606,6 +4606,19 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         difference = compare(True)
     lines.append(f'the port followed {args.name}: {len(port)} frames in {time.monotonic() - started:.0f} s ({run}); '
                  f'{len(script.split(",")) if script else 0} pad entries (exact bytes), {len(unkeyed)} frames not keyed')
+    # (29/12, A766: "the IOP's timing not measured ... its rules off" in port.log, found by hand, the result used for
+    # two runs) a rule the settings ask for that the port says it turned off: the pass is not valid, said at once
+    off = []
+    try:
+        for l in open(os.path.join(run, 'port.log'), errors='replace'):
+            if l.startswith('[bench]') and ('rules off' in l or 'rule off' in l or 'not measured' in l):
+                if l.strip() not in off:
+                    off.append(l.strip())
+    except OSError:
+        pass
+    if off:
+        lines.append('NOT VALID: the port turned off rules the settings ask for (its result not used): ' + ' | '.join(off[:5]))
+        args._follow_invalid = True
     # (29/12, rule 4: the port gives the same pass twice) the pass's frames (counter, screen) kept by the port's build,
     # the script and the settings; a follow made again with the same three goes the same way over the frames both
     # have, or the run is said NOT DETERMINISTIC (its result not used)
@@ -4638,7 +4651,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     lines.append(difference or f'the same over {done_i} counter values ({v} vsyncs)')
     if sheets:
         # the tracing first: its PCSX2 pass takes the picture of the difference's own vsync, for its sheet
-        if difference and not getattr(args, 'no_follow_trace', False):
+        if difference and not getattr(args, 'no_follow_trace', False) and not getattr(args, '_follow_invalid', False):
             # the window kept after the boot's value: before it the two sides do not run the same frames (PCSX2's BIOS)
             boot_end = port_frames[min(boot_lengths[1], len(port_frames) - 1)] if boot_lengths else 0
             k = min(p_, len(port_frames) - 1)
