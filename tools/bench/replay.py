@@ -4446,8 +4446,10 @@ def pcsx2_reference(args, game, lines):
             try:
                 if getattr(args, 'events', False):
                     pine.events(os.path.join(out, 'pcsx2_events.txt'))
-                pine.lockstep(True)
+                # (29/12, A736: the lockstep set first, PCSX2's CPU thread held at a vsync never ran the play's reset
+                # (asked on that thread): every try timed out) the recording played first, the lockstep at once after
                 pine.record_play(rec)
+                pine.lockstep(True)
                 break
             except RuntimeError:
                 if time.monotonic() > deadline or pcsx2.poll() is not None:
