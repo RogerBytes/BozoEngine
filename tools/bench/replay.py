@@ -4372,6 +4372,127 @@ def end_bench_pcsx2():
     return True
 
 
+def pcsx2_reference(args, game, lines):
+    """(29/12, PCSX2 the reference) --pcsx2-reference NAME: the recording made in PCSX2 (records/NAME/pcsx2.p2m2)
+    played by the bench's PCSX2, hidden, with the settings it was made with (pcsx2_settings.json), held at each vsync
+    by its lockstep: each vsync's game frame counter and screen (the anchors' words) in frames.txt, its events
+    (--events) in pcsx2_events.txt. Kept in runs/<game>/reference/NAME/<PCSX2's commit>/ and used again while
+    neither the recording nor PCSX2 changes (its done.txt holds the recording's size and time)."""
+    import json
+    import p2m2
+    folder = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.name)
+    rec = os.path.join(folder, 'pcsx2.p2m2')
+    if not os.path.isfile(rec):
+        raise SystemExit(f'{rec}: no recording made in PCSX2 (replay.py NAME --pcsx2-record)')
+    header, frames = p2m2.read(rec)
+    source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
+    commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
+    out = os.path.join(game['runs'], 'reference', args.name, commit)
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))}'
+    done = os.path.join(out, 'done.txt')
+    until = int(getattr(args, 'until', 0) or 0) or len(frames)
+    if os.path.isfile(done) and open(done).read().split('\n')[0] == stamp and \
+            int(open(done).read().split('\n')[1] or 0) >= until:
+        lines.append(f'the reference of {args.name}: kept ({out})')
+        print(lines[-1], flush=True)
+        return out
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
+    saved = json.load(open(os.path.join(folder, 'pcsx2_settings.json'), encoding='utf-8'))
+    settings = saved['settings']
+    # hidden, silent, the bench's own folders for this run (the card made again, logs, cheats as saved)
+    settings['SPU2/Output'] = {'OutputMuted': 'true', 'OutputVolume': '100', 'Backend': 'Null'}
+    settings.setdefault('Folders', {})['Logs'] = out
+    # the card as the recording started with it (made again from the bench's card: the recording's own card was
+    # written by the game while it was played) and the skips' patch, both in the reference's folder
+    memcard = bench_game.memcard()
+    cards = os.path.join(out, 'memcards')
+    os.makedirs(cards)
+    with open(os.path.join(cards, 'Mcd001.ps2'), 'wb') as f:
+        f.write(memcard.build_card(bench_game.card_saves(game['card'], memcard)))
+    settings['Folders']['MemoryCards'] = cards
+    skips = load_skips(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    if skips:
+        cheats = os.path.join(out, 'cheats')
+        os.makedirs(cheats)
+        name_, elf = ps2_disc.boot_elf(game.get('pcsx2', {}).get('iso', ''))
+        crc = ps2_disc.elf_crc(elf)
+        for file_name in (f'{game["game"]["serial"]}_{crc:08X}.pnach', f'{crc:08X}.pnach'):
+            with open(os.path.join(cheats, file_name), 'w', encoding='utf-8') as fh:
+                fh.write(skip_pnach(skips))
+        settings['Folders']['Cheats'] = cheats
+        settings.setdefault('EmuCore', {})['EnableCheats'] = 'true'
+    for d in ('Snapshots', 'Savestates'):
+        settings['Folders'][d] = out
+    restore = {}
+    for section, kv in settings.items():
+        for key in kv:
+            restore.setdefault(section, {})[key] = probe.get_ini(probe.INI, section, key)
+    probe.set_ini(probe.INI, settings)
+    import headless
+    if probe.APPIMAGE == probe.BENCH_APPIMAGE:
+        end_bench_pcsx2()
+    compositor = headless.Compositor()
+    environment = compositor.environment(dict(os.environ))
+    iso = game.get('pcsx2', {}).get('iso', '')
+    pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=open(os.path.join(out, 'pcsx2.log'), 'wb'),
+                             stderr=subprocess.STDOUT, env=environment)
+    frame_word, scene_word = game['anchors']['frame'], game['anchors']['scene']
+    started = time.monotonic()
+    try:
+        pine = Pine(timeout=60.0)
+        deadline = time.monotonic() + 120
+        while True:
+            try:
+                if getattr(args, 'events', False):
+                    pine.events(os.path.join(out, 'pcsx2_events.txt'))
+                pine.lockstep(True)
+                pine.record_play(rec)
+                break
+            except RuntimeError:
+                if time.monotonic() > deadline or pcsx2.poll() is not None:
+                    raise SystemExit('PCSX2 did not play the recording (its VM never answered)')
+                time.sleep(0.5)
+        with open(os.path.join(out, 'frames.txt'), 'w', encoding='utf-8') as fh:
+            fh.write('# vsync game_frame scene (PCSX2 held at each vsync while playing the recording)\n')
+            n = 0
+            while n < until:
+                wait = time.monotonic() + 30
+                while not pine.held():
+                    if time.monotonic() > wait or pcsx2.poll() is not None:
+                        raise SystemExit(f'PCSX2 not held at a vsync after {n} (gone or stuck)')
+                    time.sleep(0.0005)
+                fh.write(f'{pine.frame_count()} {pine.read32(frame_word)} {pine.read32(scene_word):x}\n')
+                n += 1
+                if n % 2000 == 0:
+                    print(f'  reference: {n}/{until} vsyncs ({time.monotonic() - started:.0f} s)', flush=True)
+                pine.step(1)
+        try:
+            pine.record_stop()
+        except RuntimeError:
+            pass
+        with open(done, 'w', encoding='utf-8') as fh:
+            fh.write(f'{stamp}\n{until}\n')
+    finally:
+        if pcsx2.poll() is None:
+            pcsx2.terminate()
+        if probe.APPIMAGE == probe.BENCH_APPIMAGE:
+            end_bench_pcsx2()
+        compositor.close()
+        dl = time.monotonic() + 30
+        while time.monotonic() < dl and subprocess.run(['pgrep', '-f', '-i', 'pcsx2'], capture_output=True).returncode == 0:
+            time.sleep(0.5)
+        time.sleep(1)
+        probe.set_ini(probe.INI, {sec: {k: v for k, v in kv.items() if v is not None} for sec, kv in restore.items()})
+        for sec, kv in restore.items():
+            for k, v in kv.items():
+                if v is None:
+                    probe.unset_ini(probe.INI, sec, k)
+    lines.append(f'the reference of {args.name}: {until} vsyncs in {time.monotonic() - started:.0f} s ({out})')
+    print(lines[-1], flush=True)
+    return out
+
+
 def pcsx2_record(args, game, settings, restore, run, iso, lines):
     """(29/12, PCSX2 the reference) --pcsx2-record NAME: a recording made in the bench's PCSX2, with the settings the
     comparisons give it (the console's clock, the card, MTVU off, the disc at a drive's pace, the skip patch, any
@@ -8038,6 +8159,10 @@ def main():
                         help="(29/12, PCSX2 the reference) record NAME in the bench's PCSX2 instead: shown with its "
                              "sound, the comparisons' settings, its own input recording from power-on into "
                              "games/<game>/records/NAME/pcsx2.p2m2, ended when PCSX2 is closed")
+    parser.add_argument('--pcsx2-reference', action='store_true',
+                        help="(29/12) NAME's recording made in PCSX2 played by the bench's PCSX2 as the reference "
+                             "(frames.txt: each vsync's game frame and screen; --events; --until VSYNCS), kept in "
+                             "runs/<game>/reference/NAME/<PCSX2's commit>/")
     parser.add_argument('--pcsx2-record-pad', type=int, default=0,
                         help="with --pcsx2-record: the player's pad, by its SDL index (0: the first pad SDL sees)")
     parser.add_argument('--pcsx2-record-seconds', type=float,
@@ -8483,6 +8608,10 @@ def main():
             args.until = c_frame + 2
     args.resync_frames, args.resync_dir = [], ''
     game = bench_game.load(args.game)
+    if getattr(args, 'pcsx2_reference', False):
+        ref_lines = []
+        pcsx2_reference(args, game, ref_lines)
+        return
     if getattr(args, 'pcsx2_record', False):
         # (29/12) a recording made in PCSX2: nothing of the port run, the comparisons' PCSX2 settings only
         state_txt = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
