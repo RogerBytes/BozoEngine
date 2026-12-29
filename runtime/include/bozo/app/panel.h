@@ -6,7 +6,8 @@
 // - F2: the settings window. Controls (every PS2 button and stick direction per player, rebound to keys, gamepad
 //   buttons, sticks, triggers, mouse buttons, the wheel or mouse movement; input.ini), Video (window mode, resolution,
 //   render scale; video.ini) and the port's own tabs (bozo/app/settings_tabs.h). PS2X_SETTINGS_OPEN=<tab> opens it on
-//   that tab at launch.
+//   that tab at launch. It is dragged by any empty part of it and resized by its edges; the Video tab's "This window"
+//   sets how dark the game gets behind it, puts it back, or has it go back at each opening (settings_window.ini).
 // - F3: the frame rate counter at the top right (PS2X_SHOW_FPS=1 starts with it).
 // Only player-facing parts: no debugger, no emulation views. ImGui's settings (window places) go to imgui.ini in the
 // user folder.
@@ -22,7 +23,7 @@ union SDL_Event;
 namespace bozo::app
 {
     // Save states in the panel: the slot F5 / F7 use (F6 picks it) and the settings' "Save states" tab (each slot: the
-    // picture taken at its save, stateSlotPicturePath, larger under the pointer; when it was saved; Save, Load),
+    // picture taken at its save, stateSlotPicturePath, larger under the pointer; when it was saved; Save, Load, Delete),
     // registered by the window when the game has save states.
     int stateSlot();
     void setStateSlot(int slot);
