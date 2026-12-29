@@ -912,8 +912,16 @@ namespace bozo::ee
                 return e && *e == '1';
             }();
             const bool drawing = nextStart_ <= nextEnd_;
+            const uint64_t before = nextStart_;
             if (c != fieldCycles_ && nextStart_ >= fieldCycles_ && !(keep && drawing))
                 nextStart_ = nextStart_ - fieldCycles_ + c;
+            // (bench, rule 5) each change of the field's length, where it fell and what it did to the next vblank
+            if (keep)
+                std::fprintf(stderr, "[bench] field rate %u/%u at cycle %llu (%s): field %llu -> %llu, next vblank %llu -> %llu\n",
+                             numerator, denominator, static_cast<unsigned long long>(lastCycle_),
+                             drawing ? "drawing" : "in the vblank", static_cast<unsigned long long>(fieldCycles_),
+                             static_cast<unsigned long long>(c), static_cast<unsigned long long>(before),
+                             static_cast<unsigned long long>(nextStart_));
             fieldCycles_ = c;
             lines_ = numerator / denominator < 55 ? 625 : 525;
         }
