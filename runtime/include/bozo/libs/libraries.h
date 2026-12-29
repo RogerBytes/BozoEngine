@@ -360,5 +360,5 @@ namespace bozo::libs
     // `first` on (64-bit doubles for %f/%e/%g). Returns the text without its terminator.
     std::string formatGuest(Guest &g, uint32_t format, int first);
     // (bench) timer.cpp: the calling thread waits that many EE cycles, the others run (an IOP request's round trip)
-    void blockForCycles(Libraries &l, Guest &g, uint64_t cycles);
+    void blockForCycles(Libraries &l, Guest &g, uint64_t cycles, int32_t result = 0); // result: the call's return when it resumes
 }

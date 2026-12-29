@@ -1026,7 +1026,7 @@ namespace bozo::libs
                              l.dispatcher() && l.dispatcher()->kernel().field()
                                  ? static_cast<double>(end - now) / static_cast<double>(l.dispatcher()->kernel().field()) : 0.0);
             if (end > now)
-                blockForCycles(l, g, end - now);
+                blockForCycles(l, g, end - now, 1); // the search's own answer (found) when the thread resumes
         }
         void searchLayer(Libraries &l, Guest &g, uint32_t layer)
         {

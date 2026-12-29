@@ -396,7 +396,7 @@ namespace bozo::libs
             g.ret(0);
         }
 
-        void delayDue(Libraries &l, int32_t thread, uint64_t due)
+        void delayDue(Libraries &l, int32_t thread, uint64_t due, int32_t result = 0)
         {
             TimerState &t = l.timers;
             ee::Kernel &k = l.dispatcher()->kernel();
@@ -407,13 +407,13 @@ namespace bozo::libs
             {
                 const auto left = static_cast<uint64_t>(d->second - t.hostClock());
                 l.scheduleDeadline(kDelayKeys | static_cast<uint32_t>(thread), due + left * (kEeHz / 1000) / 1000000,
-                                   kDeadlineDelayDue, {static_cast<uint32_t>(thread), 0, 0});
+                                   kDeadlineDelayDue, {static_cast<uint32_t>(thread), static_cast<uint32_t>(result), 0});
                 return;
             }
             t.delays.erase(d);
             const ee::Thread *waiting = k.thread(thread);
             if (waiting && waiting->waitReason == ee::kWaitDelay)
-                k.wake(thread, 0, false, ee::kWaitDelay);
+                k.wake(thread, result, false, ee::kWaitDelay);
         }
 
         void delayThread(Libraries &l, Guest &g)
@@ -440,7 +440,7 @@ namespace bozo::libs
 
     // (25/12, bench) the calling thread waits `cycles` EE cycles, the other threads run meanwhile (DelayThread's wait):
     // an IOP request answered natively that the PS2 answers that much later (sceSifCallRpc's WaitSema, doc 14)
-    void blockForCycles(Libraries &l, Guest &g, uint64_t cycles)
+    void blockForCycles(Libraries &l, Guest &g, uint64_t cycles, int32_t result)
     {
         if (!l.dispatcher() || !cycles)
             return;
@@ -452,7 +452,7 @@ namespace bozo::libs
         l.timers.delays[thread] = 0;
         k.block(thread, ee::kWaitDelay, 0, 0, 0, false, 0, 0);
         l.scheduleDeadline(kDelayKeys | static_cast<uint32_t>(thread), l.now(g) + cycles, kDeadlineDelayDue,
-                           {static_cast<uint32_t>(thread), 0, 0});
+                           {static_cast<uint32_t>(thread), static_cast<uint32_t>(result), 0});
     }
 
     int64_t TimerState::idleHold(uint64_t from, uint64_t to) const
@@ -502,7 +502,8 @@ namespace bozo::libs
     void timerDeadline(Libraries &l, const std::array<uint32_t, 3> &args, uint64_t due) { fire(l, args[0], args[1], due); }
     void delayDeadline(Libraries &l, const std::array<uint32_t, 3> &args, uint64_t due)
     {
-        delayDue(l, static_cast<int32_t>(args[0]), due);
+        // (29/12) args[1]: the call's own result, for a library call blocked for a time (blockForCycles)
+        delayDue(l, static_cast<int32_t>(args[0]), due, static_cast<int32_t>(args[1]));
     }
 
     void addTimer(std::vector<Function> &out)
