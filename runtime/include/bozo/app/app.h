@@ -10,6 +10,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace bozo::app
 {
@@ -20,6 +21,8 @@ namespace bozo::app
         std::string xdgFolder;  // elsewhere: $XDG_DATA_HOME/<xdgFolder> (empty: folder)
         std::string bootElf;    // the game's boot ELF ("SCUS_971.01"), for findGameData
         std::string dataFolder = "game"; // where the game data is looked for, beside the executable or the user folder
+        // Where portable.txt is looked for, from the executable's folder ("..": a release whose game is in a subfolder)
+        std::vector<std::string> portableIn = {"."};
     };
 
     // Before anything below (the user folder is fixed at its first use).
@@ -32,9 +35,20 @@ namespace bozo::app
     // The window title (empty when not configured).
     const char *title();
 
-    // The per-user folder, created on first use: PS2X_USER_DIR, else %APPDATA%\<folder> on Windows,
-    // $XDG_DATA_HOME/<xdgFolder> (~/.local/share/...) elsewhere. Empty when not configured.
+    // The per-user folder, created on first use: the first of these that can be written in,
+    //   1. setUserDirectory's (a port's command line option),
+    //   2. PS2X_USER_DIR,
+    //   3. portable.txt's: a file of that name beside the executable (or in Identity::portableIn's folders) keeps
+    //      everything in the folder "user" beside it, or in the folder its first line names (from that file's folder, or
+    //      a full path; UTF-8; a line starting with # is a comment),
+    //   4. %APPDATA%\<folder> on Windows, $XDG_DATA_HOME/<xdgFolder> (~/.local/share/...) elsewhere.
+    // One that cannot be created or written in is said on stderr (and in the log) and passed over. Empty when not
+    // configured (and none asked for).
     const std::filesystem::path &userDirectory();
+    // Before userDirectory's first use: the folder the player asked for.
+    void setUserDirectory(const std::filesystem::path &directory);
+    // What userDirectory does, without keeping its answer; problem: the folders passed over and why.
+    std::filesystem::path chooseUserDirectory(std::string *problem = nullptr);
 
     // The folder of the running executable.
     std::filesystem::path executableDirectory();

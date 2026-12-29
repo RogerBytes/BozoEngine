@@ -31,6 +31,8 @@ without writing them:
   its sections on the left (LB / RB step through them; the D-pad moves through the list, Right into a section, Left
   back from its leftmost setting, the right stick scrolls a long one), each setting a row saying what it does, switches
   and side by side choices instead of drop-down lists; `PS2X_UI_FONT` picks its font (the system's interface font by default).
+  With the mouse it is dragged by any empty part and resized by its edges, and stays so; the Video tab's "This window"
+  sets how dark the game gets behind it (0: not at all) and puts it all back, once or at each opening.
   `bozo-panel-preview` (`tests/app/panel_preview.cpp`) draws it without a game, as a PNG.
 - **Play:** controls and gamepads rebound in the Controls tab, the controller's and the keyboard and mouse's apart
   (gamepad buttons named as the controller labels them),
@@ -39,7 +41,11 @@ without writing them:
   borderless full screen; the controller it reports names the buttons; the log says it started the game
   (`bozo/app/recomp_launcher.h`, which a port's own launcher can read to start the game at once and skip its updates).
 - **[Online co-op](docs/netplay.md):** two players, one game each, over UDP; lockstep, off until a player starts a session.
-- **[Save states](docs/save-states.md):** F5 saves, F7 loads, F6 picks a slot; a state loads in a new process too.
+- **[Save states](docs/save-states.md):** F5 saves, F7 loads, F6 picks a slot, F2's Save states tab deletes one (asked
+  first); a state loads in a new process too.
+- **The player's files in one folder** (`bozo::app::userDirectory`: memory cards, states, settings, logs): the system's
+  for the user, or anywhere: a `portable.txt` beside the game keeps them in `user` next to it, or in the folder it
+  names; `PS2X_USER_DIR` and a port's own option (`setUserDirectory`) too. One that cannot be written in is passed over.
 - **Memory cards:** saves imported from or exported to a PS2 memory card file (`.ps2`, PCSX2's), in F2's Memory
   cards tab (`Game::memoryCards`; [libraries.md section 7.1](docs/specs/libraries.md)).
 - **Tools:** a frame rate counter (F3); a sampling profiler (F2, Profiler tab); ReShade's effects under the HUD

@@ -8,11 +8,14 @@
 //
 // PS2X_SETTINGS_OPEN picks the section ("Video", "Controls/Controller", "Controls/Keyboard", "Example"); PS2X_USER_DIR
 // a user folder (input.ini, video.ini) other than the current one. An "Example" tab drawn with bozo/app/settings_tabs.h's
-// rows stands for a port's own.
+// rows stands for a port's own, and a "Save states" tab lists the folder's slots.
+// PREVIEW_MOUSE=<x>,<y>,<down>[;...]: the mouse there, its left button held (1) or not (0), one step every 3 frames
+// before the picture (a drag, a resize, a click).
 #include "bozo/app/app.h"
 #include "bozo/app/panel.h"
 #include "bozo/app/settings_tabs.h"
 #include "bozo/app/video_settings.h"
+#include "bozo/app/window.h"
 #include "bozo/render/gl.h"
 
 #include "imgui.h"
@@ -21,6 +24,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 namespace
@@ -82,6 +86,21 @@ int main(int argc, char **argv)
     app::video::offerWidescreen(true);
     app::video::loadAtStartup(width, height);
     app::ui::registerTab("Example", exampleTab);
+    app::registerStateTab([](int) {}, [](int) {});
+    struct Step
+    {
+        float x, y;
+        int down;
+    };
+    std::vector<Step> steps;
+    if (const char *script = std::getenv("PREVIEW_MOUSE"))
+        for (Step s; script && std::sscanf(script, "%f,%f,%d", &s.x, &s.y, &s.down) == 3; script = script ? script + 1 : nullptr)
+        {
+            steps.push_back(s);
+            script = std::strchr(script, ';');
+            if (!script)
+                break;
+        }
     app::Panel panel;
     if (!panel.init(window, context))
         return 1;
@@ -115,8 +134,30 @@ int main(int argc, char **argv)
 
     std::vector<unsigned char> pixels(static_cast<size_t>(width) * height * 4);
     // A few frames: ImGui lays a window out over two, the fonts load on the first.
-    for (int frame = 0; frame < 6; ++frame)
+    bool held = false;
+    for (int frame = 0; frame < 6 + 3 * static_cast<int>(steps.size()); ++frame)
     {
+        if (frame >= 3 && (frame - 3) % 3 == 0 && static_cast<size_t>(frame / 3 - 1) < steps.size())
+        {
+            const Step &s = steps[static_cast<size_t>(frame / 3 - 1)];
+            SDL_Event e{};
+            e.type = SDL_EVENT_MOUSE_MOTION;
+            e.motion.windowID = SDL_GetWindowID(window);
+            e.motion.x = s.x;
+            e.motion.y = s.y;
+            panel.handleEvent(e);
+            if (held != (s.down != 0))
+            {
+                held = s.down != 0;
+                e = SDL_Event{};
+                e.type = held ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+                e.button.windowID = SDL_GetWindowID(window);
+                e.button.button = SDL_BUTTON_LEFT;
+                e.button.x = s.x;
+                e.button.y = s.y;
+                panel.handleEvent(e);
+            }
+        }
         SDL_Event event;
         while (SDL_PollEvent(&event))
             panel.handleEvent(event);

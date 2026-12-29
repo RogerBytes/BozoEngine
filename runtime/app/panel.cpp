@@ -20,6 +20,7 @@
 #include "bozo/app/settings_tabs.h"
 #include "bozo/app/video_settings.h"
 #include "bozo/app/window.h"
+#include "panel_layout.h"
 #include "bozo/render/gl.h"
 #include "bozo/render/renderer.h"
 #include "bozo/render/texture_replace.h"
@@ -340,7 +341,15 @@ namespace bozo::app
         int leftAt = -1;
         int bindingAction = -1; // the action an Add waits an input for (-1: none), on controlsKeyboard's device
         double gameFps = 0.0, presentFps = 0.0, frameMs = 0.0;
+        PanelLayout layout;                     // the settings window's place, size and the darkness behind it
+        PanelLayout layoutSaved;                // as settings_window.ini has it
+        std::filesystem::path layoutPath;
+        PanelRect placed{}, placedIn{};         // where it was put, in which game's window (put again when either changes)
+        bool placeAgain = true;
 
+        void openSettings(bool open);
+        void saveLayout();
+        void drawLayoutOptions();
         void drawSettings();
         void drawVideoTab();
         void drawVideoFooter();
@@ -377,6 +386,8 @@ namespace bozo::app
         const std::filesystem::path &user = userDirectory();
         m.iniPath = (user.empty() ? std::filesystem::path("imgui.ini") : user / "imgui.ini").string();
         io.IniFilename = m.iniPath.c_str();
+        m.layoutPath = user.empty() ? std::filesystem::path("settings_window.ini") : user / "settings_window.ini";
+        m.layout = m.layoutSaved = PanelLayout::load(m.layoutPath);
         // The monitor's scale (a 4K screen at 150 %: the panel at 150 %), the system's interface font, the look's style.
         const float scale = std::clamp(SDL_GetWindowDisplayScale(window), 1.0f, 4.0f);
         loadFont();
@@ -395,8 +406,7 @@ namespace bozo::app
             m.overlay = true;
         if (const char *open = std::getenv("PS2X_SETTINGS_OPEN"); open && *open)
         {
-            m.settings = true;
-            m.focusSettings = true;
+            m.openSettings(true);
             m.openTab = open;
         }
         return true;
@@ -471,10 +481,28 @@ namespace bozo::app
         Impl &m = *impl_;
         if (!m.ready)
             return;
-        m.settings = !m.settings;
-        m.focusSettings = m.settings;
-        if (!m.settings)
-            m.bindingAction = -1;
+        m.openSettings(!m.settings);
+    }
+
+    void Panel::Impl::openSettings(bool open)
+    {
+        settings = open;
+        focusSettings = open;
+        if (!open)
+            bindingAction = -1;
+        else if (layout.automaticReset)
+            layout.reset();
+        placeAgain = true;
+        saveLayout();
+    }
+
+    void Panel::Impl::saveLayout()
+    {
+        if (layout == layoutSaved)
+            return;
+        layoutSaved = layout;
+        if (!layout.save(layoutPath))
+            std::fprintf(stderr, "[panel] could not write %s\n", layoutPath.string().c_str());
     }
     bool Panel::holdsGamepads() const { return impl_->ready && impl_->settings; }
     bool Panel::overlayShown() const { return impl_->ready && impl_->overlay; }
@@ -671,9 +699,61 @@ namespace bozo::app
     int stateSlot() { return s_stateSlot.load(std::memory_order_relaxed); }
     void setStateSlot(int slot) { s_stateSlot.store(((slot % kStateSlots) + kStateSlots) % kStateSlots); }
 
+    bool deleteStateSlot(int slot)
+    {
+        std::error_code ec, pictureError;
+        const bool gone = std::filesystem::remove(stateSlotPath(slot), ec);
+        if (gone && !ec)
+            std::filesystem::remove(stateSlotPicturePath(slot), pictureError);
+        notify(gone && !ec ? "Slot " + std::to_string(slot) + " deleted" : "Slot " + std::to_string(slot) + " could not be deleted");
+        return gone && !ec;
+    }
+
+    namespace
+    {
+        // "Delete slot 3?", asked by the Delete buttons: only its own Delete deletes, Keep it has the focus.
+        void deleteStatePopup(int &slot, bool ask)
+        {
+            const char *const title = "Delete the save state?";
+            if (ask)
+                ImGui::OpenPopup(title);
+            const float u = ImGui::GetStyle().FontScaleDpi;
+            const ImGuiViewport *viewport = ImGui::GetMainViewport();
+            ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f, viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+                                    ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f * u, 20.0f * u));
+            if (ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar))
+            {
+                ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.2f);
+                ImGui::TextUnformatted(title);
+                ImGui::PopFont();
+                ImGui::TextUnformatted(stateSlotSummary(slot).c_str());
+                ImGui::TextDisabled("Its file is removed from the disk: this cannot be undone.");
+                ImGui::Dummy(ImVec2(0.0f, 6.0f * u));
+                if (ui::button("Keep it"))
+                    ImGui::CloseCurrentPopup();
+                ImGui::SetItemDefaultFocus();
+                ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.70f, 0.25f, 0.22f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.80f, 0.30f, 0.26f, 1.0f));
+                if (ImGui::Button("Delete"))
+                {
+                    deleteStateSlot(slot);
+                    ImGui::CloseCurrentPopup();
+                }
+                ui::reportFocus("button", "", "Delete");
+                ImGui::PopStyleColor(2);
+                ImGui::EndPopup();
+            }
+            ImGui::PopStyleVar();
+        }
+    }
+
     void registerStateTab(std::function<void(int)> save, std::function<void(int)> load)
     {
         ui::registerTab("Save states", [save, load] {
+            static int toDelete = 0; // the slot the question is about
+            bool askDelete = false;
             ImGui::TextDisabled("F5 saves the selected slot, F7 loads it, F6 / Shift+F6 selects the next / previous.");
             ImGui::Separator();
             const float unit = ImGui::GetStyle().FontScaleDpi;
@@ -682,7 +762,7 @@ namespace bozo::app
             {
                 ImGui::PushID(slot);
                 const std::string summary = stateSlotSummary(slot);
-                const float buttons = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - 120.0f * unit;
+                const float buttons = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - 190.0f * unit;
                 // The picture taken when it was saved (a blank box without one), larger under the pointer.
                 const Thumbnail &t = thumbnail(slot);
                 const bool hasPicture = t.texture && !summary.ends_with(": empty");
@@ -723,10 +803,18 @@ namespace bozo::app
                     load(slot);
                 }
                 ui::reportFocus("button", "Load", summary.c_str());
+                ImGui::SameLine();
+                if (ImGui::Button("Delete"))
+                {
+                    toDelete = slot;
+                    askDelete = true;
+                }
+                ui::reportFocus("button", "Delete", summary.c_str());
                 ImGui::EndDisabled();
                 ImGui::EndGroup();
                 ImGui::PopID();
             }
+            deleteStatePopup(toDelete, askDelete);
             ImGui::Separator();
             ImGui::TextDisabled("Files: %s", std::filesystem::path(stateSlotPath(0)).parent_path().string().c_str());
         });
@@ -800,26 +888,52 @@ namespace bozo::app
         const ImGuiViewport *viewport = ImGui::GetMainViewport();
         ImGui::GetBackgroundDrawList(const_cast<ImGuiViewport *>(viewport))
             ->AddRectFilled(viewport->Pos, ImVec2(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y),
-                            IM_COL32(4, 6, 10, 165));
-        const ImVec2 size(std::min(1000.0f * u, viewport->WorkSize.x * 0.94f), std::min(700.0f * u, viewport->WorkSize.y * 0.92f));
-        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f, viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
-                                ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+                            IM_COL32(4, 6, 10, layout.dimming * 255 / 100));
+        // Where the player left it (dragged by any empty part of it, resized by its edges), else in the middle.
+        const PanelRect area{viewport->WorkPos.x, viewport->WorkPos.y, viewport->WorkSize.x, viewport->WorkSize.y};
+        if (placeAgain || area != placedIn)
+        {
+            placed = layout.place(area, u);
+            placedIn = area;
+            placeAgain = false;
+            ImGui::SetNextWindowPos(ImVec2(placed.x, placed.y), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(placed.w, placed.h), ImGuiCond_Always);
+        }
+        const PanelRect limits = PanelLayout::limits(area, u);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(limits.x, limits.y), ImVec2(limits.w, limits.h));
         if (focusSettings)
         {
             ImGui::SetNextWindowFocus();
             focusSettings = false;
         }
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                                       ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
-                                       ImGuiWindowFlags_NoScrollWithMouse;
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking |
+                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
         const bool shown = ImGui::Begin("Settings##bozo", &settings, flags);
         ImGui::PopStyleVar();
         if (!shown)
         {
             ImGui::End();
             return;
+        }
+
+        const ImVec2 size = ImGui::GetWindowSize();
+        {
+            const ImVec2 at = ImGui::GetWindowPos();
+            const PanelRect now{at.x, at.y, size.x, size.y};
+            const auto differs = [](float a, float b) { return std::fabs(a - b) > 1.0f; }; // (ImGui rounds to pixels)
+            if (differs(now.x, placed.x) || differs(now.y, placed.y) || differs(now.w, placed.w) || differs(now.h, placed.h))
+            {
+                layout.take(now, area, u);
+                placed = now;
+                placeAgain = false;
+            }
+            // Let go of: kept, and brought back whole when part of it was left outside the game's window.
+            if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && layout != layoutSaved)
+            {
+                saveLayout();
+                placeAgain = true;
+            }
         }
 
         // The sections: the window's own, then the port's (bozo::app::ui::registerTab).
@@ -978,7 +1092,7 @@ namespace bozo::app
             ImGui::SetCursorPos(ImVec2(size.x - side - 14.0f * u, 14.0f * u));
             const ImVec2 at = ImGui::GetCursorScreenPos();
             if (ImGui::InvisibleButton("##close", ImVec2(side, side), ImGuiButtonFlags_EnableNav))
-                settings = false;
+                openSettings(false);
             ui::reportFocus("button", "", "Close");
             ImGui::SetItemTooltip("Close (F2)");
             const bool hovered = ImGui::IsItemHovered();
@@ -1059,6 +1173,13 @@ namespace bozo::app
         else
             hint("F2", "Close", limit);
         ImGui::NewLine();
+        // The corner the window is resized by (its edges do too): three short lines, in ImGui's own grip's place.
+        for (int i = 1; i <= 3; ++i)
+        {
+            const float reach = 4.0f * u * static_cast<float>(i) + 2.0f * u;
+            const ImVec2 corner(origin.x + size.x - 3.0f * u, origin.y + size.y - 3.0f * u);
+            windowDraw->AddLine(ImVec2(corner.x - reach, corner.y), ImVec2(corner.x, corner.y - reach), p.border, 1.5f * u);
+        }
         ImGui::SetCursorScreenPos(ImVec2(footer.x, footer.y + (footerHeight - ImGui::GetFrameHeight()) * 0.5f));
         ui::setSection(section.c_str());
         if (section == "Video")
@@ -1398,6 +1519,30 @@ namespace bozo::app
                               &index, pointers.data(), static_cast<int>(pointers.size())))
                 edited.fastForward = speeds[static_cast<size_t>(index)];
         }
+
+        drawLayoutOptions();
+    }
+
+    // The settings window itself: at once, not with Apply.
+    void Panel::Impl::drawLayoutOptions()
+    {
+        ui::heading("This window");
+        ui::sliderRow("Background dimming",
+                      "How dark the game gets behind this window; 0 leaves the picture as it is, to judge the settings above.",
+                      &layout.dimming, 0, 100, "%d%%");
+        ui::toggleRow("Automatic reset",
+                      "The window's place, size and dimming go back to the default each time it is opened. Off: they stay, in the next "
+                      "sessions too.",
+                      &layout.automaticReset);
+        ui::beginRow("Reset layout", "Drag the window by any empty part of it, resize it by its edges or corners; this puts it all back.");
+        ImGui::BeginDisabled(layout.automaticReset || layout.isDefault());
+        if (ui::button("Reset layout"))
+        {
+            layout.reset();
+            placeAgain = true;
+        }
+        ImGui::EndDisabled();
+        ui::endRow();
     }
 
     void Panel::Impl::drawVideoFooter()
