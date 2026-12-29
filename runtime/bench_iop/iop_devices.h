@@ -48,6 +48,8 @@ namespace bozo::bench_iop
         explicit Devices(MemoryBus &bus);
 
         void raise(Irq line) { istat_ |= 1u << line; }
+        uint32_t istat() const { return istat_; }
+        uint32_t imask() const { return imask_; }
         bool irqPending() const { return (ictrl_ & 1u) && (istat_ & imask_); }
         // The counters run on the processor's clock (or its prescalers): advanced to `cycle`.
         void advance(uint64_t cycle);

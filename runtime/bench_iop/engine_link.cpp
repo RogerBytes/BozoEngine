@@ -125,11 +125,30 @@ namespace bozo::bench_iop
         });
     }
 
-    void EngineLink::vblankStart(uint64_t)
+    void EngineLink::vblankStart(uint64_t vblank)
     {
         if (!g_link)
             return;
         g_link->iop_->advanceTo(g_link->d_.kernel().lastCycle());
+        // (bench) PS2X_BENCH_IOP_TIMELINE=<n>: every n vblanks, where the IOP is; PS2X_BENCH_IOP_DUMP=<file>: its RAM
+        // written there each time (the last one kept: the IOP's state where a run stopped)
+        static const uint64_t every = [] {
+            const char *e = std::getenv("PS2X_BENCH_IOP_TIMELINE");
+            return e ? std::strtoull(e, nullptr, 0) : 0ull;
+        }();
+        if (every && vblank % every == 0)
+        {
+            const Iop &i = *g_link->iop_;
+            std::fprintf(stderr, "[bench-iop] vblank %llu: iop cycle %llu pc 0x%08x ra 0x%08x sp 0x%08x istat 0x%x imask 0x%x\n",
+                         static_cast<unsigned long long>(vblank), static_cast<unsigned long long>(i.cycle()), i.pc(), i.reg(31),
+                         i.reg(29), i.istat(), i.imask());
+            if (const char *dump = std::getenv("PS2X_BENCH_IOP_DUMP"); dump && *dump)
+                if (std::FILE *f = std::fopen(dump, "wb"))
+                {
+                    std::fwrite(i.ram().data(), i.ram().size(), 1, f);
+                    std::fclose(f);
+                }
+        }
         if (g_link->pad)
         {
             // the pad as PCSX2's DualShock 2 holds it: its button word (0 = pressed), its pressures by input number

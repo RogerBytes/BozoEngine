@@ -69,6 +69,10 @@ namespace bozo::bench_iop
                       bus_->rom12.begin() + MemoryBus::kRom1Bytes);
         }
         uint64_t cycle() const { return cpu_.cycle; }
+        uint32_t reg(int r) const { return cpu_.gpr[r]; }
+        const std::vector<uint8_t> &ram() const { return bus_->ram; }
+        uint32_t istat() const { return devices_.istat(); }
+        uint32_t imask() const { return devices_.imask(); }
         uint32_t pc() const { return cpu_.pc; }
         FILE *log = stderr;
         FILE *sifLog = nullptr; // PS2X_BENCH_IOP_SIFLOG: each SIF command packet, both ways (cid and its first words)
