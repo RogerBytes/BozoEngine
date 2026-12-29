@@ -609,6 +609,15 @@ namespace bozo::libs
                     sectorReadyIn(now + seek);
             }
             // cdvdReadInterrupt, read by read: a buffered sector handed over (its DMA's time), else the next one waited for
+            {
+                // (29/12, the bench's steps: a read's time apart from PCSX2's, its seek's figures beside PCSX2's
+                // "cdseek" line) the same figures, at the same point of the same logic
+                static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+                if (ev)
+                    std::fprintf(stderr, "[bench] event cdseek lsn %u from %u delta %u seeking %d spinning %d buffered %u readtime %u rot %u seek %lld iop %lld\n",
+                                 lsn, d.current, delta, seeking ? 1 : 0, d.spinning ? 1 : 0, d.buffered, d.readTime, d.rotSpeed,
+                                 static_cast<long long>(seek), static_cast<long long>(now));
+            }
             int64_t readAt = now + seek;
             d.current = lsn;
             uint32_t left = n;
@@ -1023,8 +1032,9 @@ namespace bozo::libs
             const uint64_t end = pcsx2DriveRead(cd, moment ? moment : now + 54000ull * 8, first, at - first + 1, 1);
             static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
             if (ev) // (29/12, the bench's steps) the directory's read, as PCSX2's "cdread" lines, in EE cycles
-                std::fprintf(stderr, "[bench] event cdpiece lsn %u sectors %u ee %llu dir\n", first, at - first + 1,
-                             static_cast<unsigned long long>(moment ? moment : now + 54000ull * 8));
+                std::fprintf(stderr, "[bench] event cdpiece lsn %u sectors %u ee %llu end %llu dir\n", first, at - first + 1,
+                             static_cast<unsigned long long>(moment ? moment : now + 54000ull * 8),
+                             static_cast<unsigned long long>(end));
             if (ev)
                 std::fprintf(stderr, "[bench] event cdsearch %s directory sectors %u-%u frame %llu fields %.2f\n", name.c_str(), first, at,
                              static_cast<unsigned long long>(bozo::g_benchFrame),
@@ -1331,10 +1341,11 @@ namespace bozo::libs
             if (done)
                 at += pieceGap * 8;
             // (29/12, the bench's steps: each piece's drive command, as PCSX2's "cdread" lines, in EE cycles)
-            if (pieceEv)
-                std::fprintf(stderr, "[bench] event cdpiece lsn %u sectors %u ee %llu\n", lbn + done, piece,
-                             static_cast<unsigned long long>(at));
+            const uint64_t cmd = at;
             at = pcsx2DriveRead(l.cd, at, lbn + done, piece, 1);
+            if (pieceEv)
+                std::fprintf(stderr, "[bench] event cdpiece lsn %u sectors %u ee %llu end %llu\n", lbn + done, piece,
+                             static_cast<unsigned long long>(cmd), static_cast<unsigned long long>(at));
             done += piece;
         }
         // (29/12, A771: the boot's modules 13.6 M EE cycles quicker in the port, the time between two modules) the

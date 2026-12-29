@@ -4912,8 +4912,27 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
             last = v + base
         return out
     p_raw, seen = [], {}
+    # (29/12, A772: the module piece 1768194 0.7 field longer in PCSX2) each read's time (its command to its last
+    # sector, "cdreaddone" turned to EE cycles by the vsync before it) and its seek's figures ("cdseek"), both sides
+    p_dur, p_seek, last_v, pend = {}, {}, None, {}
     try:
         for l in open(pcsx2_events, errors='replace'):
+            m = re.match(r'frame \d+ vsync iop (\d+) ee (\d+)', l)
+            if m:
+                last_v = (int(m.group(1)), int(m.group(2)))
+                continue
+            m = re.match(r'frame \d+ cdseek lsn (\d+) (.*)', l)
+            if m:
+                if p_raw and p_raw[-1][0].startswith(f'read {m.group(1)} #') and len(p_raw) - 1 not in p_seek:
+                    p_seek[len(p_raw) - 1] = m.group(2).strip()
+                else:
+                    pend[m.group(1)] = m.group(2).strip()
+                continue
+            m = re.match(r'frame \d+ cdreaddone lsn \d+ iop (\d+)', l)
+            if m and last_v and p_raw and p_raw[-1][0].startswith('read ') and len(p_raw) - 1 not in p_dur:
+                done = (last_v[1] + ((int(m.group(1)) - last_v[0]) & 0xffffffff) * 8) & 0xffffffff
+                p_dur[len(p_raw) - 1] = (done - p_raw[-1][1]) & 0xffffffff
+                continue
             m = re.match(r'frame (\d+) syscall 0x10 ra 0x[0-9a-f]+ a0 0x([0-9a-f]+) a1 0x([0-9a-f]+) .* ee (\d+)', l)
             if m:
                 if int(m.group(1)) > until_vsync:
@@ -4927,6 +4946,8 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
                 n = seen.get(m.group(2), 0)
                 seen[m.group(2)] = n + 1
                 p_raw.append((f'read {m.group(2)} #{n}', int(m.group(3)), int(m.group(1))))
+                if m.group(2) in pend:
+                    p_seek[len(p_raw) - 1] = pend.pop(m.group(2))
     except OSError as e:
         lines.append(f'STEPS: PCSX2\'s events not read ({e})')
         return
@@ -4948,11 +4969,16 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
             seen_[base] = seen_.get(base, 0) + 1
             out.append(f'{base} #-{total[base] - seen_[base] + 1}' if k.startswith('read ') else k)
         return out
-    p_steps = {}
-    for k, (_, _, v), c in zip(from_end([k for k, _, _ in p_raw]), p_raw, p_cyc):
+    p_steps, p_info = {}, {}
+    for i, (k, (_, _, v), c) in enumerate(zip(from_end([k for k, _, _ in p_raw]), p_raw, p_cyc)):
         p_steps.setdefault(k, (c, v))
-    q_steps, seen, dirs = {}, {}, set()
+        p_info.setdefault(k, (p_dur.get(i), p_seek.get(i)))
+    q_steps, seen, dirs, q_info, q_pend = {}, {}, set(), {}, {}
     for l in open(port_log, errors='replace'):
+        m = re.search(r'event cdseek lsn (\d+) (.*)', l)
+        if m:
+            q_pend[m.group(1)] = m.group(2).strip()
+            continue
         # (29/12) the port's steps up to the same moment as PCSX2's (the pairing counts from the last one)
         m = re.search(r'\[bench\] vsync (\d+) cycle', l)
         if m and port_until_field is not None and int(m.group(1)) > port_until_field:
@@ -4964,15 +4990,22 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
         # (29/12, A769: the boot's module and directory reads had no step, 1 step before the difference) each read's
         # drive command in EE cycles, as PCSX2's "cdread" lines: the game's reads (cdreadend's drive), the module
         # loader's pieces and cdvdman's directory reads (cdpiece)
-        m = re.search(r'event cdreadend lsn (\d+) sectors \d+ frame \d+ fields [0-9.]+ ee \d+ end \d+ drive (\d+)', l) or \
-            re.search(r'event cdpiece lsn (\d+) sectors \d+ ee (\d+)', l)
+        m = re.search(r'event cdreadend lsn (\d+) sectors \d+ frame \d+ fields [0-9.]+ ee \d+ end (\d+) drive (\d+)', l)
         if m:
-            n = seen.get(m.group(1), 0)
-            seen[m.group(1)] = n + 1
-            q_steps.setdefault(f'read {m.group(1)} #{n}', int(m.group(2)))
+            sec, cmd, end = m.group(1), int(m.group(3)), int(m.group(2))
+        else:
+            m = re.search(r'event cdpiece lsn (\d+) sectors \d+ ee (\d+)(?: end (\d+))?', l)
+            if m:
+                sec, cmd, end = m.group(1), int(m.group(2)), int(m.group(3)) if m.group(3) else None
+        if m:
+            n = seen.get(sec, 0)
+            seen[sec] = n + 1
+            q_steps.setdefault(f'read {sec} #{n}', cmd)
+            q_info.setdefault(f'read {sec} #{n}', (end - cmd if end is not None else None, q_pend.pop(sec, None)))
             if l.rstrip().endswith(' dir'):
                 dirs.add(f'read {m.group(1)}')
     q_keys = list(q_steps)
+    q_info = dict(zip(from_end(q_keys), (q_info.get(k, (None, None)) for k in q_keys)))
     q_steps = dict(zip(from_end(q_keys), (q_steps[k] for k in q_keys)))
     both = sorted((k for k in p_steps if k in q_steps), key=lambda k: p_steps[k][0])
     # (29/12, A771: the root's sector 259 read by PCSX2's BIOS at vsync 12, by the port's first search) cdvdman's
@@ -4991,14 +5024,27 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
     rows, worst, last = [], None, 0
     for k in both:
         drift = (q_steps[k] - q0) - (p_steps[k][0] - p0)
+        pd, qd = p_info.get(k, (None, None))[0], q_info.get(k, (None, None))[0]
         rows.append(f'{k:24s} PCSX2 vsync {p_steps[k][1]:6d} +{p_steps[k][0] - p0:12d}  port +{q_steps[k] - q0:12d}  '
-                    f'drift {drift:+12d} ({drift / field:+.2f} fields)')
+                    f'drift {drift:+12d} ({drift / field:+.2f} fields)'
+                    + (f'  read time PCSX2 {pd} port {qd}' if pd is not None and qd is not None else ''))
         if worst is None or abs(drift - last) > abs(worst[0]):
             worst = (drift - last, prev if rows[:-1] else k, k)
         prev, last = k, drift
+    # the reads whose time differs: the first and the most, with both sides' seek figures (the same logic's)
+    apart_t = [(k, p_info[k][0], q_info[k][0]) for k in both if k in p_info and k in q_info and
+               p_info[k][0] is not None and q_info[k][0] is not None and p_info[k][0] != q_info[k][0]]
+    extra = []
+    if apart_t:
+        most = max(apart_t, key=lambda t: abs(t[1] - t[2]))
+        for tag, (k, pd, qd) in (('first', apart_t[0]), ('most', most)):
+            lines.append(f'STEPS: the {tag} read whose time differs: "{k}" PCSX2 {pd} EE cycles, the port {qd} '
+                         f'({(qd - pd) / field:+.2f} fields); its seek: PCSX2 "{p_info[k][1]}", the port "{q_info[k][1]}"')
+            extra.append(f'# {tag} read apart: {k}: PCSX2 seek {p_info[k][1]} | port seek {q_info[k][1]}')
     with open(os.path.join(tdir, 'steps.txt'), 'w', encoding='utf-8') as fh:
         fh.write(f'# the game\'s steps from "{both[0]}" (EE cycles; drift = the port less PCSX2)\n')
         fh.writelines(r + '\n' for r in rows)
+        fh.writelines(r + '\n' for r in extra)
     lines.append(f'STEPS: {len(both)} steps on both sides from "{both[0]}"; drift at the last {last:+d} cycles '
                  f'({last / field:+.2f} fields); it grew the most between "{worst[1]}" and "{worst[2]}": '
                  f'{worst[0]:+d} cycles ({worst[0] / field:+.2f} fields, {"the port quicker" if worst[0] < 0 else "the port slower"}) '
@@ -5292,7 +5338,7 @@ def reduce_events(ev_path, lines):
     vsyncs, the disc's reads, the ADX blocks, the SIF's RPC calls, the INTC syscalls and their taking"""
     if not os.path.isfile(ev_path) or os.path.getsize(ev_path) < 200 * 1024 * 1024:
         return
-    keep = re.compile(r'frame \d+ (vsync |cdread|adma |intc |syscall 0x1[0-9a-b] )')
+    keep = re.compile(r'frame \d+ (vsync |cdread|cdseek |adma |intc |syscall 0x1[0-9a-b] )')
     before = os.path.getsize(ev_path)
     try:
         with open(ev_path, errors='replace') as src, open(ev_path + '.part', 'w', encoding='utf-8') as dst:
@@ -5321,7 +5367,7 @@ def pcsx2_reference(args, game, lines, window=None):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events'  # (29/12) watched words, PCSX2's states and pictures
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks'  # (29/12) watched words, PCSX2's states and pictures
     done = os.path.join(out, 'done.txt')
     until = int(getattr(args, 'until', 0) or 0) or len(frames)
     reference_out = out
