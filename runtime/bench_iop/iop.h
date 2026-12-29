@@ -71,6 +71,7 @@ namespace bozo::bench_iop
         uint64_t cycle() const { return cpu_.cycle; }
         uint32_t reg(int r) const { return cpu_.gpr[r]; }
         uint64_t interruptsTaken() const { return cpu_.interruptsTaken; }
+        Spu2 &spu2() { return devices_.spu2; }
         const std::array<uint64_t, 14> &dmaFinished() const { return devices_.dma.finished; }
         uint32_t dicr() { uint32_t v = 0; devices_.dma.read(0x1f8010f4, v); return v; }
         uint32_t dicr2() { uint32_t v = 0; devices_.dma.read(0x1f801574, v); return v; }

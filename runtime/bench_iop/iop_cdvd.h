@@ -59,6 +59,15 @@ namespace bozo::bench_iop
         bool write(uint32_t address, uint32_t value);
         // The drive's events up to the processor's cycle `cycle`.
         void advance(uint64_t cycle);
+        // the next event's cycle (~0: none)
+        uint64_t nextEvent() const
+        {
+            uint64_t n = ~0ull;
+            for (uint64_t d : due_)
+                if (d && d < n)
+                    n = d;
+            return n;
+        }
         // DMA channel 3 started (the drive hands over a sector it was holding for it).
         void dmaStarted();
         // A vblank: the clock counts a second every `fieldsPerSecond` of them.

@@ -5,6 +5,8 @@
 // filters, computed as PCSX2's AVX2 build does (rounded 16-bit products, saturating sums).
 #include "iop_spu2.h"
 
+#include <chrono>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -245,7 +247,14 @@ namespace bozo::bench_iop
         {
             d -= kTick;
             lastClock_ += kTick;
-            tick();
+            if (profile)
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+                tick();
+                tickSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            }
+            else
+                tick();
         }
         checkDma(0, cycle);
         checkDma(1, cycle);

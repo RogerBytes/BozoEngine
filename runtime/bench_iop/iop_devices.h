@@ -53,6 +53,22 @@ namespace bozo::bench_iop
         bool irqPending() const { return (ictrl_ & 1u) && (istat_ & imask_); }
         // The counters run on the processor's clock (or its prescalers): advanced to `cycle`.
         void advance(uint64_t cycle);
+        // The first cycle after `now` at which a device does something the processor can see without asking (an
+        // interrupt, a transfer's end): the processor runs up to it without advancing the devices at each instruction.
+        // A register read or written brings the devices up to the processor's cycle (`clock`) first, and a write makes
+        // the next event computed again (nextDue = 0), so the devices are seen as if advanced at every instruction.
+        uint64_t nextEvent() const;
+        // Brings the devices to `cycle` when an event is due there, and finds the next one
+        void sync(uint64_t cycle)
+        {
+            if (cycle >= nextDue)
+            {
+                advance(cycle);
+                nextDue = nextEvent();
+            }
+        }
+        const uint64_t *clock = nullptr; // the processor's cycle, for a register access
+        uint64_t nextDue = 0;
 
         // The SIF registers' EE side (the host sets what the EE writes)
         uint32_t msflg = 0, mscom = 0;

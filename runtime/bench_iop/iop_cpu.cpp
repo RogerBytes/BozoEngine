@@ -30,7 +30,7 @@ namespace bozo::bench_iop
             pendingReg_ = 0;
     }
 
-    uint32_t Cpu::load32(uint32_t address) { return bus_.read32(physical(address)); }
+    uint32_t Cpu::load32(uint32_t address) { return rd32(physical(address)); }
 
     void Cpu::branchTo(uint32_t target)
     {
@@ -287,14 +287,14 @@ namespace bozo::bench_iop
         case 0x20:                                        // LB
         {
             const uint32_t a = s + simm;
-            load(rt, static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(bus_.read8(physical(a))))));
+            load(rt, static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(rd8(physical(a))))));
             break;
         }
         case 0x21:                                        // LH
         {
             const uint32_t a = s + simm;
             if (a & 1u) { raise(kAddressLoad, a); break; }
-            load(rt, static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(bus_.read16(physical(a))))));
+            load(rt, static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(rd16(physical(a))))));
             break;
         }
         case 0x22:                                        // LWL
@@ -316,13 +316,13 @@ namespace bozo::bench_iop
             break;
         }
         case 0x24:                                        // LBU
-            load(rt, bus_.read8(physical(s + simm)));
+            load(rt, rd8(physical(s + simm)));
             break;
         case 0x25:                                        // LHU
         {
             const uint32_t a = s + simm;
             if (a & 1u) { raise(kAddressLoad, a); break; }
-            load(rt, bus_.read16(physical(a)));
+            load(rt, rd16(physical(a)));
             break;
         }
         case 0x26:                                        // LWR
@@ -337,14 +337,14 @@ namespace bozo::bench_iop
         }
         case 0x28:                                        // SB
             if (!isolated())
-                bus_.write8(physical(s + simm), static_cast<uint8_t>(t));
+                wr8(physical(s + simm), static_cast<uint8_t>(t));
             break;
         case 0x29:                                        // SH
         {
             const uint32_t a = s + simm;
             if (a & 1u) { raise(kAddressStore, a); break; }
             if (!isolated())
-                bus_.write16(physical(a), static_cast<uint16_t>(t));
+                wr16(physical(a), static_cast<uint16_t>(t));
             break;
         }
         case 0x2A:                                        // SWL
@@ -355,7 +355,7 @@ namespace bozo::bench_iop
             const uint32_t word = load32(a & ~3u);
             const uint32_t shift = (a & 3u) * 8u;
             const uint32_t keep = shift == 24 ? 0u : (0xFFFFFF00u << shift);
-            bus_.write32(physical(a & ~3u), (word & keep) | (t >> (24u - shift)));
+            wr32(physical(a & ~3u), (word & keep) | (t >> (24u - shift)));
             break;
         }
         case 0x2B:                                        // SW
@@ -363,7 +363,7 @@ namespace bozo::bench_iop
             const uint32_t a = s + simm;
             if (a & 3u) { raise(kAddressStore, a); break; }
             if (!isolated())
-                bus_.write32(physical(a), t);
+                wr32(physical(a), t);
             break;
         }
         case 0x2E:                                        // SWR
@@ -374,7 +374,7 @@ namespace bozo::bench_iop
             const uint32_t word = load32(a & ~3u);
             const uint32_t shift = (a & 3u) * 8u;
             const uint32_t keep = shift == 0 ? 0u : (0xFFFFFFFFu >> (32u - shift));
-            bus_.write32(physical(a & ~3u), (word & keep) | (t << shift));
+            wr32(physical(a & ~3u), (word & keep) | (t << shift));
             break;
         }
         case 0x30: case 0x31: case 0x33: raise(kCopUnusable); break; // LWC0-3 (none used)

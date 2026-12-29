@@ -30,6 +30,15 @@ namespace bozo::bench_iop
         bool read(uint32_t address, uint32_t bytes, uint32_t &value);
         bool write(uint32_t address, uint32_t bytes, uint32_t value);
         void advance(uint64_t cycle);
+        // the next transfer's end (~0: none)
+        uint64_t nextEvent() const
+        {
+            uint64_t n = ~0ull;
+            for (uint64_t d : dmaDue_)
+                if (d && d < n)
+                    n = d;
+            return n;
+        }
         void dmaStarted(int channel, uint64_t cycle);
 
         // The memory card in slot 1: a .ps2 image (8 MB with ECC), read and written in place. False if not opened.

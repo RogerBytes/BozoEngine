@@ -16,6 +16,7 @@
 #include "iop_bus.h"
 #include "iop_dma.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -35,6 +36,18 @@ namespace bozo::bench_iop
         bool write(uint32_t address, uint32_t bytes, uint32_t value, uint64_t cycle);
         // The sound processor's time up to the processor's cycle `cycle`: its ticks, its transfers' progress.
         void advance(uint64_t cycle);
+        // the next tick or transfer's end, as advance() takes them
+        double tickSeconds = 0; // (bench, PS2X_BENCH_IOP_PROFILE) host time in the ticks
+        bool profile = false;
+        static constexpr uint64_t kTickCycles = 768; // a 48 kHz tick, in IOP cycles
+        uint64_t nextEvent() const
+        {
+            uint64_t next = lastClock_ + kTickCycles;
+            for (const Core &c : cores_)
+                if (c.dmaCounter > 0)
+                    next = std::min(next, c.lastClock + static_cast<uint64_t>(c.dmaCounter));
+            return next;
+        }
         // DMA channel 4 or 7 started (the transfer's direction from CHCR).
         void dmaStarted(int channel, uint64_t cycle);
 

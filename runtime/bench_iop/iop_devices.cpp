@@ -5,6 +5,8 @@
 // space is kept as storage and logged once.
 #include "iop_devices.h"
 
+#include <algorithm>
+
 namespace bozo::bench_iop
 {
     Devices::Devices(MemoryBus &bus)
@@ -93,6 +95,37 @@ namespace bozo::bench_iop
         }
     }
 
+    uint64_t Devices::nextEvent() const
+    {
+        uint64_t next = std::min({cdvd.nextEvent(), spu2.nextEvent(), sio2.nextEvent()});
+        // a counter's interrupt: the cycle its count reaches its target or wraps, when that interrupt is on and armed
+        for (size_t n = 0; n < counters_.size(); ++n)
+        {
+            const Counter &c = counters_[n];
+            if (!(c.mode & 0x400u) || !(c.mode & 0x30u))
+                continue;
+            uint64_t div = 1;
+            if (n == 2 && (c.mode & 0x200u))
+                div = 8;
+            if (n >= 3)
+            {
+                static constexpr uint64_t kDiv[4] = {1, 8, 16, 256};
+                div = kDiv[(c.mode >> 13) & 3u];
+            }
+            const uint64_t wrap = n < 3 ? 0x10000ull : 0x100000000ull;
+            uint64_t ticks = ~0ull;
+            if ((c.mode & 0x10u) && c.target > c.count)
+                ticks = c.target - c.count;
+            if ((c.mode & 0x20u) && wrap > c.count)
+                ticks = std::min(ticks, wrap - c.count);
+            if (ticks == ~0ull)
+                continue;
+            const uint64_t cycles = ticks * div > c.rest ? ticks * div - c.rest : 1;
+            next = std::min(next, c.last + cycles);
+        }
+        return next;
+    }
+
     bool Devices::counterRead(uint32_t a, uint32_t &v)
     {
         const int n = counterIndex(a);
@@ -138,7 +171,8 @@ namespace bozo::bench_iop
 
     bool Devices::read(uint32_t a, uint32_t bytes, uint32_t &v)
     {
-        (void)bytes;
+        if (clock)
+            advance(*clock); // the devices as they are at this instruction
         if (dma.read(a, bytes, v) || cdvd.read(a, v) || spu2.read(a, bytes, v, now_) || sio2.read(a, bytes, v))
             return true;
         if (counterRead(a, v))
@@ -177,7 +211,9 @@ namespace bozo::bench_iop
 
     bool Devices::write(uint32_t a, uint32_t bytes, uint32_t v)
     {
-        (void)bytes;
+        if (clock)
+            advance(*clock);
+        nextDue = 0; // what is written may move the next event
         if (dma.write(a, bytes, v) || cdvd.write(a, v) || spu2.write(a, bytes, v, now_) || sio2.write(a, bytes, v))
             return true;
         if (counterWrite(a, v))

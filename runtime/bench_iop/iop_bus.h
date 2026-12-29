@@ -21,7 +21,16 @@ namespace bozo::bench_iop
         static constexpr uint32_t kScratchBase = 0x1F800000u, kScratchBytes = 1024u;
         static constexpr uint32_t kRom1Base = 0x1E000000u, kRom1Bytes = 4u * 1024u * 1024u;
 
-        MemoryBus() : ram(kRamBytes, 0), rom(kRomBytes, 0), scratch(kScratchBytes, 0) {}
+        MemoryBus() : ram(kRamBytes, 0), rom(kRomBytes, 0), scratch(kScratchBytes, 0)
+        {
+            fastRam = ram.data();
+            fastRamMask = kRamBytes - 1;
+            fastRom = rom.data();
+            fastRomBase = kRomBase;
+            fastRomBytes = kRomBytes;
+        }
+        MemoryBus(const MemoryBus &) = delete; // the processor keeps pointers into its memory
+        MemoryBus &operator=(const MemoryBus &) = delete;
 
         std::vector<uint8_t> ram, rom, scratch;
         std::vector<uint8_t> rom12 = std::vector<uint8_t>(2u * kRom1Bytes, 0); // ROM1 then ROM2, 4 MB each

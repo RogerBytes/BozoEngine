@@ -18,6 +18,7 @@ namespace bozo::bench_iop
     Iop::Iop(const std::vector<uint8_t> &bios, EeSide ee)
         : bus_(std::make_unique<MemoryBus>()), devices_(*bus_), cpu_(*bus_), ee_(std::move(ee))
     {
+        devices_.clock = &cpu_.cycle;
         std::copy(bios.begin(), bios.begin() + std::min<size_t>(bios.size(), bus_->rom.size()), bus_->rom.begin());
         devices_.dma.eeReceive = [this](uint32_t lo, uint32_t hi, std::vector<uint32_t> data) {
             receive(lo, hi, std::move(data));
@@ -32,11 +33,16 @@ namespace bozo::bench_iop
     void Iop::advanceTo(uint64_t eeCycle)
     {
         const uint64_t target = eeCycle / kEeCyclesPerIopCycle;
+        // the devices brought along only at their next event (and at each register access: Devices::read/write), as if
+        // advanced after every instruction; the EE's calls since the last run may have moved that event
+        devices_.nextDue = 0;
         while (cpu_.cycle < target)
         {
+            devices_.sync(cpu_.cycle);
             cpu_.step();
-            devices_.advance(cpu_.cycle);
         }
+        devices_.advance(cpu_.cycle);
+        devices_.nextDue = 0;
     }
 
     uint32_t Iop::setDma(const Transfer *transfers, uint32_t count)

@@ -34,6 +34,8 @@ namespace
 
         void run(uint64_t cycles)
         {
+            devices.clock = &cpu.cycle;
+            devices.nextDue = 0;
             for (uint64_t i = 0; i < cycles; ++i)
             {
                 if ((cpu.cycle & 0xFFFFF) == 0)
@@ -45,9 +47,10 @@ namespace
                     std::fprintf(stderr, "[trace] %llu pc %08x op %08x v0 %08x a0 %08x a1 %08x sp %08x ra %08x sr %08x\n",
                                  static_cast<unsigned long long>(cpu.cycle), cpu.pc, bus.read32(cpu.pc & 0x1FFFFFFFu),
                                  cpu.gpr[2], cpu.gpr[4], cpu.gpr[5], cpu.gpr[29], cpu.gpr[31], cpu.cop0[Cpu::kSr]);
+                devices.sync(cpu.cycle);
                 cpu.step();
-                devices.advance(cpu.cycle);
             }
+            devices.advance(cpu.cycle);
         }
         // Runs until `done` holds (checked every 64k cycles) or `limit` cycles have passed; true if it held.
         template <class F> bool runUntil(F done, uint64_t limit)

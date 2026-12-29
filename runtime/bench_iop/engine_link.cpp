@@ -2,6 +2,8 @@
 // The engine's link to the bench's IOP: see engine_link.h.
 #include "engine_link.h"
 
+#include <chrono>
+
 #include "bozo/ee/dispatcher.h"
 #include "bozo/runtime.h"
 
@@ -102,6 +104,9 @@ namespace bozo::bench_iop
             std::fprintf(stderr, "[bench-iop] memory card: %s%s\n", card, iop_->sio2().openCard(card) ? "" : " (not opened)");
         else
             std::fprintf(stderr, "[bench-iop] no memory card (PS2X_BENCH_IOP_CARD)\n");
+        profile_ = std::getenv("PS2X_BENCH_IOP_PROFILE") != nullptr;
+        iop_->spu2().profile = profile_;
+        profileSince_ = std::chrono::steady_clock::now();
         g_link = this;
         // a hook already there (the bench's watched words, PS2X_WATCH_AT_VBLANK) kept, run first
         g_previousVblank = ee::Kernel::benchVblankHook;
@@ -123,7 +128,14 @@ namespace bozo::bench_iop
     void EngineLink::schedule(uint64_t from)
     {
         d_.kernel().scheduleNative(kDeadlineKey, from + kStepCycles, [this](uint64_t due) {
-            iop_->advanceTo(due);
+            if (profile_)
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+                iop_->advanceTo(due);
+                iopSeconds_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            }
+            else
+                iop_->advanceTo(due);
             schedule(due);
         });
     }
@@ -141,6 +153,20 @@ namespace bozo::bench_iop
             const char *e = std::getenv("PS2X_BENCH_IOP_TIMELINE");
             return e ? std::strtoull(e, nullptr, 0) : 0ull;
         }();
+        // (bench) PS2X_BENCH_IOP_PROFILE=1: every 50 vblanks, the host's time in the IOP (and in its sound ticks) and in
+        // the rest, against the console's 50 fields
+        if (g_link->profile_ && vblank % 50 == 0)
+        {
+            EngineLink &l = *g_link;
+            const auto now = std::chrono::steady_clock::now();
+            const double wall = std::chrono::duration<double>(now - l.profileSince_).count();
+            const double spu = l.iop_->spu2().tickSeconds;
+            std::fprintf(stderr, "[bench-iop] profile vblank %llu: %.2f s for 50 fields, the IOP %.2f s (its sound ticks %.2f s), the rest %.2f s\n",
+                         static_cast<unsigned long long>(vblank), wall, l.iopSeconds_, spu, wall - l.iopSeconds_);
+            l.iopSeconds_ = 0;
+            l.iop_->spu2().tickSeconds = 0;
+            l.profileSince_ = now;
+        }
         if (every && vblank % every == 0)
         {
             Iop &i = *g_link->iop_;

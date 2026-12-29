@@ -5,6 +5,7 @@
 #pragma once
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 namespace bozo::bench_iop
 {
@@ -21,6 +22,12 @@ namespace bozo::bench_iop
         virtual void write8(uint32_t address, uint8_t value) = 0;
         // An interrupt line to the processor (COP0 Cause bit 10, the IOP's interrupt controller's output)
         virtual bool interruptPending() = 0;
+        // Memory the processor may read and write directly (RAM, mirrored by `fastRamMask` under 8 MB) and read directly
+        // (the ROM at `fastRomBase`), without the calls above: the same bytes, only quicker. Null: every access a call.
+        uint8_t *fastRam = nullptr;
+        uint32_t fastRamMask = 0;
+        const uint8_t *fastRom = nullptr;
+        uint32_t fastRomBase = 0, fastRomBytes = 0;
     };
 
     class Cpu
@@ -66,6 +73,62 @@ namespace bozo::bench_iop
         void setReg(uint32_t r, uint32_t value);
 
         static uint32_t physical(uint32_t address) { return address & 0x1FFFFFFFu; }
+        // a physical address's word, halfword or byte: RAM and ROM read in place, the rest through the bus
+        const uint8_t *direct(uint32_t phys) const
+        {
+            if (phys < 0x00800000u && bus_.fastRam)
+                return bus_.fastRam + (phys & bus_.fastRamMask);
+            if (phys - bus_.fastRomBase < bus_.fastRomBytes && bus_.fastRom)
+                return bus_.fastRom + (phys - bus_.fastRomBase);
+            return nullptr;
+        }
+        uint32_t rd32(uint32_t phys)
+        {
+            if (const uint8_t *p = direct(phys))
+            {
+                uint32_t v;
+                std::memcpy(&v, p, 4);
+                return v;
+            }
+            return bus_.read32(phys);
+        }
+        uint16_t rd16(uint32_t phys)
+        {
+            if (const uint8_t *p = direct(phys))
+            {
+                uint16_t v;
+                std::memcpy(&v, p, 2);
+                return v;
+            }
+            return bus_.read16(phys);
+        }
+        uint8_t rd8(uint32_t phys)
+        {
+            if (const uint8_t *p = direct(phys))
+                return *p;
+            return bus_.read8(phys);
+        }
+        void wr32(uint32_t phys, uint32_t v)
+        {
+            if (phys < 0x00800000u && bus_.fastRam)
+                std::memcpy(bus_.fastRam + (phys & bus_.fastRamMask), &v, 4);
+            else
+                bus_.write32(phys, v);
+        }
+        void wr16(uint32_t phys, uint16_t v)
+        {
+            if (phys < 0x00800000u && bus_.fastRam)
+                std::memcpy(bus_.fastRam + (phys & bus_.fastRamMask), &v, 2);
+            else
+                bus_.write16(phys, v);
+        }
+        void wr8(uint32_t phys, uint8_t v)
+        {
+            if (phys < 0x00800000u && bus_.fastRam)
+                bus_.fastRam[phys & bus_.fastRamMask] = v;
+            else
+                bus_.write8(phys, v);
+        }
         bool isolated() const { return (cop0[kSr] & 0x10000u) != 0; } // SR.IsC: stores go to the cache, not memory
 
         Bus &bus_;

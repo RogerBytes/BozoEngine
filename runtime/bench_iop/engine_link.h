@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <array>
+#include <chrono>
 #include <functional>
 #include <memory>
 
@@ -61,5 +62,8 @@ namespace bozo::bench_iop
         std::function<void(uint32_t)> dmacStatus_;
         std::unique_ptr<Iop> iop_;
         uint64_t calls_ = 0;
+        bool profile_ = false;
+        double iopSeconds_ = 0;
+        std::chrono::steady_clock::time_point profileSince_{};
     };
 }
