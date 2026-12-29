@@ -71,3 +71,13 @@ skip = ["disc.iso", "SCES_533.12", "Play SC3.cmd"]
 stop_vm_after = true
 sources = ["https://github.com/RogerBytes/soulcaliburiii_recomp bench commit",
            "https://github.com/RogerBytes/BozoEngine bench engine_commit"]   # never copied (the disc and ELF are there already)
+
+# (29/12) the known causes of a difference, each tried by replay.py NAME --known-causes (the follow made again with
+# its setting): the cheapest checks before any tracing. Each one a rule of the engine that imitates PCSX2.
+[known_causes]
+iop_moment = "PS2X_CD_IOP_MOMENT=1"
+search_timed = "PS2X_CD_SEARCH_TIMED=1"
+module_timed = "PS2X_CD_MODULE_TIMED=1"
+iop_rpc_timed = "PS2X_IOP_RPC_TIMED=1"
+libsd_dma_timed = "PS2X_LIBSD_DMA_TIMED=1"
+syncv_at_vblank = "PS2X_SYNCV_AT_VBLANK=1"

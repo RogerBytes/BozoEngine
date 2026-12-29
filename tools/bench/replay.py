@@ -4401,7 +4401,7 @@ def follow_script(rec, frames_txt, lines):
     return ','.join(f'{k}:{b}/{n}' for k, b, n in sorted(entries)), unkeyed
 
 
-def port_follow(args, game, lines):
+def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=None):
     """(29/12) the port plays PCSX2's recording (its reference kept or made: pcsx2_reference), its pads keyed by the
     game's frame counter, and is compared with the reference counter value by counter value: the screen at each, and
     how many frames each lasted (PCSX2's vsyncs, the port's frames). The first difference is said."""
@@ -4421,13 +4421,13 @@ def port_follow(args, game, lines):
             ref.append((int(c), int(sc, 16)))
     frames = int(getattr(args, 'until', 0) or 0) or len(ref)
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames + 200), '--name',
-               f'follow-{args.name}', '--pad-script', script_path, '--game', game['path'],
+               f'follow-{args.name}{tag}', '--pad-script', script_path, '--game', game['path'],
                '--watch', f'{frame_word:x},{scene_word:x}', '--env', f'PS2X_PAD_CLOCK={frame_word:x}']
     if not GAME_RAND:
         command.append('--native-rand')
     if getattr(args, 'skips', None):
         command += ['--skip', ','.join(f'{a:x}' for a, _ in args.skips)]
-    for item in getattr(args, 'port_env', None) or []:
+    for item in list(port_env if port_env is not None else (getattr(args, 'port_env', None) or [])) + list(extra_env):
         command += ['--env', item]
     started = time.monotonic()
     # (29/12, the tests' speed: stopped at the first difference) the port's log read while it runs, each counter value
@@ -4506,8 +4506,58 @@ def port_follow(args, game, lines):
     lines.append(f'the port followed {args.name}: {len(port)} frames in {time.monotonic() - started:.0f} s ({run}); '
                  f'{len(script.split(",")) if script else 0} presses keyed, {len(unkeyed)} not')
     lines.append(difference or f'the same over {done_i} counter values ({v} vsyncs)')
-    follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines)
-    return run
+    if sheets:
+        follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines)
+    return v if difference else None
+
+
+def follow_all(args, game, lines):
+    """(29/12, rule 2: non-regression) every recording made in PCSX2 (games/<game>/records/*/pcsx2.p2m2) followed
+    by the port with the same settings, each one's first difference said (a rule that moves one back is seen)."""
+    records = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records')
+    names = sorted(n for n in os.listdir(records) if os.path.isfile(os.path.join(records, n, 'pcsx2.p2m2')))
+    own = args.name
+    for n in names:
+        args.name = n
+        lines.append(f'--- {n}')
+        try:
+            port_follow(args, game, lines, sheets=False)
+        except SystemExit as e:
+            lines.append(f'{n}: not followed ({e})')
+    args.name = own
+
+
+def known_causes(args, game, lines):
+    """(29/12, the known causes first) the follow made once as asked, then once with each known cause's setting
+    ([known_causes] of the game: "NAME" = "KEY=VALUE[ KEY=VALUE...]"), two at a time: a cause that moves the first
+    difference later is said before any tracing."""
+    from concurrent.futures import ThreadPoolExecutor
+    causes = (game.get('known_causes') or {})
+    base_lines = []
+    base = port_follow(args, game, base_lines, sheets=False)
+    lines += base_lines
+    def one(item):
+        name, settings = item
+        out_ = []
+        try:
+            # a cause already in the asked settings is tried without it, else with it
+            keys = {kv.split('=', 1)[0] for kv in settings.split()}
+            asked = list(getattr(args, 'port_env', None) or [])
+            if any(e.split('=', 1)[0] in keys for e in asked):
+                env_, how = [e for e in asked if e.split('=', 1)[0] not in keys], 'without'
+            else:
+                env_, how = asked + settings.split(), 'with'
+            out_.append(f'({how} {settings})')
+            at = port_follow(args, game, out_, tag=f'-cause-{name}', sheets=False, port_env=env_)
+        except SystemExit as e:
+            return name, None, [f'not run ({e})']
+        return name, at, out_
+    with ThreadPoolExecutor(2) as pool:
+        for name, at, out_ in pool.map(one, causes.items()):
+            moved = 'no difference left' if at is None and base is not None else \
+                (f'first difference at vsync {at}' + (f' (was {base}: LATER)' if base is not None and at > base else
+                                                       f' (was {base})'))
+            lines.append(f'known cause {name}: {moved}')
 
 
 def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, folder, lines):
@@ -8419,6 +8469,10 @@ def main():
                         help="(29/12, PCSX2 the reference) record NAME in the bench's PCSX2 instead: shown with its "
                              "sound, the comparisons' settings, its own input recording from power-on into "
                              "games/<game>/records/NAME/pcsx2.p2m2, ended when PCSX2 is closed")
+    parser.add_argument('--follow-all', action='store_true',
+                        help="(29/12) every PCSX2 recording followed by the port, each one's first difference (non-regression)")
+    parser.add_argument('--known-causes', action='store_true',
+                        help="(29/12) NAME followed as asked, then with each [known_causes] setting of the game: which one moves the first difference")
     parser.add_argument('--port-follow', action='store_true',
                         help="(29/12) the port plays NAME's PCSX2 recording (its reference kept or made first), its "
                              "pads keyed by the game's frame counter, compared counter value by counter value")
@@ -8874,17 +8928,23 @@ def main():
     args.resync_frames, args.resync_dir = [], ''
     game = bench_game.load(args.game)
     if getattr(args, 'pcsx2_reference', False) or getattr(args, 'pcsx2_record', False) or \
-            getattr(args, 'port_follow', False):
+            getattr(args, 'port_follow', False) or getattr(args, 'follow_all', False) or \
+            getattr(args, 'known_causes', False):
         # (29/12, A736-A738: the reference started the user's own PCSX2, which has none of the bench's calls: every
         # one refused) PCSX2's own runs always on the bench's PCSX2
         if not os.path.isfile(probe.BENCH_APPIMAGE):
             raise SystemExit(f"{probe.BENCH_APPIMAGE} missing (fetch_pcsx2.py)")
         probe.APPIMAGE = probe.BENCH_APPIMAGE
-    if getattr(args, 'pcsx2_reference', False) or getattr(args, 'port_follow', False):
+    if getattr(args, 'pcsx2_reference', False) or getattr(args, 'port_follow', False) or \
+            getattr(args, 'follow_all', False) or getattr(args, 'known_causes', False):
         ref_lines = []
         state_txt = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
         args.skips = load_skips(state_txt)
-        if getattr(args, 'port_follow', False):
+        if getattr(args, 'known_causes', False):
+            known_causes(args, game, ref_lines)
+        elif getattr(args, 'follow_all', False):
+            follow_all(args, game, ref_lines)
+        elif getattr(args, 'port_follow', False):
             port_follow(args, game, ref_lines)
         else:
             pcsx2_reference(args, game, ref_lines)
