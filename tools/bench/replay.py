@@ -4632,7 +4632,8 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             k = min(p_, len(port_frames) - 1)
             # (29/12, A756) PCSX2's vsyncs against the port's fields: the port's field F is PCSX2's frame F + d (the
             # entry k: the port's values at its vblank K, once its field K-1 ran; PCSX2's line v, once its frame v ran)
-            fieldmap = {'d': v - (port_vblanks[k] - 1), 'frame_hi': port_frames[k] + 1, 'gap_vsync': v}
+            fieldmap = {'d': v - (port_vblanks[k] - 1), 'frame_hi': port_frames[k] + 1, 'gap_vsync': v,
+                        'boot_vsync': boot_lengths[0] if boot_lengths else 0}
             follow_trace(args, game, script_path, folder, v, port_frames[k], lines, first_frame=boot_end,
                          fieldmap=fieldmap)
         follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines)
@@ -4815,7 +4816,12 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         lines.append('TIMING: no field map (not traced)')
         return
     d, gap = fieldmap['d'], fieldmap['gap_vsync']
-    v_lo, v_hi = gap - 6, gap + 2
+    # (29/12, A763: the counter the same up to vsync 161, the game's handler 0x1503b0 added at PCSX2's vsync 162 and at
+    # the port's 150) the window from the first value both show when it is near (the game's own steps in order), else
+    # the 6 vsyncs before the difference
+    v_lo = fieldmap.get('boot_vsync') or gap - 6
+    v_lo = v_lo if gap - v_lo <= 60 else gap - 6
+    v_hi = gap + 2
     tdir = os.path.join(folder, 'trace', f'timing_{word:x}')
     shutil.rmtree(tdir, ignore_errors=True)
     os.makedirs(tdir)
@@ -4927,6 +4933,17 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         fh.write(f'# PCSX2\'s vsync (the port\'s field + {d}) event detail; PCSX2 first, then the port\n')
         fh.writelines(f'PCSX2 {f} {t} {x}\n' for f, t, x in p_ev)
         fh.writelines(f'port  {f} {t} {x}\n' for f, t, x in q_ev)
+    # the game's own steps (a handler added, a cause enabled or disabled outside a handler) paired in order, by kind:
+    # the first one that came at another vsync on one side (the game ahead or behind, whatever the counter says)
+    for kind in ('add',):
+        ps = [e for e in p_ev if e[1].startswith(kind + ' ')]
+        qs = [e for e in q_ev if e[1].startswith(kind + ' ')]
+        for a, b in zip(ps, qs):
+            if a[1] != b[1] or a[0] != b[0]:
+                lines.append(f'TIMING: the game\'s step "{a[1]}" at PCSX2\'s vsync {a[0]} ({a[2]}), the port\'s "{b[1]}" '
+                             f'at vsync {b[0]} ({b[2]}): {"the port ahead" if b[0] < a[0] else "the port behind" if b[0] > a[0] else "another step"} by '
+                             f'{abs(a[0] - b[0])} vsync(s)')
+                break
     first = next((i for i, (a, b) in enumerate(zip(p_ev, q_ev)) if (a[0], a[1]) != (b[0], b[1])), None)
     if first is None and len(p_ev) != len(q_ev):
         first = min(len(p_ev), len(q_ev))
