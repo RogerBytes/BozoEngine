@@ -1249,7 +1249,7 @@ def events_beside(args, game, script_path, lines):
                  for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
         j, apart, rows = 0, 0, []
         for lsn, qa in q_at:
-            k = next((i for i in range(j, min(len(p_at), j + 64)) if p_at[i][0] == lsn), None)
+            k = next((i for i in range(j, len(p_at)) if p_at[i][0] == lsn), None)  # (29/12, A730: the boot's 4,000 reads before the first paired one)
             if k is None:
                 continue
             j = k + 1
