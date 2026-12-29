@@ -29,15 +29,17 @@ namespace bozo::bench_iop
         static constexpr uint32_t kDeadlineKey = 0x8B000000u; // the kernel deadline that runs it
 
         // nullptr when PS2X_BENCH_IOP is not set. `dmacStatus` sets the channel's D_STAT bit (the host's DMA state)
-        // before its interrupt is raised.
-        static std::unique_ptr<EngineLink> fromEnvironment(ee::Dispatcher &d, std::function<void(uint32_t)> dmacStatus);
+        // before its interrupt is raised; `disc` gives the game's disc (asked once, when the IOP is made).
+        // PS2X_BENCH_IOP_NVM=<file>: the console's NVM (PCSX2's .nvm beside its BIOS); zeros without it (logged).
+        static std::unique_ptr<EngineLink> fromEnvironment(ee::Dispatcher &d, std::function<void(uint32_t)> dmacStatus,
+                                                           std::function<Disc()> disc);
 
         bool handles(int32_t syscallNumber) const;
         void syscall(int32_t number, R5900Context *ctx);
         bool ioRead(uint32_t address, uint64_t &value);
         bool ioWrite(uint32_t address, uint64_t value);
 
-        EngineLink(ee::Dispatcher &d, const std::vector<uint8_t> &bios, std::function<void(uint32_t)> dmacStatus);
+        EngineLink(ee::Dispatcher &d, const std::vector<uint8_t> &bios, std::function<void(uint32_t)> dmacStatus, Disc disc);
         ~EngineLink();
 
       private:

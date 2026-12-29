@@ -25,7 +25,8 @@ namespace bozo::bench_iop
         }
     }
 
-    std::unique_ptr<EngineLink> EngineLink::fromEnvironment(ee::Dispatcher &d, std::function<void(uint32_t)> dmacStatus)
+    std::unique_ptr<EngineLink> EngineLink::fromEnvironment(ee::Dispatcher &d, std::function<void(uint32_t)> dmacStatus,
+                                                            std::function<Disc()> disc)
     {
         const char *path = std::getenv("PS2X_BENCH_IOP");
         if (!path || !*path)
@@ -38,10 +39,11 @@ namespace bozo::bench_iop
             return nullptr;
         }
         std::fprintf(stderr, "[bench-iop] the IOP boots from %s\n", path);
-        return std::make_unique<EngineLink>(d, bios, std::move(dmacStatus));
+        return std::make_unique<EngineLink>(d, bios, std::move(dmacStatus), disc ? disc() : Disc{});
     }
 
-    EngineLink::EngineLink(ee::Dispatcher &d, const std::vector<uint8_t> &bios, std::function<void(uint32_t)> dmacStatus)
+    EngineLink::EngineLink(ee::Dispatcher &d, const std::vector<uint8_t> &bios, std::function<void(uint32_t)> dmacStatus,
+                           Disc disc)
         : d_(d), dmacStatus_(std::move(dmacStatus))
     {
         EeSide side;
@@ -63,6 +65,18 @@ namespace bozo::bench_iop
             d_.kernel().irq(true, channel);
         };
         iop_ = std::make_unique<Iop>(bios, std::move(side));
+        std::fprintf(stderr, "[bench-iop] the disc: %u sectors%s\n", disc.sectors, disc.dualType ? ", two layers" : "");
+        iop_->cdvd().insert(std::move(disc));
+        if (const char *nvm = std::getenv("PS2X_BENCH_IOP_NVM"); nvm && *nvm)
+        {
+            std::ifstream n(nvm, std::ios::binary);
+            const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(n)), std::istreambuf_iterator<char>());
+            if (bytes.size() >= 1024)
+                std::copy(bytes.begin(), bytes.begin() + 1024, iop_->cdvd().nvm.begin());
+            std::fprintf(stderr, "[bench-iop] the NVM: %s (%zu bytes)\n", nvm, bytes.size());
+        }
+        else
+            std::fprintf(stderr, "[bench-iop] no NVM (PS2X_BENCH_IOP_NVM): its configuration reads as zeros\n");
         g_link = this;
         ee::Kernel::benchVblankHook = &EngineLink::vblankStart;
         ee::Kernel::benchVblankEndHook = &EngineLink::vblankEnd;

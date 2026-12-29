@@ -39,7 +39,13 @@ namespace bozo::bench_iop
         // Runs the IOP up to the EE's cycle `eeCycle`.
         void advanceTo(uint64_t eeCycle);
         // The vblank's start and end lines (I_STAT bits 0 and 11).
-        void vblank(bool start) { devices_.raise(start ? Devices::kVblankStart : Devices::kVblankEnd); }
+        void vblank(bool start)
+        {
+            devices_.raise(start ? Devices::kVblankStart : Devices::kVblankEnd);
+            if (start)
+                devices_.cdvd.vblank(fieldsPerSecond);
+        }
+        double fieldsPerSecond = 50.0; // the vblanks a second (the console's clock counts its seconds with them)
 
         // The EE kernel's SIF services
         struct Transfer
@@ -52,6 +58,7 @@ namespace bozo::bench_iop
         uint32_t getReg(uint32_t reg) const;
         void setReg(uint32_t reg, uint32_t value);
 
+        Cdvd &cdvd() { return devices_.cdvd; }
         uint64_t cycle() const { return cpu_.cycle; }
         uint32_t pc() const { return cpu_.pc; }
         FILE *log = stderr;

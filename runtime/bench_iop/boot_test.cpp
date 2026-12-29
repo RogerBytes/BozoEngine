@@ -100,6 +100,18 @@ int main(int argc, char **argv)
     }
     if (const char *e = std::getenv("IOP_TIMELINE"))
         m->timeline = std::strtoull(e, nullptr, 0);
+    if (const char *e = std::getenv("IOP_DISC")) // a made-up DVD of that many sectors (each filled with its number)
+    {
+        Disc disc;
+        disc.sectors = static_cast<uint32_t>(std::strtoul(e, nullptr, 0));
+        disc.read = [](uint32_t lsn, uint8_t *out) {
+            for (int i = 0; i < 2048; ++i)
+                out[i] = static_cast<uint8_t>(lsn + i);
+            return true;
+        };
+        m->devices.cdvd.insert(disc);
+        setenv("PS2X_BENCH_IOP_CDLOG", "1", 1);
+    }
     if (const char *e = std::getenv("IOP_MSFLG"))
         m->devices.msflg = static_cast<uint32_t>(std::strtoul(e, nullptr, 0));
     const uint64_t cycles = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 50'000'000ull;

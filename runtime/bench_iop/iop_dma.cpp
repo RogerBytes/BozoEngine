@@ -108,6 +108,11 @@ namespace bozo::bench_iop
         case 9: sif0(); return;
         case 10: sif1(); return;
         default:
+            if (n == 3 && deviceStarted)
+            {
+                deviceStarted(n);
+                return;
+            }
             if (log && noted_.insert(n).second)
                 std::fprintf(log, "[bench-iop] DMA %d started (chcr 0x%08x madr 0x%06x bcr 0x%08x): not modelled yet\n", n,
                              ch_[static_cast<size_t>(n)].chcr, ch_[static_cast<size_t>(n)].madr, ch_[static_cast<size_t>(n)].bcr);

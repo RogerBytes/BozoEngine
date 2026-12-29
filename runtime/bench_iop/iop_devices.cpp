@@ -7,8 +7,10 @@
 
 namespace bozo::bench_iop
 {
-    Devices::Devices(MemoryBus &bus) : dma(bus, [this] { raise(kDma); }), bus_(bus)
+    Devices::Devices(MemoryBus &bus)
+        : dma(bus, [this] { raise(kDma); }), cdvd(bus, dma, [this] { raise(kCdvd); }), bus_(bus)
     {
+        dma.deviceStarted = [this](int) { cdvd.dmaStarted(); };
         bus.deviceRead = [this](uint32_t a, uint32_t bytes, uint32_t &v) { return read(a, bytes, v); };
         bus.deviceWrite = [this](uint32_t a, uint32_t bytes, uint32_t v) { return write(a, bytes, v); };
         bus.irq = [this] { return irqPending(); };
@@ -29,6 +31,7 @@ namespace bozo::bench_iop
 
     void Devices::advance(uint64_t cycle)
     {
+        cdvd.advance(cycle);
         for (size_t n = 0; n < counters_.size(); ++n)
         {
             Counter &c = counters_[n];
@@ -125,7 +128,7 @@ namespace bozo::bench_iop
     bool Devices::read(uint32_t a, uint32_t bytes, uint32_t &v)
     {
         (void)bytes;
-        if (dma.read(a, v))
+        if (dma.read(a, v) || cdvd.read(a, v))
             return true;
         if (counterRead(a, v))
             return true;
@@ -164,7 +167,7 @@ namespace bozo::bench_iop
     bool Devices::write(uint32_t a, uint32_t bytes, uint32_t v)
     {
         (void)bytes;
-        if (dma.write(a, v))
+        if (dma.write(a, v) || cdvd.write(a, v))
             return true;
         if (counterWrite(a, v))
             return true;

@@ -53,11 +53,18 @@ namespace bozo::bench_iop
 
         static constexpr uint32_t kStart = 0x01000000u; // CHCR's start/busy bit
 
-      private:
         struct Channel
         {
             uint32_t madr = 0, bcr = 0, chcr = 0, tadr = 0;
         };
+        // A device's channel (the device moves the data itself: the CDVD drive on channel 3)
+        Channel &channel(int n) { return ch_[static_cast<size_t>(n)]; }
+        // A device's transfer done: the channel's busy bit cleared, its interrupt raised
+        void complete(int n) { finish(n); }
+        // A channel the DMA controller does not move itself was started (its device takes it from there)
+        std::function<void(int channel)> deviceStarted;
+
+      private:
         static int channelAt(uint32_t address); // -1 if not a channel register
         void start(int n);
         void finish(int n);

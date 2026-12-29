@@ -457,7 +457,25 @@ namespace bozo::host
         d.kernel().useOwnedHandlerStacks();
         d.safePoint = [this] { atSafePoint(); };
         // PS2X_BENCH_IOP=<BIOS image> (the bench only): the game's SIF talks to an IOP booted from that BIOS
-        benchIop_ = bench_iop::EngineLink::fromEnvironment(d, [this](uint32_t channel) { libs_.io.stat |= 1u << channel; });
+        benchIop_ = bench_iop::EngineLink::fromEnvironment(
+            d, [this](uint32_t channel) { libs_.io.stat |= 1u << channel; },
+            [this] {
+                bench_iop::Disc disc;
+                std::string error;
+                if (!libs_.cd.disc.isOpen() && !libs_.cd.imagePath.empty())
+                    libs_.cd.disc.open(libs_.cd.imagePath, error);
+                if (!libs_.cd.disc.isOpen())
+                    return disc;
+                disc.sectors = libs_.cd.disc.sectors();
+                uint32_t layer1 = 0;
+                if (libs_.cd.disc.layer1Start(layer1))
+                {
+                    disc.dualType = 1;
+                    disc.layer1Start = layer1;
+                }
+                disc.read = [this](uint32_t lsn, uint8_t *out) { return libs_.cd.disc.read(lsn, 1, out); };
+                return disc;
+            });
         if (benchIop_)
         {
             d.benchSyscallHandles = [this](int32_t n) { return benchIop_->handles(n); };

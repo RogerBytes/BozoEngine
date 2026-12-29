@@ -1,0 +1,903 @@
+// SPDX-License-Identifier: MIT
+// The bench's IOP disc drive: see iop_cdvd.h. The figures are PCSX2's (CDVD_internal.h): a CD's 75 sectors a second
+// at x1 and a DVD's 675, the maximum rotations a minute at x1 (CD 497, DVD 1515), the full seek (100 ms) and the fast
+// one (30 ms), the fast-seek and contiguous-read distances, the sectors of a full CD and DVD side, 333 ms of spin-up,
+// 166 ms to stop, 12 IOP cycles a word to hand a sector over.
+#include "iop_cdvd.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+
+namespace bozo::bench_iop
+{
+    namespace
+    {
+        constexpr uint32_t kIopHz = 36864000;
+        constexpr uint32_t kCdSectorsPerSecond = 75, kDvdSectorsPerSecond = 675;
+        constexpr uint32_t kCdMaxRotation = 497, kDvdMaxRotation = 1515;
+        constexpr uint32_t kFullSeek = kIopHz / 1000u * 100u, kFastSeek = kIopHz / 1000u * 30u;
+        constexpr uint32_t kFastSeekDelta[2] = {4371, 14764}; // CD, DVD
+        constexpr uint32_t kContiguousDelta[2] = {8, 16};
+        constexpr uint32_t kCdSide = 360000, kDvdSide = 2298496;
+        constexpr uint8_t kParamLength[16] = {0, 0, 0, 0, 0, 4, 11, 11, 11, 1, 255, 255, 7, 2, 11, 1};
+
+        // Ready (0x05) bits, status (0x0A) values
+        constexpr uint8_t kError = 0x01, kReady = 0x40, kBusy = 0x80;
+        constexpr uint8_t kStatusStop = 0x00, kTrayOpen = 0x01, kSpin = 0x02, kStatusRead = 0x06, kPause = 0x0A,
+                          kStatusSeek = 0x12;
+        constexpr uint8_t kSpindleSpeed = 0x07, kSpindleCav = 0x80;
+
+        uint8_t bcd(uint32_t n) { return static_cast<uint8_t>((n / 10u) * 16u + n % 10u); }
+        uint32_t u32At(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<uint32_t>(p[3]) << 24); }
+    }
+
+    Cdvd::Cdvd(MemoryBus &bus, Dma &dma, std::function<void()> irq) : bus_(bus), dma_(dma), irq_(std::move(irq))
+    {
+        setReady(kReady);
+        setStatus(kTrayOpen);
+        readTime_ = blockReadTime(true);
+        rotation_ = rotationTime(true);
+    }
+
+    void Cdvd::insert(Disc disc)
+    {
+        disc_ = std::move(disc);
+        engaged_ = true;
+        spinning_ = true;
+        setReady(kReady);
+        setStatus(kPause);
+    }
+
+    void Cdvd::note(const char *what, unsigned value)
+    {
+        if (log && noted_.insert((static_cast<unsigned>(what[0]) << 16) ^ value).second)
+            std::fprintf(log, "[bench-iop] CDVD %s 0x%02x: not modelled\n", what, value);
+    }
+
+    void Cdvd::setIrq(uint8_t reason)
+    {
+        // a reason already pending raises nothing more (PCSX2's "double issue")
+        if (!(intrStat_ & reason))
+            irq_();
+        intrStat_ |= reason;
+        abort_ = false;
+    }
+
+    // ---- the drive's time ----------------------------------------------------------------------------------------
+
+    uint32_t Cdvd::rotationTime(bool dvdMode) const
+    {
+        const float maxRotation = static_cast<float>(dvdMode ? kDvdMaxRotation : kCdMaxRotation);
+        if (spindle_ & kSpindleCav)
+        {
+            const float perSecond = maxRotation * static_cast<float>(speed_) / 60.0f;
+            const float msPerRotation = 1000.0f / perSecond;
+            return static_cast<uint32_t>((static_cast<float>(kIopHz) / 1000.0f) * msPerRotation);
+        }
+        // CLV: the disc turns faster near its centre (the speed falls to 40% at the outer edge)
+        uint32_t sectors = kCdSide, offset = 0;
+        if (isDvd())
+        {
+            sectors = kDvdSide;
+            if (disc_.dualType && seekTo_ >= disc_.layer1Start)
+                offset = disc_.layer1Start;
+        }
+        const float position = (1.0f - ((static_cast<float>(seekTo_ - offset) / static_cast<float>(sectors)) * 0.60f)) + 0.40f;
+        const float clvSpeed = std::min(static_cast<float>(speed_), dvdMode ? 1.6f : 10.3f);
+        const float perSecond = static_cast<float>(maxRotation * clvSpeed * position) / 60.0f;
+        const float msPerRotation = 1000.0f / perSecond;
+        return static_cast<uint32_t>((static_cast<float>(kIopHz) / 1000.0f) * msPerRotation);
+    }
+
+    uint32_t Cdvd::blockReadTime(bool dvdMode) const
+    {
+        const uint32_t perSecond = dvdMode ? kDvdSectorsPerSecond : kCdSectorsPerSecond;
+        if (spindle_ & kSpindleCav)
+        {
+            // CAV: 40% of the rate at the centre, all of it at the edge
+            uint32_t sectors = kCdSide, offset = 0;
+            if (isDvd())
+            {
+                sectors = kDvdSide;
+                if (disc_.dualType && seekTo_ >= disc_.layer1Start)
+                    offset = disc_.layer1Start;
+            }
+            const float position = ((static_cast<float>(seekTo_ - offset) / static_cast<float>(sectors)) * 0.60f) + 0.40f;
+            const float cycles = static_cast<float>(kIopHz) / (static_cast<float>(perSecond * speed_) * position);
+            return static_cast<uint32_t>(static_cast<int>(cycles));
+        }
+        const float cycles = static_cast<float>(kIopHz) /
+                             static_cast<float>(static_cast<float>(perSecond) * std::min(static_cast<float>(speed_), dvdMode ? 1.6f : 10.3f));
+        return static_cast<uint32_t>(static_cast<int>(cycles));
+    }
+
+    // The cycles until a read's first step (or a seek's end) from the head where it is.
+    uint32_t Cdvd::startSeek(uint32_t sector, bool dvdMode, bool toClv)
+    {
+        seekTo_ = sector;
+        uint32_t delta = static_cast<uint32_t>(std::abs(static_cast<int32_t>(seekTo_ - current_)));
+        uint32_t seekTime = 0;
+        bool seeking = false;
+        setReady(kBusy);
+        reading_ = true;
+        seekDone_ = false;
+        const uint32_t oldRotation = rotation_;
+        rotation_ = rotationTime(dvdMode);
+        readTime_ = blockReadTime(dvdMode);
+        uint32_t speedChange = 0;
+        if (spinning_ && toClv)
+        {
+            // the spindle's change of speed: about 333 ms for a full spin-up
+            const float clock = static_cast<float>(kIopHz);
+            const float oldRpm = (clock / static_cast<float>(oldRotation)) * 60.0f;
+            const float newRpm = (clock / static_cast<float>(rotation_)) * 60.0f;
+            speedChange = static_cast<uint32_t>(static_cast<int>((clock / 1000.0f) * (0.054950495049505f * std::abs(newRpm - oldRpm))));
+            cancelReadAhead();
+        }
+        setStatus(kStatusSeek);
+        const unsigned mode = dvdMode ? 1u : 0u;
+        const auto sectorReadyAfter = [this](uint64_t cycles) {
+            if (!due_[kSectorReady])
+                schedule(kSectorReady, cycles);
+        };
+        const uint32_t handOver = (blockSize_ / 4u) * 12u;
+        if (!spinning_)
+        {
+            seekTime = kIopHz / 3u; // spin-up
+            spinning_ = true;
+            buffered_ = 0;
+            sectorReadyAfter(seekTime + readTime_);
+        }
+        else if (kContiguousDelta[mode] == 0 || delta >= kContiguousDelta[mode])
+        {
+            cancelReadAhead();
+            seekTime = delta >= kFastSeekDelta[mode] ? kFullSeek : kFastSeek;
+            seeking = true;
+        }
+        else if (!speedChange)
+        {
+            // close enough to read on rather than seek
+            if (action_ != kSeek)
+            {
+                if (delta == 0)
+                {
+                    setStatus(kStatusRead);
+                    seekDone_ = true;
+                    reading_ = true;
+                    if (!buffered_)
+                    {
+                        if (due_[kSectorReady])
+                            seekTime = static_cast<uint32_t>(remaining(kSectorReady)) + handOver;
+                        else
+                            delta = 1; // nothing buffered nor buffering: a rotation's wait below
+                    }
+                    else
+                        return handOver; // served from the read-ahead
+                }
+                else if (delta >= buffered_)
+                    cancelReadAhead();
+                else
+                    buffered_ -= delta;
+            }
+        }
+        seekTime += speedChange;
+        if ((delta || action_ == kSeek) && !seeking && !buffered_)
+        {
+            const uint32_t latency = rotationTime(isDvd()) / 2u; // half a turn on average
+            if (action_ == kSeek)
+            {
+                seekTime += latency;
+                cancelReadAhead();
+            }
+            else
+            {
+                seekTime += latency + readTime_;
+                sectorReadyAfter(seekTime);
+                seekTime += handOver;
+            }
+        }
+        else if (!seeking)
+        {
+            if (!due_[kSectorReady])
+            {
+                seekTime += readTime_;
+                sectorReadyAfter(seekTime);
+            }
+            seekTime += handOver;
+        }
+        else
+            sectorReadyAfter(seekTime);
+        return seekTime;
+    }
+
+    // ---- events ----------------------------------------------------------------------------------------------------
+
+    void Cdvd::advance(uint64_t cycle)
+    {
+        for (;;)
+        {
+            int next = -1;
+            for (int e = 0; e < kEvents; ++e)
+                if (due_[e] && due_[e] <= cycle && (next < 0 || due_[e] < due_[next]))
+                    next = e;
+            if (next < 0)
+                break;
+            now_ = due_[next];
+            due_[next] = 0;
+            switch (next)
+            {
+            case kAction: actionEvent(); break;
+            case kRead: readEvent(); break;
+            default: sectorReadyEvent(); break;
+            }
+        }
+        now_ = cycle;
+    }
+
+    void Cdvd::actionEvent()
+    {
+        uint8_t ready = kReady;
+        if (abort_)
+        {
+            error_ = 0x01;
+            ready |= kError;
+            setReady(ready);
+            setStatus(kPause);
+            waitingDma_ = false;
+            cancelReadAhead();
+            cancel(kAction);
+        }
+        switch (action_)
+        {
+        case kSeek:
+        case kStandby:
+            spinning_ = true;
+            setReady(ready);
+            current_ = seekTo_;
+            setStatus(kPause);
+            if (action_ == kStandby)
+                buffered_ = 0;
+            if (!due_[kSectorReady])
+                schedule(kSectorReady, readTime_);
+            break;
+        case kStop:
+            spinning_ = false;
+            setReady(ready);
+            current_ = 0;
+            setStatus(kStatusStop);
+            break;
+        default:
+            setReady(kReady | kError);
+            setStatus(kPause);
+            break;
+        }
+        action_ = kNone;
+        setIrq();
+    }
+
+    void Cdvd::sectorReadyEvent()
+    {
+        if (buffered_ < 16)
+            ++buffered_;
+        if (buffered_ < 16)
+            schedule(kSectorReady, readTime_);
+        else if (!reading_)
+            setStatus(kPause);
+    }
+
+    bool Cdvd::handSector()
+    {
+        auto &c = dma_.channel(3);
+        const uint32_t blockWords = c.bcr & 0xFFFFu, blocks = c.bcr >> 16;
+        if (blocks * blockWords * 4u < blockSize_ || !(c.chcr & Dma::kStart))
+        {
+            if (c.chcr & Dma::kStart)
+                dma_.complete(3);
+            return false;
+        }
+        std::vector<uint8_t> out(blockSize_, 0);
+        if (blockSize_ == 2064)
+        {
+            // a DVD sector as the drive gives it: its ID (layer, sector number + 0x30000), then the data
+            uint32_t lsn = current_, layer = 0;
+            if (disc_.dualType == 1 && lsn >= disc_.layer1Start)
+            {
+                layer = 1;
+                lsn = lsn - disc_.layer1Start + 0x30000u;
+            }
+            else if (disc_.dualType == 2 && lsn >= disc_.layer1Start)
+            {
+                layer = 1;
+                lsn = ~(disc_.layer1Start + 0x30000u - 1u);
+            }
+            else
+                lsn += 0x30000u;
+            out[0] = static_cast<uint8_t>(0x20u | layer);
+            out[1] = static_cast<uint8_t>(lsn >> 16);
+            out[2] = static_cast<uint8_t>(lsn >> 8);
+            out[3] = static_cast<uint8_t>(lsn);
+            std::memcpy(&out[12], sector_.data(), 2048);
+        }
+        else
+            std::memcpy(out.data(), sector_.data(), std::min<size_t>(blockSize_, 2048));
+        if (decSet_)
+            note("decryption (DEC_SET)", decSet_);
+        for (uint32_t i = 0; i < blockSize_; i += 4)
+            bus_.write32((c.madr + i) & 0x1FFFFFu, out[i] | (out[i + 1] << 8) | (out[i + 2] << 16) | (static_cast<uint32_t>(out[i + 3]) << 24));
+        c.bcr = (c.bcr & 0xFFFFu) | (((c.bcr >> 16) - blockSize_ / (blockWords * 4u)) << 16);
+        c.madr = (c.madr + blockSize_) & 0x00FFFFFFu;
+        if (!(c.bcr >> 16) && (c.chcr & Dma::kStart))
+            dma_.complete(3);
+        return true;
+    }
+
+    void Cdvd::readEvent()
+    {
+        setReady(kBusy);
+        setStatus(kStatusRead);
+        waitingDma_ = false;
+        if (!seekDone_)
+        {
+            spinning_ = true;
+            reading_ = true;
+            seekDone_ = true;
+            current_ = seekTo_;
+        }
+        if (abort_)
+        {
+            error_ = 0x01;
+            setReady(kReady | kError);
+            setStatus(kPause);
+            cancelReadAhead();
+            setIrq();
+            return;
+        }
+        if (current_ >= disc_.sectors)
+        {
+            error_ = 0x32; // the outermost track reached
+            setReady(kReady | kError);
+            setStatus(kPause);
+            setIrq();
+            return;
+        }
+        const uint32_t handOver = (blockSize_ / 4u) * 12u;
+        if (reading_)
+            reading_ = false; // the sector read when the command was taken (or below) is in sector_
+        if (sectorCount_ > 0 && buffered_)
+        {
+            if (!handSector())
+            {
+                setStatus(kPause);
+                waitingDma_ = true; // DMA channel 3 not ready: dmaStarted() goes on
+                return;
+            }
+            --buffered_;
+            if (!due_[kSectorReady])
+                schedule(kSectorReady, readTime_);
+            ++current_;
+            ++seekTo_;
+            if (--sectorCount_ == 0)
+            {
+                setIrq();
+                setReady(kReady);
+                reading_ = false;
+                setStatus(buffered_ < 16 ? kStatusRead : kPause);
+                return;
+            }
+        }
+        else
+        {
+            if (sectorCount_ == 0)
+            {
+                setIrq();
+                setReady(kReady);
+                setStatus(kPause);
+                return;
+            }
+            schedule(kRead, buffered_ ? handOver : remaining(kSectorReady) + handOver);
+            return;
+        }
+        reading_ = true;
+        sectorRead_ = disc_.read && disc_.read(current_, sector_.data());
+        schedule(kRead, buffered_ ? handOver : remaining(kSectorReady) + handOver);
+    }
+
+    void Cdvd::dmaStarted()
+    {
+        auto &c = dma_.channel(3);
+        if (!(c.bcr >> 16))
+            return;
+        if (waitingDma_)
+            schedule(kRead, (blockSize_ / 4u) * 12u); // the sector is buffered: its hand-over's time
+    }
+
+    void Cdvd::vblank(double fieldsPerSecond)
+    {
+        clockFields_ += 1.0;
+        if (clockFields_ < fieldsPerSecond)
+            return;
+        clockFields_ -= fieldsPerSecond;
+        static constexpr uint8_t kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+        if (++clock.second < 60) return;
+        clock.second = 0;
+        if (++clock.minute < 60) return;
+        clock.minute = 0;
+        if (++clock.hour < 24) return;
+        clock.hour = 0;
+        const uint8_t days = (clock.month == 2 && clock.year % 4 == 0) ? 29 : kDays[(clock.month + 11) % 12];
+        if (++clock.day <= days) return;
+        clock.day = 1;
+        if (++clock.month <= 12) return;
+        clock.month = 1;
+        if (++clock.year < 100) return;
+        clock.year = 0;
+    }
+
+    // ---- N commands ------------------------------------------------------------------------------------------------
+
+    bool Cdvd::startRead(uint8_t command)
+    {
+        const bool cdda = command == 0x07 || command == 0x0E, dvdRead = command == 0x08;
+        if ((cdda && isDvd()) || (dvdRead && !isDvd()))
+        {
+            error_ = 0x14; // invalid for this disc
+            setReady(kReady | kError);
+            setIrq();
+            return false;
+        }
+        seekTo_ = u32At(&nParams_[0]);
+        sectorCount_ = u32At(&nParams_[4]);
+        const uint32_t oldSpindle = spindle_;
+        const uint8_t defaultSpeed = dvdRead ? 3 : cdda ? 5 : (isDvd() ? 3 : 5);
+        spindle_ = (nParams_[9] & 0x3F) ? nParams_[9] : ((nParams_[9] & 0x80) | defaultSpeed);
+        if (nParams_[9] & 0x40)
+            note("read with the nominal (CLV) switch", nParams_[9]);
+        bool bad = false;
+        switch (spindle_ & kSpindleSpeed)
+        {
+        case 1: speed_ = 1; break;
+        case 2: speed_ = 2; break;
+        case 3: speed_ = 4; break;
+        case 4: if (dvdRead || isDvd()) bad = true; else speed_ = 12; break;
+        case 5: if (dvdRead || isDvd()) bad = true; else speed_ = 24; break;
+        default: bad = true; break;
+        }
+        const uint8_t mode = nParams_[10];
+        if (dvdRead)
+        {
+            bad = bad || mode != 0;
+            blockSize_ = 2064;
+        }
+        else if (cdda)
+        {
+            if (mode == 0) blockSize_ = 2352;
+            else if (mode == 1) blockSize_ = 2368;
+            else bad = true;
+        }
+        else if (isDvd() && mode != 0)
+            bad = true;
+        else if (mode == 0) blockSize_ = 2048;
+        else if (mode == 1) blockSize_ = 2328;
+        else if (mode == 2) blockSize_ = 2340;
+        else bad = true;
+        if (bad)
+        {
+            spindle_ = oldSpindle;
+            error_ = 0x22; // invalid parameter
+            action_ = kError;
+            setStatus(kStatusSeek);
+            setReady(kBusy);
+            schedule(kAction, blockSize_ * 12u);
+            return false;
+        }
+        if (!cdda && (sectorCount_ == 0 || seekTo_ >= disc_.sectors))
+        {
+            error_ = sectorCount_ == 0 ? 0x21 : 0x30;
+            action_ = kError;
+            setStatus(kStatusSeek);
+            setReady(kBusy);
+            schedule(kAction, rotationTime(isDvd()));
+            return false;
+        }
+        const bool dvdMode = cdda ? false : (dvdRead || isDvd());
+        schedule(kRead, startSeek(seekTo_, dvdMode, !(spindle_ & kSpindleCav) && (oldSpindle & kSpindleCav)));
+        sectorRead_ = disc_.read && disc_.read(seekTo_, sector_.data());
+        reading_ = true;
+        if (log && std::getenv("PS2X_BENCH_IOP_CDLOG"))
+            std::fprintf(log, "[bench-iop] cdread lsn %u sectors %u iop %llu\n", seekTo_, sectorCount_,
+                         static_cast<unsigned long long>(now_));
+        return true;
+    }
+
+    void Cdvd::nCommand(uint8_t command)
+    {
+        const auto done = [this] {
+            nParamCount_ = 0;
+        };
+        if (!(ready_ & kReady))
+        {
+            error_ = 0x13; // not ready
+            ready_ |= kError;
+            setIrq();
+            return done();
+        }
+        nCommand_ = command;
+        abort_ = false;
+        if (command > 0x00 && ((status_ & kTrayOpen) || !engaged_))
+        {
+            error_ = engaged_ ? 0x11 : 0x12;
+            ready_ |= kError;
+            setIrq();
+            return done();
+        }
+        if (command > 0x0F)
+        {
+            error_ = 0x10;
+            ready_ |= kError;
+            setIrq();
+            return done();
+        }
+        if (nParamCount_ != kParamLength[command] && kParamLength[command] != 255)
+        {
+            error_ = 0x22;
+            ready_ |= kError;
+            setIrq();
+            return done();
+        }
+        switch (command)
+        {
+        case 0x00: // nop
+            setReady(kReady);
+            setIrq();
+            break;
+        case 0x01: // reset
+            setReady(kReady);
+            sParamCount_ = 0;
+            setStatus(kStatusStop);
+            spinning_ = false;
+            sResult_.fill(0);
+            setIrq();
+            break;
+        case 0x02: // standby: to sector 0
+        {
+            const uint32_t t = startSeek(0, isDvd(), false);
+            schedule(kAction, t);
+            setStatus(kStatusSeek);
+            action_ = kStandby;
+            break;
+        }
+        case 0x03: // stop
+            setReady(kBusy);
+            cancelReadAhead();
+            setStatus(kSpin);
+            schedule(kAction, kIopHz / 6u);
+            action_ = kStop;
+            break;
+        case 0x04: // pause
+            cancel(kAction);
+            setReady(kReady);
+            setIrq();
+            setStatus(kPause);
+            buffered_ = 0;
+            if (!due_[kSectorReady])
+                schedule(kSectorReady, readTime_);
+            break;
+        case 0x05: // seek
+            action_ = kSeek;
+            schedule(kAction, startSeek(u32At(&nParams_[0]), isDvd(), false));
+            setStatus(kStatusSeek);
+            break;
+        case 0x06:
+        case 0x07:
+        case 0x08:
+        case 0x0E:
+            startRead(command);
+            break;
+        case 0x09: // the table of contents, to DMA channel 3's address
+        {
+            auto &c = dma_.channel(3);
+            std::array<uint8_t, 2048> toc{};
+            if (isDvd())
+            {
+                const bool dual = disc_.dualType != 0;
+                const uint8_t head[6] = {static_cast<uint8_t>(dual ? 0x24 : 0x04), 0x02, 0xF2, 0x00,
+                                         static_cast<uint8_t>(dual ? 0x41 : 0x86), static_cast<uint8_t>(dual ? 0x95 : 0x72)};
+                std::memcpy(toc.data(), head, 6);
+                toc[12] = 0x01;
+                toc[13] = 0x02;
+                toc[14] = dual ? 0x21 : 0x01;
+                toc[15] = dual ? 0x10 : 0x00;
+                toc[17] = 0x03;
+                const uint32_t last = (dual ? disc_.layer1Start : disc_.sectors) + 0x30000u - 1u;
+                toc[20] = static_cast<uint8_t>(last >> 24);
+                toc[21] = static_cast<uint8_t>(last >> 16);
+                toc[22] = static_cast<uint8_t>(last >> 8);
+                toc[23] = static_cast<uint8_t>(last);
+            }
+            else
+                note("the table of contents of a CD", 0x09);
+            for (uint32_t i = 0; i < toc.size(); i += 4)
+                bus_.write32((c.madr + i) & 0x1FFFFFu, toc[i] | (toc[i + 1] << 8) | (toc[i + 2] << 16) | (static_cast<uint32_t>(toc[i + 3]) << 24));
+            setIrq();
+            dma_.complete(3);
+            setReady(kReady);
+            setStatus(kPause);
+            buffered_ = 0;
+            if (!due_[kSectorReady])
+                schedule(kSectorReady, readTime_);
+            break;
+        }
+        case 0x0C: // the disc's key
+            note("N command (the disc key: answered with zeros)", command);
+            key_.fill(0);
+            keyXor_ = 0;
+            setIrq();
+            setStatus(kPause);
+            setReady(kReady);
+            buffered_ = 0;
+            if (!due_[kSectorReady])
+                schedule(kSectorReady, readTime_);
+            break;
+        default: // 0x0F, the spindle; the others, refused above
+            setIrq();
+            break;
+        }
+        done();
+    }
+
+    // ---- S commands ------------------------------------------------------------------------------------------------
+
+    void Cdvd::sCommand(uint8_t command)
+    {
+        sCommand_ = command;
+        sResult_.fill(0);
+        const auto result = [this](unsigned n) {
+            sResultCount_ = n;
+            sResultPos_ = 0;
+            sReady_ &= ~0x40u;
+        };
+        const auto nvmRead = [this](uint8_t *out, unsigned offset, unsigned n) {
+            for (unsigned i = 0; i < n; ++i)
+                out[i] = offset + i < nvm.size() ? nvm[offset + i] : 0;
+        };
+        const auto nvmWrite = [this](const uint8_t *in, unsigned offset, unsigned n) {
+            for (unsigned i = 0; i < n; ++i)
+                if (offset + i < nvm.size())
+                    nvm[offset + i] = in[i];
+        };
+        // the NVM's layout for BIOS v1.70 and later (the bench's BIOS is v2.00): the configuration blocks, the
+        // console and i.LINK ids, the model, the region parameters, the MAC
+        constexpr unsigned kConfig0 = 0x270, kConfig1 = 0x2B0, kConfig2 = 0x200, kConsoleId = 0x1F0, kILinkId = 0x1E0,
+                           kModel = 0x1B0, kRegion = 0x180, kMac = 0x198;
+        constexpr uint32_t kMechaVersion = 0x00020603;
+        switch (command)
+        {
+        case 0x03: // the mechanism's own commands
+            switch (sParams_[0])
+            {
+            case 0x00: result(4); std::memcpy(sResult_.data(), &kMechaVersion, 4); break;
+            case 0x30: result(2); sResult_[0] = status_; sResult_[1] = (status_ & kTrayOpen) ? 8 : 0; break;
+            case 0x44: result(1); nvmWrite(&sParams_[1], kConsoleId, 8); break;
+            case 0x45: result(9); nvmRead(&sResult_[1], kConsoleId, 8); break;
+            case 0xFD: result(6); sResult_ = {0, 0x04, 0x12, 0x10, 0x01, 0x30}; break;
+            case 0xEF: result(3); sResult_[1] = 0x0F; sResult_[2] = 0x05; break;
+            default: result(1); sResult_[0] = 0x81; note("S 0x03 sub-command", sParams_[0]); break;
+            }
+            break;
+        case 0x05: result(1); sticky_ = status_ & kTrayOpen; break; // the tray's change detection reset
+        case 0x06: result(1); sResult_[0] = 0x80; note("S command (the tray: answered as unchanged)", command); break;
+        case 0x08: // the clock
+            result(8);
+            sResult_[1] = bcd(clock.second);
+            sResult_[2] = bcd(clock.minute);
+            sResult_[3] = bcd(clock.hour);
+            sResult_[5] = bcd(clock.day);
+            sResult_[6] = bcd(clock.month);
+            sResult_[7] = bcd(clock.year);
+            break;
+        case 0x09: result(1); note("S command (the clock written: ignored)", command); break;
+        case 0x0A: // the NVM, a 16-bit word, its bytes swapped
+        {
+            const unsigned word = (sParams_[0] << 8) | sParams_[1];
+            if (word < 512)
+            {
+                result(3);
+                nvmRead(&sResult_[1], word * 2u, 2);
+                std::swap(sResult_[1], sResult_[2]);
+            }
+            else
+            {
+                result(1);
+                sResult_[0] = 0xff;
+            }
+            break;
+        }
+        case 0x0B:
+        {
+            result(1);
+            const unsigned word = (sParams_[0] << 8) | sParams_[1];
+            if (word < 512)
+            {
+                const uint8_t in[2] = {sParams_[3], sParams_[2]};
+                nvmWrite(in, word * 2u, 2);
+            }
+            else
+                sResult_[0] = 0xff;
+            break;
+        }
+        case 0x12: result(9); nvmRead(&sResult_[1], kILinkId, 8); break;
+        case 0x13: result(1); nvmWrite(&sParams_[0], kILinkId, 8); break;
+        case 0x14: result(1); break;
+        case 0x15: result(1); sResult_[0] = 5; break;
+        case 0x16: result(1); break;
+        case 0x17: result(9); nvmRead(&sResult_[1], kModel + sParams_[0], 8); break;
+        case 0x18: result(1); nvmWrite(&sParams_[1], kModel + sParams_[0], 8); break;
+        case 0x1A: result(1); sResult_[0] = 1; break; // the boot certified
+        case 0x1B: case 0x1C: case 0x24: case 0x29: case 0x31: result(1); break;
+        case 0x1E: result(5); sResult_[1] = 0x14; break;
+        case 0x20: result(3); sResult_[1] = 0x01; break;
+        case 0x22: result(10); break;
+        case 0x32: result(2); break;
+        case 0x36: // the region parameters
+        {
+            result(15);
+            std::memcpy(&sResult_[1], &kMechaVersion, 4);
+            nvmRead(&sResult_[3], kRegion, 8);
+            sResult_[1] = static_cast<uint8_t>(1u << sResult_[1]);
+            sResult_[2] = 0;
+            sResult_[11] = sResult_[12] = sResult_[13] = sResult_[14] = 0;
+            break;
+        }
+        case 0x37: result(9); nvmRead(&sResult_[1], kMac, 8); break;
+        case 0x38: result(1); nvmWrite(&sParams_[0], kMac, 8); break;
+        case 0x3E: result(1); nvmWrite(&sParams_[2], kRegion, 8); break;
+        case 0x40: // the configuration opened: read or write, which block area, how many blocks
+            result(1);
+            configMode_ = sParams_[0];
+            configArea_ = sParams_[1];
+            configBlocks_ = sParams_[2];
+            configIndex_ = 0;
+            break;
+        case 0x41:
+        case 0x42:
+        {
+            const bool writing = command == 0x42;
+            result(writing ? 1 : 16);
+            const unsigned limit = configArea_ == 0 ? 4u : configArea_ == 1 ? 2u : 7u;
+            const unsigned base = configArea_ == 0 ? kConfig0 : configArea_ == 2 ? kConfig2 : kConfig1;
+            if (!writing && configMode_ != 0)
+            {
+                sResult_[0] = 0x80;
+                break;
+            }
+            if ((writing && configMode_ != 1) || configIndex_ >= configBlocks_)
+            {
+                if (writing)
+                    sResult_[0] = 1;
+                break;
+            }
+            if (configIndex_ >= limit)
+                break;
+            if (writing)
+                nvmWrite(sParams_.data(), base + configIndex_ * 16u, 16);
+            else
+            {
+                nvmRead(sResult_.data(), base + configIndex_ * 16u, 16);
+                if (configArea_ == 1 && configIndex_ == 1 && fastBooted)
+                    sResult_[2] |= 0x80;
+            }
+            ++configIndex_;
+            break;
+        }
+        case 0x43: result(1); configMode_ = configArea_ = configBlocks_ = configIndex_ = 0; break;
+        default:
+            if (command >= 0x80 && command <= 0x94)
+            {
+                result(1); // the authentication steps (secrman): answered as done
+                note("S command (authentication: answered as done)", command);
+            }
+            else
+            {
+                result(1);
+                sResult_[0] = 0x81;
+                note("S command", command);
+            }
+            break;
+        }
+        sParamCount_ = 0;
+    }
+
+    // ---- registers -------------------------------------------------------------------------------------------------
+
+    bool Cdvd::read(uint32_t address, uint32_t &value)
+    {
+        if (address < 0x1f402004u || address >= 0x1f402040u)
+            return false;
+        const unsigned key = address - 0x1f402000u;
+        switch (key)
+        {
+        case 0x04: value = nCommand_; break;
+        case 0x05: value = ready_; break;
+        case 0x06: value = error_; error_ = 0; break;
+        case 0x07: value = 0; break;
+        case 0x08: value = intrStat_; break;
+        case 0x0A: value = status_; break;
+        case 0x0B: value = sticky_; break;
+        case 0x0C: value = bcd(current_ / (60u * 75u)); break;
+        case 0x0D: value = bcd((current_ / 75u) % 60u + 2u); break;
+        case 0x0E: value = bcd(current_ % 75u); break;
+        case 0x0F: value = engaged_ ? (isDvd() ? 0x14u : 0x12u) : 0u; break;
+        case 0x13:
+        {
+            uint32_t s = spindle_ & 0x3Fu;
+            if (!s)
+                s = isDvd() ? 3 : 5;
+            s = isDvd() ? s + 0xFu : s - 1u;
+            value = (engaged_ && spinning_) ? s : 0u;
+            break;
+        }
+        case 0x15: value = 0; break;
+        case 0x16: value = sCommand_; break;
+        case 0x17: value = sReady_; break;
+        case 0x18:
+            value = 0;
+            if (!(sReady_ & 0x40u) && sResultPos_ < sResultCount_)
+            {
+                value = sResult_[sResultPos_++];
+                if (sResultPos_ >= sResultCount_)
+                    sReady_ |= 0x40u;
+            }
+            break;
+        case 0x20: case 0x21: case 0x22: case 0x23: case 0x24: value = key_[key - 0x20u]; break;
+        case 0x28: case 0x29: case 0x2A: case 0x2B: case 0x2C: value = key_[key - 0x23u]; break;
+        case 0x30: case 0x31: case 0x32: case 0x33: case 0x34: value = key_[key - 0x26u]; break;
+        case 0x38: value = key_[15]; break;
+        case 0x39: value = keyXor_; break;
+        case 0x3A: value = decSet_; break;
+        default:
+            value = 0xFF;
+            note("register read", key);
+            break;
+        }
+        return true;
+    }
+
+    bool Cdvd::write(uint32_t address, uint32_t v)
+    {
+        if (address < 0x1f402004u || address >= 0x1f402040u)
+            return false;
+        const unsigned key = address - 0x1f402000u;
+        const uint8_t b = static_cast<uint8_t>(v);
+        switch (key)
+        {
+        case 0x04: nCommand(b); break;
+        case 0x05:
+            if (nParamCount_ >= 16)
+                nParamCount_ = 0;
+            nParams_[nParamCount_++] = b;
+            break;
+        case 0x06: howTo_ = b; break;
+        case 0x07: // break: a busy command ends with an abort
+            if ((ready_ & kBusy) && !abort_)
+                abort_ = true;
+            break;
+        case 0x08: intrStat_ &= static_cast<uint8_t>(~b); break;
+        case 0x09:
+            if (b)
+                note("where-select (0x09) set", b);
+            break;
+        case 0x0A: case 0x0F: case 0x14: case 0x18: break;
+        case 0x16: sCommand(b); break;
+        case 0x17:
+            if (sParamCount_ >= 16)
+                sParamCount_ = 0;
+            sParams_[sParamCount_++] = b;
+            break;
+        case 0x3A: decSet_ = b; break;
+        default: note("register write", key); break;
+        }
+        return true;
+    }
+}
