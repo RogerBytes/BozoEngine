@@ -621,6 +621,18 @@ namespace bozo::ee
             return;
         }
         Nested n(*this);
+        {
+            // (29/12, bench: PS2X_CYCLE_LOG) each INTC cause taken, with its handlers, for the start's vblank (A748-A749)
+            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+            if (cycleLog && !dmac)
+            {
+                unsigned n_ = 0;
+                for (const InterruptHandler &h : intc_[cause & 15u])
+                    n_ += h.enabled ? 1u : 0u;
+                std::fprintf(stderr, "[bench] intc %u taken (%u handler(s)) cycle %llu\n", cause, n_,
+                             static_cast<unsigned long long>(lastCycle_));
+            }
+        }
         for (const InterruptHandler &h : (dmac ? dmac_ : intc_)[cause & 15u])
             if (h.enabled)
             {
@@ -637,6 +649,12 @@ namespace bozo::ee
     int32_t Kernel::addHandler(bool dmac, uint32_t cause, uint32_t pc, int32_t next, uint32_t arg, uint32_t gp, uint32_t sp)
     {
         emit(kOpHandlerAdd, {dmac ? 1u : 0u, cause, pc, static_cast<uint32_t>(next), arg, gp, sp});
+        {
+            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+            if (cycleLog && !dmac)
+                std::fprintf(stderr, "[bench] intc %u handler 0x%x added cycle %llu\n", cause, pc,
+                             static_cast<unsigned long long>(lastCycle_));
+        }
         InterruptHandler h;
         h.id = dmac ? nextDmacHandler_++ : nextIntcHandler_++;
         h.cause = cause;
