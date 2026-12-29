@@ -10,12 +10,14 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <string>
 
 namespace bozo::bench_iop
 {
     namespace
     {
         EngineLink *g_link = nullptr; // the kernel's vblank hooks are plain functions
+        std::string biosPath_;        // the BIOS image's path (its companions are found beside it)
 
         uint32_t arg(const R5900Context *ctx, int i) { return ctx->r[4 + i].uw[0]; }
         void ret(R5900Context *ctx, int32_t v)
@@ -39,6 +41,7 @@ namespace bozo::bench_iop
             return nullptr;
         }
         std::fprintf(stderr, "[bench-iop] the IOP boots from %s\n", path);
+        biosPath_ = path;
         return std::make_unique<EngineLink>(d, bios, std::move(dmacStatus), disc ? disc() : Disc{});
     }
 
@@ -67,16 +70,30 @@ namespace bozo::bench_iop
         iop_ = std::make_unique<Iop>(bios, std::move(side));
         std::fprintf(stderr, "[bench-iop] the disc: %u sectors%s\n", disc.sectors, disc.dualType ? ", two layers" : "");
         iop_->cdvd().insert(std::move(disc));
-        if (const char *nvm = std::getenv("PS2X_BENCH_IOP_NVM"); nvm && *nvm)
+        // the BIOS's companions, as PCSX2 finds them beside its BIOS (same name, another extension): the NVM, the
+        // mechanism's version, ROM1 and ROM2
+        const auto companion = [&](const char *extension) {
+            std::string p = biosPath_;
+            const size_t dot = p.find_last_of('.');
+            p = (dot == std::string::npos ? p : p.substr(0, dot)) + "." + extension;
+            std::ifstream in(p, std::ios::binary);
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::fprintf(stderr, "[bench-iop] %s: %s (%zu bytes)\n", extension, bytes.empty() ? "none" : p.c_str(), bytes.size());
+            return bytes;
+        };
+        std::vector<uint8_t> nvm = companion("NVM");
+        if (const char *e = std::getenv("PS2X_BENCH_IOP_NVM"); e && *e)
         {
-            std::ifstream n(nvm, std::ios::binary);
-            const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(n)), std::istreambuf_iterator<char>());
-            if (bytes.size() >= 1024)
-                std::copy(bytes.begin(), bytes.begin() + 1024, iop_->cdvd().nvm.begin());
-            std::fprintf(stderr, "[bench-iop] the NVM: %s (%zu bytes)\n", nvm, bytes.size());
+            std::ifstream n(e, std::ios::binary);
+            nvm.assign(std::istreambuf_iterator<char>(n), std::istreambuf_iterator<char>());
         }
+        if (nvm.size() >= 1024)
+            std::copy(nvm.begin(), nvm.begin() + 1024, iop_->cdvd().nvm.begin());
         else
-            std::fprintf(stderr, "[bench-iop] no NVM (PS2X_BENCH_IOP_NVM): its configuration reads as zeros\n");
+            std::fprintf(stderr, "[bench-iop] no NVM: the console's configuration reads as zeros\n");
+        if (const auto mec = companion("mec"); mec.size() >= 4)
+            iop_->cdvd().mechaVersion = mec[0] | (mec[1] << 8) | (mec[2] << 16) | (static_cast<uint32_t>(mec[3]) << 24);
+        iop_->loadRom12(companion("ROM1"), companion("ROM2"));
         g_link = this;
         ee::Kernel::benchVblankHook = &EngineLink::vblankStart;
         ee::Kernel::benchVblankEndHook = &EngineLink::vblankEnd;

@@ -44,6 +44,8 @@ namespace bozo::bench_iop
         std::vector<uint8_t> nvm = std::vector<uint8_t>(1024, 0);
         // The console was fast-booted (PCSX2's -fastboot: the second configuration block's bit 0x80 set when read).
         bool fastBooted = true;
+        // The mechanism's version (the BIOS's .mec beside it; PCSX2's default without one)
+        uint32_t mechaVersion = 0x00020603;
         // The clock's start (BCD-free values; the clock then runs with the vblanks): PCSX2's at the game's start.
         struct Clock
         {

@@ -671,13 +671,12 @@ namespace bozo::bench_iop
         // console and i.LINK ids, the model, the region parameters, the MAC
         constexpr unsigned kConfig0 = 0x270, kConfig1 = 0x2B0, kConfig2 = 0x200, kConsoleId = 0x1F0, kILinkId = 0x1E0,
                            kModel = 0x1B0, kRegion = 0x180, kMac = 0x198;
-        constexpr uint32_t kMechaVersion = 0x00020603;
         switch (command)
         {
         case 0x03: // the mechanism's own commands
             switch (sParams_[0])
             {
-            case 0x00: result(4); std::memcpy(sResult_.data(), &kMechaVersion, 4); break;
+            case 0x00: result(4); std::memcpy(sResult_.data(), &mechaVersion, 4); break;
             case 0x30: result(2); sResult_[0] = status_; sResult_[1] = (status_ & kTrayOpen) ? 8 : 0; break;
             case 0x44: result(1); nvmWrite(&sParams_[1], kConsoleId, 8); break;
             case 0x45: result(9); nvmRead(&sResult_[1], kConsoleId, 8); break;
@@ -743,7 +742,7 @@ namespace bozo::bench_iop
         case 0x36: // the region parameters
         {
             result(15);
-            std::memcpy(&sResult_[1], &kMechaVersion, 4);
+            std::memcpy(&sResult_[1], &mechaVersion, 4);
             nvmRead(&sResult_[3], kRegion, 8);
             sResult_[1] = static_cast<uint8_t>(1u << sResult_[1]);
             sResult_[2] = 0;

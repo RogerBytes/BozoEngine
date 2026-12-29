@@ -11,6 +11,7 @@
 #include "iop_cpu.h"
 #include "iop_devices.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -59,6 +60,13 @@ namespace bozo::bench_iop
         void setReg(uint32_t reg, uint32_t value);
 
         Cdvd &cdvd() { return devices_.cdvd; }
+        // ROM1 and ROM2 (0x1E000000, 0x1E400000), 4 MB each at most
+        void loadRom12(const std::vector<uint8_t> &rom1, const std::vector<uint8_t> &rom2)
+        {
+            std::copy(rom1.begin(), rom1.begin() + std::min<size_t>(rom1.size(), MemoryBus::kRom1Bytes), bus_->rom12.begin());
+            std::copy(rom2.begin(), rom2.begin() + std::min<size_t>(rom2.size(), MemoryBus::kRom1Bytes),
+                      bus_->rom12.begin() + MemoryBus::kRom1Bytes);
+        }
         uint64_t cycle() const { return cpu_.cycle; }
         uint32_t pc() const { return cpu_.pc; }
         FILE *log = stderr;
