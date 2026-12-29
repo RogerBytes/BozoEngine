@@ -4457,7 +4457,7 @@ def port_follow(args, game, lines):
         return out_
     a = runs(ref[:frames])
     pat = re.compile(r'\[bench\] frame (\d+) watch 0x([0-9a-f]+)=0x([0-9a-f]+) 0x([0-9a-f]+)=0x([0-9a-f]+)')
-    port, done_i, v, p_, difference, pos, rest = [], 0, 0, 0, None, 0, ''
+    port, port_frames, done_i, v, p_, difference, pos, rest = [], [], 0, 0, 0, None, 0, ''
     log = os.path.join(run, 'port.log')
 
     def take():
@@ -4476,6 +4476,7 @@ def port_follow(args, game, lines):
             if m:
                 vals = {int(m.group(2), 16): int(m.group(3), 16), int(m.group(4), 16): int(m.group(5), 16)}
                 port.append((vals.get(frame_word, 0), vals.get(scene_word, 0)))
+                port_frames.append(int(m.group(1)))
 
     def compare(final):
         nonlocal done_i, v, p_
@@ -4505,7 +4506,56 @@ def port_follow(args, game, lines):
     lines.append(f'the port followed {args.name}: {len(port)} frames in {time.monotonic() - started:.0f} s ({run}); '
                  f'{len(script.split(",")) if script else 0} presses keyed, {len(unkeyed)} not')
     lines.append(difference or f'the same over {done_i} counter values ({v} vsyncs)')
+    follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines)
     return run
+
+
+def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, folder, lines):
+    """(29/12, every verdict shown in pictures) PCSX2's picture at each new screen of the reference (its snapshots)
+    beside the port's at the same game moment (the first port frame whose counter, once it ran, is PCSX2's at that
+    vsync), up to the first difference, and the difference itself: sheets/NNNNN_vsync_V.png, PCSX2 on the left. The
+    port's pictures from a second pass to the last one asked (the same script: the port gives the same pass)."""
+    import shots as shot_lib
+    snaps = os.path.join(out, 'snapshots')
+    wanted = sorted(int(f[6:-4]) for f in os.listdir(snaps) if f.startswith('vsync_') and f.endswith('.png')) \
+        if os.path.isdir(snaps) else []
+    if gap_vsync is not None:
+        wanted = [w for w in wanted if w <= gap_vsync] + [gap_vsync]
+    first_at = {}
+    for (c, _), f in zip(port, port_frames):
+        first_at.setdefault(c, f)
+    pairs = []
+    for w in wanted:
+        if w < len(ref) and ref[w][0] in first_at and ref[w][0] != 0:
+            pairs.append((w, first_at[ref[w][0]]))
+    if not pairs:
+        lines.append('sheets: no picture to pair (no PCSX2 snapshot, or its counter never reached by the port)')
+        return
+    last = max(f for _, f in pairs)
+    cmd = list(command)
+    cmd[cmd.index('--frames') + 1] = str(last + 2)
+    cmd[cmd.index('--name') + 1] = f'follow-{args.name}-sheets'
+    cmd += ['--shots', ','.join(str(f) for _, f in pairs)]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    run = next((l.split('the run:', 1)[1].strip() for l in res.stdout.splitlines() if 'the run:' in l), None)
+    if res.returncode != 0 or not run:
+        lines.append('sheets: the port\'s pictures not made')
+        return
+    sheets = os.path.join(folder, 'sheets')
+    shutil.rmtree(sheets, ignore_errors=True)
+    os.makedirs(sheets)
+    made = 0
+    for w, f in pairs:
+        a_path = os.path.join(snaps, f'vsync_{w}.png')
+        b_path = os.path.join(run, 'shots', f'frame_{f}.png')
+        if not (os.path.isfile(a_path) and os.path.isfile(b_path)):
+            continue
+        (aw, ah, ar), (_, _, br) = shot_lib.prepare(a_path), shot_lib.prepare(b_path)
+        rows = [bytes(x) + bytes(y) for x, y in zip(ar, br)]
+        tag = 'difference' if gap_vsync is not None and w == gap_vsync else 'screen'
+        shot_lib.png.write(os.path.join(sheets, f'{made:03d}_{tag}_vsync_{w}_port_{f}.png'), aw * 2, ah, rows)
+        made += 1
+    lines.append(f'sheets: {made} (PCSX2 left, the port right) in {sheets}')
 
 
 def pcsx2_reference(args, game, lines):
@@ -4524,7 +4574,7 @@ def pcsx2_reference(args, game, lines):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states'  # (29/12) watched words, PCSX2's states
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots'  # (29/12) watched words, PCSX2's states and pictures
     done = os.path.join(out, 'done.txt')
     until = int(getattr(args, 'until', 0) or 0) or len(frames)
     if os.path.isfile(done) and open(done).read().split('\n')[0] == stamp and \
@@ -4619,10 +4669,25 @@ def pcsx2_reference(args, game, lines):
         states = os.path.join(out, 'states')
         os.makedirs(states, exist_ok=True)
         next_state = REFERENCE_STATE_EVERY
+        # (29/12, the verdicts shown in pictures) PCSX2's picture at each new screen (snapshots/vsync_N.png: held at
+        # vsync N, the picture of frame N, frames.txt's line N), the screen word read as PCSX2 runs
+        snaps = os.path.join(out, 'snapshots')
+        os.makedirs(snaps, exist_ok=True)
+        screen_now = None
         while True:
             v = pine.frame_count()
             if v >= until:
                 break
+            sc = pine.read32(scene_word)
+            if sc != screen_now:
+                screen_now = sc
+                pine.lockstep(True)
+                hold = time.monotonic() + 30
+                while not pine.held() and time.monotonic() < hold:
+                    time.sleep(0.002)
+                at = pine.frame_count()
+                pine.snapshot(os.path.join(snaps, f'vsync_{at}.png'))
+                pine.lockstep(False)
             if v >= next_state:
                 pine.lockstep(True)
                 hold = time.monotonic() + 30
@@ -4637,7 +4702,7 @@ def pcsx2_reference(args, game, lines):
             if v // 2000 != last // 2000 and v:
                 print(f'  reference: {v}/{until} vsyncs ({time.monotonic() - started:.0f} s)', flush=True)
             last = v
-            time.sleep(0.2)
+            time.sleep(0.02)
         pine.lockstep(True)  # held where it is: nothing more played past the end asked
         try:
             pine.watch_clear()
