@@ -4738,6 +4738,7 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
         follow_moments(os.path.join(pcsx2_run, 'pcsx2_events.txt'), os.path.join(port_run, 'port.log'), off, lo, hi,
                        lines)
         args.port_env = saved
+        follow_timing(args, game, script_path, folder, game['anchors']['frame'], lo, hi, off, lines)
         return
     lines.append(f'TRACE: the first word apart: 0x{first[0]:x} at the start of the port\'s frame {first[1]} '
                  f'(PCSX2 vsync {first[1] + off})' + (' (a timer of state.txt)' if first[0] in timer_words else '')
@@ -4750,7 +4751,10 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
         lines.append(f'TRACE: stopped ({str(e)[:200]})')
     finally:
         args.port_env = saved
-    if any('by a timing' in l for l in lines[before:]):
+    # (29/12, A751: the first word apart was 0x46e884, not the counter whose values differed) the counter's own
+    # writes and the interrupts timed first, the first word apart's after
+    follow_timing(args, game, script_path, folder, game['anchors']['frame'], lo, hi, off, lines)
+    if first[0] != game['anchors']['frame'] and any('by a timing' in l for l in lines[before:]):
         # (29/12, Harry: the tracing stopped at "a timing", the rest made by hand in A748-A750) the timing's steps by
         # themselves: who writes the word on each side, in what context, and when, beside the interrupts' and the
         # kernel's events of the window
@@ -4764,7 +4768,7 @@ def follow_timing(args, game, script_path, folder, word, lo, hi, off, lines):
     the vsyncs; the port: the causes masked, enabled, raised while masked, taken with their handlers, the handlers
     added), in order, side by side (follow/NAME/trace/timing.txt); the first event that is not the same on both sides
     is said. The events are put in one common vocabulary: add C, on C, off C, write, vblank."""
-    tdir = os.path.join(folder, 'trace', 'timing')
+    tdir = os.path.join(folder, 'trace', f'timing_{word:x}')
     shutil.rmtree(tdir, ignore_errors=True)
     os.makedirs(tdir)
     try:
@@ -4819,8 +4823,10 @@ def follow_timing(args, game, script_path, folder, word, lo, hi, off, lines):
             if kind in ('taken', 'merged') and m.group(1) not in ('2', '3'):
                 continue
             q_ev.append((frame_now, tok, f'{kind} cycle {m.group(3)}'))
-    p_ev = [e for e in p_ev if lo - 4 <= e[0] <= hi]
-    q_ev = [e for e in q_ev if lo - 4 <= e[0] <= hi]
+    # the same frames on both sides: from the frame before the window (PCSX2's pass started 4 vsyncs earlier only to be
+    # held in time; the port's log has its whole run)
+    p_ev = [e for e in p_ev if lo - 1 <= e[0] <= hi]
+    q_ev = [e for e in q_ev if lo - 1 <= e[0] <= hi]
     with open(os.path.join(tdir, 'timing.txt'), 'w', encoding='utf-8') as fh:
         fh.write('# frame (the port\'s) event detail; PCSX2 first, then the port\n')
         fh.writelines(f'PCSX2 {f} {t} {d}\n' for f, t, d in p_ev)
@@ -9325,7 +9331,14 @@ def main():
             getattr(args, 'port_follow', False) or getattr(args, 'follow_records', False) or \
             getattr(args, 'known_causes', False):
         # (29/12, A736-A738: the reference started the user's own PCSX2, which has none of the bench's calls: every
-        # one refused) PCSX2's own runs always on the bench's PCSX2
+        # one refused) PCSX2's own runs always on the bench's PCSX2, its newest build fetched first (A751: the reference
+        # kept from the build before, the new events never asked)
+        if not getattr(args, 'bench_pcsx2', False):
+            import fetch_pcsx2
+            try:
+                print(fetch_pcsx2.update(sha=getattr(args, 'pcsx2_version', None)), flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f'the bench\'s PCSX2 not fetched ({e}): the one installed used', flush=True)
         if not os.path.isfile(probe.BENCH_APPIMAGE):
             raise SystemExit(f"{probe.BENCH_APPIMAGE} missing (fetch_pcsx2.py)")
         probe.APPIMAGE = probe.BENCH_APPIMAGE
