@@ -61,6 +61,7 @@ namespace bozo::bench_iop
             if (!(jumpSelf || branchSelf) || slot != 0)
                 return false;
             cycle += cycles & ~1ull;
+            skipped += cycles & ~1ull;
             return true;
         }
 
@@ -70,6 +71,7 @@ namespace bozo::bench_iop
         uint32_t cop0[32] = {};
         uint64_t cycle = 0; // cycles since the reset
         uint64_t interruptsTaken = 0; // (bench) interrupts taken, for the timeline
+        uint64_t steps = 0, skipped = 0; // (bench, profile) instructions run, idle cycles counted at once
         FILE *faultLog = stderr; // where unexpected exceptions are logged (nullptr: not logged)
 
         // COP0 registers' numbers

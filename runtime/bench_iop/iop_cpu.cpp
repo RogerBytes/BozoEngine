@@ -71,6 +71,7 @@ namespace bozo::bench_iop
 
     uint32_t Cpu::step()
     {
+        ++steps;
         // an interrupt taken between instructions: Cause.IP2 from the interrupt controller, enabled by SR.IEc and IM2
         if (bus_.interruptPending())
             cop0[kCause] |= 0x400u;

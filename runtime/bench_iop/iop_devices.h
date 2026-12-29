@@ -63,6 +63,7 @@ namespace bozo::bench_iop
         {
             if (cycle >= nextDue)
             {
+                ++syncs;
                 advance(cycle);
                 nextDue = nextEvent();
             }
@@ -70,6 +71,7 @@ namespace bozo::bench_iop
         const uint64_t *clock = nullptr; // the processor's cycle, for a register access
         std::map<uint32_t, uint64_t> *accessCount = nullptr; // (bench, profile) register accesses by address
         uint64_t nextDue = 0;
+        uint64_t syncs = 0; // (bench, profile) device advances at an event
 
         // The SIF registers' EE side (the host sets what the EE writes)
         uint32_t msflg = 0, mscom = 0;

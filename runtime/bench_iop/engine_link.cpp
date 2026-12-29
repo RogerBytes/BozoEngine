@@ -141,7 +141,10 @@ namespace bozo::bench_iop
             else
                 iop_->advanceTo(due);
             if (profile_)
+            {
                 ++pcCount_[iop_->pc()];
+                ++runs_;
+            }
             schedule(due);
         });
     }
@@ -180,6 +183,12 @@ namespace bozo::bench_iop
                 std::fprintf(stderr, "\n");
                 m.clear();
             };
+            std::fprintf(stderr, "[bench-iop]   instructions run %llu, idle cycles skipped %llu, runs %llu, sync calls %llu\n",
+                         static_cast<unsigned long long>(l.iop_->cpu().steps), static_cast<unsigned long long>(l.iop_->cpu().skipped),
+                         static_cast<unsigned long long>(l.runs_), static_cast<unsigned long long>(l.iop_->devices().syncs));
+            l.iop_->cpu().steps = l.iop_->cpu().skipped = 0;
+            l.runs_ = 0;
+            l.iop_->devices().syncs = 0;
             top(l.pcCount_, "pc at the runs' ends");
             top(l.accessCount_, "registers (writes: bit 31)");
             l.iopSeconds_ = 0;
