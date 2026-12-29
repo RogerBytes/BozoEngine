@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
 #include <cstdlib>
 
 // Short names for the generated code (prefixed BZ_ so they do not collide with a port's own).
@@ -36,9 +37,45 @@ namespace bozo
         const char *e = std::getenv("PS2X_CONSOLE_TIMING");
         return e && *e && std::strcmp(e, "0") != 0;
     }();
+    // (29/12) COP0 Config as the console's BIOS sets it at reset (its first `mtc0 rt, $16`, the value built by the
+    // lui/ori before it), read from the BIOS image the bench gives (PS2X_BENCH_IOP); 0 when there is none
+    inline uint32_t biosResetConfig()
+    {
+        const char *path = std::getenv("PS2X_BENCH_IOP");
+        if (!path || !*path)
+            return 0;
+        std::FILE *f = std::fopen(path, "rb");
+        if (!f)
+            return 0;
+        uint32_t words[0x1000] = {};
+        const size_t n = std::fread(words, 4, 0x1000, f);
+        std::fclose(f);
+        for (size_t i = 0; i < n; ++i)
+        {
+            if ((words[i] & 0xFFE0FFFFu) != 0x40808000u)
+                continue;
+            const uint32_t rt = (words[i] >> 16) & 31u;
+            uint32_t value = 0;
+            for (size_t j = i >= 8 ? i - 8 : 0; j < i; ++j)
+            {
+                const uint32_t op = words[j] >> 26, t = (words[j] >> 16) & 31u, imm = words[j] & 0xFFFFu;
+                if (t != rt)
+                    continue;
+                if (op == 0x0F)
+                    value = imm << 16; // lui
+                else if (op == 0x0D)
+                    value |= imm; // ori
+            }
+            return value;
+        }
+        return 0;
+    }
+    // PCSX2's factor: x2 while Config's DIE (bit 18) is 0. PS2X_CONSOLE_TIMING_DIE=1 or 0 sets DIE; without it, the
+    // BIOS's own reset value when the bench gives its BIOS (SCPH-70004: 0x73003, DIE on), else PCSX2's reset (DIE off)
     inline const uint32_t kConsoleFactor = [] {
-        const char *e = std::getenv("PS2X_CONSOLE_TIMING_DIE");
-        return (e && std::strcmp(e, "1") == 0) ? 1u : 2u;
+        if (const char *e = std::getenv("PS2X_CONSOLE_TIMING_DIE"); e && *e)
+            return std::strcmp(e, "1") == 0 ? 1u : 2u;
+        return (biosResetConfig() & 0x40000u) ? 1u : 2u;
     }();
     inline const uint32_t kBackwardCost = kConsoleTiming ? 0u : 32u; // calllog.md section 2: a taken backward branch
     inline const uint32_t kLeaveCost = kConsoleTiming ? 0u : 8u;     // a call or jump leaving the function
