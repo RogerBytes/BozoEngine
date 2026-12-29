@@ -26,6 +26,11 @@
 #include <unordered_set>
 #include <vector>
 
+namespace bozo::bench_iop
+{
+    class EngineLink; // the bench's IOP (runtime/bench_iop/engine_link.h)
+}
+
 namespace bozo::host
 {
     struct FreeOptions
@@ -260,6 +265,7 @@ namespace bozo::host
         FreeOptions opt_;
         ee::Dispatcher *d_ = nullptr;
         libs::Libraries libs_;
+        std::unique_ptr<bench_iop::EngineLink> benchIop_; // PS2X_BENCH_IOP: the bench's IOP (off: nullptr)
         // Looked up at every out-call (a few thousand a frame in a match): hashed.
         std::unordered_map<uint32_t, port::Function> portAt_;
         std::unordered_map<uint32_t, const libs::Function *> nativeAt_;

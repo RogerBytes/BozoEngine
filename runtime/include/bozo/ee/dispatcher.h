@@ -139,6 +139,10 @@ namespace bozo::ee
         // any thread). There no guest code is on the host stack: every thread's registers are in its kernel frame, so
         // the state can be saved or replaced there.
         std::function<void()> safePoint;
+        // (29/12, bench IOP: runtime/bench_iop/engine_link.h) system calls the bench's IOP answers, before the kernel's
+        // and the libraries' own (unset: none)
+        std::function<bool(int32_t number)> benchSyscallHandles;
+        std::function<void(int32_t number, R5900Context *ctx)> benchSyscall;
         std::atomic<bool> safePointDue{false};
         // The dispatcher's state with the kernel's and guest memory. Only at the safe point.
         void serialize(state::Archive &a);

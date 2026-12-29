@@ -422,7 +422,8 @@ namespace bozo::ee
         const uint32_t at = ctx->pc + 4; // a syscall is known by its return address (the log's target)
         const KernelCall call = kernelCallBySyscall(number);
         const char *library = librarySyscall(number);
-        if (number != 60 && number != 61 && call == KernelCall::None && !library)
+        const bool bench = benchSyscallHandles && benchSyscallHandles(number);
+        if (!bench && number != 60 && number != 61 && call == KernelCall::None && !library)
         {
             host_.fault(*this, ctx, std::format("syscall {} at 0x{:x}: no native kernel service has this number", number,
                                                 ctx->pc));
@@ -430,7 +431,9 @@ namespace bozo::ee
         }
         host_.kernelCallBegin(*this, ctx, at, 3);
         bool stopping = false;
-        if (number == 60) // SetupThread(gp, stack, stack size, args, root): the main thread's stack
+        if (bench)
+            benchSyscall(number, ctx);
+        else if (number == 60) // SetupThread(gp, stack, stack size, args, root): the main thread's stack
             ret(ctx, static_cast<int32_t>(kernel_.threadSetup(arg(ctx, 1), arg(ctx, 2), arg(ctx, 0))));
         else if (number == 61) // SetupHeap(start, size): the heap starts at the end of the program, aligned to 16 bytes
         {

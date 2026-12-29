@@ -1078,6 +1078,8 @@ namespace bozo::ee
     {
         nextEnd_ = nextStart_ + kVblankLength;
         ++bozo::g_benchVsync; // PCSX2 counts its frames here (Counters.cpp VSyncEnd): the bench's logs, on its count
+        if (benchVblankEndHook)
+            benchVblankEndHook();
         raise(false, kIntcVblankEnd);
     }
 

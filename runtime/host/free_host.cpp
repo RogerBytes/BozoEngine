@@ -1,5 +1,6 @@
 // The free host. See bozo/host/free_host.h.
 #include "bozo/host/free_host.h"
+#include "../bench_iop/engine_link.h"
 
 #include "bozo/app/determinism.h"
 #include "bozo/app/frame_pacer.h"
@@ -455,6 +456,13 @@ namespace bozo::host
         d.boot(entry, 0x1FFFFF0u);
         d.kernel().useOwnedHandlerStacks();
         d.safePoint = [this] { atSafePoint(); };
+        // PS2X_BENCH_IOP=<BIOS image> (the bench only): the game's SIF talks to an IOP booted from that BIOS
+        benchIop_ = bench_iop::EngineLink::fromEnvironment(d, [this](uint32_t channel) { libs_.io.stat |= 1u << channel; });
+        if (benchIop_)
+        {
+            d.benchSyscallHandles = [this](int32_t n) { return benchIop_->handles(n); };
+            d.benchSyscall = [this](int32_t n, R5900Context *ctx) { benchIop_->syscall(n, ctx); };
+        }
         if (!opt_.out.empty())
         {
             reference::Header h;
@@ -672,6 +680,11 @@ namespace bozo::host
             std::memcpy(value, vu0Code_ + (address & 0xFF0u) + (address & 0xFu & ~(size - 1u)), size);
             return;
         }
+        if (benchIop_ && benchIop_->ioRead(address, value[0]))
+        {
+            value[1] = 0;
+            return;
+        }
         ++stats_.ioAccesses;
         if (opt_.profileIo) ++stats_.ioSites[{ctx->pc, address}][0];
         watchdog(ctx);
@@ -698,6 +711,8 @@ namespace bozo::host
             std::memcpy(vu0Code_ + (address & 0xFF0u) + (address & 0xFu & ~(size - 1u)), value, size);
             return;
         }
+        if (benchIop_ && benchIop_->ioWrite(address, value[0]))
+            return;
         ++stats_.ioAccesses;
         if (opt_.profileIo) ++stats_.ioSites[{ctx->pc, address}][1];
         if (!libs::ioKnown(address, size, true))

@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: MIT
+// The engine's link to the bench's IOP: see engine_link.h.
+#include "engine_link.h"
+
+#include "bozo/ee/dispatcher.h"
+#include "bozo/runtime.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+
+namespace bozo::bench_iop
+{
+    namespace
+    {
+        EngineLink *g_link = nullptr; // the kernel's vblank hooks are plain functions
+
+        uint32_t arg(const R5900Context *ctx, int i) { return ctx->r[4 + i].uw[0]; }
+        void ret(R5900Context *ctx, int32_t v)
+        {
+            ctx->r[2].sd[0] = v;
+            ctx->r[2].ud[1] = 0;
+        }
+    }
+
+    std::unique_ptr<EngineLink> EngineLink::fromEnvironment(ee::Dispatcher &d, std::function<void(uint32_t)> dmacStatus)
+    {
+        const char *path = std::getenv("PS2X_BENCH_IOP");
+        if (!path || !*path)
+            return nullptr;
+        std::ifstream f(path, std::ios::binary);
+        const std::vector<uint8_t> bios((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (bios.size() < 0x400000u)
+        {
+            std::fprintf(stderr, "[bench-iop] PS2X_BENCH_IOP: no 4 MB BIOS image read from %s: the IOP is off\n", path);
+            return nullptr;
+        }
+        std::fprintf(stderr, "[bench-iop] the IOP boots from %s\n", path);
+        return std::make_unique<EngineLink>(d, bios, std::move(dmacStatus));
+    }
+
+    EngineLink::EngineLink(ee::Dispatcher &d, const std::vector<uint8_t> &bios, std::function<void(uint32_t)> dmacStatus)
+        : d_(d), dmacStatus_(std::move(dmacStatus))
+    {
+        EeSide side;
+        side.write = [this](uint32_t a, const void *data, uint32_t n) {
+            if (uint8_t *p = d_.runtime().memory.hostPointer(a, n))
+                std::memcpy(p, data, n);
+            else
+                std::fprintf(stderr, "[bench-iop] SIF0 to 0x%08x (%u bytes): outside the EE's memory\n", a, n);
+        };
+        side.read = [this](uint32_t a, void *data, uint32_t n) {
+            if (const uint8_t *p = d_.runtime().memory.hostPointer(a, n))
+                std::memcpy(data, p, n);
+            else
+                std::memset(data, 0, n);
+        };
+        side.dmacIrq = [this](uint32_t channel) {
+            if (dmacStatus_)
+                dmacStatus_(channel);
+            d_.kernel().irq(true, channel);
+        };
+        iop_ = std::make_unique<Iop>(bios, std::move(side));
+        g_link = this;
+        ee::Kernel::benchVblankHook = &EngineLink::vblankStart;
+        ee::Kernel::benchVblankEndHook = &EngineLink::vblankEnd;
+        schedule(0);
+    }
+
+    EngineLink::~EngineLink()
+    {
+        if (g_link == this)
+        {
+            g_link = nullptr;
+            ee::Kernel::benchVblankHook = nullptr;
+            ee::Kernel::benchVblankEndHook = nullptr;
+        }
+    }
+
+    void EngineLink::schedule(uint64_t from)
+    {
+        d_.kernel().scheduleNative(kDeadlineKey, from + kStepCycles, [this](uint64_t due) {
+            iop_->advanceTo(due);
+            schedule(due);
+        });
+    }
+
+    void EngineLink::vblankStart(uint64_t)
+    {
+        if (!g_link)
+            return;
+        g_link->iop_->advanceTo(g_link->d_.kernel().lastCycle());
+        g_link->iop_->vblank(true);
+    }
+
+    void EngineLink::vblankEnd()
+    {
+        if (!g_link)
+            return;
+        g_link->iop_->advanceTo(g_link->d_.kernel().lastCycle());
+        g_link->iop_->vblank(false);
+    }
+
+    bool EngineLink::handles(int32_t n) const
+    {
+        switch (n < 0 ? -n : n)
+        {
+        case 0x6b: // sceSifStopDma
+        case 0x76: // sceSifDmaStat
+        case 0x77: // sceSifSetDma
+        case 0x78: // sceSifSetDChain
+            return true;
+        case 0x79: // sceSifSetReg
+        case 0x7a: // sceSifGetReg
+            return n > 0;
+        default:
+            return false;
+        }
+    }
+
+    void EngineLink::syscall(int32_t number, R5900Context *ctx)
+    {
+        iop_->advanceTo(d_.now(ctx));
+        ++calls_;
+        switch (number < 0 ? -number : number)
+        {
+        case 0x6b:
+            std::fprintf(stderr, "[bench-iop] sceSifStopDma: not modelled\n");
+            ret(ctx, 0);
+            break;
+        case 0x76: ret(ctx, iop_->dmaStat(arg(ctx, 0))); break;
+        case 0x77:
+        {
+            const uint32_t list = arg(ctx, 0), count = arg(ctx, 1);
+            std::vector<Iop::Transfer> t(count > 32 ? 32 : count);
+            for (uint32_t i = 0; i < t.size(); ++i)
+                if (const uint8_t *p = d_.runtime().memory.hostPointer(list + 16u * i, 16))
+                    std::memcpy(&t[i], p, 16);
+            ret(ctx, static_cast<int32_t>(iop_->setDma(t.data(), static_cast<uint32_t>(t.size()))));
+            break;
+        }
+        case 0x78:
+            iop_->setDChain();
+            ret(ctx, 0);
+            break;
+        case 0x79:
+            iop_->setReg(arg(ctx, 0), arg(ctx, 1));
+            ret(ctx, 0);
+            break;
+        case 0x7a: ret(ctx, static_cast<int32_t>(iop_->getReg(arg(ctx, 0)))); break;
+        default: break;
+        }
+    }
+
+    bool EngineLink::ioRead(uint32_t address, uint64_t &value)
+    {
+        const uint32_t a = address & 0x1FFFFFFFu;
+        if (a < 0x1000f200u || a > 0x1000f260u || (a & 0xFu))
+            return false;
+        static constexpr uint32_t kReg[7] = {1, 2, 3, 4, 5, 0, 0};
+        const uint32_t reg = kReg[(a - 0x1000f200u) >> 4];
+        value = reg ? iop_->getReg(reg) : 0;
+        return true;
+    }
+
+    bool EngineLink::ioWrite(uint32_t address, uint64_t value)
+    {
+        const uint32_t a = address & 0x1FFFFFFFu;
+        if (a < 0x1000f200u || a > 0x1000f260u || (a & 0xFu))
+            return false;
+        static constexpr uint32_t kReg[7] = {1, 2, 3, 4, 5, 0, 0};
+        if (const uint32_t reg = kReg[(a - 0x1000f200u) >> 4])
+            iop_->setReg(reg, static_cast<uint32_t>(value));
+        return true;
+    }
+}

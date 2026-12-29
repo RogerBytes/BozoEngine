@@ -126,10 +126,21 @@ target_compile_options(bozo_port PRIVATE -Wall -Wextra)
 
 find_package(Threads REQUIRED)
 
+# The bench's IOP (runtime/bench_iop, bench-only: off unless PS2X_BENCH_IOP names a BIOS image): an IOP processor
+# and its devices, written from the public hardware notes, that the game's own SIF library talks to.
+add_library(bozo_bench_iop STATIC
+  bench_iop/iop_cpu.cpp
+  bench_iop/iop_devices.cpp
+  bench_iop/iop_dma.cpp
+  bench_iop/iop.cpp
+  bench_iop/engine_link.cpp)
+target_link_libraries(bozo_bench_iop PUBLIC bozo_runtime_headers)
+target_compile_options(bozo_bench_iop PRIVATE -Wall -Wextra)
+
 # The free host (bozo/host/free_host.h): the game with no call log, every out-call answered by BozoEngine.
 add_library(bozo_host STATIC
   host/free_host.cpp)
-target_link_libraries(bozo_host PUBLIC bozo_port bozo_render bozo_libs bozo_runtime_core bozo_recomp_lib)
+target_link_libraries(bozo_host PUBLIC bozo_port bozo_render bozo_libs bozo_runtime_core bozo_recomp_lib bozo_bench_iop)
 target_compile_options(bozo_host PRIVATE -Wall -Wextra)
 # The VU0 programs compute in single precision rounded toward zero, as the reference does: the host's float operations
 # under that rounding mode, never folded or fused (libs/vu0.cpp).
