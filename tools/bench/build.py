@@ -213,5 +213,28 @@ def main():
     print(f'installed into {target}: {len(changed)} file(s) changed')
 
 
+def stop_vm_after(game):
+    """(29/12) WinBoat's VM held ~8 GB of the host's memory between builds (Harry's desktop froze, swapping): stopped
+    after a build when [build] stop_vm_after is true; a build starts it again (above, as when it had stopped)."""
+    if not (game.get('build') or {}).get('stop_vm_after'):
+        return
+    compose = os.path.expanduser('~/.winboat')
+    if os.path.isfile(os.path.join(compose, 'docker-compose.yml')):
+        done = subprocess.run(['docker', 'compose', 'stop'], cwd=compose, timeout=300, capture_output=True, text=True)
+        print('the VM stopped (its memory given back)' if done.returncode == 0 else
+              f'the VM not stopped: {(done.stdout + done.stderr).strip()[:200]}', flush=True)
+
+
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    finally:
+        try:
+            import bench_game as _bg
+            import sys as _sys
+            _name = next((a.split('=', 1)[1] for a in _sys.argv if a.startswith('--game=')), None)
+            if '--game' in _sys.argv:
+                _name = _sys.argv[_sys.argv.index('--game') + 1]
+            stop_vm_after(_bg.load(_name))
+        except (SystemExit, Exception) as _e:  # noqa: BLE001 (never hides the build's own outcome)
+            print(f'the VM left as it is ({_e})', flush=True)
