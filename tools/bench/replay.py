@@ -4402,6 +4402,7 @@ def pcsx2_reference(args, game, lines):
     settings = saved['settings']
     # hidden, silent, the bench's own folders for this run (the card made again, logs, cheats as saved)
     settings['SPU2/Output'] = {'OutputMuted': 'true', 'OutputVolume': '100', 'Backend': 'Null'}
+    settings['EmuCore/GS'] = dict(settings.get('EmuCore/GS', {}), FrameLimitEnable='false', VsyncEnable='false')  # as fast as the PC goes
     settings.setdefault('Folders', {})['Logs'] = out
     # the card as the recording started with it (made again from the bench's card: the recording's own card was
     # written by the game while it was played) and the skips' patch, both in the reference's folder
@@ -4454,12 +4455,13 @@ def pcsx2_reference(args, game, lines):
                 if step == 1:
                     # (29/12, A736: the lockstep set first, PCSX2's CPU thread held at a vsync never ran the play's
                     # reset (asked on that thread)) the recording played first, the lockstep at once after
-                    pine.record_play(rec)
+                    # (29/12) a copy played: at its last frame PCSX2 turns to recording and writes on into the file
+                    shutil.copyfile(rec, os.path.join(out, 'played.p2m2'))
+                    pine.record_play(os.path.join(out, 'played.p2m2'))
                     step = 2
-                pine.lockstep(True)
                 break
             except (RuntimeError, OSError) as e:
-                errors[('events', 'record_play', 'lockstep')[step]] = f'{e} at {time.monotonic() - started:.1f} s'
+                errors[('events', 'record_play', 'started')[step]] = f'{e} at {time.monotonic() - started:.1f} s'
                 if time.monotonic() > deadline or pcsx2.poll() is not None:
                     try:
                         st = pine.status()
@@ -4468,20 +4470,48 @@ def pcsx2_reference(args, game, lines):
                     raise SystemExit(f'PCSX2 did not play the recording: {errors}; its status {st}; '
                                      f'PCSX2 {"ended" if pcsx2.poll() is not None else "running"}')
                 time.sleep(0.5)
+        # (29/12, A739: held at each vsync, 600 vsyncs took 44 s (22,467 about 27 min) and a vsync read twice where
+        # "held" was still true just after the step) PCSX2 runs freely, its limiter off; the game frame counter's and
+        # the screen's words watched (each store logged with its vsync); frames.txt made from them at the end: each
+        # vsync's line the words' values once that vsync's frame ran (the last store logged at or before it)
+        watch_log = os.path.join(out, 'pcsx2_watch.txt')
+        for word in (frame_word, scene_word):
+            pine.watch(word, 4, watch_log)
+        last = -1
+        while True:
+            v = pine.frame_count()
+            if v >= until:
+                break
+            if pcsx2.poll() is not None:
+                raise SystemExit(f'PCSX2 ended at vsync {v} of {until}')
+            if v // 2000 != last // 2000 and v:
+                print(f'  reference: {v}/{until} vsyncs ({time.monotonic() - started:.0f} s)', flush=True)
+            last = v
+            time.sleep(0.2)
+        pine.lockstep(True)  # held where it is: nothing more played past the end asked
+        try:
+            pine.watch_clear()
+        except RuntimeError:
+            pass
+        values = {frame_word: {}, scene_word: {}}
+        import re as _re
+        for line in open(watch_log, encoding='utf-8', errors='replace'):
+            m = _re.match(r'frame (\d+) \S+ 0x[0-9a-f]+ ra 0x[0-9a-f]+ watch 0x([0-9a-f]+) addr 0x([0-9a-f]+) '
+                          r'size (\d+) value 0x([0-9a-f]+)', line)
+            if not m:
+                continue
+            f, w, addr, size, value = int(m.group(1)), int(m.group(2), 16), int(m.group(3), 16), int(m.group(4)), \
+                int(m.group(5), 16)
+            if w in values and addr == w and size == 4:
+                values[w][f] = value
         with open(os.path.join(out, 'frames.txt'), 'w', encoding='utf-8') as fh:
-            fh.write('# vsync game_frame scene (PCSX2 held at each vsync while playing the recording)\n')
-            n = 0
-            while n < until:
-                wait = time.monotonic() + 30
-                while not pine.held():
-                    if time.monotonic() > wait or pcsx2.poll() is not None:
-                        raise SystemExit(f'PCSX2 not held at a vsync after {n} (gone or stuck)')
-                    time.sleep(0.0005)
-                fh.write(f'{pine.frame_count()} {pine.read32(frame_word)} {pine.read32(scene_word):x}\n')
-                n += 1
-                if n % 2000 == 0:
-                    print(f'  reference: {n}/{until} vsyncs ({time.monotonic() - started:.0f} s)', flush=True)
-                pine.step(1)
+            fh.write('# vsync game_frame scene (PCSX2 playing the recording; each the words once that vsync\'s frame ran)\n')
+            cur = {frame_word: 0, scene_word: 0}
+            for v in range(until):
+                for w in cur:
+                    if v in values[w]:
+                        cur[w] = values[w][v]
+                fh.write(f'{v} {cur[frame_word]} {cur[scene_word]:x}\n')
         try:
             pine.record_stop()
         except RuntimeError:
