@@ -4384,8 +4384,13 @@ def pcsx2_record(args, game, settings, restore, run, iso, lines):
     target = os.path.join(folder, 'pcsx2.p2m2')
     if os.path.exists(target):
         raise SystemExit(f'{target}: already there (another name, or the old one removed first)')
-    settings['SPU2/Output'] = {'OutputMuted': 'false', 'OutputVolume': '100'}
-    pad1 = dict(probe.PAD_SETTINGS['Pad1'])
+    # (29/12, the second try: no sound) the sound's backend set again: the comparisons leave it on Null
+    settings['SPU2/Output'] = {'OutputMuted': 'false', 'OutputVolume': '100', 'Backend': 'Cubeb'}
+    # (29/12, the second try: the pad did not answer) the player's pad by its SDL index (--pcsx2-record-pad, 0 by
+    # default): on Harry's PC his pad is SDL-1 (the first try's hotkeys on SDL-1 answered it)
+    index = int(getattr(args, 'pcsx2_record_pad', 0) or 0)
+    pad1 = {k: (v.replace('SDL-0/', f'SDL-{index}/') if isinstance(v, str) else v)
+            for k, v in probe.PAD_SETTINGS['Pad1'].items()}
     settings['InputSources'] = {'SDL': 'true', 'Keyboard': 'true'}
     settings['Pad1'] = pad1
     settings['Pad2'] = {'Type': 'None'}
@@ -8031,6 +8036,8 @@ def main():
                         help="(29/12, PCSX2 the reference) record NAME in the bench's PCSX2 instead: shown with its "
                              "sound, the comparisons' settings, its own input recording from power-on into "
                              "games/<game>/records/NAME/pcsx2.p2m2, ended when PCSX2 is closed")
+    parser.add_argument('--pcsx2-record-pad', type=int, default=0,
+                        help="with --pcsx2-record: the player's pad, by its SDL index (0: the first pad SDL sees)")
     parser.add_argument('--pcsx2-record-seconds', type=float,
                         help='with --pcsx2-record: PCSX2 closed after this many seconds (a check of the command)')
     parser.add_argument('--visible', action='store_true', help='the windows shown')
