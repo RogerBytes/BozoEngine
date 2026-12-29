@@ -8,6 +8,8 @@
 
 #include "bozo/hash.h"
 
+#include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -120,9 +122,7 @@ namespace bozo::render
             f->vertices.clear();
             f->batches.clear();
             f->triangleIds.clear();
-            f->keys.clear();
-            f->bases.clear();
-            f->tracked.clear();
+            f->indexed = false;
             std::lock_guard<std::mutex> lock(pool->mutex);
             if (pool->free.size() < 8u)
                 pool->free.push_back(f);
@@ -485,6 +485,79 @@ namespace bozo::render
         m_backdrop.reset();
     }
 
+    void Renderer::Frame::KeyIndex::reset(size_t entries)
+    {
+        const size_t size = entries ? std::bit_ceil(entries * 2u) : 0u;
+        slots_.assign(size, {0u, 0u});
+        mask_ = size ? size - 1u : 0u;
+    }
+
+    static size_t keySlot(uint64_t key) { return static_cast<size_t>((key ^ (key >> 32)) * 0x9E3779B97F4A7C15ull >> 24); }
+
+    void Renderer::Frame::KeyIndex::emplace(uint64_t key, uint32_t value)
+    {
+        if (key == 0u)
+            return;
+        for (size_t at = keySlot(key) & mask_;; at = (at + 1u) & mask_)
+        {
+            if (slots_[at].first == key)
+                return;
+            if (slots_[at].first == 0u)
+            {
+                slots_[at] = {key, value};
+                return;
+            }
+        }
+    }
+
+    uint32_t Renderer::Frame::KeyIndex::find(uint64_t key) const
+    {
+        if (key == 0u || slots_.empty())
+            return kNone;
+        for (size_t at = keySlot(key) & mask_;; at = (at + 1u) & mask_)
+        {
+            if (slots_[at].first == key)
+                return slots_[at].second;
+            if (slots_[at].first == 0u)
+                return kNone;
+        }
+    }
+
+    void Renderer::Frame::index() const
+    {
+        if (indexed)
+            return;
+        indexed = true;
+        size_t keyed = 0, ids = 0;
+        for (const Batch &batch : batches)
+        {
+            keyed += batch.key != 0u ? 1u : 0u;
+            ids += batch.idFirst >= 0 ? batch.count / 3u : 0u;
+        }
+        keys.reset(keyed);
+        bases.clear();
+        for (uint32_t i = 0; i < batches.size(); ++i)
+            if (batches[i].key != 0u)
+            {
+                keys.emplace(batches[i].key, i);
+                if (keys.find(batches[i].key) == i)
+                    bases.emplace_back(batches[i].base, i);
+            }
+        std::sort(bases.begin(), bases.end());
+        tracked.reset(ids);
+        for (const Batch &batch : batches)
+            if (batch.idFirst >= 0)
+                for (uint32_t i = 0; i < batch.count / 3u; ++i)
+                    tracked.emplace(triangleIds[static_cast<size_t>(batch.idFirst) + i], batch.first + 3u * i);
+    }
+
+    std::span<const std::pair<uint64_t, uint32_t>> Renderer::Frame::ofBase(uint64_t base) const
+    {
+        const auto first = std::lower_bound(bases.begin(), bases.end(), std::pair<uint64_t, uint32_t>{base, 0u});
+        const auto last = std::upper_bound(first, bases.end(), std::pair<uint64_t, uint32_t>{base, 0xFFFFFFFFu});
+        return {first, last};
+    }
+
     void Renderer::endFrame()
     {
         noteDrawList(m_building, 1u);
@@ -492,22 +565,8 @@ namespace bozo::render
         startBuilding(Screen{});
         m_key = 0;
         frame->time = secondsNow();
-        // The keys only serve the frames drawn between the game's (present's matchFrames): a map entry per object each
-        // frame otherwise. Moved from the fork's native_renderer.cpp, as the clock below.
+        frame->indexed = false;
         const bool interpolate = frameRate() != 0;
-        if (interpolate)
-        {
-            for (uint32_t i = 0; i < frame->batches.size(); ++i)
-                if (frame->batches[i].key != 0u)
-                    frame->keys.emplace(frame->batches[i].key, i);
-            for (const auto &[key, index] : frame->keys)
-                frame->bases[frame->batches[index].base].push_back(index);
-            for (const Batch &batch : frame->batches)
-                if (batch.idFirst >= 0)
-                    for (uint32_t i = 0; i < batch.count / 3u; ++i)
-                        if (const uint64_t id = frame->triangleIds[static_cast<size_t>(batch.idFirst) + i]; id != 0u)
-                            frame->tracked.emplace(id, batch.first + 3u * i);
-        }
         {
             std::unique_lock<std::mutex> lock(m_mutex);
             // Game frames only (26/12): a movie's picture (setBackdrop) counted there too held the next frame a second

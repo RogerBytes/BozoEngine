@@ -27,6 +27,10 @@ All of these, or the engine is compiled as before; the configuration says which 
 `BOZO_EE_RAM_MB` other than 32: SDL3, Dear ImGui, the recompiler and what does not see the size are taken, the rest is
 compiled. FFmpeg's two users (`mpeg_ffmpeg.cpp`, `ipu_stream.cpp`) are always compiled, against the PC's FFmpeg.
 
+A port that gives one of the engine's targets compiler options or definitions of its own (`target_compile_options` after
+`add_subdirectory`) has that target compiled, and the others taken. The configuration names it; with CMake before 3.19
+the options go unheard. In 0.7.112 they did with any CMake.
+
 `-DBOZO_COMPILED=OFF` compiles everything. A checkout has no `compiled/`, so it always does.
 
 ## How they are made

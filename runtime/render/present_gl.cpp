@@ -101,12 +101,14 @@ void main()
     vec2 s = c.xy / c.w;
     vec2 ndc = vec2((s.x - uScreen.x) / uScreen.z * 2.0 - 1.0, 1.0 - (s.y - uScreen.y) / uScreen.w * 2.0);
     // GS Z as XYZF2 holds it: past the Z buffer's range it wraps (24 bits kept), as on the GS, rather than clamps
-    // (uDepthClamp: clamps).
+    // (uDepthClamp: clamped by the GPU, pixel by pixel, GL_DEPTH_CLAMP).
     float gz = c.z / c.w;
     if (uDepthClamp == 0)
         gz -= (uDepthMax + 1.0) * floor(gz / (uDepthMax + 1.0));
     float z = clamp(gz / uDepthMax, 0.0, 1.0);
-    gl_Position = vec4(ndc * w, (1.0 - 2.0 * z) * w, w);
+    // Unclamped with uDepthClamp: straight along the triangle even where a corner is behind the camera (c.w < 0), whose
+    // clamped depth cut the triangle's near end off or put it behind what is further.
+    gl_Position = vec4(ndc * w, uDepthClamp != 0 ? w - 2.0 * c.z / uDepthMax : (1.0 - 2.0 * z) * w, w);
     float q = uUseQ != 0 && aQ > 0.0 ? aQ : 1.0;
     vUvQ = vec3(vec2(aUv.x * uUvMap.x + uUvMap.y, aUv.y * uUvMap.z + uUvMap.w) * q, q);
     vFog = aFog;
@@ -830,6 +832,33 @@ void main()
             }
             return true;
         }
+        // The target changes size (the render scale, the window): what was made for the old one is freed. Kept, a 1080p
+        // window's images at render scale 4 (7680 x 4320 each) stayed for the rest of the run, over 1 GB in VP2. The
+        // auxiliary images of a size of their own (a shadow's 512 x 512) keep their contents.
+        void dropSizedImages(int width, int height)
+        {
+            const gl::Api &g = gl::api();
+            for (auto &t : auxiliary)
+            {
+                for (const auto &spare : t.spares) { g.DeleteTextures(1, &spare.colour); g.DeleteRenderbuffers(1, &spare.depth); }
+                t.spares.clear();
+                if (!t.colour || t.width != width || t.height != height)
+                    continue;
+                g.DeleteTextures(1, &t.colour);
+                g.DeleteRenderbuffers(1, &t.depth);
+                // The names may come back for other images: what the framebuffer has attached is gone with them.
+                t.colour = t.depth = t.attachedColour = t.attachedDepth = 0;
+                t.width = t.height = 0;
+            }
+            for (gl::GLuint *id : {&targetCopy, &sourceCopy, &blendDestination, &imageDepth})
+            {
+                if (*id != 0)
+                    g.DeleteTextures(1, id);
+                *id = 0;
+            }
+            copyWidth = copyHeight = sourceCopyWidth = sourceCopyHeight = 0;
+            blendDestinationWidth = blendDestinationHeight = imageDepthWidth = imageDepthHeight = 0;
+        }
         int maxAnisotropy = 1; // the GPU's (init)
         // Anti-aliasing (Renderer::antiAliasing): the frame's 3D drawn into msFbo, a multisampled colour and depth-stencil
         // of the target's size, and resolved (blitted) into fbo wherever the frame is read: the copies a material samples,
@@ -854,7 +883,18 @@ void main()
                 return false;
             msSamples = 0;
             if (samples == 0)
+            {
+                // Turned off: its images are the largest of all (eight samples of a 4K target: 530 MB), not kept.
+                if (msFbo != 0)
+                {
+                    g.DeleteFramebuffers(1, &msFbo);
+                    g.DeleteRenderbuffers(1, &msColour);
+                    g.DeleteRenderbuffers(1, &msDepth);
+                }
+                msFbo = msColour = msDepth = 0;
+                msWidth = msHeight = 0;
                 return true;
+            }
             if (msFbo == 0)
             {
                 g.GenFramebuffers(1, &msFbo);
@@ -1679,6 +1719,8 @@ void main()
             const gl::Api &g = gl::api();
             if (targetWidth == width && targetHeight == height)
                 return true;
+            if (targetWidth != 0)
+                dropSizedImages(targetWidth, targetHeight);
             if (fbo == 0)
             {
                 g.GenFramebuffers(1, &fbo);
@@ -2254,6 +2296,8 @@ void main()
 
     void Renderer::matchFrames(const Frame &from, const Frame &to)
     {
+        from.index();
+        to.index();
         Match &m = m_match;
         m.from = from.serial;
         m.to = to.serial;
@@ -2366,15 +2410,15 @@ void main()
             const Batch &b = to.batches[i];
             if (b.key == 0u)
                 continue;
-            if (const auto own = to.keys.find(b.key); own != to.keys.end() && own->second != i)
+            if (const uint32_t own = to.keys.find(b.key); own != Frame::KeyIndex::kNone && own != i)
                 continue; // the object's next batch (below)
-            const auto group = from.bases.find(b.base);
-            if (group == from.bases.end())
+            const auto group = from.ofBase(b.base);
+            if (group.empty())
                 continue; // new: where it is now
             const uint64_t view = viewOf(b.clip);
             int32_t only = -1;
             uint32_t count = 0;
-            for (const uint32_t candidate : group->second)
+            for (const auto &[base, candidate] : group)
                 if (viewOf(from.batches[candidate].clip) == view)
                 {
                     only = static_cast<int32_t>(candidate);
@@ -2399,7 +2443,7 @@ void main()
             std::unordered_map<uint64_t, std::vector<size_t>> unique; // view -> objects matched alone, between
             for (size_t i = 0; i < n; ++i)
                 if (m.kind[i] == kLerp && to.batches[i].hasParts && from.batches[static_cast<size_t>(m.previous[i])].hasParts &&
-                    to.keys.find(to.batches[i].key)->second == i)
+                    to.keys.find(to.batches[i].key) == i)
                     unique[viewOf(to.batches[i].clip)].push_back(i);
             for (auto &[view, list] : unique)
             {
@@ -2446,7 +2490,7 @@ void main()
             float tb[3];
             translation(b, tb);
             const uint64_t view = viewOf(b.clip);
-            const auto group = from.bases.find(b.base);
+            const auto group = from.ofBase(b.base);
             const auto found = moves.find(view);
             const Move *move = found != moves.end() && found->second.known && b.hasParts ? &found->second : nullptr;
             int32_t choice = -1;
@@ -2455,7 +2499,7 @@ void main()
             {
                 int32_t match = -1;
                 float best = 0.0f, second = -1.0f;
-                for (const uint32_t candidate : group->second)
+                for (const auto &[base, candidate] : group)
                 {
                     const Batch &c = from.batches[candidate];
                     if (viewOf(c.clip) != view)
@@ -2506,10 +2550,10 @@ void main()
         // Each object's other batches as its first.
         for (size_t i = 0; i < n; ++i)
             if (to.batches[i].key != 0u)
-                if (const auto own = to.keys.find(to.batches[i].key); own != to.keys.end() && own->second != i)
+                if (const uint32_t own = to.keys.find(to.batches[i].key); own != Frame::KeyIndex::kNone && own != i)
                 {
-                    m.previous[i] = m.previous[own->second];
-                    m.kind[i] = m.kind[own->second];
+                    m.previous[i] = m.previous[own];
+                    m.kind[i] = m.kind[own];
                 }
         for (const auto &[id, view] : views)
             if (view.matched >= 6u && view.moved * 10u >= view.matched * 6u)
@@ -2642,8 +2686,18 @@ void main()
         // Keep history stable when the same game frame is presented more than once.
         if (gpu.previousWidth != w || gpu.previousHeight != h) {
             if (gpu.previousColour) g.DeleteTextures(1,&gpu.previousColour);
-            std::vector<uint32_t> black(size_t(w)*h,0);
-            gpu.previousColour=gpu.makeTexture(black.data(),w,h,gl::kClampToEdge);
+            // Black, cleared on the GPU: sent from memory it was 130 MB at 7680 x 4320, and as much kept by the driver.
+            gpu.previousColour=gpu.makeTexture(nullptr,w,h,gl::kClampToEdge);
+            gl::GLuint clearing=0;
+            g.GenFramebuffers(1,&clearing);
+            g.BindFramebuffer(gl::kFramebuffer,clearing);
+            g.FramebufferTexture2D(gl::kFramebuffer,gl::kColorAttachment0,gl::kTexture2D,gpu.previousColour,0);
+            g.Disable(gl::kScissorTest);
+            g.ColorMask(gl::kTrue,gl::kTrue,gl::kTrue,gl::kTrue);
+            g.ClearColor(0,0,0,0);
+            g.Clear(gl::kColorBufferBit);
+            g.BindFramebuffer(gl::kFramebuffer,gpu.presentTo);
+            g.DeleteFramebuffers(1,&clearing);
             gpu.previousWidth=w; gpu.previousHeight=h; gpu.previousSerial=frame->serial;
         } else if (gpu.previousSerial != frame->serial) {
             const bool needsHistory = std::any_of(frame->batches.begin(), frame->batches.end(), [](const Batch &batch) {
@@ -2763,10 +2817,10 @@ void main()
                     if (id == 0u)
                         continue;
                     ++info.trackedTriangles;
-                    const auto found = previous->tracked.find(id);
-                    if (viewCut || unmatched || found == previous->tracked.end() || found->second + 3u > previous->vertices.size())
+                    const uint32_t found = previous->tracked.find(id);
+                    if (viewCut || unmatched || found == Frame::KeyIndex::kNone || found + 3u > previous->vertices.size())
                         continue;
-                    const Vertex *pv = &previous->vertices[found->second];
+                    const Vertex *pv = &previous->vertices[found];
                     Vertex *cv = &m_trackedScratch[3u * t];
                     const float dx = (cv[0].x + cv[1].x + cv[2].x - pv[0].x - pv[1].x - pv[2].x) / 3.0f;
                     const float dy = (cv[0].y + cv[1].y + cv[2].y - pv[0].y - pv[1].y - pv[2].y) / 3.0f;
@@ -3098,12 +3152,18 @@ void main()
                 g.Uniform1i(program.locTex, 0);
             }
             g.Uniform1i(program.locDepthClamp, m.depthClamp ? 1 : 0);
+            if (m.depthClamp)
+                g.Enable(gl::kDepthClamp);
+            else
+                g.Disable(gl::kDepthClamp);
             g.Uniform1i(program.locAlphaWeighted, weighted ? 1 : 0);
             // Renderer::setSharpPixels: set below, for a texture drawn as it is (not a frame, a level, a larger copy).
             g.Uniform1i(program.locSharpPixels, 0);
             g.Uniform1i(program.locShaderBlend, shaderBlend ? 1 : 0);
             g.Uniform1i(program.locTruncatedAdd, subtractiveOverOne ? 2 : truncatedAdd ? 1 : 0);
             g.Uniform1i(program.locTruncatedAlpha, truncatedAlpha ? 1 : 0);
+            // A blend that takes neither Cd nor Ad (Cs x FIX, a glow's reductions) reads no target: no copy of it.
+            const bool readsTarget = shaderBlend && (m.blendA == 1u || m.blendB == 1u || m.blendC == 1u || m.blendD == 1u);
             if (shaderBlend)
             {
                 g.Disable(gl::kBlend);
@@ -3112,7 +3172,7 @@ void main()
                 // A whole-target copy for each blended batch, the multisampled frame resolved first, was most of a
                 // frame's GPU time at high render scales with anti-aliasing (12 a frame in a battle: 15 GB moved).
                 const bool byParts = !m.lines && batch.count > 3u;
-                if (!byParts)
+                if (readsTarget && !byParts)
                 {
                     if (drawingTarget) g.BindFramebuffer(gl::kFramebuffer, gpu.auxiliary[drawingTarget].fbo);
                     else gpu.resolve(false);
@@ -3120,14 +3180,18 @@ void main()
                 g.ActiveTexture(gl::kTexture0 + 3);
                 if (!gpu.blendDestination) g.GenTextures(1, &gpu.blendDestination);
                 g.BindTexture(gl::kTexture2D, gpu.blendDestination);
-                if (gpu.blendDestinationWidth != drawWidth || gpu.blendDestinationHeight != drawHeight)
+                // As large as the largest target so far (read by pixel, from the same corner). Made again at each change of
+                // size it was a whole frame's texture a frame: a glow's 256 x 256 reductions, then its layers on the frame.
+                if (readsTarget && (gpu.blendDestinationWidth < drawWidth || gpu.blendDestinationHeight < drawHeight))
                 {
-                    g.TexImage2D(gl::kTexture2D, 0, gl::kRgba8, drawWidth, drawHeight, 0, gl::kRgba, gl::kUnsignedByte, nullptr);
-                    gpu.blendDestinationWidth = drawWidth; gpu.blendDestinationHeight = drawHeight;
+                    gpu.blendDestinationWidth = std::max(gpu.blendDestinationWidth, drawWidth);
+                    gpu.blendDestinationHeight = std::max(gpu.blendDestinationHeight, drawHeight);
+                    g.TexImage2D(gl::kTexture2D, 0, gl::kRgba8, gpu.blendDestinationWidth, gpu.blendDestinationHeight, 0,
+                                 gl::kRgba, gl::kUnsignedByte, nullptr);
                 }
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, gl::kNearest);
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMagFilter, gl::kNearest);
-                if (!byParts)
+                if (readsTarget && !byParts)
                 {
                     g.CopyTexSubImage2D(gl::kTexture2D, 0, 0, 0, 0, 0, drawWidth, drawHeight);
                     g.BindFramebuffer(gl::kFramebuffer, drawingTarget ? gpu.auxiliary[drawingTarget].fbo : gpu.drawFbo());
@@ -3490,7 +3554,7 @@ void main()
                 g.UseProgram(program.shader);
                 continue;
             }
-            if (shaderBlend && !m.lines && batch.count > 3u)
+            if (readsTarget && !m.lines && batch.count > 3u)
             {
                 // The GS blends each primitive over the ones before it; the shader reads the copy taken before the
                 // batch. Overlapping triangles go in separate parts, the copy taken again (their rectangle) between.
@@ -3519,6 +3583,7 @@ void main()
             readDepthTiles(w, h, screen, m_shown ? m_shown->serial : 0);
         g.DepthMask(gl::kTrue);
         g.Disable(gl::kDepthTest);
+        g.Disable(gl::kDepthClamp);
         g.BindFramebuffer(gl::kFramebuffer, gpu.presentTo);
         g.Viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
 

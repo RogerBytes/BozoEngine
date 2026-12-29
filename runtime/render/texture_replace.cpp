@@ -77,6 +77,62 @@ namespace bozo::render
             return true;
         }
 
+        // The one alpha every texel has, or -1.
+        int flatAlpha(const std::vector<uint32_t> &rgba)
+        {
+            if (rgba.empty())
+                return -1;
+            const uint32_t alpha = rgba.front() >> 24;
+            for (uint32_t c : rgba)
+                if (c >> 24 != alpha)
+                    return -1;
+            return static_cast<int>(alpha);
+        }
+
+        // A replacement saved without the texture's alpha (opaque all over, where the texture has one lower alpha all
+        // over): packs made with image tools that drop it. A game reads that alpha as more than transparency (Valkyrie
+        // Profile 2: how much of a sword's shine shows), so the texture's own is put back.
+        void restoreFlatAlpha(std::vector<uint32_t> &rgba, const std::vector<uint32_t> &source)
+        {
+            const int own = flatAlpha(source);
+            if (own < 0 || own >= 0x80 || flatAlpha(rgba) < 0x80)
+                return;
+            for (uint32_t &c : rgba)
+                c = (c & 0xffffffu) | static_cast<uint32_t>(own) << 24;
+        }
+
+        // A replacement's texels at alpha 0 where the texture is faint but nowhere 0 (its texel and the eight around it):
+        // image tools and DXT5 round an alpha of 1 to 5 of 128 down to 0. An alpha test (over 0) then drops texels the
+        // game draws (Valkyrie Profile 2: a sword gone up close). They get the lowest alpha of those nine back. Where the
+        // texture's alpha is higher a hole is the file's own, and so is a picture that is 0 all over.
+        void restoreFaintAlpha(std::vector<uint32_t> &rgba, uint32_t width, uint32_t height, const Texture &source)
+        {
+            constexpr uint32_t kFaint = 0x20u;
+            const uint32_t sw = source.width, sh = source.height;
+            if (source.rgba.size() != static_cast<size_t>(sw) * sh || flatAlpha(rgba) == 0)
+                return;
+            std::vector<uint8_t> lowest(source.rgba.size());
+            bool any = false;
+            for (uint32_t y = 0; y < sh; ++y)
+                for (uint32_t x = 0; x < sw; ++x)
+                {
+                    uint32_t low = 0xffu;
+                    for (uint32_t dy : {sh - 1u, 0u, 1u})
+                        for (uint32_t dx : {sw - 1u, 0u, 1u}) // around the edges: textures repeat
+                            low = std::min(low, source.rgba[static_cast<size_t>((y + dy) % sh) * sw + (x + dx) % sw] >> 24);
+                    low = low < kFaint ? low : 0u;
+                    lowest[static_cast<size_t>(y) * sw + x] = static_cast<uint8_t>(low);
+                    any = any || low != 0u;
+                }
+            if (!any)
+                return;
+            const uint32_t fx = width / sw, fy = height / sh;
+            for (uint32_t y = 0; y < height; ++y)
+                for (uint32_t x = 0; x < width; ++x)
+                    if (uint32_t &c = rgba[static_cast<size_t>(y) * width + x]; c >> 24 == 0u)
+                        c |= static_cast<uint32_t>(lowest[static_cast<size_t>(y / fy) * sw + x / fx]) << 24;
+        }
+
         bool isDds(const std::string &path)
         {
             return path.size() >= 4u && (path.compare(path.size() - 4u, 4u, ".dds") == 0 || path.compare(path.size() - 4u, 4u, ".DDS") == 0);
@@ -292,6 +348,8 @@ namespace bozo::render
                 copy->blocks = std::move(blocks);
                 return copy;
             }
+            restoreFlatAlpha(rgba, source.rgba);
+            restoreFaintAlpha(rgba, width, height, source);
             if (factor == 1u)
                 copy->levels = source.levels;
             else

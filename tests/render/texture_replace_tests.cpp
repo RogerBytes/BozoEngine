@@ -255,6 +255,57 @@ int main()
             check(!waitFor(e, loading) && !waitFor(f, loading) && !waitFor(g, loading) && r.stats().refused == refused + 3u,
                   "a DDS without its chain, not BC7, or 3x: refused");
         }
+        // ---- a replacement saved without the texture's alpha takes it back; any other alpha stays the file's ----
+        {
+            const auto flat = [&](uint32_t seed, uint32_t alpha) {
+                auto t = std::make_shared<Texture>(*asset(4, 4, seed));
+                for (uint32_t &c : t->rgba)
+                    c = (c & 0xffffffu) | alpha << 24;
+                return std::shared_ptr<const Texture>(t);
+            };
+            const auto lost = flat(41, 0x3f), own = flat(42, 0x3f), solid = flat(43, 0x80);
+            auto varied = std::make_shared<Texture>(*flat(44, 0x3f));
+            varied->rgba[5] |= 0xff000000u;
+            const std::shared_ptr<const Texture> mixed = varied;
+            const auto file = [&](const std::shared_ptr<const Texture> &t, uint32_t alpha) {
+                writePng(folder / name(textureIdentity(*t)), 8, 8, std::vector<uint32_t>(64, rgba(9, 8, 7, alpha)));
+            };
+            file(lost, 0x80);
+            file(own, 0x20);
+            file(solid, 0x80);
+            file(mixed, 0x80);
+            check(r.rescan(), "their files found");
+            const auto all = [&](const std::shared_ptr<const Texture> &t, uint32_t alpha) {
+                const auto copy = waitFor(t, loading);
+                return copy && copy->rgba == std::vector<uint32_t>(64, rgba(9, 8, 7, alpha));
+            };
+            check(all(lost, 0x3f), "opaque over one lower alpha: the texture's");
+            check(all(own, 0x20), "another alpha: the file's");
+            check(all(solid, 0x80) && all(mixed, 0x80), "an opaque texture, or one of several alphas: the file's");
+
+            // ---- alpha rounded down to 0 where the texture is faint but not 0 ----
+            // 8 x 8: alpha 5 on the left half, 0x60 on the right, one texel (2, 3) at 0.
+            auto faint = std::make_shared<Texture>(*asset(8, 8, 45));
+            for (uint32_t i = 0; i < 64u; ++i)
+                faint->rgba[i] = (faint->rgba[i] & 0xffffffu) | (i == 26u ? 0u : i % 8u < 4u ? 5u : 0x60u) << 24;
+            auto blanked = std::make_shared<Texture>(*faint);
+            blanked->rgba[0] ^= 1u;
+            const std::shared_ptr<const Texture> holes = faint, blank = blanked;
+            std::vector<uint32_t> picture(256, rgba(9, 8, 7, 0));
+            picture[0] = rgba(9, 8, 7, 0x40);
+            writePng(folder / name(textureIdentity(*holes)), 16, 16, picture);
+            writePng(folder / name(textureIdentity(*blank)), 16, 16, std::vector<uint32_t>(256, rgba(9, 8, 7, 0)));
+            check(r.rescan(), "their files found");
+            const auto copy = waitFor(holes, loading);
+            check(copy != nullptr, "read");
+            const auto alphaAt = [&](uint32_t x, uint32_t y) { return copy->rgba[y * 16u + x] >> 24; };
+            check(alphaAt(0, 0) == 0x40u, "an alpha over 0: the file's");
+            check(alphaAt(3, 14) == 5u && alphaAt(7, 15) == 5u, "0 where the texture is faint: its lowest alpha there");
+            check(alphaAt(5, 6) == 0u && alphaAt(3, 5) == 0u, "0 at and beside the texture's own 0: kept");
+            check(alphaAt(11, 14) == 0u, "0 where the texture is not faint: the file's own hole");
+            const auto empty = waitFor(blank, loading);
+            check(empty && empty->rgba[255] >> 24 == 0u, "a picture blanked on purpose stays blank");
+        }
         // ---- the textures drawn without a replacement, listed (the settings window's Debug tab) ----
         {
             const std::filesystem::path list = folder / "missing.txt";

@@ -44,7 +44,7 @@ namespace bozo::libs
         DiscImage(const DiscImage &) = delete; // it owns its files
         DiscImage &operator=(const DiscImage &) = delete;
         bool open(const std::string &path, std::string &error);
-        bool isOpen() const { return f_ != nullptr; }
+        bool isOpen() const { return open_; }
         const std::string &path() const { return path_; }
         uint32_t sectors() const { return sectors_; }
         // ISO 9660 directory lookup, including nested paths and optional ;version suffixes, in the layer's volume
@@ -54,8 +54,11 @@ namespace bozo::libs
         // first layer's volume, and its sectors count from 16 before it. False on a single-layer image.
         bool layer1Start(uint32_t &start);
         // Reads `count` sectors from `lbn` into `out`; sectors past the end of the image read as zeros. False when
-        // the image cannot be read.
+        // the image cannot be read. A drive that went away and came back (a handheld's memory card or a USB drive after
+        // the PC slept) leaves the open file dead for good: a read that fails opens the image again, for up to
+        // kReopenSeconds the first time, then once a read until one works.
         bool read(uint32_t lbn, uint32_t count, uint8_t *out);
+        static constexpr double kReopenSeconds = 10.0;
 
         // Data a port lays over the disc (a translation's text, a fixed file), read as the disc's own: its sectors
         // follow the image's last one (sectors() is unchanged, so a stream ends at the disc's end). Only after open():
@@ -71,11 +74,14 @@ namespace bozo::libs
         uint32_t overlaySectors() const { return overlaySectors_; }
 
     private:
-        std::FILE *f_ = nullptr;
+        bool readFile(std::FILE *&file, const std::string &path, uint64_t at, uint32_t sectors, uint8_t *out);
+        std::FILE *f_ = nullptr; // null while an open image cannot be opened again (readFile)
+        bool open_ = false;
         std::string path_;
         uint32_t sectors_ = 0;
+        bool lost_ = false; // the last read failed even after kReopenSeconds
         // What is laid over the disc, in sector order from sectors_: bytes kept here, or another image's file.
-        struct Laid { uint32_t first = 0, count = 0; std::vector<uint8_t> bytes; std::FILE *file = nullptr; };
+        struct Laid { uint32_t first = 0, count = 0; std::vector<uint8_t> bytes; std::FILE *file = nullptr; std::string path; };
         std::vector<Laid> laid_;
         uint32_t overlaySectors_ = 0;
         std::map<std::string, std::pair<uint32_t, uint32_t>> replaced_; // normal path: (first sector, bytes)
