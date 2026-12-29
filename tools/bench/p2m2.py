@@ -48,3 +48,16 @@ def presses(frames):
             start = down.pop(b)
             out.append((start, b, f - start))
     return sorted(out)
+
+
+def raw(path, port=0):
+    """[each frame's 18 bytes of the pad (bytes)], as PCSX2 keeps and replays them (Recording/PadData.cpp)"""
+    data = open(path, 'rb').read()
+    total = struct.unpack_from('<I', data, FRAMES_AT)[0]
+    out = []
+    for f in range(total):
+        at = BLOCKS_AT + f * FRAME + port * PAD
+        if at + PAD > len(data):
+            break
+        out.append(data[at:at + PAD])
+    return out

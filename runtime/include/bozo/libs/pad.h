@@ -75,6 +75,12 @@ namespace bozo::libs
             uint32_t from = 0, until = 0;
             uint16_t button = 0;
             uint8_t axis = 0, value = 0x80; // a stick entry: axis 1-4 (lx, ly, rx, ry) pushed to value; 0: a button
+            // (29/12, the bench: PCSX2's recordings replayed exactly) "frame:RAW=<36 hex digits>/n": the pad's 18 bytes
+            // as PCSX2's input recording keeps them (pcsx2/Recording/PadData.cpp: the two button bytes, 0 = pressed;
+            // the right stick x, y; the left stick x, y; the 12 pressures right, left, up, down, triangle, circle,
+            // cross, square, L1, R1, L2, R2), the whole pad set from them while it lasts
+            bool raw = false;
+            std::array<uint8_t, 18> bytes{};
         };
         std::map<int, std::vector<Press>> presses_;
     };

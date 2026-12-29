@@ -1233,7 +1233,7 @@ def events_beside(args, game, script_path, lines):
     # (29/12) the moment's cause, by itself: each read's drive start in IOP cycles after the vblank start before it,
     # both sides (PCSX2: "cdread ... iop C" less its last "vsync iop V"; the port: "cdreadat ... after-vblank A"),
     # paired in order by sector; the reads whose drive started in another part of the field than PCSX2's (more than
-    # 4,000 IOP cycles apart: the IOP's work after the vblank, the sound's blocks, the request's reply), first ones
+    # apart at all, PCSX2 against the port: no threshold, 29/12), first ones
     try:
         p_at, last_v = [], None
         for l in open(path, errors='replace'):
@@ -1255,7 +1255,7 @@ def events_beside(args, game, script_path, lines):
             j = k + 1
             pa = p_at[k][2]
             rows.append(f'{lsn} {p_at[k][1]} {pa} {qa}')
-            if abs(pa - qa) > 4000:
+            if pa != qa:  # (29/12, Harry: no tolerance) every read whose drive started at another moment
                 apart += 1
                 if apart <= 8:
                     lines.append(f'    MOMENT: disc read of sector {lsn} (PCSX2\'s vsync {p_at[k][1]}): the drive started '
@@ -1263,8 +1263,8 @@ def events_beside(args, game, script_path, lines):
         with open(os.path.join(run_e, 'cdread_moments.txt'), 'w', encoding='utf-8') as fh:
             fh.write('sector pcsx2_vsync pcsx2_after_vblank port_after_vblank (IOP cycles)\n')
             fh.writelines(r + '\n' for r in rows)
-        lines.append(f'EVENTS: the drive\'s start after the vblank: {len(rows)} reads paired, {apart} more than 4,000 IOP '
-                     f'cycles apart (all in {os.path.join(run_e, "cdread_moments.txt")})' if q_at else
+        lines.append(f'EVENTS: the drive\'s start after the vblank: {len(rows)} reads paired, {apart} apart '
+                     f'(all in {os.path.join(run_e, "cdread_moments.txt")})' if q_at else
                      'EVENTS: the port\'s drive starts not logged (an engine without "cdreadat")')
     except OSError as e:
         lines.append(f'EVENTS: the drive starts not compared ({e})')
@@ -4378,34 +4378,47 @@ PORT_FOLLOW_STATE_EVERY = 4000  # (29/12) the port's in a follow (38 MB each: 5 
 
 def follow_script(rec, frames_txt, lines):
     """(29/12, the port follows PCSX2) PCSX2's recording as the port's pad script keyed by the game's frame counter
-    (the engine's PS2X_PAD_CLOCK): a button held at the recording's frame k (PCSX2's vsync k) is keyed by the counter's
-    value once frame k-1 ran (frames.txt's line k-1), the port reading it while its own counter had that value at its
-    frame before. A press over vsyncs where the counter did not go up by one each is said (its key not one per vsync:
-    never set by a guess). Returns (script text, the presses that cannot be keyed)."""
+    (the engine's PS2X_PAD_CLOCK), the pad's 18 bytes exactly as PCSX2 replays them ("RAW=" entries: the buttons, the
+    sticks and the pressures, not the buttons alone): the bytes of the recording's frame k (PCSX2's vsync k) keyed by the
+    counter's value once frame k-1 ran (frames.txt's line k-1), the port reading them while its own counter had that
+    value at its frame before. Frames whose 18 bytes are all 0 (the pad not read yet: the boot) are left out. Two frames
+    under the same key with other bytes (the counter standing still while the pad changed) cannot be keyed: said,
+    never chosen. Returns (script text, the frames that cannot be keyed)."""
     import p2m2
-    _, held = p2m2.read(rec)
+    frames = p2m2.raw(rec)
     counter = {}
     for line in open(frames_txt, encoding='utf-8'):
         if line.startswith('#'):
             continue
         v, c, _ = line.split()
         counter[int(v)] = int(c)
-    entries, unkeyed = [], []
-    end = max(counter) + 1 if counter else 0
-    for start, button, n in p2m2.presses(held):
-        if start >= end:
-            continue  # past the reference's end (--until): not played
-        n = min(n, end - start)
-        keys = [counter.get(k - 1) for k in range(start, start + n + 1)]
-        if keys and keys[-1] is None:
-            keys[-1] = keys[-2] + 1 if len(keys) > 1 and keys[-2] is not None else None
-        if None in keys or any(b != a + 1 for a, b in zip(keys, keys[1:])):
-            unkeyed.append((start, button, n, keys[:4]))
+    by_key, unkeyed = {}, []
+    for k, b in enumerate(frames):
+        if k - 1 not in counter:
+            continue  # the boot's first frame, or past the reference's end (--until): not played
+        if not any(b):
             continue
-        entries.append((keys[0], button, n))
-    for start, button, n, keys in unkeyed:
-        lines.append(f'press not keyed: {button} at PCSX2 vsync {start} for {n} (the counter then {keys}...)')
-    return ','.join(f'{k}:{b}/{n}' for k, b, n in sorted(entries)), unkeyed
+        key = counter[k - 1]
+        if key in by_key and by_key[key] != b:
+            unkeyed.append((k, key))
+            continue
+        by_key[key] = b
+    entries, run = [], None
+    for key in sorted(by_key):
+        b = by_key[key]
+        if run and run[0] + run[2] == key and run[1] == b:
+            run[2] += 1
+        else:
+            if run:
+                entries.append(run)
+            run = [key, b, 1]
+    if run:
+        entries.append(run)
+    for k, key in unkeyed[:20]:
+        lines.append(f'pad not keyed: PCSX2 vsync {k} (counter {key} already holding other bytes)')
+    if len(unkeyed) > 20:
+        lines.append(f'pad not keyed: {len(unkeyed)} frames in all')
+    return ','.join(f'{k}:RAW={b.hex()}/{n}' for k, b, n in entries), unkeyed
 
 
 def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=None):
@@ -4525,7 +4538,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     if difference is None:
         difference = compare(True)
     lines.append(f'the port followed {args.name}: {len(port)} frames in {time.monotonic() - started:.0f} s ({run}); '
-                 f'{len(script.split(",")) if script else 0} presses keyed, {len(unkeyed)} not')
+                 f'{len(script.split(",")) if script else 0} pad entries (exact bytes), {len(unkeyed)} frames not keyed')
     if boot_lengths:
         lines.append(f'boot (the counter\'s first value, not compared): PCSX2 {boot_lengths[0]} vsyncs, the port '
                      f'{boot_lengths[1]} frames')
@@ -4638,20 +4651,21 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines):
             continue
         n = min(len(a), len(b)) // 4 * 4
         for at in range(0, n, 4):
-            if a[at:at + 4] != b[at:at + 4] and at not in timer_words:
+            if a[at:at + 4] != b[at:at + 4]:  # (29/12, no tolerance: a timer of state.txt counts too, said as one)
                 first = (at, f)
                 break
         if first:
             break
     if not first:
-        lines.append(f'TRACE: the memories the same over the port\'s frames {lo}-{hi} (timers left out): the difference '
+        lines.append(f'TRACE: the memories the same over the port\'s frames {lo}-{hi}: the difference '
                      f'is in the time only (a frame longer on one side); its moment traced')
         follow_moments(os.path.join(pcsx2_run, 'pcsx2_events.txt'), os.path.join(port_run, 'port.log'), off, lo, hi,
                        lines)
         args.port_env = saved
         return
     lines.append(f'TRACE: the first word apart: 0x{first[0]:x} at the start of the port\'s frame {first[1]} '
-                 f'(PCSX2 vsync {first[1] + off}); its cause traced')
+                 f'(PCSX2 vsync {first[1] + off})' + (' (a timer of state.txt)' if first[0] in timer_words else '')
+                 + '; its cause traced')
     args.cause = f'{first[0]:x}@{first[1]}'
     try:
         trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers)

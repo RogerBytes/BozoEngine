@@ -91,6 +91,22 @@ namespace bozo::libs
             Press p;
             p.from = static_cast<uint32_t>(std::strtoul(e.substr(0, colon).c_str(), nullptr, 10));
             const std::string name = e.substr(colon + 1, slash - colon - 1);
+            if (name.rfind("RAW=", 0) == 0)
+            {
+                const std::string hex = name.substr(4);
+                if (hex.size() != 36 || hex.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+                {
+                    error = "malformed raw pad entry '" + e + "'";
+                    return false;
+                }
+                for (size_t i = 0; i < 18; ++i)
+                    p.bytes[i] = static_cast<uint8_t>(std::strtoul(hex.substr(i * 2, 2).c_str(), nullptr, 16));
+                p.raw = true;
+                const uint64_t n = std::strtoull(e.substr(slash + 1).c_str(), nullptr, 10);
+                p.until = static_cast<uint32_t>(std::min<uint64_t>(p.from + n, 0xFFFFFFFFull));
+                list.push_back(p);
+                continue;
+            }
             p.button = buttonByName(name);
             std::tie(p.axis, p.value) = stickByName(name);
             const uint64_t n = std::strtoull(e.substr(slash + 1).c_str(), nullptr, 10);
@@ -112,6 +128,19 @@ namespace bozo::libs
         out.connected = player == 0 || it != presses_.end();
         if (it == presses_.end())
             return;
+        for (const Press &p : it->second)
+            if (p.raw && frame >= p.from && frame < p.until)
+            {
+                const auto &b = p.bytes;
+                out.buttons = static_cast<uint16_t>(~(b[0] | (b[1] << 8)) & 0xFFFFu);
+                out.rx = b[2];
+                out.ry = b[3];
+                out.lx = b[4];
+                out.ly = b[5];
+                for (size_t i = 0; i < 12; ++i)
+                    out.pressure[i] = b[6 + i];
+                return;
+            }
         for (const Press &p : it->second)
             if (frame >= p.from && frame < p.until)
                 out.buttons |= p.button;
