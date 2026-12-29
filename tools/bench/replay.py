@@ -5472,7 +5472,8 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
 def reduce_events(ev_path, lines):
     """(29/12, A770: the reference's event log 3.5 GB, the disk's rule) only the lines the bench reads kept: the
     vsyncs, the disc's reads, the ADX blocks, the SIF's RPC calls, the INTC syscalls and their taking"""
-    if not os.path.isfile(ev_path) or os.path.getsize(ev_path) < 200 * 1024 * 1024:
+    # (A783: a log already reduced, 231 MB, read again at each run) a mark beside it once reduced
+    if not os.path.isfile(ev_path) or os.path.getsize(ev_path) < 200 * 1024 * 1024 or os.path.isfile(ev_path + '.reduced'):
         return
     keep = re.compile(r'frame \d+ (vsync |cdread|cdseek |adma |intc |syscall 0x1[0-9a-b] )')
     before = os.path.getsize(ev_path)
@@ -5482,6 +5483,7 @@ def reduce_events(ev_path, lines):
                 if keep.match(l) or (' dma-out sif1 ' in l and ' 8000000a ' in l):
                     dst.write(l)
         os.replace(ev_path + '.part', ev_path)
+        open(ev_path + '.reduced', 'w').close()
         lines.append(f'the reference\'s event log reduced: {before / 1e9:.1f} GB to {os.path.getsize(ev_path) / 1e6:.0f} MB')
     except OSError as e:
         lines.append(f'the reference\'s event log not reduced ({e})')
