@@ -1046,6 +1046,7 @@ namespace bozo::libs
                 vb += field;
                 while (vb > end + 5000ull * 8)
                     vb -= field;
+                vb += (end + 5000ull * 8 - vb) / field * field; // (A722) forward too: the kernel's vblank stale at boot
                 if (end + 5000ull * 8 >= vb && end < vb + 50000ull * 8)
                     end = vb + 50000ull * 8;
             }
@@ -1336,9 +1337,12 @@ namespace bozo::libs
         {
             const ee::Kernel &k = l.dispatcher()->kernel();
             const uint64_t field = k.field();
+            // (A722) the vblank start at or before now, both ways: during the boot the kernel's next vblank stays where
+            // it was (its vblanks not yet running), while the drive's are the console's
             uint64_t vb = k.nextVblankStart();
             while (vb > nowEe)
                 vb -= field;
+            vb += (nowEe - vb) / field * field;
             const uint64_t vbIop = vb / 8;
             uint64_t work = 57600;
             const uint64_t grid = sofdecGridIop();
