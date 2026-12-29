@@ -198,6 +198,10 @@ namespace bozo::bench_iop
                              static_cast<unsigned long long>(dv.ticksIn[1] / 1000000), static_cast<unsigned long long>(dv.ticksIn[2] / 1000000),
                              static_cast<unsigned long long>(dv.ticksIn[3] / 1000000), static_cast<unsigned long long>(i.ticksIn[1] / 1000000),
                              static_cast<unsigned long long>(i.ticksIn[2] / 1000000), static_cast<unsigned long long>(i.ticksIn[3] / 1000000));
+                std::fprintf(stderr, "[bench-iop]   SIF1: %llu runs, %llu turns, %llu words, FIFO now %zu words\n",
+                             static_cast<unsigned long long>(dv.dma.sif1Calls), static_cast<unsigned long long>(dv.dma.sif1Loops),
+                             static_cast<unsigned long long>(dv.dma.sif1Words), dv.dma.sif1Queued());
+                dv.dma.sif1Calls = dv.dma.sif1Loops = dv.dma.sif1Words = 0;
                 for (auto &t : i.ticksIn) t = 0;
                 for (auto &t : dv.ticksIn) t = 0;
             }

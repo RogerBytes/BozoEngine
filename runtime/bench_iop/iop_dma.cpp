@@ -219,8 +219,10 @@ namespace bozo::bench_iop
             ~Running() { flag = false; }
         } running(sif1Running_);
         Channel &c = ch_[10];
+        ++sif1Calls;
         while (busy(10))
         {
+            ++sif1Loops;
             if (!sif1InTransfer_)
             {
                 if (sif1Fifo_.size() < 4)
@@ -234,6 +236,7 @@ namespace bozo::bench_iop
             }
             while (sif1Left_ && !sif1Fifo_.empty())
             {
+                ++sif1Words;
                 bus_.write32(c.madr, sif1Fifo_.front());
                 sif1Fifo_.pop_front();
                 c.madr = (c.madr + 4u) & 0x00FFFFFFu;
