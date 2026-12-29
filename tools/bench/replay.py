@@ -4537,6 +4537,56 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     return v if difference else None
 
 
+def follow_moments(pcsx2_events, port_log, off, lo, hi, lines):
+    """(29/12, the moment's cause chained to the tracing) a difference in time only: the disc's reads of the window
+    on both sides, paired in order by sector, each one's frame (PCSX2's vsync less the window's offset) and its drive
+    start in IOP cycles after the vblank before it. Every read is listed (follow/NAME/trace/moments.txt); the first one
+    that came at another frame, or whose drive started at another moment, is said."""
+    p_at, last_v = [], None
+    try:
+        for l in open(pcsx2_events, errors='replace'):
+            m = re.match(r'frame (\d+) vsync iop (\d+)', l)
+            if m:
+                last_v = int(m.group(2))
+                continue
+            m = re.match(r'frame (\d+) cdread lsn (\d+) sectors (\d+) iop (\d+)', l)
+            if m and last_v is not None:
+                p_at.append((int(m.group(2)), int(m.group(1)) - off, (int(m.group(4)) - last_v) & 0xffffffff))
+        q_at = []
+        frame_of = None
+        for l in open(port_log, errors='replace'):
+            m = re.search(r'event cdread lsn (\d+) sectors \d+ frame (\d+)', l)
+            if m:
+                frame_of = int(m.group(2))
+            m = re.search(r'event cdreadat lsn (\d+) after-vblank (\d+) iop', l)
+            if m and frame_of is not None and lo <= frame_of <= hi:
+                q_at.append((int(m.group(1)), frame_of, int(m.group(2))))
+    except OSError as e:
+        lines.append(f'MOMENTS: not compared ({e})')
+        return
+    rows, first, j = [], None, 0
+    for lsn, qf, qa in q_at:
+        k = next((i for i in range(j, len(p_at)) if p_at[i][0] == lsn), None)
+        if k is None:
+            continue
+        j = k + 1
+        pf, pa = p_at[k][1], p_at[k][2]
+        rows.append(f'{lsn} {pf} {pa} {qf} {qa}')
+        if first is None and (pf != qf or pa != qa):
+            first = (lsn, pf, pa, qf, qa)
+    path = os.path.join(os.path.dirname(os.path.dirname(pcsx2_events)), 'moments.txt')
+    with open(path, 'w', encoding='utf-8') as fh:
+        fh.write('sector pcsx2_frame pcsx2_after_vblank port_frame port_after_vblank (IOP cycles)\n')
+        fh.writelines(r + '\n' for r in rows)
+    if first:
+        lsn, pf, pa, qf, qa = first
+        lines.append(f'MOMENTS: the first read apart: sector {lsn}, PCSX2 at the port\'s frame {pf} (drive {pa} IOP cycles '
+                     f'after the vblank), the port at {qf} ({qa}, {qa - pa:+d}); {len(rows)} reads paired ({path})')
+    else:
+        lines.append(f'MOMENTS: {len(rows)} reads paired, all at the same frame and moment: the time comes from '
+                     f'elsewhere (the IOP\'s requests, the sound) ({path})')
+
+
 def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines):
     """(29/12, the tracing from the first difference, by itself) up to the difference the counter's values lasted
     as long on both sides: the port's frame f is PCSX2's vsync f + (gap_vsync - gap_frame). PCSX2's memory at the start
@@ -4560,8 +4610,10 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines):
     clock = f'PS2X_PAD_CLOCK={game["anchors"]["frame"]:x}'
     args.port_env = saved + ([clock] if clock not in saved else [])
     try:
+        args.port_env = args.port_env + ['PS2X_EVENT_LOG=cd']
         port_run, _ = port_replay_run(args, game, script_path, hi + 1, [], f'follow-{args.name}-trace',
                                       ram=list(range(lo - 1, hi + 1)))
+        args.port_env = [e for e in args.port_env if e != 'PS2X_EVENT_LOG=cd']
     except SystemExit as e:
         lines.append(f'TRACE: the port\'s window not made ({str(e)[:200]})')
         args.port_env = saved
@@ -4584,7 +4636,9 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines):
             break
     if not first:
         lines.append(f'TRACE: the memories the same over the port\'s frames {lo}-{hi} (timers left out): the difference '
-                     f'is in the time only (a frame longer on one side)')
+                     f'is in the time only (a frame longer on one side); its moment traced')
+        follow_moments(os.path.join(pcsx2_run, 'pcsx2_events.txt'), os.path.join(port_run, 'port.log'), off, lo, hi,
+                       lines)
         args.port_env = saved
         return
     lines.append(f'TRACE: the first word apart: 0x{first[0]:x} at the start of the port\'s frame {first[1]} '
@@ -4807,6 +4861,10 @@ def pcsx2_reference(args, game, lines, window=None):
             states_dir = os.path.join(reference_out, 'states')
             have = sorted(int(f[6:-4]) for f in os.listdir(states_dir) if f.startswith('vsync_') and f.endswith('.p2s')) \
                 if os.path.isdir(states_dir) else []
+            try:
+                pine.events(os.path.join(out, 'pcsx2_events.txt'))  # the window's disc reads and IOP requests
+            except RuntimeError:
+                pass
             # the state loaded while PCSX2 runs (an order run on its CPU thread never comes while it is held: A736),
             # far enough before the window for the hold to come in time
             start = max((h for h in have if h <= window['from'] - 50), default=None)
