@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+// The bench's IOP devices (bench-only), written from the public PS2/PS1 hardware notes: the interrupt controller, the
+// six root counters, the DMA controller's registers, the memory and bus control registers, and the SIF registers the
+// IOP shares with the EE. Each grows as the BIOS's boot and the game ask for more; a register not modelled yet is kept
+// as plain storage and logged once (the boot shows which one it waits on).
+#pragma once
+#include "iop_bus.h"
+
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <set>
+
+namespace bozo::bench_iop
+{
+    class Devices
+    {
+      public:
+        // The IOP's interrupt lines (I_STAT bits)
+        enum Irq : uint32_t
+        {
+            kVblankStart = 0,
+            kSbus = 1,
+            kCdvd = 2,
+            kDma = 3,
+            kTimer0 = 4,
+            kTimer1 = 5,
+            kTimer2 = 6,
+            kSio0 = 7,
+            kSio1 = 8,
+            kSpu = 9,
+            kPio = 10,
+            kVblankEnd = 11,
+            kDvd = 12,
+            kPcmcia = 13,
+            kTimer3 = 14,
+            kTimer4 = 15,
+            kTimer5 = 16,
+            kSio2 = 17,
+        };
+
+        explicit Devices(MemoryBus &bus);
+
+        void raise(Irq line) { istat_ |= 1u << line; }
+        bool irqPending() const { return (ictrl_ & 1u) && (istat_ & imask_); }
+        // The counters run on the processor's clock (or its prescalers): advanced to `cycle`.
+        void advance(uint64_t cycle);
+
+        // The SIF registers' EE side (the host sets what the EE writes)
+        uint32_t msflg = 0, mscom = 0;
+        uint32_t smflg = 0, smcom = 0, sifCtrl = 0;
+        FILE *log = stderr;
+
+      private:
+        bool read(uint32_t address, uint32_t bytes, uint32_t &value);
+        bool write(uint32_t address, uint32_t bytes, uint32_t value);
+        bool counterRead(uint32_t address, uint32_t &value);
+        bool counterWrite(uint32_t address, uint32_t value);
+        void note(uint32_t address, bool write, uint32_t value);
+
+        struct Counter
+        {
+            uint64_t count = 0;   // the count, in the counter's own ticks
+            uint32_t mode = 0;    // its mode register
+            uint32_t target = 0;  // its target
+            uint64_t last = 0;    // the processor cycle it was last brought up to
+            uint64_t rest = 0;    // processor cycles not yet a tick
+        };
+        std::array<Counter, 6> counters_{};
+        uint32_t istat_ = 0, imask_ = 0, ictrl_ = 0;
+        std::map<uint32_t, uint32_t> plain_; // registers kept as storage only
+        std::set<uint32_t> noted_;
+        MemoryBus &bus_;
+    };
+}
