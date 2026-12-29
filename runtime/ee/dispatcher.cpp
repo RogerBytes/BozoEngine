@@ -324,7 +324,29 @@ namespace bozo::ee
         if (current_ && current_->depth() == 0 && cycle >= sliceStart_ + kTimeSlice && kernel_.sliceContender())
             return true;
         // A queued handler or a thread switch waits while a handler runs (it starts when the handler has returned).
-        return current_ && current_->depth() == 0 && (kernel_.handlerQueuedFor(current_->id) || kernel_.reschedulePending());
+        return current_ && current_->depth() == 0 &&
+               ((kernel_.handlerQueuedFor(current_->id) && !interruptsHeld(current_)) || kernel_.reschedulePending());
+    }
+
+    // (29/12, bench: PS2X_EE_DI=1, A760) the EE's interrupts held back while the running context's EIE is off, as on
+    // the console: SC3 calls its DI wrapper (0x445a68: mfc0 Status, di, wait for EIE to read 0) then, 4.85 million cycles
+    // later, its EI wrapper (0x445ab8: ei at 0x445ac4); PCSX2 took the vblank of vsync 162 at 0x445ac8, right after the
+    // ei (pcsx2/R5900.cpp _cpuEventTest_Shared: cpuIntsEnabled tests EIE, IE, EXL, ERL). Here di and ei changed the
+    // Status only: the handlers ran at the vblank, inside the game's DI section.
+    bool Dispatcher::interruptsHeld(const Thread *t) const
+    {
+        static const bool on = [] { const char *e = std::getenv("PS2X_EE_DI"); return e && *e == '1'; }();
+        if (!on || !t || t->depth() != 0)
+            return false;
+        const uint32_t status = t == current_ && inGuest_ ? rt_.cop0Status : t->frames.front()->status;
+        return (status & kStatusEIE) == 0;
+    }
+
+    void Dispatcher::interruptsChanged(uint8_t *, R5900Context *ctx, Runtime *, bool enabled)
+    {
+        // ei: the handlers held back by the di before run now (the guest stops at its next checkpoint)
+        if (enabled && ctx)
+            updateLimit(ctx);
     }
 
     void Dispatcher::updateLimit(R5900Context *ctx)
@@ -337,7 +359,8 @@ namespace bozo::ee
             return;
         }
         if (traceCheckpoints || timerPending_ ||
-            (current_ && current_->depth() == 0 && (kernel_.handlerQueuedFor(current_->id) || kernel_.reschedulePending())) ||
+            (current_ && current_->depth() == 0 &&
+             ((kernel_.handlerQueuedFor(current_->id) && !interruptsHeld(current_)) || kernel_.reschedulePending())) ||
             (pinned && host_.eventPinnedSoon(*this)))
             ctx->cycleLimit = 0;
         else
@@ -707,7 +730,7 @@ namespace bozo::ee
                     continue;
                 }
             }
-            if (kernel_.handlerQueuedFor(t ? t->id : 0))
+            if (kernel_.handlerQueuedFor(t ? t->id : 0) && !interruptsHeld(t))
             {
                 Thread *on = t ? t : &kernel_.pseudoThread();
                 kernel_.setRunning(on->id);

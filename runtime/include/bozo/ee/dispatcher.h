@@ -248,6 +248,9 @@ namespace bozo::ee
         void trap(uint8_t *, R5900Context *, Runtime *) override;
         void unimplemented(uint8_t *, R5900Context *, Runtime *, uint32_t word) override;
         void eret(uint8_t *, R5900Context *, Runtime *) override;
+        // (29/12, bench: PS2X_EE_DI) ei / di hold the queued interrupt handlers back while the EE's EIE is off
+        void interruptsChanged(uint8_t *, R5900Context *ctx, Runtime *, bool enabled) override;
+        bool interruptsHeld(const Thread *t) const;
         uint32_t cop0Read(R5900Context *, Runtime *, uint32_t reg) override;
         void cop0Write(R5900Context *, Runtime *, uint32_t reg, uint32_t value) override;
         bool cop0Condition(R5900Context *, Runtime *) override;

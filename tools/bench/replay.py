@@ -4905,9 +4905,10 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                 jumps = [(b[0] - a[0], a) for a, b in zip(rows, rows[1:])]
                 if jumps:
                     gap_, at = max(jumps)
-                    lines.append(f'TIMING: vsync {f0}\'s vblank taken in vsync {site[0]} at pc 0x{pc:x}; PCSX2\'s cycle '
-                                 f'jumped {gap_} after the instruction at 0x{at[1]} (code {at[2]}, vsync {at[3]}) '
-                                 f'({tr_dir}/pcsx2_trace.txt)')
+                    nxt = next(b for a, b in zip(rows, rows[1:]) if a is at)
+                    lines.append(f'TIMING: vsync {f0}\'s vblank taken in vsync {site[0]} at pc 0x{pc:x}; in that code, '
+                                 f'PCSX2 left after 0x{at[1]} (code {at[2]}, vsync {at[3]}) and came back {gap_} cycles '
+                                 f'later at 0x{nxt[1]} (code {nxt[2]}) ({tr_dir}/pcsx2_trace.txt)')
                 else:
                     lines.append(f'TIMING: vsync {f0}\'s vblank taken in vsync {site[0]} at pc 0x{pc:x}; the trace '
                                  f'there is empty ({tr_dir})')

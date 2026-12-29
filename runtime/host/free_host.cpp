@@ -212,7 +212,7 @@ namespace bozo::host
             static const char *const kRules[] = {
                 "PS2X_CD_TIMED",         "PS2X_CD_PCSX2_EXACT",  "PS2X_PAD_PCSX2",        "PS2X_PS2_IDS",
                 "PS2X_SOFDEC_PREP",      "PS2X_SYNCV_AT_VBLANK", "PS2X_CD_IOP_MOMENT",    "PS2X_CD_SEARCH_TIMED",
-                "PS2X_CD_MODULE_TIMED",  "PS2X_IOP_RPC_TIMED",   "PS2X_LIBSD_DMA_TIMED",  "PS2X_SYNCV_INSTALL_PENDING"};
+                "PS2X_CD_MODULE_TIMED",  "PS2X_IOP_RPC_TIMED",   "PS2X_LIBSD_DMA_TIMED",  "PS2X_SYNCV_INSTALL_PENDING", "PS2X_EE_DI"};
             for (const char *rule : kRules)
             {
                 if (std::getenv(rule))
