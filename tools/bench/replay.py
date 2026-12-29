@@ -4526,7 +4526,70 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     lines.append(difference or f'the same over {done_i} counter values ({v} vsyncs)')
     if sheets:
         follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines)
+        if difference and not getattr(args, 'no_follow_trace', False):
+            follow_trace(args, game, script_path, folder, v, port_frames[min(p_, len(port_frames) - 1)], lines)
     return v if difference else None
+
+
+def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines):
+    """(29/12, the tracing from the first difference, by itself) up to the difference the counter's values lasted
+    as long on both sides: the port's frame f is PCSX2's vsync f + (gap_vsync - gap_frame). PCSX2's memory at the start
+    of each port frame of the window before the difference (its vsync held, from the reference's state before it) and
+    the port's at the end of the frame before (a pass with --ram) are set side by side: the first word apart, at the
+    first frame where one is, is given to the automatic tracing of its cause (trace_cause, the same as --cause)."""
+    off = gap_vsync - gap_frame
+    w = args.cause_window
+    lo, hi = max(1, gap_frame - 2 * w), gap_frame + 1
+    trace_dir = os.path.join(folder, 'trace')
+    shutil.rmtree(trace_dir, ignore_errors=True)  # the last tracing's memories (about 2 GB) not kept
+    pcsx2_run = os.path.join(trace_dir, 'pcsx2')
+    os.makedirs(os.path.join(pcsx2_run, 'ram'))
+    names = {f + off: os.path.join('ram', f'pcsx2_at_{f}.bin') for f in range(lo, hi + 1)}
+    try:
+        pcsx2_reference(args, game, lines, window={'dir': pcsx2_run, 'from': lo + off, 'to': hi + off, 'names': names})
+    except SystemExit as e:
+        lines.append(f'TRACE: PCSX2\'s window not made ({e})')
+        return
+    saved = list(getattr(args, 'port_env', None) or [])
+    clock = f'PS2X_PAD_CLOCK={game["anchors"]["frame"]:x}'
+    args.port_env = saved + ([clock] if clock not in saved else [])
+    try:
+        port_run, _ = port_replay_run(args, game, script_path, hi + 1, [], f'follow-{args.name}-trace',
+                                      ram=list(range(lo - 1, hi + 1)))
+    except SystemExit as e:
+        lines.append(f'TRACE: the port\'s window not made ({str(e)[:200]})')
+        args.port_env = saved
+        return
+    timers = load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    timer_words = {t + i for t, n in timers for i in range(0, n, 4)}
+    first = None
+    for f in range(lo, hi + 1):
+        try:
+            a = open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{f}.bin'), 'rb').read()
+            b = open(os.path.join(port_run, 'ram', f'ram_{f - 1}.bin'), 'rb').read()
+        except OSError:
+            continue
+        n = min(len(a), len(b)) // 4 * 4
+        for at in range(0, n, 4):
+            if a[at:at + 4] != b[at:at + 4] and at not in timer_words:
+                first = (at, f)
+                break
+        if first:
+            break
+    if not first:
+        lines.append(f'TRACE: the memories the same over the port\'s frames {lo}-{hi} (timers left out): the difference '
+                     f'is in the time only (a frame longer on one side)')
+        args.port_env = saved
+        return
+    lines.append(f'TRACE: the first word apart: 0x{first[0]:x} at the start of the port\'s frame {first[1]} '
+                 f'(PCSX2 vsync {first[1] + off}); its cause traced')
+    args.cause = f'{first[0]:x}@{first[1]}'
+    try:
+        trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers)
+    except (SystemExit, OSError) as e:
+        lines.append(f'TRACE: stopped ({str(e)[:200]})')
+    finally:
+        args.port_env = saved
 
 
 def follow_all(args, game, lines):
@@ -4626,7 +4689,7 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
     lines.append(f'sheets: {made} (PCSX2 left, the port right) in {sheets}')
 
 
-def pcsx2_reference(args, game, lines):
+def pcsx2_reference(args, game, lines, window=None):
     """(29/12, PCSX2 the reference) --pcsx2-reference NAME: the recording made in PCSX2 (records/NAME/pcsx2.p2m2)
     played by the bench's PCSX2, hidden, with the settings it was made with (pcsx2_settings.json), held at each vsync
     by its lockstep: each vsync's game frame counter and screen (the anchors' words) in frames.txt, its events
@@ -4645,13 +4708,21 @@ def pcsx2_reference(args, game, lines):
     stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots'  # (29/12) watched words, PCSX2's states and pictures
     done = os.path.join(out, 'done.txt')
     until = int(getattr(args, 'until', 0) or 0) or len(frames)
-    if os.path.isfile(done) and open(done).read().split('\n')[0] == stamp and \
+    reference_out = out
+    if window:
+        # (29/12, the tracing from the first difference) PCSX2's memory at each vsync of a window, from the reference's
+        # state before it: window = {'dir', 'from', 'to', 'names'} (names: vsync -> the dump's file name)
+        out = window['dir']
+        done = os.path.join(out, 'done.txt')
+        os.makedirs(out, exist_ok=True)
+    elif os.path.isfile(done) and open(done).read().split('\n')[0] == stamp and \
             int(open(done).read().split('\n')[1] or 0) >= until:
         lines.append(f'the reference of {args.name}: kept ({out})')
         print(lines[-1], flush=True)
         return out
-    shutil.rmtree(out, ignore_errors=True)
-    os.makedirs(out)
+    if not window:
+        shutil.rmtree(out, ignore_errors=True)
+        os.makedirs(out)
     saved = json.load(open(os.path.join(folder, 'pcsx2_settings.json'), encoding='utf-8'))
     settings = saved['settings']
     # hidden, silent, the bench's own folders for this run (the card made again, logs, cheats as saved)
@@ -4662,6 +4733,7 @@ def pcsx2_reference(args, game, lines):
     # written by the game while it was played) and the skips' patch, both in the reference's folder
     memcard = bench_game.memcard()
     cards = os.path.join(out, 'memcards')
+    shutil.rmtree(cards, ignore_errors=True)
     os.makedirs(cards)
     with open(os.path.join(cards, 'Mcd001.ps2'), 'wb') as f:
         f.write(memcard.build_card(bench_game.card_saves(game['card'], memcard)))
@@ -4669,6 +4741,7 @@ def pcsx2_reference(args, game, lines):
     skips = load_skips(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     if skips:
         cheats = os.path.join(out, 'cheats')
+        shutil.rmtree(cheats, ignore_errors=True)
         os.makedirs(cheats)
         name_, elf = ps2_disc.boot_elf(game.get('pcsx2', {}).get('iso', ''))
         crc = ps2_disc.elf_crc(elf)
@@ -4724,6 +4797,41 @@ def pcsx2_reference(args, game, lines):
                     raise SystemExit(f'PCSX2 did not play the recording: {errors}; its status {st}; '
                                      f'PCSX2 {"ended" if pcsx2.poll() is not None else "running"}')
                 time.sleep(0.5)
+        if window:
+            states_dir = os.path.join(reference_out, 'states')
+            have = sorted(int(f[6:-4]) for f in os.listdir(states_dir) if f.startswith('vsync_') and f.endswith('.p2s')) \
+                if os.path.isdir(states_dir) else []
+            # the state loaded while PCSX2 runs (an order run on its CPU thread never comes while it is held: A736),
+            # far enough before the window for the hold to come in time
+            start = max((h for h in have if h <= window['from'] - 50), default=None)
+            if start is not None:
+                pine.load_state_file(os.path.join(states_dir, f'vsync_{start}.p2s'))
+            while pine.frame_count() < window['from'] - 3:
+                if pcsx2.poll() is not None:
+                    raise SystemExit('PCSX2 ended before the window')
+                time.sleep(0.005)
+            pine.lockstep(True)
+            while True:
+                hold = time.monotonic() + 30
+                while not pine.held():
+                    if time.monotonic() > hold or pcsx2.poll() is not None:
+                        raise SystemExit(f'PCSX2 not held in the window (at {pine.frame_count()})')
+                    time.sleep(0.002)
+                at = pine.frame_count()
+                if at > window['to']:
+                    break
+                if at >= window['from'] and at in window['names']:
+                    pine.dump_ram(os.path.join(out, window['names'][at]))
+                before = at
+                pine.step(1)
+                wait = time.monotonic() + 30
+                while pine.frame_count() == before:
+                    if time.monotonic() > wait or pcsx2.poll() is not None:
+                        raise SystemExit(f'PCSX2 did not go past vsync {before}')
+                    time.sleep(0.001)
+            lines.append(f'PCSX2\'s window: vsyncs {window["from"]}-{window["to"]} from its state at '
+                         f'{start if start is not None else "the boot"}')
+            return out
         # (29/12, A739: held at each vsync, 600 vsyncs took 44 s (22,467 about 27 min) and a vsync read twice where
         # "held" was still true just after the step) PCSX2 runs freely, its limiter off; the game frame counter's and
         # the screen's words watched (each store logged with its vsync); frames.txt made from them at the end: each
@@ -8487,6 +8595,8 @@ def main():
                         help="(29/12, PCSX2 the reference) record NAME in the bench's PCSX2 instead: shown with its "
                              "sound, the comparisons' settings, its own input recording from power-on into "
                              "games/<game>/records/NAME/pcsx2.p2m2, ended when PCSX2 is closed")
+    parser.add_argument('--no-follow-trace', action='store_true',
+                        help="(29/12) --port-follow: no tracing from the first difference")
     parser.add_argument('--follow-all', action='store_true',
                         help="(29/12) every PCSX2 recording followed by the port, each one's first difference (non-regression)")
     parser.add_argument('--known-causes', action='store_true',
