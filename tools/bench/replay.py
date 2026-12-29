@@ -1232,8 +1232,8 @@ def events_beside(args, game, script_path, lines):
         lines.append('    every paired disc read at the same distance: no load came at another time')
     # (29/12) the moment's cause, by itself: each read's drive start in IOP cycles after the vblank start before it,
     # both sides (PCSX2: "cdread ... iop C" less its last "vsync iop V"; the port: "cdreadat ... after-vblank A"),
-    # paired in order by sector; the reads whose drive started in another part of the field than PCSX2's (more than
-    # apart at all, PCSX2 against the port: no threshold, 29/12), first ones
+    # paired in order by sector; the reads whose drive started at another moment than PCSX2's (any difference: no
+    # threshold, 29/12), first ones
     try:
         p_at, last_v = [], None
         for l in open(path, errors='replace'):
@@ -4649,8 +4649,12 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines):
             b = open(os.path.join(port_run, 'ram', f'ram_{f - 1}.bin'), 'rb').read()
         except OSError:
             continue
-        n = min(len(a), len(b)) // 4 * 4
-        for at in range(0, n, 4):
+        # the game's memory (ANALYSIS_REGION, from 0x100000): below it PCSX2 has its BIOS kernel, the port none (A744:
+        # "0x0 apart" at the first frame)
+        n = min(len(a), len(b), ANALYSIS_REGION[1]) // 4 * 4
+        if a[ANALYSIS_REGION[0]:n] == b[ANALYSIS_REGION[0]:n]:
+            continue
+        for at in range(ANALYSIS_REGION[0], n, 4):
             if a[at:at + 4] != b[at:at + 4]:  # (29/12, no tolerance: a timer of state.txt counts too, said as one)
                 first = (at, f)
                 break
