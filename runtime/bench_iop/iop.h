@@ -70,6 +70,9 @@ namespace bozo::bench_iop
         }
         uint64_t cycle() const { return cpu_.cycle; }
         uint32_t reg(int r) const { return cpu_.gpr[r]; }
+        uint64_t interruptsTaken() const { return cpu_.interruptsTaken; }
+        uint32_t sr() const { return cpu_.cop0[12]; }
+        uint32_t epc() const { return cpu_.cop0[14]; }
         const std::vector<uint8_t> &ram() const { return bus_->ram; }
         uint32_t istat() const { return devices_.istat(); }
         uint32_t imask() const { return devices_.imask(); }

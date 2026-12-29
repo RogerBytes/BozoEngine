@@ -82,6 +82,7 @@ namespace bozo::bench_iop
             // return runs again, or the delay slot would run with the branch's target lost
             currentPc_ = pc;
             inDelaySlot_ = branchTaken_;
+            ++interruptsTaken;
             raise(kInterrupt);
             // the load in flight completes
             if (loadReg_)

@@ -39,6 +39,7 @@ namespace bozo::bench_iop
         uint32_t pc = 0;
         uint32_t cop0[32] = {};
         uint64_t cycle = 0; // cycles since the reset
+        uint64_t interruptsTaken = 0; // (bench) interrupts taken, for the timeline
         FILE *faultLog = stderr; // where unexpected exceptions are logged (nullptr: not logged)
 
         // COP0 registers' numbers

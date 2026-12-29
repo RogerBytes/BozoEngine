@@ -139,9 +139,12 @@ namespace bozo::bench_iop
         if (every && vblank % every == 0)
         {
             const Iop &i = *g_link->iop_;
-            std::fprintf(stderr, "[bench-iop] vblank %llu: iop cycle %llu pc 0x%08x ra 0x%08x sp 0x%08x istat 0x%x imask 0x%x\n",
+            static uint64_t lastTaken = 0;
+            std::fprintf(stderr, "[bench-iop] vblank %llu: iop cycle %llu pc 0x%08x ra 0x%08x sp 0x%08x epc 0x%08x sr 0x%08x istat 0x%x imask 0x%x interrupts +%llu\n",
                          static_cast<unsigned long long>(vblank), static_cast<unsigned long long>(i.cycle()), i.pc(), i.reg(31),
-                         i.reg(29), i.istat(), i.imask());
+                         i.reg(29), i.epc(), i.sr(), i.istat(), i.imask(),
+                         static_cast<unsigned long long>(i.interruptsTaken() - lastTaken));
+            lastTaken = i.interruptsTaken();
             if (const char *dump = std::getenv("PS2X_BENCH_IOP_DUMP"); dump && *dump)
                 if (std::FILE *f = std::fopen(dump, "wb"))
                 {
