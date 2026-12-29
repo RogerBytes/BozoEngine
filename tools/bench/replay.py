@@ -4457,6 +4457,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     game's frame counter, and is compared with the reference counter value by counter value: the screen at each, and
     how many frames each lasted (PCSX2's vsyncs, the port's frames). The first difference is said."""
     out = pcsx2_reference(args, game, lines)
+    args._reference_out = out
     # (29/12, A766-A767: under PS2X_PCSX2_LIKE the IOP rules were off, "nothing measured yet": no PCSX2 event log left
     # to measure them from) the rules' values measured from the references' event logs, once, before the port runs
     if not getattr(args, '_iop_given', False):
@@ -4816,6 +4817,80 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
         follow_timing(args, game, script_path, folder, first[0], lines, fieldmap)
 
 
+def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines):
+    """(29/12, A768: the port's boot has no BIOS, the counter's first value a poor anchor; the load 0x10e660 -> 0x1503b0
+    73.4 M EE cycles in the port, 83.4 M in PCSX2) the game's own steps from its start to the difference, on both
+    sides: the handlers it adds (cause and handler) and the disc's reads (sector, its n-th read), each one's EE cycle
+    from the first step both made. The drift (the port's time from that step less PCSX2's) at each step, in
+    steps.txt; the two steps between which it grew the most are said: the work between them took another time."""
+    def unwrap(vals):
+        out, base, last = [], 0, None
+        for v in vals:
+            if last is not None and v + base < last - (1 << 31):
+                base += 1 << 32
+            out.append(v + base)
+            last = v + base
+        return out
+    p_raw, seen = [], {}
+    try:
+        for l in open(pcsx2_events, errors='replace'):
+            m = re.match(r'frame (\d+) syscall 0x10 ra 0x[0-9a-f]+ a0 0x([0-9a-f]+) a1 0x([0-9a-f]+) .* ee (\d+)', l)
+            if m:
+                if int(m.group(1)) > until_vsync:
+                    break
+                p_raw.append((f'add {int(m.group(2), 16)} 0x{int(m.group(3), 16):x}', int(m.group(4)), int(m.group(1))))
+                continue
+            m = re.match(r'frame (\d+) cdread lsn (\d+) sectors \d+ iop \d+ ee (\d+)', l)
+            if m:
+                if int(m.group(1)) > until_vsync:
+                    break
+                n = seen.get(m.group(2), 0)
+                seen[m.group(2)] = n + 1
+                p_raw.append((f'read {m.group(2)} #{n}', int(m.group(3)), int(m.group(1))))
+    except OSError as e:
+        lines.append(f'STEPS: PCSX2\'s events not read ({e})')
+        return
+    if not any(k.startswith('read') for k, _, _ in p_raw):
+        lines.append('STEPS: PCSX2\'s reads carry no EE cycle (a PCSX2 build before ed0b6a0): not compared')
+        return
+    p_cyc = unwrap([c for _, c, _ in p_raw])
+    p_steps = {}
+    for (k, _, v), c in zip(p_raw, p_cyc):
+        p_steps.setdefault(k, (c, v))
+    q_steps, seen = {}, {}
+    for l in open(port_log, errors='replace'):
+        m = re.search(r'\[bench\] intc (\d+) handler (0x[0-9a-f]+) added cycle (\d+)', l)
+        if m:
+            q_steps.setdefault(f'add {m.group(1)} {m.group(2)}', int(m.group(3)))
+            continue
+        m = re.search(r'event cdreadend lsn (\d+) sectors \d+ frame \d+ fields [0-9.]+ ee (\d+)', l)
+        if m:
+            n = seen.get(m.group(1), 0)
+            seen[m.group(1)] = n + 1
+            q_steps.setdefault(f'read {m.group(1)} #{n}', int(m.group(2)))
+    both = sorted((k for k in p_steps if k in q_steps), key=lambda k: p_steps[k][0])
+    if len(both) < 2:
+        lines.append(f'STEPS: {len(both)} step(s) on both sides: not compared')
+        return
+    p0, q0 = p_steps[both[0]][0], q_steps[both[0]]
+    field = 294912000 / 50
+    rows, worst, last = [], None, 0
+    for k in both:
+        drift = (q_steps[k] - q0) - (p_steps[k][0] - p0)
+        rows.append(f'{k:24s} PCSX2 vsync {p_steps[k][1]:6d} +{p_steps[k][0] - p0:12d}  port +{q_steps[k] - q0:12d}  '
+                    f'drift {drift:+12d} ({drift / field:+.2f} fields)')
+        if worst is None or abs(drift - last) > abs(worst[0]):
+            worst = (drift - last, prev if rows[:-1] else k, k)
+        prev, last = k, drift
+    with open(os.path.join(tdir, 'steps.txt'), 'w', encoding='utf-8') as fh:
+        fh.write(f'# the game\'s steps from "{both[0]}" (EE cycles; drift = the port less PCSX2)\n')
+        fh.writelines(r + '\n' for r in rows)
+    lines.append(f'STEPS: {len(both)} steps on both sides from "{both[0]}"; drift at the last {last:+d} cycles '
+                 f'({last / field:+.2f} fields); it grew the most between "{worst[1]}" and "{worst[2]}": '
+                 f'{worst[0]:+d} cycles ({worst[0] / field:+.2f} fields, {"the port quicker" if worst[0] < 0 else "the port slower"}) '
+                 f'({tdir}/steps.txt)')
+
+
 def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
     """(29/12) a word apart only by its moment: both sides' writes of it and both sides' interrupt and kernel events
     (PCSX2: its store watch, the interrupt handlers' syscalls with INTC_STAT and INTC_MASK, the vsyncs; the port: its
@@ -4955,6 +5030,8 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         lines.append(f'TIMING: the late vblank\'s code not traced ({e})')
     p_ev = [e for e in p_ev if v_lo <= e[0] <= v_hi]
     q_ev = [e for e in q_ev if v_lo <= e[0] <= v_hi]
+    follow_steps(os.path.join(getattr(args, '_reference_out', ''), 'pcsx2_events.txt'),
+                 os.path.join(port_run, 'port.log'), gap + 2, tdir, lines)
     with open(os.path.join(tdir, 'timing.txt'), 'w', encoding='utf-8') as fh:
         fh.write(f'# PCSX2\'s vsync (the port\'s field + {d}) event detail; PCSX2 first, then the port\n')
         fh.writelines(f'PCSX2 {f} {t} {x}\n' for f, t, x in p_ev)
