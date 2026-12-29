@@ -857,6 +857,8 @@ namespace bozo::bench_iop
             // AutoDMA: the streamed input, taken a half-buffer at a time as the cores play it
             if (log && spuLogOn())
                 std::fprintf(log, "[bench-iop] adma core %d bytes %u iop %llu\n", ci, size * 2u, static_cast<unsigned long long>(cycle));
+            if (admaStarted)
+                admaStarted(ci, cycle);
             c.inputProgress = 0;
             ch.tadr = (madr + size * 2u) & 0x00FFFFFFu;
             if ((c.admaCtrl & (ci + 1)) == 0)

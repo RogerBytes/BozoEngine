@@ -13,6 +13,7 @@
 
 #include "bozo/ee/dispatcher.h"
 #include "bozo/runtime.h"
+#include "bozo/libs/cd.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -148,6 +149,13 @@ namespace bozo::bench_iop
         }
         else
             log_ = stderr;
+        // (30/12, A837) the ADX driver's grid for the films' end (libs/cd.cpp sofdecEndTicks): the measured origin of the
+        // native path (+198 039 IOP cycles after the 0x40c request, sif.cpp) replaced by the driver's own AutoDMA
+        // blocks on core 1: the third (the first two come at their own times, 31 850 and 166 189 after the request)
+        iop_->spu2().admaStarted = [n = 0](int core, uint64_t cycle) mutable {
+            if (core == 1 && ++n == 3 && libs::sofdecPreparation())
+                libs::sofdecSetGrid(cycle);
+        };
         profile_ = std::getenv("PS2X_BENCH_IOP_PROFILE") != nullptr;
         iop_->spu2().profile = profile_;
         if (profile_)

@@ -45,6 +45,7 @@ namespace bozo::bench_iop
         void advance(uint64_t cycle);
         // the next tick or transfer's end, as advance() takes them
         double tickSeconds = 0; // (bench, PS2X_BENCH_IOP_PROFILE) host time in the ticks
+        std::function<void(int core, uint64_t cycle)> admaStarted; // an AutoDMA transfer begun (its core, its cycle)
         bool profile = false;
         static constexpr uint64_t kTickCycles = 768; // a 48 kHz tick, in IOP cycles
         uint64_t nextEvent() const

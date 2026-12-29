@@ -200,6 +200,9 @@ namespace bozo::libs
     // (28/12, bench) the IOP sound driver's output blocks (CRI's ADX driver, its PSM on core 1's AutoDMA): their grid set
     // from the game's request that starts it, and the field a film's sound is seen ended (cd.cpp)
     void sofdecNoteSoundStart(uint64_t eeCycle);
+    // (30/12, the bench IOP) the ADX driver's block grid from the IOP itself: a block's start (an AutoDMA transfer of
+    // the SPU2's core 1 once its output runs), in IOP cycles (EE cycles / 8)
+    void sofdecSetGrid(uint64_t iopCycle);
     uint64_t sofdecEndTicks(uint64_t playVblankEe, uint64_t fieldEe, uint64_t samples);
     uint64_t sofdecReadyAt(Libraries &l, uint32_t lbn, uint32_t bufferSectors = 512);
 }

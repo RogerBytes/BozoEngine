@@ -1488,6 +1488,16 @@ namespace bozo::libs
     }
 
 
+    void sofdecSetGrid(uint64_t iopCycle)
+    {
+        if (!g_sofdecGridIop)
+        {
+            g_sofdecGridIop = iopCycle;
+            std::fprintf(stderr, "[bench] sofdec: the ADX driver's blocks on the bench IOP, one at IOP cycle %llu\n",
+                         static_cast<unsigned long long>(iopCycle));
+        }
+    }
+
     void sofdecNoteSoundStart(uint64_t eeCycle)
     {
         if (!g_sofdecGridIop)
