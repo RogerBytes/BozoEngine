@@ -4531,10 +4531,16 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                      f'{boot_lengths[1]} frames')
     lines.append(difference or f'the same over {done_i} counter values ({v} vsyncs)')
     if sheets:
-        follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines)
+        # the tracing first: its PCSX2 pass takes the picture of the difference's own vsync, for its sheet
         if difference and not getattr(args, 'no_follow_trace', False):
             follow_trace(args, game, script_path, folder, v, port_frames[min(p_, len(port_frames) - 1)], lines)
+        follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines)
     return v if difference else None
+
+
+def pcsx2_commit():
+    source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
+    return open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown'
 
 
 def follow_moments(pcsx2_events, port_log, off, lo, hi, lines):
@@ -4602,7 +4608,10 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines):
     os.makedirs(os.path.join(pcsx2_run, 'ram'))
     names = {f + off: os.path.join('ram', f'pcsx2_at_{f}.bin') for f in range(lo, hi + 1)}
     try:
-        pcsx2_reference(args, game, lines, window={'dir': pcsx2_run, 'from': lo + off, 'to': hi + off, 'names': names})
+        ref_out = os.path.join(game['runs'], 'reference', args.name, pcsx2_commit())
+        pcsx2_reference(args, game, lines, window={'dir': pcsx2_run, 'from': lo + off, 'to': hi + off, 'names': names,
+                                                   'snap_at': gap_vsync,
+                                                   'snap': os.path.join(ref_out, 'snapshots', f'vsync_{gap_vsync}.png')})
     except SystemExit as e:
         lines.append(f'TRACE: PCSX2\'s window not made ({e})')
         return
@@ -4886,6 +4895,8 @@ def pcsx2_reference(args, game, lines, window=None):
                     break
                 if at >= window['from'] and at in window['names']:
                     pine.dump_ram(os.path.join(out, window['names'][at]))
+                if at == window.get('snap_at'):
+                    pine.snapshot(window['snap'])  # the picture of frame `at`, written as the step shows it
                 before = at
                 pine.step(1)
                 wait = time.monotonic() + 30
