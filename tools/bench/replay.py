@@ -450,7 +450,27 @@ def prune_runs(runs):
     kept = {os.path.normpath(v.get('run', '')) for v in cache.values()}
     before = shutil.disk_usage(runs).free
     gone = 0
-    folders = [os.path.join(runs, f) for f in os.listdir(runs) if f not in ('checkpoints', 'port_states')]
+    gone_new = []
+    folders = [os.path.join(runs, f) for f in os.listdir(runs) if f not in ('checkpoints', 'port_states', 'reference',
+                                                                            'follow')]
+    # (29/12, the new circuit's folders) PCSX2's references: only the one of the bench's PCSX2 now, per recording (a
+    # reference of an older PCSX2 is never read again); the follows' tracing memories (about 2 GB) past RAM_MINUTES
+    ref_root = os.path.join(runs, 'reference')
+    if os.path.isdir(ref_root):
+        now_commit = pcsx2_commit()
+        for name in os.listdir(ref_root):
+            for commit in os.listdir(os.path.join(ref_root, name)):
+                path = os.path.join(ref_root, name, commit)
+                if commit != now_commit and os.path.isdir(path):
+                    shutil.rmtree(path, ignore_errors=True)
+                    gone_new.append(path)
+    follow_root = os.path.join(runs, 'follow')
+    if os.path.isdir(follow_root):
+        for name in os.listdir(follow_root):
+            trace = os.path.join(follow_root, name, 'trace')
+            if os.path.isdir(trace) and os.path.getmtime(trace) < time.time() - RAM_MINUTES * 60:
+                shutil.rmtree(trace, ignore_errors=True)
+                gone_new.append(trace)
     cps = os.path.join(runs, 'checkpoints')
     if os.path.isdir(cps):
         # each record's newest checkpoint folder always kept (16/12: test 563 started from the boot, the night's
@@ -479,7 +499,7 @@ def prune_runs(runs):
     for f in os.listdir(runs):
         path = os.path.join(runs, f)
         ram = os.path.join(path, 'ram')
-        if (os.path.isdir(ram) and ('-pcsx2-' in f or '-cause-' in f) and os.path.normpath(path) not in
+        if (os.path.isdir(ram) and ('-pcsx2-' in f or '-cause-' in f or '-follow-' in f) and os.path.normpath(path) not in
                 {os.path.normpath(v.get('run', '')) for v in cache.values()} and os.path.getmtime(path) < ram_limit):
             shutil.rmtree(ram, ignore_errors=True)
             gone += 1
@@ -4544,6 +4564,31 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         difference = compare(True)
     lines.append(f'the port followed {args.name}: {len(port)} frames in {time.monotonic() - started:.0f} s ({run}); '
                  f'{len(script.split(",")) if script else 0} pad entries (exact bytes), {len(unkeyed)} frames not keyed')
+    # (29/12, rule 4: the port gives the same pass twice) the pass's frames (counter, screen) kept by the port's build,
+    # the script and the settings; a follow made again with the same three goes the same way over the frames both
+    # have, or the run is said NOT DETERMINISTIC (its result not used)
+    try:
+        import hashlib as _h
+        key = _h.sha1(json.dumps([port_build_stamp(game), script, command[command.index('--pad-script') + 2:]],
+                                 default=str).encode()).hexdigest()[:16]
+        fp_path = os.path.join(folder, 'passes.json')
+        passes = json.load(open(fp_path)) if os.path.isfile(fp_path) else {}
+        seen = passes.get(key)
+        if seen:
+            n_ = min(len(seen), len(port))
+            bad = next((i for i in range(n_) if list(seen[i]) != list(port[i])), None)
+            if bad is not None:
+                lines.append(f'NOT DETERMINISTIC: the same follow went another way at its frame {port_frames[bad]} '
+                             f'(counter {seen[bad][0]} screen {seen[bad][1]:x} before, {port[bad][0]} {port[bad][1]:x} '
+                             f'now): this result not used, to trace')
+            else:
+                lines.append(f'determinism: the same as the last pass with these settings over {n_} frames')
+        if not seen or len(port) > len(seen):
+            passes[key] = [list(x) for x in port]
+            passes = dict(list(passes.items())[-8:])
+            json.dump(passes, open(fp_path, 'w'))
+    except Exception as e:  # noqa: BLE001
+        lines.append(f'determinism: not checked ({e})')
     if boot_lengths:
         lines.append(f'boot (the counter\'s first value, not compared): PCSX2 {boot_lengths[0]} vsyncs, the port '
                      f'{boot_lengths[1]} frames')
@@ -9180,6 +9225,7 @@ def main():
         ref_lines = []
         state_txt = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
         args.skips = load_skips(state_txt)
+        prune_runs(game['runs'])  # (29/12) the new circuit's runs cleaned as the old ones
         if getattr(args, 'known_causes', False):
             known_causes(args, game, ref_lines)
         elif getattr(args, 'follow_records', False):
