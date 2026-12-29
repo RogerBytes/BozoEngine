@@ -4388,7 +4388,7 @@ def pcsx2_reference(args, game, lines):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))}'
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch'  # (29/12) a reference made by the watched words
     done = os.path.join(out, 'done.txt')
     until = int(getattr(args, 'until', 0) or 0) or len(frames)
     if os.path.isfile(done) and open(done).read().split('\n')[0] == stamp and \
