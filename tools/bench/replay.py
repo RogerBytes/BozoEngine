@@ -4821,7 +4821,7 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
     os.makedirs(tdir)
     try:
         pcsx2_reference(args, game, lines, window={'dir': tdir, 'from': v_lo - 2, 'to': v_hi + 1, 'names': {},
-                                                   'watch': [word]})
+                                                   'watch': [word], 'trace': follow_pcsx2_trace(args)})
     except SystemExit as e:
         lines.append(f'TIMING: PCSX2\'s pass not made ({e})')
         return
@@ -4840,7 +4840,8 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
             m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) .*value 0x([0-9a-f]+)', l)
             if m:
                 p_ev.append((int(m.group(1)), 'write', f'pc {m.group(2)} ra {m.group(3)} value {m.group(4)}'))
-        names = {0x10: 'add', 0x11: 'remove', 0x14: 'on', 0x16: 'off', 0x1a: 'on', 0x1b: 'off'}
+        # (29/12, A757: 0x15 is DisableIntc, 0x16 EnableDmac: INTC_MASK before and after) the kernel's numbers
+        names = {0x10: 'add', 0x11: 'remove', 0x14: 'on', 0x15: 'off', 0x1a: 'on', 0x1b: 'off'}
         for l in open(os.path.join(tdir, 'pcsx2_events.txt'), errors='replace'):
             m = re.match(r'frame (\d+) syscall 0x([0-9a-f]+) ra 0x([0-9a-f]+) a0 0x([0-9a-f]+) a1 0x([0-9a-f]+) '
                          r'intc_stat 0x([0-9a-f]+) intc_mask 0x([0-9a-f]+) ee (\d+)', l)
