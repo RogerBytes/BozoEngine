@@ -4852,6 +4852,13 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
             m = re.match(r'frame (\d+) vsync ', l)
             if m:
                 p_ev.append((int(m.group(1)), 'vblank', ''))
+                continue
+            # (29/12, A758) an INTC interrupt held back by the COP0 Status (DI, an exception level), and its taking
+            m = re.match(r'frame (\d+) intc (held|taken) pc 0x([0-9a-f]+) status 0x([0-9a-f]+) intc_stat 0x([0-9a-f]+)'
+                         r'( \(was held\))? ee (\d+)', l)
+            if m and (m.group(2) == 'held' or m.group(6)):
+                p_ev.append((int(m.group(1)), f'intc {m.group(2)}', f'pc {m.group(3)} status {m.group(4)} '
+                                                                    f'stat {m.group(5)} ee {m.group(7)}'))
     except OSError as e:
         lines.append(f'TIMING: PCSX2\'s events not read ({e})')
     q_ev, field = [], 0
