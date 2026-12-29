@@ -4874,6 +4874,10 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
             # placed by the field it came in (the vblank starts before it), as its other events
             q_ev.append((field + d, 'write', f'function {m.group(3)} from {m.group(4)} value {m.group(2)}'))
             continue
+        m = re.search(r'\[bench\] ee (di|ei) pc 0x([0-9a-f]+) cycle (\d+)', l)
+        if m:
+            q_ev.append((field + d, m.group(1), f'pc {m.group(2)} cycle {m.group(3)}'))
+            continue
         m = re.search(r'\[bench\] intc (\d+) (on|off|handler 0x[0-9a-f]+ added)[^c]*cycle (\d+)', l)
         if m:
             kind = m.group(2)
