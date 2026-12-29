@@ -42,6 +42,11 @@ namespace bozo::ee
     Kernel::Kernel()
     {
         fieldCycles_ = fieldCycles(60000, 1001); // NTSC until the game sets its field rate
+        // (29/12, bench: PS2X_FIELD_UNSET_60=1, A780: PCSX2's vsyncs 4,915,200 EE cycles apart in the boot, the port's
+        // 4,920,115) PCSX2's vertical frequency before SetGsCrt (GS_VideoMode::Uninitialized): 60.00 exactly
+        // (pcsx2/Counters.cpp GetVerticalFrequency)
+        if (const char *e = std::getenv("PS2X_FIELD_UNSET_60"); e && *e == '1')
+            fieldCycles_ = fieldCycles(60, 1);
         // (25/12, bench: PS2X_PS2_IDS=1) the interrupt handlers numbered as the PS2's BIOS does: the game's first
         // AddIntcHandler gets 4 in PCSX2 (0x46CD00 at frame 3, A429), 1 here
         if (const char *e = std::getenv("PS2X_PS2_IDS"); e && *e == '1')
