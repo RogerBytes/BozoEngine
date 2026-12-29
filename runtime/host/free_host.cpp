@@ -475,6 +475,22 @@ namespace bozo::host
                 }
                 disc.read = [this](uint32_t lsn, uint8_t *out) { return libs_.cd.disc.read(lsn, 1, out); };
                 return disc;
+            },
+            [this] {
+                // the pad in port 1 from the bench's input (the pad script), at the game frames ended
+                bench_iop::EngineLink::PadSample p;
+                if (libs_.pad.input)
+                {
+                    libs::PadInputState st;
+                    libs_.pad.input->read(libs_.pad.scriptKey(libs_.framesEnded), 0, st);
+                    p.buttons = st.buttons;
+                    p.rx = st.rx;
+                    p.ry = st.ry;
+                    p.lx = st.lx;
+                    p.ly = st.ly;
+                    p.pressure = st.pressure;
+                }
+                return p;
             });
         if (benchIop_)
         {

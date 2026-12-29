@@ -10,6 +10,7 @@
 #include "iop.h"
 
 #include <cstdint>
+#include <array>
 #include <functional>
 #include <memory>
 
@@ -31,8 +32,16 @@ namespace bozo::bench_iop
         // nullptr when PS2X_BENCH_IOP is not set. `dmacStatus` sets the channel's D_STAT bit (the host's DMA state)
         // before its interrupt is raised; `disc` gives the game's disc (asked once, when the IOP is made).
         // PS2X_BENCH_IOP_NVM=<file>: the console's NVM (PCSX2's .nvm beside its BIOS); zeros without it (logged).
+        // The pad in port 1 at a vblank, as the bench's input gives it
+        struct PadSample
+        {
+            uint16_t buttons = 0; // the game's bits (1 = pressed): select, L3, R3, start, up, right, down, left, L2,
+                                  // R2, L1, R1, triangle, circle, cross, square
+            uint8_t rx = 0x7f, ry = 0x7f, lx = 0x7f, ly = 0x7f;
+            std::array<uint8_t, 12> pressure{}; // right, left, up, down, triangle, circle, cross, square, L1, R1, L2, R2
+        };
         static std::unique_ptr<EngineLink> fromEnvironment(ee::Dispatcher &d, std::function<void(uint32_t)> dmacStatus,
-                                                           std::function<Disc()> disc);
+                                                           std::function<Disc()> disc, std::function<PadSample()> pad = {});
 
         bool handles(int32_t syscallNumber) const;
         void syscall(int32_t number, R5900Context *ctx);
@@ -40,6 +49,7 @@ namespace bozo::bench_iop
         bool ioWrite(uint32_t address, uint64_t value);
 
         EngineLink(ee::Dispatcher &d, const std::vector<uint8_t> &bios, std::function<void(uint32_t)> dmacStatus, Disc disc);
+        std::function<PadSample()> pad;
         ~EngineLink();
 
       private:

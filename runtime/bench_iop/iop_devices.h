@@ -7,6 +7,7 @@
 #include "iop_bus.h"
 #include "iop_cdvd.h"
 #include "iop_dma.h"
+#include "iop_sio2.h"
 #include "iop_spu2.h"
 
 #include <array>
@@ -60,6 +61,8 @@ namespace bozo::bench_iop
         Cdvd cdvd;
         // The sound processor (its interrupt on line 9, its transfers on DMA channels 4 and 7)
         Spu2 spu2;
+        // The controller ports (the pad, the memory card; their interrupt on line 17, DMA channels 11 and 12)
+        Sio2 sio2;
         FILE *log = stderr;
 
       private:

@@ -60,6 +60,7 @@ namespace bozo::bench_iop
         void setReg(uint32_t reg, uint32_t value);
 
         Cdvd &cdvd() { return devices_.cdvd; }
+        Sio2 &sio2() { return devices_.sio2; }
         // ROM1 and ROM2 (0x1E000000, 0x1E400000), 4 MB each at most
         void loadRom12(const std::vector<uint8_t> &rom1, const std::vector<uint8_t> &rom2)
         {

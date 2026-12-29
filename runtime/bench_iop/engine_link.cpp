@@ -28,7 +28,7 @@ namespace bozo::bench_iop
     }
 
     std::unique_ptr<EngineLink> EngineLink::fromEnvironment(ee::Dispatcher &d, std::function<void(uint32_t)> dmacStatus,
-                                                            std::function<Disc()> disc)
+                                                            std::function<Disc()> disc, std::function<PadSample()> pad)
     {
         const char *path = std::getenv("PS2X_BENCH_IOP");
         if (!path || !*path)
@@ -42,7 +42,9 @@ namespace bozo::bench_iop
         }
         std::fprintf(stderr, "[bench-iop] the IOP boots from %s\n", path);
         biosPath_ = path;
-        return std::make_unique<EngineLink>(d, bios, std::move(dmacStatus), disc ? disc() : Disc{});
+        auto link = std::make_unique<EngineLink>(d, bios, std::move(dmacStatus), disc ? disc() : Disc{});
+        link->pad = std::move(pad);
+        return link;
     }
 
     EngineLink::EngineLink(ee::Dispatcher &d, const std::vector<uint8_t> &bios, std::function<void(uint32_t)> dmacStatus,
@@ -94,6 +96,11 @@ namespace bozo::bench_iop
         if (const auto mec = companion("mec"); mec.size() >= 4)
             iop_->cdvd().mechaVersion = mec[0] | (mec[1] << 8) | (mec[2] << 16) | (static_cast<uint32_t>(mec[3]) << 24);
         iop_->loadRom12(companion("ROM1"), companion("ROM2"));
+        // the memory card: the same image PCSX2 is given (the bench writes it afresh for each pass)
+        if (const char *card = std::getenv("PS2X_BENCH_IOP_CARD"); card && *card)
+            std::fprintf(stderr, "[bench-iop] memory card: %s%s\n", card, iop_->sio2().openCard(card) ? "" : " (not opened)");
+        else
+            std::fprintf(stderr, "[bench-iop] no memory card (PS2X_BENCH_IOP_CARD)\n");
         g_link = this;
         ee::Kernel::benchVblankHook = &EngineLink::vblankStart;
         ee::Kernel::benchVblankEndHook = &EngineLink::vblankEnd;
@@ -123,6 +130,18 @@ namespace bozo::bench_iop
         if (!g_link)
             return;
         g_link->iop_->advanceTo(g_link->d_.kernel().lastCycle());
+        if (g_link->pad)
+        {
+            // the pad as PCSX2's DualShock 2 holds it: its button word (0 = pressed), its pressures by input number
+            const PadSample p = g_link->pad();
+            const uint32_t on = static_cast<uint16_t>(~p.buttons);
+            const uint32_t word = ((on & 0xFFu) << 8) | (on >> 8);
+            std::array<uint8_t, 14> pressure{};
+            static constexpr int kInput[12] = {1, 3, 0, 2, 4, 5, 6, 7, 10, 12, 11, 13};
+            for (int i = 0; i < 12; ++i)
+                pressure[static_cast<size_t>(kInput[i])] = p.pressure[static_cast<size_t>(i)];
+            g_link->iop_->sio2().setPad(word, p.lx, p.ly, p.rx, p.ry, pressure);
+        }
         g_link->iop_->vblank(true);
     }
 
