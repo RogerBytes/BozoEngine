@@ -49,9 +49,17 @@ namespace bozo::bench_iop
         // The vblank's start and end lines (I_STAT bits 0 and 11).
         void vblank(bool start)
         {
+            catchUp();
             devices_.raise(start ? Devices::kVblankStart : Devices::kVblankEnd);
             if (start)
                 devices_.cdvd.vblank(fieldsPerSecond);
+        }
+        // The devices brought to the processor's cycle, their next event found again: before the EE's side looks at
+        // them or changes them (a run leaves them at their last event; the processor's own accesses bring them along)
+        void catchUp()
+        {
+            devices_.advance(cpu_.cycle);
+            devices_.nextDue = 0;
         }
         double fieldsPerSecond = 50.0; // the vblanks a second (the console's clock counts its seconds with them)
 

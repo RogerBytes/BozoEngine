@@ -35,8 +35,7 @@ namespace bozo::bench_iop
     {
         const uint64_t target = eeCycle / kEeCyclesPerIopCycle;
         // the devices brought along only at their next event (and at each register access: Devices::read/write), as if
-        // advanced after every instruction; the EE's calls since the last run may have moved that event
-        devices_.nextDue = 0;
+        // advanced after every instruction; left at their last event between runs (the EE's side calls catchUp() first)
         if (profile)
         {
             while (cpu_.cycle < target)
@@ -53,10 +52,6 @@ namespace bozo::bench_iop
                 cpu_.step();
                 ticksIn[2] += __rdtsc() - t;
             }
-            const uint64_t t = __rdtsc();
-            devices_.advance(cpu_.cycle);
-            devices_.nextDue = 0;
-            ticksIn[3] += __rdtsc() - t;
             return;
         }
         while (cpu_.cycle < target)
@@ -67,12 +62,11 @@ namespace bozo::bench_iop
                 continue;
             cpu_.step();
         }
-        devices_.advance(cpu_.cycle);
-        devices_.nextDue = 0;
     }
 
     uint32_t Iop::setDma(const Transfer *transfers, uint32_t count)
     {
+        catchUp();
         bool eeInterrupt = false;
         for (uint32_t i = 0; i < count; ++i)
         {
@@ -106,6 +100,7 @@ namespace bozo::bench_iop
 
     void Iop::setDChain()
     {
+        catchUp();
         eeSif0Armed_ = true;
         devices_.dma.eeSif0Resume();
     }
@@ -127,6 +122,7 @@ namespace bozo::bench_iop
 
     void Iop::setReg(uint32_t reg, uint32_t value)
     {
+        catchUp();
         if (reg & 0x80000000u)
         {
             softRegs_[reg & 31u] = value;
