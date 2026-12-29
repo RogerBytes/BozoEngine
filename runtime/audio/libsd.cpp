@@ -505,7 +505,8 @@ namespace bozo::audio
     {
         const Callback &handler = m_state.spu2Handler;
         if (handler.function != 0u)
-            m_host.interruptCall(handler.function, 1u << core, handler.argument, handler.gp, kIrqResponse);
+            m_host.interruptCall(handler.function, 1u << core, handler.argument, handler.gp,
+                                 dmaTimed() ? 0u : kIrqResponse); // (29/12) PCSX2: spu2Irq() raises the IOP's at once (spu2sys.cpp)
     }
 
     uint32_t Libsd::setIrqCallback(uint32_t function)
