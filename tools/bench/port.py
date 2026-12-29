@@ -712,6 +712,13 @@ def main():
     base_env.update({k: str(v) for k, v in port.get('env', {}).items()})
     if args.real_time:
         del base_env['PS2X_DETERMINISTIC']
+    if not args.visible and not getattr(args, 'record', None):
+        # (29/12, the tests' speed: partie11, 23985 frames in 405 s, 59 frames/s, 58 presents/s: each frame held to its
+        # present, the present to the screen's 60 Hz) the hidden runs' presents not waiting for the screen; a run with no
+        # capture not holding its frames to their pictures either (nothing named by them)
+        base_env['PS2X_VSYNC'] = '0'
+        if not args.shots and not getattr(args, 'route', None):
+            base_env.pop('PS2X_LOCKSTEP_HOLD', None)
     if args.vblank_log:
         base_env['PS2X_VBLANK_LOG'] = '1'
     if args.watch:
@@ -836,8 +843,21 @@ def main():
         process = subprocess.Popen(command, env=None if flatpak else {**os.environ, **env}, stdout=subprocess.DEVNULL,
                                    stderr=open(os.path.join(run, 'runner.txt'), 'w'), start_new_session=True)
         try:
-            process.wait(args.timeout)
-            ending = f'closed by itself after {time.monotonic() - started:.0f} s (code {process.returncode})'
+            # (29/12, the tests' speed: stopped at the first difference) the run's stop file (run/stop) ends it early
+            stop_file = os.path.join(run, 'stop')
+            while process.poll() is None:
+                if time.monotonic() - started > args.timeout:
+                    raise subprocess.TimeoutExpired(command, args.timeout)
+                if os.path.exists(stop_file):
+                    os.killpg(process.pid, signal.SIGTERM)
+                    try:
+                        process.wait(20)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    break
+                time.sleep(0.5)
+            ending = f'closed by itself after {time.monotonic() - started:.0f} s (code {process.returncode})' \
+                if not os.path.exists(stop_file) else f'stopped by its stop file after {time.monotonic() - started:.0f} s'
         except subprocess.TimeoutExpired:
             # Only this run's processes (its own process group): other games keep running.
             os.killpg(process.pid, signal.SIGTERM)

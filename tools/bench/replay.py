@@ -4372,6 +4372,9 @@ def end_bench_pcsx2():
     return True
 
 
+REFERENCE_STATE_EVERY = 2000  # (29/12) PCSX2's states in its reference: 11 for a 22,000-vsync recording
+
+
 def follow_script(rec, frames_txt, lines):
     """(29/12, the port follows PCSX2) PCSX2's recording as the port's pad script keyed by the game's frame counter
     (the engine's PS2X_PAD_CLOCK): a button held at the recording's frame k (PCSX2's vsync k) is keyed by the counter's
@@ -4427,19 +4430,21 @@ def port_follow(args, game, lines):
     for item in getattr(args, 'port_env', None) or []:
         command += ['--env', item]
     started = time.monotonic()
-    res = subprocess.run(command, capture_output=True, text=True)
-    run = next((l.split('the run:', 1)[1].strip() for l in res.stdout.splitlines() if 'the run:' in l), None)
-    if res.returncode != 0 or not run:
-        raise SystemExit(f'the port did not run:\n{res.stdout[-3000:]}\n{res.stderr[-3000:]}')
-    port = []
-    pat = re.compile(r'\[bench\] frame (\d+) watch 0x([0-9a-f]+)=0x([0-9a-f]+) 0x([0-9a-f]+)=0x([0-9a-f]+)')
-    for line in open(os.path.join(run, 'port.log'), encoding='utf-8', errors='replace'):
-        m = pat.search(line)
-        if m:
-            vals = {int(m.group(2), 16): int(m.group(3), 16), int(m.group(4), 16): int(m.group(5), 16)}
-            port.append((vals.get(frame_word, 0), vals.get(scene_word, 0)))
-    lines.append(f'the port followed {args.name}: {len(port)} frames in {time.monotonic() - started:.0f} s ({run}); '
-                 f'{len(script.split(",")) if script else 0} presses keyed, {len(unkeyed)} not')
+    # (29/12, the tests' speed: stopped at the first difference) the port's log read while it runs, each counter value
+    # compared once the next one comes; at the first difference the run is stopped (port.py's stop file)
+    import threading
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    said = []
+    reader = threading.Thread(target=lambda: said.extend(proc.stdout), daemon=True)
+    reader.start()
+    run = None
+    while run is None and proc.poll() is None:
+        run = next((l.split('the run:', 1)[1].strip() for l in list(said) if 'the run:' in l), None)
+        time.sleep(0.5)
+    if run is None:
+        run = next((l.split('the run:', 1)[1].strip() for l in list(said) if 'the run:' in l), None)
+    if run is None:
+        raise SystemExit('the port did not run:\n' + ''.join(said)[-3000:])
 
     def runs(seq):
         # [(counter, screen at its first frame, frames it lasted)], in order
@@ -4450,17 +4455,56 @@ def port_follow(args, game, lines):
             else:
                 out_.append([c, sc, 1])
         return out_
-    a, b = runs(ref[:frames]), runs(port)
-    v = p_ = 0
-    for i, (x, y) in enumerate(zip(a, b)):
-        if x[0] != y[0] or x[1] != y[1] or (x[2] != y[2] and i + 1 < min(len(a), len(b))):
-            lines.append(f'FIRST DIFFERENCE at PCSX2 vsync {v} / port frame {p_}: PCSX2 counter {x[0]} screen {x[1]:x} '
-                         f'for {x[2]} vsyncs, the port counter {y[0]} screen {y[1]:x} for {y[2]} frames')
-            break
-        v += x[2]
-        p_ += y[2]
-    else:
-        lines.append(f'the same over {min(len(a), len(b))} counter values ({v} vsyncs)')
+    a = runs(ref[:frames])
+    pat = re.compile(r'\[bench\] frame (\d+) watch 0x([0-9a-f]+)=0x([0-9a-f]+) 0x([0-9a-f]+)=0x([0-9a-f]+)')
+    port, done_i, v, p_, difference, pos, rest = [], 0, 0, 0, None, 0, ''
+    log = os.path.join(run, 'port.log')
+
+    def take():
+        nonlocal pos, rest
+        if not os.path.isfile(log):
+            return
+        with open(log, encoding='utf-8', errors='replace') as fh:
+            fh.seek(pos)
+            chunk = fh.read()
+            pos = fh.tell()
+        text = rest + chunk
+        cut = text.rfind('\n') + 1
+        rest = text[cut:]
+        for line in text[:cut].splitlines():
+            m = pat.search(line)
+            if m:
+                vals = {int(m.group(2), 16): int(m.group(3), 16), int(m.group(4), 16): int(m.group(5), 16)}
+                port.append((vals.get(frame_word, 0), vals.get(scene_word, 0)))
+
+    def compare(final):
+        nonlocal done_i, v, p_
+        b = runs(port)
+        upto = len(b) if final else len(b) - 1  # the last value still under way
+        while done_i < min(upto, len(a)):
+            x, y = a[done_i], b[done_i]
+            last = final and done_i + 1 >= min(len(a), len(b))
+            if x[0] != y[0] or x[1] != y[1] or (x[2] != y[2] and not last):
+                return (f'FIRST DIFFERENCE at PCSX2 vsync {v} / port frame {p_}: PCSX2 counter {x[0]} screen '
+                        f'{x[1]:x} for {x[2]} vsyncs, the port counter {y[0]} screen {y[1]:x} for {y[2]} frames')
+            v += x[2]
+            p_ += y[2]
+            done_i += 1
+        return None
+
+    while proc.poll() is None and difference is None:
+        time.sleep(2)
+        take()
+        difference = compare(False)
+        if difference:
+            open(os.path.join(run, 'stop'), 'w').close()
+    proc.wait()
+    take()
+    if difference is None:
+        difference = compare(True)
+    lines.append(f'the port followed {args.name}: {len(port)} frames in {time.monotonic() - started:.0f} s ({run}); '
+                 f'{len(script.split(",")) if script else 0} presses keyed, {len(unkeyed)} not')
+    lines.append(difference or f'the same over {done_i} counter values ({v} vsyncs)')
     return run
 
 
@@ -4480,7 +4524,7 @@ def pcsx2_reference(args, game, lines):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch'  # (29/12) a reference made by the watched words
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states'  # (29/12) watched words, PCSX2's states
     done = os.path.join(out, 'done.txt')
     until = int(getattr(args, 'until', 0) or 0) or len(frames)
     if os.path.isfile(done) and open(done).read().split('\n')[0] == stamp and \
@@ -4570,10 +4614,24 @@ def pcsx2_reference(args, game, lines):
         for word in (frame_word, scene_word):
             pine.watch(word, 4, watch_log)
         last = -1
+        # (29/12, the tests' speed) a state of PCSX2 every REFERENCE_STATE_EVERY vsyncs (states/vsync_N.p2s): a tracing
+        # starts from the one before its difference instead of the boot; held at a vsync for it, nothing else changed
+        states = os.path.join(out, 'states')
+        os.makedirs(states, exist_ok=True)
+        next_state = REFERENCE_STATE_EVERY
         while True:
             v = pine.frame_count()
             if v >= until:
                 break
+            if v >= next_state:
+                pine.lockstep(True)
+                hold = time.monotonic() + 30
+                while not pine.held() and time.monotonic() < hold:
+                    time.sleep(0.005)
+                at = pine.frame_count()
+                pine.save_state_file(os.path.join(states, f'vsync_{at}.p2s'))
+                pine.lockstep(False)
+                next_state = (at // REFERENCE_STATE_EVERY + 1) * REFERENCE_STATE_EVERY
             if pcsx2.poll() is not None:
                 raise SystemExit(f'PCSX2 ended at vsync {v} of {until}')
             if v // 2000 != last // 2000 and v:
