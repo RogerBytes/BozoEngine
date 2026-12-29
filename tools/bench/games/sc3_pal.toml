@@ -64,4 +64,8 @@ msys2 = 'C:\msys64'
 command = "(test -d /c/sc3/bench-game/.git || git clone -q https://github.com/RogerBytes/soulcaliburiii_recomp /c/sc3/bench-game) && cd /c/sc3/bench-game && git fetch -q origin bench && git checkout -qf FETCH_HEAD && bash scripts/bench_build.sh"
 pr_disc = "/c/Users/harry/Desktop/SoulCalibur III Arcade Edition PS2 PAL v0.3.iso"   # build.py --branch: the disc a PR is built for
 output = 'C:\sc3\build-bench\SC3'   # the built game folder
-skip = ["disc.iso", "SCES_533.12", "Play SC3.cmd"]   # never copied (the disc and ELF are there already)
+skip = ["disc.iso", "SCES_533.12", "Play SC3.cmd"]
+# (29/12) the trees the build is made from: "URL BRANCH KEY", KEY the built_from.ini line with that tree's commit. port.py
+# and replay.py check the installed game against each branch's last commit before testing, and build it again when behind.
+sources = ["https://github.com/RogerBytes/soulcaliburiii_recomp bench commit",
+           "https://github.com/RogerBytes/BozoEngine bench engine_commit"]   # never copied (the disc and ELF are there already)

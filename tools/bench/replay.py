@@ -8071,6 +8071,14 @@ def main():
     if '--no-defaults' in sys.argv and '--auto-resume' not in sys.argv and '--full' not in sys.argv:
         sys.argv += ['--auto-resume']
     args = parser.parse_args()
+    # (29/12) the installed game checked once against the branches' last commits (built again when behind, the run
+    # refused when it stays behind), and not again by each port run: every run of this comparison on the same build
+    if not os.environ.get('BENCH_BUILD_CHECKED'):
+        check = subprocess.run([sys.executable, os.path.join(HERE, 'port.py'), '--check-build']
+                               + (['--game', args.game] if getattr(args, 'game', None) else []))
+        if check.returncode != 0:
+            raise SystemExit('build check failed: no comparison')
+        os.environ['BENCH_BUILD_CHECKED'] = '1'
     for kv in getattr(args, 'pcsx2_env', None) or []:  # (28/12) inherited by PCSX2, started from this process
         k, _, v = kv.partition('=')
         os.environ[k] = v

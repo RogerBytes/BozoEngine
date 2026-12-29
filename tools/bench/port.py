@@ -535,8 +535,48 @@ def record(args, game, launch, write_result, base_env, prefix):
     print(f'record "{args.record}": {presses} presses, {len(scenes)} screens, kept in {folder}', flush=True)
 
 
+def current_build(game, game_dir, quiet=False):
+    """(29/12) the bench never tests a game folder built from older code: [build] sources (\"URL BRANCH KEY\" lines,
+    KEY the built_from.ini line holding that tree's commit) against each branch's last commit (git ls-remote); a
+    folder behind any of them is built again (build.py --quiet), and the run refused if it is still behind. A test
+    run without the change it tests (A704-A705, 29/12: the engine pushed, never built) is no test."""
+    sources = (game.get('build') or {}).get('sources') or []
+    if not sources:
+        return
+    def behind():
+        built = {}
+        path = os.path.join(game_dir, 'built_from.ini')
+        if os.path.isfile(path):
+            for line in open(path, encoding='utf-8', errors='replace'):
+                k, _, v = line.partition('=')
+                built[k.strip()] = v.strip()
+        late = []
+        for source in sources:
+            url, branch, key = source.split()
+            out = subprocess.run(['git', 'ls-remote', url, f'refs/heads/{branch}'], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, universal_newlines=True, timeout=60).stdout.split()
+            if out and built.get(key) != out[0]:
+                late.append(f'{url} {branch}: built {built.get(key) or "(none)"[:12]}, last {out[0][:12]}')
+        return late
+    try:
+        late = behind()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f'build check: the branches not read ({e}): the run goes on with the installed build', flush=True)
+        return
+    if not late:
+        return
+    print('build check: the installed game is behind (' + '; '.join(late) + '): built again', flush=True)
+    code = subprocess.run([sys.executable, os.path.join(HERE, 'build.py'), '--quiet'] + ['--game', game['path']]).returncode
+    late = behind() if code == 0 else late
+    if late:
+        raise SystemExit('build check: the installed game is still behind (' + '; '.join(late) + '): no run')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--check-build', action='store_true',
+                        help="only check that the installed game is built from the branches' last commits ([build] "
+                             "sources), build it again when it is not, and stop (replay.py does it once before its runs)")
     parser.add_argument('--frames', type=int, help="the game's frames to run (default 3000; with a route, how far past "
                                                     "the last press to look for the next screen)")
     parser.add_argument('--timeout', type=float, default=900.0, help='seconds before the run is stopped (default 900)')
@@ -616,6 +656,12 @@ def main():
     data, flatpak, config_path, config = find_game(args.lutris_game or port.get('lutris_game') or None, program)
     exe = config.get('game.exe', '')
     game_dir = game_folder(port, config)
+    if not os.environ.get('BENCH_BUILD_CHECKED') or args.check_build:
+        current_build(game, game_dir)
+        os.environ['BENCH_BUILD_CHECKED'] = '1'
+    if args.check_build:
+        print('build check: the installed game is current', flush=True)
+        return
     prefix = config.get('game.prefix', '')
     runner_version = config.get('wine.version') or read_yaml(os.path.join(data, 'runners', 'wine.yml')).get('wine.version', '')
     runner = os.path.join(data, 'runners', 'wine', runner_version)
