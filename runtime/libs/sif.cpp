@@ -271,7 +271,14 @@ namespace bozo::libs
                         i += static_cast<uint32_t>(argument.size()) + 1;
                     }
                 }
-                g.ret(l.sif.moduleLoaderWithArguments(g.string(g.arg(0)), arguments));
+                const std::string path = g.string(g.arg(0));
+                const int32_t id = l.sif.moduleLoaderWithArguments(path, arguments);
+                g.ret(id);
+                // (29/12, bench: PS2X_CD_MODULE_TIMED) the caller waits for the IOP's loader to read the module from the disc
+                const uint64_t now = l.now(g);
+                const uint64_t end = cdModuleReadEnd(l, now, path);
+                if (end > now)
+                    blockForCycles(l, g, end - now, id);
                 return;
             }
             if (l.sif.moduleLoader) { g.ret(l.sif.moduleLoader(g.string(g.arg(0)))); return; }

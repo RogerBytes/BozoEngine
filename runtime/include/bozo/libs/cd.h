@@ -182,6 +182,9 @@ namespace bozo::libs
     // (27/12, bench) a read through PCSX2's drive model (PS2X_CD_PCSX2_EXACT) for a library the port answers itself: the
     // EE cycle it ends, started at `startEe` (cd.cpp).
     uint64_t pcsx2DriveRead(CdState &cd, uint64_t startEe, uint32_t lbn, uint32_t n, uint32_t spin = 0);
+    // (29/12, bench: PS2X_CD_MODULE_TIMED) the IOP loader's read of a module from the disc: its end (EE cycles), nowEe when off
+    class Libraries;
+    uint64_t cdModuleReadEnd(Libraries &l, uint64_t nowEe, const std::string &path);
     class Libraries;
     // (27/12, bench) Sofdec's preparation of a film as PCSX2 shows it (cd.cpp): whether it is on (PS2X_SOFDEC_PREP=1), and
     // the EE cycle a film started now at `lbn` is ready (its input buffer read through PCSX2's drive, then its decoder).

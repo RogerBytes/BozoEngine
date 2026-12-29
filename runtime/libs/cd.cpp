@@ -953,13 +953,13 @@ namespace bozo::libs
         // the port's instant search skipped (its boot 4 fields ahead of PCSX2's, the THX film's end a field early). The
         // caller blocked until the sector is read: the directory's sector holding the name, through PCSX2's drive (its
         // position moved there), started as the drive starts a read (PS2X_CD_IOP_MOMENT).
-        void searchDriveTime(Libraries &l, Guest &g, const std::string &name, const std::string &leaf, uint32_t layer)
+        // the IOP's directory read for `name` (cdvdman's search): its end in EE cycles from nowEe through PCSX2's drive,
+        // nowEe when its sectors are kept (cdvdman's cache) or the name is not on the disc
+        uint64_t directoryReadEnd(Libraries &l, uint64_t now, const std::string &name)
         {
-            static const bool on = [] { const char *e = std::getenv("PS2X_CD_SEARCH_TIMED"); return e && *e == '1'; }();
             CdState &cd = l.cd;
-            if (!on || !cd.driveTime || layer)
-                return;
             const auto slash = name.find_last_of("/\\");
+            const std::string leaf = slash == std::string::npos ? name : name.substr(slash + 1);
             const std::string parent = slash == std::string::npos ? std::string() : name.substr(0, slash);
             uint32_t dir = 0, size = 0;
             const auto upper = [](std::string v) {
@@ -968,16 +968,16 @@ namespace bozo::libs
                 for (char &c : v) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
                 return v;
             };
-            if (parent.empty() || parent == "\\" || parent == "/" || parent.find_first_not_of("\\/") == std::string::npos)
+            if (parent.empty() || parent.find_first_not_of("\\/") == std::string::npos)
             {
                 uint8_t pvd[kSectorBytes];
                 if (!discRead(l, 16, 1, pvd))
-                    return;
+                    return now;
                 dir = uint32_t(pvd[158]) | uint32_t(pvd[159]) << 8 | uint32_t(pvd[160]) << 16 | uint32_t(pvd[161]) << 24;
                 size = uint32_t(pvd[166]) | uint32_t(pvd[167]) << 8 | uint32_t(pvd[168]) << 16 | uint32_t(pvd[169]) << 24;
             }
             else if (!cd.disc.findFile(parent, dir, size, 0))
-                return;
+                return now;
             const uint32_t count = std::min<uint32_t>((size + kSectorBytes - 1) / kSectorBytes, 64u);
             uint32_t at = dir;
             const std::string want = upper(leaf);
@@ -985,7 +985,7 @@ namespace bozo::libs
             {
                 uint8_t sec[kSectorBytes];
                 if (!discRead(l, dir + i, 1, sec))
-                    return;
+                    return now;
                 bool hit = false;
                 for (uint32_t o = 0; o + 33 < kSectorBytes && sec[o];)
                 {
@@ -1013,18 +1013,27 @@ namespace bozo::libs
             while (first <= at && std::find(kept.begin(), kept.end(), first) != kept.end())
                 ++first;
             if (first > at)
-                return;
+                return now;
             for (uint32_t k = first; k <= at; ++k)
                 kept.push_back(k);
-            const uint64_t now = l.now(g);
+            // (A713: PCSX2's cdvdman reads at spindle 0x83, as the game's reads: spin 1)
             const uint64_t moment = cdDriveStartEe(l, now, first);
-            const uint64_t end = pcsx2DriveRead(cd, moment ? moment : now + 54000ull * 8, first, at - first + 1, 0);
+            const uint64_t end = pcsx2DriveRead(cd, moment ? moment : now + 54000ull * 8, first, at - first + 1, 1);
             static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
             if (ev)
-                std::fprintf(stderr, "[bench] event cdsearch %s directory sectors to %u frame %llu fields %.2f\n", name.c_str(), at,
+                std::fprintf(stderr, "[bench] event cdsearch %s directory sectors %u-%u frame %llu fields %.2f\n", name.c_str(), first, at,
                              static_cast<unsigned long long>(bozo::g_benchFrame),
                              l.dispatcher() && l.dispatcher()->kernel().field()
                                  ? static_cast<double>(end - now) / static_cast<double>(l.dispatcher()->kernel().field()) : 0.0);
+            return end;
+        }
+        void searchDriveTime(Libraries &l, Guest &g, const std::string &name, const std::string &, uint32_t layer)
+        {
+            static const bool on = [] { const char *e = std::getenv("PS2X_CD_SEARCH_TIMED"); return e && *e == '1'; }();
+            if (!on || !l.cd.driveTime || layer)
+                return;
+            const uint64_t now = l.now(g);
+            const uint64_t end = directoryReadEnd(l, now, name);
             if (end > now)
                 blockForCycles(l, g, end - now, 1); // the search's own answer (found) when the thread resumes
         }
@@ -1262,6 +1271,44 @@ namespace bozo::libs
     namespace
     {
         uint64_t g_sofdecGridIop = 0; // a block's start (IOP cycles); 0 until the driver's output starts
+    }
+
+    // (29/12, bench: PS2X_CD_MODULE_TIMED=1, with PS2X_CD_SEARCH_TIMED) a module the game loads from the disc
+    // (sceSifLoadModule "cdrom0:\\..."): the IOP's loader finds it (cdvdman's directory read) and reads it in 8-sector
+    // pieces, the next asked 15,625 IOP cycles after the one before ends (PCSX2, partie12 vsync 146-147: CRI_ADXI's
+    // 1767976-1768005 in 8, 8, 8, 8, 5); the port starts its modules natively, so its drive never moved there and its
+    // next read seeked from elsewhere (A713: the search of FLISTD.TXT a short seek in the port, 5 fields in PCSX2).
+    // The loader's end in EE cycles, nowEe when off or not a disc file
+    uint64_t cdModuleReadEnd(Libraries &l, uint64_t nowEe, const std::string &path)
+    {
+        static const bool on = [] { const char *e = std::getenv("PS2X_CD_MODULE_TIMED"); return e && *e == '1'; }();
+        if (!on || !l.cd.driveTime)
+            return nowEe;
+        std::string lower = path.substr(0, std::min<size_t>(7, path.size()));
+        for (char &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (lower != "cdrom0:")
+            return nowEe;
+        const std::string name = path.substr(7);
+        uint32_t lbn = 0, bytes = 0;
+        uint8_t pvd[kSectorBytes];
+        if (!discRead(l, 16, 1, pvd) || !l.cd.disc.findFile(name, lbn, bytes, 0))
+            return nowEe;
+        uint64_t at = directoryReadEnd(l, nowEe, name);
+        const uint32_t sectors = (bytes + kSectorBytes - 1) / kSectorBytes;
+        for (uint32_t done = 0; done < sectors;)
+        {
+            const uint32_t piece = std::min<uint32_t>(8u, sectors - done);
+            if (done)
+                at += 15625ull * 8;
+            at = pcsx2DriveRead(l.cd, at, lbn + done, piece, 1);
+            done += piece;
+        }
+        static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+        if (ev)
+            std::fprintf(stderr, "[bench] event cdmodule %s sectors %u-%u frame %llu ee %llu end %llu\n", path.c_str(), lbn, lbn + sectors - 1,
+                         static_cast<unsigned long long>(bozo::g_benchFrame), static_cast<unsigned long long>(nowEe),
+                         static_cast<unsigned long long>(at));
+        return at;
     }
 
     uint64_t sofdecGridIop() { return g_sofdecGridIop; }
