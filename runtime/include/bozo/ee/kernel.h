@@ -341,6 +341,8 @@ namespace bozo::ee
         // ---- The vblank ----
         uint32_t vblankCount() const { return vblankCount_; }
         uint64_t nextVblankStart() const { return nextStart_; }
+        // (29/12, bench) called at each vblank's start, before its handlers run (the host's PS2X_WATCH_AT_VBLANK)
+        static inline void (*benchVblankHook)(uint64_t vblank) = nullptr;
         uint64_t nextVblankEnd() const { return nextEnd_; }
         uint64_t field() const { return fieldCycles_; } // a field's length in EE cycles
         // A horizontal blank's length in EE cycles, from the field rate the game set (525 lines NTSC, 625 PAL).

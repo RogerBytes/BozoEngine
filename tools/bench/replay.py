@@ -4467,7 +4467,8 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     frames = int(getattr(args, 'until', 0) or 0) or len(ref)
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames + 200), '--name',
                f'follow-{args.name}{tag}', '--pad-script', script_path, '--game', game['path'],
-               '--watch', f'{frame_word:x},{scene_word:x}', '--env', f'PS2X_PAD_CLOCK={frame_word:x}']
+               '--watch', f'{frame_word:x},{scene_word:x}', '--env', f'PS2X_PAD_CLOCK={frame_word:x}',
+               '--env', 'PS2X_WATCH_AT_VBLANK=1']
     if not GAME_RAND:
         command.append('--native-rand')
     if getattr(args, 'skips', None):
@@ -4510,7 +4511,10 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                 out_.append([c, sc, 1])
         return out_
     a = runs(ref[:frames])
-    pat = re.compile(r'\[bench\] frame (\d+) watch 0x([0-9a-f]+)=0x([0-9a-f]+) 0x([0-9a-f]+)=0x([0-9a-f]+)')
+    # (29/12, A755: a port frame of a load spans several fields, the counter 2 -> 12 in one) the port's values at each
+    # vblank's start (PS2X_WATCH_AT_VBLANK: once the field before ran), beside PCSX2's at each vsync; the port's frame
+    # each vblank came in kept for the tracing's windows
+    pat = re.compile(r'\[bench\] vblank \d+ frame (\d+) watch 0x([0-9a-f]+)=0x([0-9a-f]+) 0x([0-9a-f]+)=0x([0-9a-f]+)')
     port, port_frames, done_i, v, p_, difference, pos, rest = [], [], 0, 0, 0, None, 0, ''
     boot_lengths = []
     log = os.path.join(run, 'port.log')

@@ -1033,6 +1033,8 @@ namespace bozo::ee
         }
         ++vblankCount_;
         ++vblanksThisFrame_;
+        if (benchVblankHook)
+            benchVblankHook(vblankCount_);
         if (held_)
         {
             // A held vblank (PS2X_FIELD_PER_FRAME), now: the next one on its own schedule, its end a vblank's length later.

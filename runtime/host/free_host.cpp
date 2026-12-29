@@ -303,6 +303,44 @@ namespace bozo::host
             }
             libs_.pad.input = &padScript_;
         }
+        // (29/12, bench: PS2X_WATCH_AT_VBLANK=1 with PS2X_WATCH) the watched words at each vblank's start, before its
+        // handlers ("[bench] vblank N frame F watch 0xA=0xV ..."): the port's fields beside PCSX2's vsyncs, a port frame
+        // of a load spanning several (A755: the game's counter 2 -> 12 in the port's frame 3)
+        if (const char *e = std::getenv("PS2X_WATCH_AT_VBLANK"); e && *e == '1')
+        {
+            static FreeHost *self = nullptr;
+            self = this;
+            ee::Kernel::benchVblankHook = [](uint64_t vblank) {
+                static const std::vector<uint32_t> at = [] {
+                    std::vector<uint32_t> v;
+                    if (const char *w = std::getenv("PS2X_WATCH"))
+                        for (const char *p = w; *p;)
+                        {
+                            char *end = nullptr;
+                            const unsigned long a = std::strtoul(p, &end, 16);
+                            if (end == p)
+                                break;
+                            v.push_back(static_cast<uint32_t>(a) & 0x1FFFFFCu);
+                            p = *end == ',' ? end + 1 : end;
+                        }
+                    return v;
+                }();
+                if (!self || !self->d_)
+                    return;
+                const uint8_t *ram = self->d_->runtime().memory.ram();
+                std::string line = "[bench] vblank " + std::to_string(vblank) + " frame " +
+                                   std::to_string(self->stats_.frames) + " watch";
+                char buf[40];
+                for (uint32_t a : at)
+                {
+                    uint32_t val = 0;
+                    std::memcpy(&val, ram + a, 4);
+                    std::snprintf(buf, sizeof buf, " 0x%x=0x%x", a, val);
+                    line += buf;
+                }
+                std::fprintf(stderr, "%s\n", line.c_str());
+            };
+        }
         if (const char *clock = std::getenv("PS2X_PAD_CLOCK"); clock && *clock)
         {
             libs_.pad.clockOn = true;
