@@ -364,6 +364,28 @@ int main()
     pixel("a Z past the range wraps", 24, {255, 0, 0});
     pixel("a Z past the range clamps with depthClamp", 8, {0, 255, 0});
 
+    // depthClamp on a wall that runs past the camera: two corners behind it (w -1, the others' 2), Z 1000 / w. The wall
+    // is nearer than the quad at Z 900 all over its near part (past the range from w 1), up to the picture's edge.
+    renderer.beginFrame(screenDepth);
+    {
+        Material m = flat;
+        m.depthTest = m.depthWrite = true;
+        quad(m, 0x80000080, 0, 16, 900.0f);
+        m.depthClamp = true;
+        const float matrix[16] = {24, 0, 0, -3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1000, 2};
+        const float at[6][2] = {{0, -100}, {1, -100}, {0, 100}, {1, -100}, {1, 100}, {0, 100}};
+        Vertex wall[6];
+        for (int i = 0; i < 6; ++i)
+        {
+            wall[i].x = at[i][0];
+            wall[i].y = at[i][1];
+            wall[i].rgba = 0x80008000;
+        }
+        renderer.draw(m, matrix, wall, 6);
+    }
+    present();
+    pixel("depthClamp: a wall running past the camera keeps its near part in front", 8, {0, 255, 0});
+
     // The stencil: a volume counted up and down marks where the counts differ; a draw then lands only there.
     renderer.beginFrame(screen);
     quad(flat, 0x80000000);
