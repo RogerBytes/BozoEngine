@@ -12,6 +12,9 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace bozo::libs
 {
@@ -286,10 +289,42 @@ namespace bozo::libs
             pt.commandFrame = l.framesEnded;
         }
 
+        // (29/12, bench: PS2X_PAD_RPC_TIMES="scePadInit:C,scePadPortOpen:C,...", A787) on the console these calls send
+        // their requests to the IOP's padman (sceSifCallRpc, waiting for its answer): PCSX2's boot, its ten requests
+        // between two of the game's steps, 2.7 M EE cycles, none here. Each call's wait, measured by the bench on the
+        // reference (the request's SIF1 packet to its answer's SIF0 transfer, paired with the port's own calls): the
+        // calling thread blocked that long, others running, as on the console
+        void padRpcTime(Libraries &l, Guest &g, const char *name, int32_t result)
+        {
+            static const std::vector<std::pair<std::string, uint64_t>> times = [] {
+                std::vector<std::pair<std::string, uint64_t>> v;
+                const char *e = std::getenv("PS2X_PAD_RPC_TIMES");
+                std::string s = e ? e : "";
+                size_t at = 0;
+                while (at < s.size())
+                {
+                    const size_t comma = s.find(',', at), end = comma == std::string::npos ? s.size() : comma;
+                    const std::string item = s.substr(at, end - at);
+                    const size_t colon = item.find(':');
+                    if (colon != std::string::npos)
+                        v.emplace_back(item.substr(0, colon), std::strtoull(item.c_str() + colon + 1, nullptr, 10));
+                    at = end + 1;
+                }
+                return v;
+            }();
+            for (const auto &[n, cycles] : times)
+                if (n == name && cycles)
+                {
+                    blockForCycles(l, g, cycles, result);
+                    return;
+                }
+        }
+
         void init(Libraries &l, Guest &g)
         {
             l.pad.initialized = true;
             g.ret(1);
+            padRpcTime(l, g, "scePadInit", 1);
         }
 
         void copyName(Guest &g, const char *const *names, uint32_t count)
@@ -365,6 +400,7 @@ namespace bozo::libs
                 pt->modeFrame = -1;
             }
             g.ret(1);
+            padRpcTime(l, g, "scePadPortOpen", 1);
         }
 
         void portClose(Libraries &l, Guest &g)

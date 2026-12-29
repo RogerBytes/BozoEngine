@@ -1147,6 +1147,71 @@ def port_module_sectors(runs_dir):
     return {}
 
 
+def port_pad_calls(runs_dir):
+    """(29/12, A787) the port's native libpad calls of its boot (its newest timing pass's "event padcall" lines): the
+    calls that send a request to padman on the console, in order."""
+    logs = sorted(glob.glob(os.path.join(runs_dir, '*-timing', 'port.log')), key=os.path.getmtime, reverse=True)
+    for log in logs[:3]:
+        calls = []
+        for l in open(log, errors='replace'):
+            m = re.search(r'event padcall (scePadInit|scePadPortOpen) ee', l)
+            if m:
+                calls.append(m.group(1))
+            elif calls and 'event padcall' in l:
+                break  # the boot's sequence ends at the first other call
+        if calls:
+            return calls
+    return []
+
+
+def measure_pad_rpc(path, calls):
+    """(29/12, A787) padman's requests in PCSX2's event log (the SIF1 packets 8000000a to a client bound to
+    0x80000100 or 0x80000101, in the boot's first 600 vsyncs), each one's wait (its packet to the next SIF0 transfer,
+    EE cycles), paired with the port's calls from the last back (the first call keeps the requests left over: libpad's
+    init sends more than one); each function's total wait, median over its calls. None when nothing to pair."""
+    import statistics
+    if not calls:
+        return None
+    binds, reqs, sif0 = {}, [], []
+    try:
+        for l in open(path, errors='replace'):
+            f_ = re.match(r'frame (\d+) ', l)
+            if f_ and int(f_.group(1)) > 600:
+                break
+            if ' dma sif0 ' in l:
+                m = re.search(r' cyc (\d+)', l)
+                if m:
+                    sif0.append(int(m.group(1)))
+                continue
+            if ' dma-out sif1 ' not in l:
+                continue
+            m = re.search(r' words((?: [0-9a-f]{8})+)', l)
+            c = re.search(r' cyc (\d+)', l)
+            w = [int(x, 16) for x in m.group(1).split()] if m else []
+            if len(w) < 13:
+                continue
+            if w[6] == 0x80000009:
+                binds[w[11]] = w[12]
+            elif w[6] == 0x8000000A and c and binds.get(w[11]) in (0x80000100, 0x80000101):
+                reqs.append(int(c.group(1)))
+    except OSError:
+        return None
+    waits = []
+    for t in reqs:
+        nxt = next((x for x in sif0 if x > t), None)
+        if nxt is None:
+            return None
+        waits.append(nxt - t)
+    if len(waits) < len(calls):
+        return None
+    extra = len(waits) - len(calls)
+    per = {}
+    for i, name in enumerate(calls):
+        part = waits[:extra + 1] if i == 0 else [waits[extra + i]]
+        per.setdefault(name, []).append(sum(part))
+    return {k: int(statistics.median(v)) for k, v in per.items()}
+
+
 def measure_loader_gap(path, piece, files=None):
     """(29/12, A776) the IOP's module loader in PCSX2's event log (its first 400 reads): within a file read in pieces
     of PS2X_CD_MODULE_PIECE sectors, each next piece's command less the piece before's end ("cdreaddone"), in IOP
@@ -1345,6 +1410,10 @@ def iop_timing_env(args, game, lines):
                               port_module_sectors(game['runs'])) if refs_ else None
     if gap_:
         values['PS2X_CD_MODULE_GAP'] = str(gap_)
+    # (29/12, A787) libpad's waits for padman, measured on the newest reference, paired with the port's calls
+    pad_ = measure_pad_rpc(refs_[0], port_pad_calls(game['runs'])) if refs_ else None
+    if pad_:
+        values['PS2X_PAD_RPC_TIMES'] = ','.join(f'{k}:{v}' for k, v in sorted(pad_.items()))
     refs = sorted(glob.glob(os.path.join(game['runs'], 'reference', '*', '*', 'pcsx2_events.txt')),
                   key=os.path.getmtime, reverse=True)
     table = measure_module_start(refs[0], int(values.get('PS2X_CD_MODULE_PIECE', 0) or 0),
@@ -5495,7 +5564,8 @@ def reduce_events(ev_path, lines):
     try:
         with open(ev_path, errors='replace') as src, open(ev_path + '.part', 'w', encoding='utf-8') as dst:
             for l in src:
-                if keep.match(l) or (' dma-out sif1 ' in l and ' 8000000a ' in l):
+                # (29/12, A787) the RPC binds (80000009) and the SIF0 answers too: padman's requests timed
+                if keep.match(l) or (' dma-out sif1 ' in l and (' 8000000a ' in l or ' 80000009 ' in l)) or ' dma sif0 ' in l:
                     dst.write(l)
         os.replace(ev_path + '.part', ev_path)
         open(ev_path + '.reduced', 'w').close()
@@ -5520,7 +5590,7 @@ def pcsx2_reference(args, game, lines, window=None):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks'  # (29/12) watched words, PCSX2's states and pictures
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc'  # (29/12) watched words, PCSX2's states and pictures
     done = os.path.join(out, 'done.txt')
     until = int(getattr(args, 'until', 0) or 0) or len(frames)
     reference_out = out
