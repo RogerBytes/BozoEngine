@@ -4764,10 +4764,21 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             done_i = state['j']
         return None
 
+    # (29/12, A783: the port hung at its boot, 10 minutes before it was seen by hand) a port whose log stays still for
+    # 120 s is stopped and the pass said HUNG (not valid)
+    log_path, last_size, still_since = os.path.join(run, 'port.log'), -1, time.monotonic()
     while proc.poll() is None and difference is None:
         time.sleep(2)
         take()
         difference = compare(False)
+        size_ = os.path.getsize(log_path) if os.path.isfile(log_path) else 0
+        if size_ != last_size:
+            last_size, still_since = size_, time.monotonic()
+        elif time.monotonic() - still_since > 120:
+            open(os.path.join(run, 'stop'), 'w').close()
+            lines.append(f'NOT VALID: the port HUNG (its log still for 120 s at {size_} bytes: {log_path})')
+            args._follow_invalid = True
+            break
         if difference:
             open(os.path.join(run, 'stop'), 'w').close()
     proc.wait()
