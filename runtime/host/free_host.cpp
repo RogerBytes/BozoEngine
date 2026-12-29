@@ -230,7 +230,7 @@ namespace bozo::host
                 "PS2X_CD_TIMED",         "PS2X_CD_PCSX2_EXACT",  "PS2X_PAD_PCSX2",        "PS2X_PS2_IDS",
                 "PS2X_SOFDEC_PREP",      "PS2X_SYNCV_AT_VBLANK", "PS2X_CD_IOP_MOMENT",    "PS2X_CD_SEARCH_TIMED",
                 "PS2X_CD_MODULE_TIMED",  "PS2X_IOP_RPC_TIMED",   "PS2X_LIBSD_DMA_TIMED",  "PS2X_SYNCV_INSTALL_PENDING", "PS2X_EE_DI",
-                "PS2X_FIELD_UNSET_60",   "PS2X_FIELD_RATE_KEEP"};
+                "PS2X_FIELD_UNSET_60",   "PS2X_FIELD_RATE_KEEP",   "PS2X_NO_FRAME_PAD"};
             for (const char *rule : kRules)
             {
                 if (std::getenv(rule))
@@ -1131,7 +1131,15 @@ namespace bozo::host
                 std::fprintf(stderr, "[bench] frame %llu cycles %llu\n", static_cast<unsigned long long>(frame + 1),
                              static_cast<unsigned long long>(d_->now(ctx) - lastFrameCycle_));
         }
-        if (ctx && d_->currentDepth() == 0 && opt_.framePeriodCycles && d_->now(ctx)-lastFrameCycle_ < opt_.framePeriodCycles)
+        // (29/12, bench: PS2X_NO_FRAME_PAD=1, in PS2X_PCSX2_LIKE; A828) no frame filled up to a field: the console has no
+        // such fill, its game waits for its vblank itself. Filled, the EE's clock leapt over the vblank (SC3's frame 2:
+        // 91 cycles filled to 4.92 M), taken at the leap's end, 2.8 M cycles late: the game's vblank handler once less
+        // in vsync 148 (its counter 1, PCSX2's 2)
+        static const bool noPad = [] {
+            const char *e = std::getenv("PS2X_NO_FRAME_PAD");
+            return e && *e == '1';
+        }();
+        if (!noPad && ctx && d_->currentDepth() == 0 && opt_.framePeriodCycles && d_->now(ctx)-lastFrameCycle_ < opt_.framePeriodCycles)
             port::accountCycles(&d_->runtime(),ctx,opt_.framePeriodCycles-(d_->now(ctx)-lastFrameCycle_));
         if (opt_.hostTimeClock && opt_.realTime && !lockstep_.load(std::memory_order_relaxed) && ctx && d_->currentDepth() == 0)
         {
