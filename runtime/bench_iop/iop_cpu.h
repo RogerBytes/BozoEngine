@@ -4,6 +4,7 @@
 // documentation; the bench checks its timing against PCSX2's events. Its memory and devices are the host's (Bus).
 #pragma once
 #include <cstdint>
+#include <cstdio>
 
 namespace bozo::bench_iop
 {
@@ -38,6 +39,7 @@ namespace bozo::bench_iop
         uint32_t pc = 0;
         uint32_t cop0[32] = {};
         uint64_t cycle = 0; // cycles since the reset
+        FILE *faultLog = stderr; // where unexpected exceptions are logged (nullptr: not logged)
 
         // COP0 registers' numbers
         static constexpr uint32_t kBadVaddr = 8, kSr = 12, kCause = 13, kEpc = 14, kPrid = 15;
@@ -73,5 +75,6 @@ namespace bozo::bench_iop
         // The R3000A's load delay: a load's value reaches its register after the next instruction
         uint32_t loadReg_ = 0, loadValue_ = 0;
         uint32_t pendingReg_ = 0, pendingValue_ = 0;
+        unsigned faultsLogged_ = 0;
     };
 }

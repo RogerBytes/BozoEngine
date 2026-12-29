@@ -7,7 +7,7 @@
 
 namespace bozo::bench_iop
 {
-    Devices::Devices(MemoryBus &bus) : bus_(bus)
+    Devices::Devices(MemoryBus &bus) : dma(bus, [this] { raise(kDma); }), bus_(bus)
     {
         bus.deviceRead = [this](uint32_t a, uint32_t bytes, uint32_t &v) { return read(a, bytes, v); };
         bus.deviceWrite = [this](uint32_t a, uint32_t bytes, uint32_t v) { return write(a, bytes, v); };
@@ -125,6 +125,8 @@ namespace bozo::bench_iop
     bool Devices::read(uint32_t a, uint32_t bytes, uint32_t &v)
     {
         (void)bytes;
+        if (dma.read(a, v))
+            return true;
         if (counterRead(a, v))
             return true;
         switch (a)
@@ -162,6 +164,8 @@ namespace bozo::bench_iop
     bool Devices::write(uint32_t a, uint32_t bytes, uint32_t v)
     {
         (void)bytes;
+        if (dma.write(a, v))
+            return true;
         if (counterWrite(a, v))
             return true;
         switch (a)

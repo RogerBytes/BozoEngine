@@ -51,6 +51,14 @@ namespace bozo::bench_iop
         }
         cop0[kCause] = cause;
         cop0[kEpc] = epc;
+        // an exception the IOP's kernel does not expect in normal running (not an interrupt or a system call): the
+        // first ones logged with where they happened
+        if (code != kInterrupt && code != kSyscall && faultLog && faultsLogged_ < 8)
+        {
+            ++faultsLogged_;
+            std::fprintf(faultLog, "[bench-iop] exception %u at pc 0x%08x (bad address 0x%08x, cycle %llu, ra 0x%08x)\n",
+                         static_cast<unsigned>(code), currentPc_, badAddress, static_cast<unsigned long long>(cycle), gpr[31]);
+        }
         if (code == kAddressLoad || code == kAddressStore)
             cop0[kBadVaddr] = badAddress;
         // SR: the interrupt-enable/mode stack pushed (KUc/IEc -> KUp/IEp -> KUo/IEo), current kernel, disabled
@@ -70,7 +78,10 @@ namespace bozo::bench_iop
             cop0[kCause] &= ~0x400u;
         if ((cop0[kSr] & 1u) && (cop0[kSr] & cop0[kCause] & 0x700u))
         {
+            // the instruction not yet run may be a branch's delay slot: EPC is then the branch (BD set), which the
+            // return runs again, or the delay slot would run with the branch's target lost
             currentPc_ = pc;
+            inDelaySlot_ = branchTaken_;
             raise(kInterrupt);
             // the load in flight completes
             if (loadReg_)

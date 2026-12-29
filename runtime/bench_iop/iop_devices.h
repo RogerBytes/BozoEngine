@@ -5,6 +5,7 @@
 // as plain storage and logged once (the boot shows which one it waits on).
 #pragma once
 #include "iop_bus.h"
+#include "iop_dma.h"
 
 #include <array>
 #include <cstdint>
@@ -51,6 +52,8 @@ namespace bozo::bench_iop
         // The SIF registers' EE side (the host sets what the EE writes)
         uint32_t msflg = 0, mscom = 0;
         uint32_t smflg = 0, smcom = 0, sifCtrl = 0;
+        // The DMA controller (its interrupts on line 3)
+        Dma dma;
         FILE *log = stderr;
 
       private:
