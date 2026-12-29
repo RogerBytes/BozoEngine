@@ -830,6 +830,33 @@ void main()
             }
             return true;
         }
+        // The target changes size (the render scale, the window): what was made for the old one is freed. Kept, a 1080p
+        // window's images at render scale 4 (7680 x 4320 each) stayed for the rest of the run, over 1 GB in VP2. The
+        // auxiliary images of a size of their own (a shadow's 512 x 512) keep their contents.
+        void dropSizedImages(int width, int height)
+        {
+            const gl::Api &g = gl::api();
+            for (auto &t : auxiliary)
+            {
+                for (const auto &spare : t.spares) { g.DeleteTextures(1, &spare.colour); g.DeleteRenderbuffers(1, &spare.depth); }
+                t.spares.clear();
+                if (!t.colour || t.width != width || t.height != height)
+                    continue;
+                g.DeleteTextures(1, &t.colour);
+                g.DeleteRenderbuffers(1, &t.depth);
+                // The names may come back for other images: what the framebuffer has attached is gone with them.
+                t.colour = t.depth = t.attachedColour = t.attachedDepth = 0;
+                t.width = t.height = 0;
+            }
+            for (gl::GLuint *id : {&targetCopy, &sourceCopy, &blendDestination, &imageDepth})
+            {
+                if (*id != 0)
+                    g.DeleteTextures(1, id);
+                *id = 0;
+            }
+            copyWidth = copyHeight = sourceCopyWidth = sourceCopyHeight = 0;
+            blendDestinationWidth = blendDestinationHeight = imageDepthWidth = imageDepthHeight = 0;
+        }
         int maxAnisotropy = 1; // the GPU's (init)
         // Anti-aliasing (Renderer::antiAliasing): the frame's 3D drawn into msFbo, a multisampled colour and depth-stencil
         // of the target's size, and resolved (blitted) into fbo wherever the frame is read: the copies a material samples,
@@ -854,7 +881,18 @@ void main()
                 return false;
             msSamples = 0;
             if (samples == 0)
+            {
+                // Turned off: its images are the largest of all (eight samples of a 4K target: 530 MB), not kept.
+                if (msFbo != 0)
+                {
+                    g.DeleteFramebuffers(1, &msFbo);
+                    g.DeleteRenderbuffers(1, &msColour);
+                    g.DeleteRenderbuffers(1, &msDepth);
+                }
+                msFbo = msColour = msDepth = 0;
+                msWidth = msHeight = 0;
                 return true;
+            }
             if (msFbo == 0)
             {
                 g.GenFramebuffers(1, &msFbo);
@@ -1679,6 +1717,8 @@ void main()
             const gl::Api &g = gl::api();
             if (targetWidth == width && targetHeight == height)
                 return true;
+            if (targetWidth != 0)
+                dropSizedImages(targetWidth, targetHeight);
             if (fbo == 0)
             {
                 g.GenFramebuffers(1, &fbo);
@@ -2644,8 +2684,18 @@ void main()
         // Keep history stable when the same game frame is presented more than once.
         if (gpu.previousWidth != w || gpu.previousHeight != h) {
             if (gpu.previousColour) g.DeleteTextures(1,&gpu.previousColour);
-            std::vector<uint32_t> black(size_t(w)*h,0);
-            gpu.previousColour=gpu.makeTexture(black.data(),w,h,gl::kClampToEdge);
+            // Black, cleared on the GPU: sent from memory it was 130 MB at 7680 x 4320, and as much kept by the driver.
+            gpu.previousColour=gpu.makeTexture(nullptr,w,h,gl::kClampToEdge);
+            gl::GLuint clearing=0;
+            g.GenFramebuffers(1,&clearing);
+            g.BindFramebuffer(gl::kFramebuffer,clearing);
+            g.FramebufferTexture2D(gl::kFramebuffer,gl::kColorAttachment0,gl::kTexture2D,gpu.previousColour,0);
+            g.Disable(gl::kScissorTest);
+            g.ColorMask(gl::kTrue,gl::kTrue,gl::kTrue,gl::kTrue);
+            g.ClearColor(0,0,0,0);
+            g.Clear(gl::kColorBufferBit);
+            g.BindFramebuffer(gl::kFramebuffer,gpu.presentTo);
+            g.DeleteFramebuffers(1,&clearing);
             gpu.previousWidth=w; gpu.previousHeight=h; gpu.previousSerial=frame->serial;
         } else if (gpu.previousSerial != frame->serial) {
             const bool needsHistory = std::any_of(frame->batches.begin(), frame->batches.end(), [](const Batch &batch) {
