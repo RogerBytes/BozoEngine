@@ -6,6 +6,7 @@
 #include "iop.h"
 
 #include <algorithm>
+#include <x86intrin.h>
 #include <cstdlib>
 
 namespace bozo::bench_iop
@@ -36,6 +37,28 @@ namespace bozo::bench_iop
         // the devices brought along only at their next event (and at each register access: Devices::read/write), as if
         // advanced after every instruction; the EE's calls since the last run may have moved that event
         devices_.nextDue = 0;
+        if (profile)
+        {
+            while (cpu_.cycle < target)
+            {
+                uint64_t t = __rdtsc();
+                devices_.sync(cpu_.cycle);
+                uint64_t u = __rdtsc();
+                ticksIn[0] += u - t;
+                const bool skipped = idleSkip && cpu_.skipIdle(std::min(target, devices_.nextDue) - cpu_.cycle);
+                t = __rdtsc();
+                ticksIn[1] += t - u;
+                if (skipped)
+                    continue;
+                cpu_.step();
+                ticksIn[2] += __rdtsc() - t;
+            }
+            const uint64_t t = __rdtsc();
+            devices_.advance(cpu_.cycle);
+            devices_.nextDue = 0;
+            ticksIn[3] += __rdtsc() - t;
+            return;
+        }
         while (cpu_.cycle < target)
         {
             devices_.sync(cpu_.cycle);

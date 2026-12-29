@@ -109,7 +109,11 @@ namespace bozo::bench_iop
         profile_ = std::getenv("PS2X_BENCH_IOP_PROFILE") != nullptr;
         iop_->spu2().profile = profile_;
         if (profile_)
+        {
             iop_->devices().accessCount = &accessCount_;
+            iop_->devices().profile = true;
+            iop_->profile = true;
+        }
         profileSince_ = std::chrono::steady_clock::now();
         g_link = this;
         // a hook already there (the bench's watched words, PS2X_WATCH_AT_VBLANK) kept, run first
@@ -186,6 +190,17 @@ namespace bozo::bench_iop
             std::fprintf(stderr, "[bench-iop]   instructions run %llu, idle cycles skipped %llu, runs %llu, sync calls %llu\n",
                          static_cast<unsigned long long>(l.iop_->cpu().steps), static_cast<unsigned long long>(l.iop_->cpu().skipped),
                          static_cast<unsigned long long>(l.runs_), static_cast<unsigned long long>(l.iop_->devices().syncs));
+            {
+                Iop &i = *l.iop_;
+                Devices &dv = i.devices();
+                std::fprintf(stderr, "[bench-iop]   TSC millions: syncs %llu (drive %llu, sound %llu, ports %llu, counters %llu), idle skips %llu, instructions %llu, last advances %llu\n",
+                             static_cast<unsigned long long>(i.ticksIn[0] / 1000000), static_cast<unsigned long long>(dv.ticksIn[0] / 1000000),
+                             static_cast<unsigned long long>(dv.ticksIn[1] / 1000000), static_cast<unsigned long long>(dv.ticksIn[2] / 1000000),
+                             static_cast<unsigned long long>(dv.ticksIn[3] / 1000000), static_cast<unsigned long long>(i.ticksIn[1] / 1000000),
+                             static_cast<unsigned long long>(i.ticksIn[2] / 1000000), static_cast<unsigned long long>(i.ticksIn[3] / 1000000));
+                for (auto &t : i.ticksIn) t = 0;
+                for (auto &t : dv.ticksIn) t = 0;
+            }
             l.iop_->cpu().steps = l.iop_->cpu().skipped = 0;
             l.runs_ = 0;
             l.iop_->devices().syncs = 0;

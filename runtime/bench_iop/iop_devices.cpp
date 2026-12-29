@@ -6,6 +6,7 @@
 #include "iop_devices.h"
 
 #include <algorithm>
+#include <x86intrin.h>
 
 namespace bozo::bench_iop
 {
@@ -42,9 +43,26 @@ namespace bozo::bench_iop
     void Devices::advance(uint64_t cycle)
     {
         now_ = cycle;
-        cdvd.advance(cycle);
-        spu2.advance(cycle);
-        sio2.advance(cycle);
+        if (profile)
+        {
+            uint64_t t = __rdtsc();
+            cdvd.advance(cycle);
+            uint64_t u = __rdtsc();
+            ticksIn[0] += u - t;
+            spu2.advance(cycle);
+            t = __rdtsc();
+            ticksIn[1] += t - u;
+            sio2.advance(cycle);
+            u = __rdtsc();
+            ticksIn[2] += u - t;
+        }
+        else
+        {
+            cdvd.advance(cycle);
+            spu2.advance(cycle);
+            sio2.advance(cycle);
+        }
+        const uint64_t countersFrom = profile ? __rdtsc() : 0;
         for (size_t n = 0; n < counters_.size(); ++n)
         {
             Counter &c = counters_[n];
@@ -93,6 +111,8 @@ namespace bozo::bench_iop
                     c.mode &= ~0x400u;
             }
         }
+        if (profile)
+            ticksIn[3] += __rdtsc() - countersFrom;
     }
 
     uint64_t Devices::nextEvent() const

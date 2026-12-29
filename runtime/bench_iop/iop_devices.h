@@ -72,6 +72,8 @@ namespace bozo::bench_iop
         std::map<uint32_t, uint64_t> *accessCount = nullptr; // (bench, profile) register accesses by address
         uint64_t nextDue = 0;
         uint64_t syncs = 0; // (bench, profile) device advances at an event
+        bool profile = false;
+        uint64_t ticksIn[5] = {}; // (bench, profile) TSC ticks in the drive, the sound, the ports, the counters, reads/writes
 
         // The SIF registers' EE side (the host sets what the EE writes)
         uint32_t msflg = 0, mscom = 0;

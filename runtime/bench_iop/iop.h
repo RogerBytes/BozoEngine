@@ -41,6 +41,8 @@ namespace bozo::bench_iop
         // The kernel's idle loop counted at once rather than run turn by turn (Cpu::skipIdle): the same state either
         // way (tests/bench_iop/idle_skip_test). PS2X_BENCH_IOP_NO_IDLE_SKIP=1 turns it off.
         bool idleSkip = std::getenv("PS2X_BENCH_IOP_NO_IDLE_SKIP") == nullptr;
+        bool profile = false;
+        uint64_t ticksIn[4] = {}; // (bench, profile) TSC ticks in: syncs, idle skips, instructions, the run's last advance
 
         // Runs the IOP up to the EE's cycle `eeCycle`.
         void advanceTo(uint64_t eeCycle);
