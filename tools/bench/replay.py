@@ -4408,7 +4408,9 @@ def pcsx2_record(args, game, settings, restore, run, iso, lines):
                    if os.path.isfile(os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')) else ''}, fh, indent=1)
     if probe.APPIMAGE == probe.BENCH_APPIMAGE:
         end_bench_pcsx2()
-    pcsx2 = subprocess.Popen([probe.APPIMAGE, '-fastboot', '--', iso], stdout=open(os.path.join(run, 'pcsx2.log'), 'wb'),
+    # (29/12, partie20: PCSX2 back at its game list once the game was closed, the command waiting on it for ever)
+    # -batch: PCSX2 quits with the game
+    pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=open(os.path.join(run, 'pcsx2.log'), 'wb'),
                              stderr=subprocess.STDOUT)
     try:
         pine = Pine(timeout=60.0)
