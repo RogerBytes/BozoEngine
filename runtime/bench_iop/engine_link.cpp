@@ -17,6 +17,7 @@ namespace bozo::bench_iop
     namespace
     {
         EngineLink *g_link = nullptr; // the kernel's vblank hooks are plain functions
+        void (*g_previousVblank)(uint64_t) = nullptr; // a hook set before the link (kept, run first)
         std::string biosPath_;        // the BIOS image's path (its companions are found beside it)
 
         uint32_t arg(const R5900Context *ctx, int i) { return ctx->r[4 + i].uw[0]; }
@@ -102,6 +103,8 @@ namespace bozo::bench_iop
         else
             std::fprintf(stderr, "[bench-iop] no memory card (PS2X_BENCH_IOP_CARD)\n");
         g_link = this;
+        // a hook already there (the bench's watched words, PS2X_WATCH_AT_VBLANK) kept, run first
+        g_previousVblank = ee::Kernel::benchVblankHook;
         ee::Kernel::benchVblankHook = &EngineLink::vblankStart;
         ee::Kernel::benchVblankEndHook = &EngineLink::vblankEnd;
         schedule(0);
@@ -112,7 +115,7 @@ namespace bozo::bench_iop
         if (g_link == this)
         {
             g_link = nullptr;
-            ee::Kernel::benchVblankHook = nullptr;
+            ee::Kernel::benchVblankHook = g_previousVblank;
             ee::Kernel::benchVblankEndHook = nullptr;
         }
     }
@@ -127,6 +130,8 @@ namespace bozo::bench_iop
 
     void EngineLink::vblankStart(uint64_t vblank)
     {
+        if (g_previousVblank)
+            g_previousVblank(vblank);
         if (!g_link)
             return;
         g_link->iop_->advanceTo(g_link->d_.kernel().lastCycle());
