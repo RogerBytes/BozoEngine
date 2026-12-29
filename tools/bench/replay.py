@@ -1048,6 +1048,7 @@ def measure_iop(path):
     if not sig:
         return None
     read_call = sig.most_common(1)[0][0]
+    all_calls = list(calls)
     calls = [c[0] for c in calls if c[1:] == read_call]
     if len(vs) < 3 or not reads:
         return None
@@ -1087,9 +1088,16 @@ def measure_iop(path):
         if free:
             out['PS2X_CD_IOP_CALL'] = int(statistics.median(free))
     # the loader's pieces: a read starting where the one before ended
+    # (29/12, A730: the game's own long reads, split into 64-sector pieces by its driver, outnumbered the loader's)
+    # only the reads made under one call of another kind than the game's read call, several of them (the module
+    # loader's: one call, a file's pieces)
     ends = {lsn: t for t, lsn in dones}
     pieces, gaps = [], []
+    all_times = [c[0] for c in all_calls]
     for (t0, l0, n0), (t1, l1, n1) in zip(reads, reads[1:]):
+        k0, k1 = bisect.bisect_right(all_times, t0) - 1, bisect.bisect_right(all_times, t1) - 1
+        if k0 < 0 or k0 != k1 or all_calls[k0][1:] == read_call:
+            continue
         if l1 == l0 + n0 and (l1 in ends):
             pieces.append(n0)
             gaps.append((t1 - ends[l1], n0))
