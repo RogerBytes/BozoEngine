@@ -4372,6 +4372,72 @@ def end_bench_pcsx2():
     return True
 
 
+def pcsx2_record(args, game, settings, restore, run, iso, lines):
+    """(29/12, PCSX2 the reference) --pcsx2-record NAME: a recording made in the bench's PCSX2, with the settings the
+    comparisons give it (the console's clock, the card, MTVU off, the disc at a drive's pace, the skip patch, any
+    --pcsx2-set), shown with its sound, the player's pad on its port 1 (SDL's first pad), and PCSX2's own input
+    recording started from power-on (PINE 0x37): games/<game>/records/NAME/pcsx2.p2m2, closed when PCSX2 is closed. The
+    settings used are kept beside it (pcsx2_settings.json)."""
+    import json
+    folder = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.pcsx2_record)
+    os.makedirs(folder, exist_ok=True)
+    target = os.path.join(folder, 'pcsx2.p2m2')
+    if os.path.exists(target):
+        raise SystemExit(f'{target}: already there (another name, or the old one removed first)')
+    settings['SPU2/Output'] = {'OutputMuted': 'false', 'OutputVolume': '100'}
+    pad1 = dict(probe.PAD_SETTINGS['Pad1'])
+    settings['InputSources'] = {'SDL': 'true', 'Keyboard': 'true'}
+    settings['Pad1'] = pad1
+    settings['Pad2'] = {'Type': 'None'}
+    for section in ('SPU2/Output', 'InputSources', 'Pad1', 'Pad2'):
+        for key in settings[section]:
+            restore.setdefault(section, {}).setdefault(key, probe.get_ini(probe.INI, section, key))
+    probe.set_ini(probe.INI, settings)
+    with open(os.path.join(folder, 'pcsx2_settings.json'), 'w', encoding='utf-8') as fh:
+        json.dump({'settings': settings, 'pcsx2': open(os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')).read().strip()
+                   if os.path.isfile(os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')) else ''}, fh, indent=1)
+    if probe.APPIMAGE == probe.BENCH_APPIMAGE:
+        end_bench_pcsx2()
+    pcsx2 = subprocess.Popen([probe.APPIMAGE, '-fastboot', '--', iso], stdout=open(os.path.join(run, 'pcsx2.log'), 'wb'),
+                             stderr=subprocess.STDOUT)
+    try:
+        pine = Pine(timeout=60.0)
+        deadline = time.monotonic() + 120
+        while True:
+            try:
+                pine.record_new(target)
+                break
+            except RuntimeError:
+                if time.monotonic() > deadline or pcsx2.poll() is not None:
+                    raise SystemExit('PCSX2\'s input recording not started (its VM never answered)')
+                time.sleep(0.5)
+        print(f'recording into {target}: play, then close PCSX2 to end it', flush=True)
+        lines.append(f'recording: {target} (PCSX2\'s input recording from power-on, the bench\'s settings)')
+        try:
+            # --pcsx2-record-seconds S (the bench's own check of this command): PCSX2 closed by itself after S seconds
+            pcsx2.wait(getattr(args, 'pcsx2_record_seconds', None) or None)
+        except subprocess.TimeoutExpired:
+            pine.record_stop()
+    finally:
+        if pcsx2.poll() is None:
+            pcsx2.terminate()
+        if probe.APPIMAGE == probe.BENCH_APPIMAGE:
+            end_bench_pcsx2()
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and subprocess.run(['pgrep', '-f', '-i', 'pcsx2'], capture_output=True).returncode == 0:
+            time.sleep(0.5)
+        time.sleep(1)
+        probe.set_ini(probe.INI, {sec: {k: v for k, v in kv.items() if v is not None} for sec, kv in restore.items()})
+        for sec, kv in restore.items():
+            for k, v in kv.items():
+                if v is None:
+                    probe.unset_ini(probe.INI, sec, k)
+    size = os.path.getsize(target) if os.path.isfile(target) else 0
+    lines.append(f'recording done: {target} ({size} bytes)')
+    print(lines[-1], flush=True)
+    return run, {}, []
+
+
 def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, random_at=None, cursors=None,
                  random_anchor=None, random_draw=None, random_frames=None, clocks=None, match_words=None,
                  counters=None, pad_word=None, pad_trace=None, checks=None, menu_refs=None):
@@ -4473,6 +4539,8 @@ def pcsx2_replay(args, game, presses, anchors, shots, lines, gates, port_shots, 
         for instruction, register, function, what in seeds:
             lines.append(f'the recording\'s seed given to PCSX2: {register} = 0x{seed_values[function]:x} at 0x{instruction:x} '
                          f'({what or "seed"}; the port\'s at its boot, seed.txt)')
+    if getattr(args, 'pcsx2_record', None):
+        return pcsx2_record(args, game, settings, restore, run, iso, lines)
     environment = dict(os.environ)
     environment.update(probe.PAD_ENVIRONMENT)
     environment['SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT'] = (f'0x{vpad.KIND_VENDOR:04x}/0x{vpad.KIND_PRODUCT:04x},'
@@ -7954,6 +8022,12 @@ def main():
     _stall_watchdog()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('name', help='the record (games/<game>/records/NAME, made by port.py --record NAME)')
+    parser.add_argument('--pcsx2-record', action='store_true',
+                        help="(29/12, PCSX2 the reference) record NAME in the bench's PCSX2 instead: shown with its "
+                             "sound, the comparisons' settings, its own input recording from power-on into "
+                             "games/<game>/records/NAME/pcsx2.p2m2, ended when PCSX2 is closed")
+    parser.add_argument('--pcsx2-record-seconds', type=float,
+                        help='with --pcsx2-record: PCSX2 closed after this many seconds (a check of the command)')
     parser.add_argument('--visible', action='store_true', help='the windows shown')
     parser.add_argument('--follow-all', action='store_true',
                         help="the random state given to PCSX2 at every frame from the first press given it to the end "
@@ -8395,6 +8469,15 @@ def main():
             args.until = c_frame + 2
     args.resync_frames, args.resync_dir = [], ''
     game = bench_game.load(args.game)
+    if getattr(args, 'pcsx2_record', False):
+        # (29/12) a recording made in PCSX2: nothing of the port run, the comparisons' PCSX2 settings only
+        state_txt = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+        args.skips, args.seeds = load_skips(state_txt), []
+        args.pcsx2_record = args.name
+        rec_lines = []
+        pcsx2_replay(args, game, [], [], [], rec_lines, {}, '')
+        print('\n'.join(rec_lines), flush=True)
+        return
     _iop_lines = []
     iop_timing_env(args, game, _iop_lines)  # (29/12) the IOP rules' measured values (never set by hand)
     args._iop_lines = _iop_lines
