@@ -543,6 +543,10 @@ def current_build(game, game_dir, quiet=False):
     sources = (game.get('build') or {}).get('sources') or []
     if not sources:
         return
+    # (29/12, the queue's port runs in parallel) one check and build at a time: the others wait for it
+    import fcntl
+    lock = open(os.path.join(HERE, 'queue', '.build.lock'), 'w')
+    fcntl.flock(lock, fcntl.LOCK_EX)
     def behind():
         built = {}
         path = os.path.join(game_dir, 'built_from.ini')

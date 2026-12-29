@@ -23,6 +23,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 QUEUE = os.path.join(HERE, 'queue')
 STALL_MINUTES = 25  # (24/12) a request silent that long is stopped (the lockstep's own wait is 15 minutes)
+PARALLEL = 2  # (29/12) the port's own runs at a time (port.py); everything else alone
 ALLOWED = {'port.py', 'replay.py', 'build.py', 'discover.py', 'probe.py', 'capture_test.py', 'exact_test.py', 'retime.py'}
 POLL = 1.0
 
@@ -194,19 +195,46 @@ def main():
             os.remove(os.path.join(QUEUE, f))
     say(f'waiting for requests in {QUEUE} (Ctrl+C to stop)')
     status = {'idle': None, 'written': 0}
+    # (29/12, the tests in parallel) the port's own runs (port.py: no PCSX2, no build of their own beyond the build
+    # check, each in its own run folder) PARALLEL at a time; every other request (PCSX2's, a build, a comparison) alone,
+    # once nothing else runs. In order: a request waits for the ones before it that it cannot run beside.
+    import threading
+    running = {}  # name -> (thread, parallel)
+
+    def parallel(name):
+        try:
+            line = open(os.path.join(QUEUE, name + '.cmd'), encoding='utf-8').read().strip().splitlines()
+        except OSError:
+            return False
+        argv, _ = parse(line[0] if line else '')
+        return bool(argv) and os.path.basename(argv[1]) == 'port.py' and '--record' not in argv
+
     try:
         while True:
-            names = sorted(f[:-len('.cmd')] for f in os.listdir(QUEUE) if f.endswith('.cmd'))
-            if names:  # one at a time, the folder read again after each (a request added meanwhile keeps its order)
-                status['idle'] = None
-                run(names[0])
+            for n in [n for n, (t, _) in running.items() if not t.is_alive()]:
+                del running[n]
                 write_status(status)
-            else:
+            names = sorted(f[:-len('.cmd')] for f in os.listdir(QUEUE) if f.endswith('.cmd'))
+            started = False
+            if names:
+                status['idle'] = None
+                name = names[0]
+                par = parallel(name)
+                alone = not running
+                fits = par and len(running) < PARALLEL and all(p for _, p in running.values())
+                if alone or fits:
+                    t = threading.Thread(target=run, args=(name,), daemon=True)
+                    running[name] = (t, par)
+                    t.start()
+                    started = True
+                    time.sleep(1)  # its .cmd renamed .running before the folder is read again
+            elif not running:
                 if status['idle'] is None:
                     status['idle'] = time.time()
-                if time.time() - status['written'] > 60:
-                    write_status(status)
-                    status['written'] = time.time()
+            if time.time() - status['written'] > 60:
+                write_status(status)
+                status['written'] = time.time()
+            if not started:
                 time.sleep(POLL)
     except KeyboardInterrupt:
         say('stopped')
