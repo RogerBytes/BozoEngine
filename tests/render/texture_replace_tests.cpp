@@ -255,6 +255,34 @@ int main()
             check(!waitFor(e, loading) && !waitFor(f, loading) && !waitFor(g, loading) && r.stats().refused == refused + 3u,
                   "a DDS without its chain, not BC7, or 3x: refused");
         }
+        // ---- a replacement saved without the texture's alpha takes it back; any other alpha stays the file's ----
+        {
+            const auto flat = [&](uint32_t seed, uint32_t alpha) {
+                auto t = std::make_shared<Texture>(*asset(4, 4, seed));
+                for (uint32_t &c : t->rgba)
+                    c = (c & 0xffffffu) | alpha << 24;
+                return std::shared_ptr<const Texture>(t);
+            };
+            const auto lost = flat(41, 0x3f), own = flat(42, 0x3f), solid = flat(43, 0x80);
+            auto varied = std::make_shared<Texture>(*flat(44, 0x3f));
+            varied->rgba[5] |= 0xff000000u;
+            const std::shared_ptr<const Texture> mixed = varied;
+            const auto file = [&](const std::shared_ptr<const Texture> &t, uint32_t alpha) {
+                writePng(folder / name(textureIdentity(*t)), 8, 8, std::vector<uint32_t>(64, rgba(9, 8, 7, alpha)));
+            };
+            file(lost, 0x80);
+            file(own, 0x20);
+            file(solid, 0x80);
+            file(mixed, 0x80);
+            check(r.rescan(), "their files found");
+            const auto all = [&](const std::shared_ptr<const Texture> &t, uint32_t alpha) {
+                const auto copy = waitFor(t, loading);
+                return copy && copy->rgba == std::vector<uint32_t>(64, rgba(9, 8, 7, alpha));
+            };
+            check(all(lost, 0x3f), "opaque over one lower alpha: the texture's");
+            check(all(own, 0x20), "another alpha: the file's");
+            check(all(solid, 0x80) && all(mixed, 0x80), "an opaque texture, or one of several alphas: the file's");
+        }
         // ---- the textures drawn without a replacement, listed (the settings window's Debug tab) ----
         {
             const std::filesystem::path list = folder / "missing.txt";

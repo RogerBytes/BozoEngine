@@ -77,6 +77,30 @@ namespace bozo::render
             return true;
         }
 
+        // The one alpha every texel has, or -1.
+        int flatAlpha(const std::vector<uint32_t> &rgba)
+        {
+            if (rgba.empty())
+                return -1;
+            const uint32_t alpha = rgba.front() >> 24;
+            for (uint32_t c : rgba)
+                if (c >> 24 != alpha)
+                    return -1;
+            return static_cast<int>(alpha);
+        }
+
+        // A replacement saved without the texture's alpha (opaque all over, where the texture has one lower alpha all
+        // over): packs made with image tools that drop it. A game reads that alpha as more than transparency (Valkyrie
+        // Profile 2: how much of a sword's shine shows), so the texture's own is put back.
+        void restoreFlatAlpha(std::vector<uint32_t> &rgba, const std::vector<uint32_t> &source)
+        {
+            const int own = flatAlpha(source);
+            if (own < 0 || own >= 0x80 || flatAlpha(rgba) < 0x80)
+                return;
+            for (uint32_t &c : rgba)
+                c = (c & 0xffffffu) | static_cast<uint32_t>(own) << 24;
+        }
+
         bool isDds(const std::string &path)
         {
             return path.size() >= 4u && (path.compare(path.size() - 4u, 4u, ".dds") == 0 || path.compare(path.size() - 4u, 4u, ".DDS") == 0);
@@ -292,6 +316,7 @@ namespace bozo::render
                 copy->blocks = std::move(blocks);
                 return copy;
             }
+            restoreFlatAlpha(rgba, source.rgba);
             if (factor == 1u)
                 copy->levels = source.levels;
             else
