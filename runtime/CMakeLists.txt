@@ -76,19 +76,17 @@ add_library(bozo_libs STATIC
   libs/snd.cpp
   libs/snd989.cpp)
 target_link_libraries(bozo_libs PUBLIC bozo_runtime_core bozo_audio)
-# The bench's IPU (runtime/bench_ipu, bench-only: off unless PS2X_BENCH_IPU=1): PCSX2's own IPU and its DMA channels
-# (bench_ipu/pcsx2, PCSX2's files under their GPL licence, never proposed as they are) for a game's own film player.
+if(BOZO_BENCH)
+# The bench's IPU (runtime/bench_ipu, bench-only: off unless PS2X_BENCH_IPU=1): the IPU and its DMA channels, written
+# for the bench from the hardware's description and the MPEG-2 standard's tables, for a game's own film player.
 add_library(bozo_bench_ipu STATIC
   bench_ipu/ipu_device.cpp
-  bench_ipu/pcsx2/IPU.cpp
-  bench_ipu/pcsx2/IPU_Fifo.cpp
-  bench_ipu/pcsx2/IPUdma.cpp
-  bench_ipu/pcsx2/IPU_MultiISA.cpp
-  bench_ipu/pcsx2/IPUdither.cpp
-  bench_ipu/pcsx2/yuv2rgb.cpp)
-target_include_directories(bozo_bench_ipu PRIVATE bench_ipu/pcsx2)
-target_compile_options(bozo_bench_ipu PRIVATE -msse4.1 -w)
+  bench_ipu/ipu_vlc.cpp)
+target_compile_features(bozo_bench_ipu PRIVATE cxx_std_20)
+target_compile_options(bozo_bench_ipu PRIVATE -Wall -Wextra)
+target_link_libraries(bozo_bench_ipu PRIVATE bozo_runtime_headers)
 target_link_libraries(bozo_libs PRIVATE bozo_bench_ipu)
+endif()
 target_compile_options(bozo_libs PRIVATE -Wall -Wextra)
 
 # The native renderer (bozo/render/: moved from the team's fork code, phase 4): its game side (frames published, their
@@ -139,6 +137,7 @@ target_compile_options(bozo_port PRIVATE -Wall -Wextra)
 
 find_package(Threads REQUIRED)
 
+if(BOZO_BENCH)
 # The bench's IOP (runtime/bench_iop, bench-only: off unless PS2X_BENCH_IOP names a BIOS image): an IOP processor
 # and its devices, written from the public hardware notes, that the game's own SIF library talks to.
 add_library(bozo_bench_iop STATIC
@@ -153,11 +152,15 @@ add_library(bozo_bench_iop STATIC
   bench_iop/engine_link.cpp)
 target_link_libraries(bozo_bench_iop PUBLIC bozo_runtime_headers)
 target_compile_options(bozo_bench_iop PRIVATE -Wall -Wextra)
+endif()
 
 # The free host (bozo/host/free_host.h): the game with no call log, every out-call answered by BozoEngine.
 add_library(bozo_host STATIC
   host/free_host.cpp)
-target_link_libraries(bozo_host PUBLIC bozo_port bozo_render bozo_libs bozo_runtime_core bozo_recomp_lib bozo_bench_iop)
+target_link_libraries(bozo_host PUBLIC bozo_port bozo_render bozo_libs bozo_runtime_core bozo_recomp_lib)
+if(BOZO_BENCH)
+  target_link_libraries(bozo_host PUBLIC bozo_bench_iop)
+endif()
 target_compile_options(bozo_host PRIVATE -Wall -Wextra)
 # The VU0 programs compute in single precision rounded toward zero, as the reference does: the host's float operations
 # under that rounding mode, never folded or fused (libs/vu0.cpp).

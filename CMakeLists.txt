@@ -37,6 +37,13 @@ option(BOZO_APP "Build the real-time platform layer (bozo_app: SDL3 window, Open
 # configured or built, and a PS2 port builds exactly as before.
 option(BOZO_PS1 "Build the PS1 target (bozo_ps1; with BOZO_APP, bozo_ps1_app)" OFF)
 
+# The comparison bench's models (runtime/bench_iop: an IOP run from a BIOS image; runtime/bench_ipu: the IPU), for the
+# bench's own builds only. Off, none of it is compiled and the engine runs as it always does.
+option(BOZO_BENCH "Build the comparison bench's IOP and IPU models (bench builds only)" OFF)
+if(BOZO_BENCH)
+  target_compile_definitions(bozo_runtime_headers INTERFACE BOZO_BENCH=1)
+endif()
+
 include(cmake/compiled.cmake)
 add_subdirectory(recompiler)
 add_subdirectory(runtime)

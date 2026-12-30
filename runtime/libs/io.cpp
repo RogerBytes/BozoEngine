@@ -121,7 +121,7 @@ namespace bozo::libs
             l.dispatcher()->kernel().irq(true, ch);
         }
 
-        // (30/12, bench: PS2X_BENCH_IPU=1) PCSX2's IPU and its channels 3 and 4 (runtime/bench_ipu), attached on their
+        // (30/12, bench: PS2X_BENCH_IPU=1) the bench's IPU and its channels 3 and 4 (runtime/bench_ipu), attached on their
         // first access: the EE's memory, the kernel's native deadlines and its DMAC and INTC interrupts
         bool benchIpu(Libraries &l, uint32_t a)
         {
@@ -143,7 +143,7 @@ namespace bozo::libs
                 };
                 h.intcIrq = [lib](uint32_t cause) { lib->dispatcher()->kernel().irq(false, cause); };
                 bench_ipu::attach(std::move(h));
-                std::fprintf(stderr, "[bench] the IPU is PCSX2's (PS2X_BENCH_IPU)\n");
+                std::fprintf(stderr, "[bench] the IPU is the bench's (PS2X_BENCH_IPU)\n");
             }
             return bench_ipu::attached();
         }

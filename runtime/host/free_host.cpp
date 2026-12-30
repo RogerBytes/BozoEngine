@@ -1,6 +1,15 @@
 // The free host. See bozo/host/free_host.h.
 #include "bozo/host/free_host.h"
+#if BOZO_BENCH
 #include "../bench_iop/engine_link.h"
+#else
+namespace bozo::bench_iop
+{
+    class EngineLink // the bench's IOP is not in this build (BOZO_BENCH off)
+    {
+    };
+}
+#endif
 
 #include "bozo/app/determinism.h"
 #include "bozo/app/frame_pacer.h"
@@ -486,6 +495,7 @@ namespace bozo::host
         d.boot(entry, 0x1FFFFF0u);
         d.kernel().useOwnedHandlerStacks();
         d.safePoint = [this] { atSafePoint(); };
+#if BOZO_BENCH
         // PS2X_BENCH_IOP=<BIOS image> (the bench only): the game's SIF talks to an IOP booted from that BIOS
         benchIop_ = bench_iop::EngineLink::fromEnvironment(
             d, [this](uint32_t channel) { libs_.io.stat |= 1u << channel; },
@@ -559,6 +569,7 @@ namespace bozo::host
             // its whole state in the save states (the bench's port states start a tracing near its difference)
             sections_.add(benchIop_->stateSection());
         }
+#endif
         if (!opt_.out.empty())
         {
             reference::Header h;
@@ -776,11 +787,13 @@ namespace bozo::host
             std::memcpy(value, vu0Code_ + (address & 0xFF0u) + (address & 0xFu & ~(size - 1u)), size);
             return;
         }
+#if BOZO_BENCH
         if (benchIop_ && benchIop_->ioRead(address, value[0]))
         {
             value[1] = 0;
             return;
         }
+#endif
         if (size == 16)
         {
             libs::Guest g(d_->runtime(), ctx);
@@ -813,8 +826,10 @@ namespace bozo::host
             std::memcpy(vu0Code_ + (address & 0xFF0u) + (address & 0xFu & ~(size - 1u)), value, size);
             return;
         }
+#if BOZO_BENCH
         if (benchIop_ && benchIop_->ioWrite(address, value[0]))
             return;
+#endif
         if (size == 16)
         {
             uint64_t q[2] = {value[0], value[1]};
