@@ -4664,7 +4664,9 @@ def end_bench_pcsx2():
 
 
 REFERENCE_STATE_EVERY = 2000  # (29/12) PCSX2's states in its reference: 11 for a 22,000-vsync recording
-PORT_FOLLOW_STATE_EVERY = 4000  # (29/12) the port's in a follow (38 MB each: 5 for 22,000 frames)
+PORT_FOLLOW_STATE_EVERY = 100  # (29/12) the port's in a follow (38 MB each); (30/12, A876: none before the difference
+# at the port's frame ~1,400 with 4000, the tracing's passes from the boot) every 100 frames, the 3 newest kept
+PORT_FOLLOW_STATES_KEPT = 3
 
 
 def follow_script(rec, frames_txt, lines):
@@ -5136,6 +5138,14 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     while proc.poll() is None and (difference is None or run_on):
         time.sleep(2)
         take()
+        if sheets:  # (30/12) the follow's states rolled: the newest kept (the disk's rule)
+            try:
+                st_ = sorted((int(f[6:-4]), f) for f in os.listdir(states)
+                             if f.startswith('frame_') and f.endswith('.bin') and f[6:-4].isdigit())
+                for _, f_ in st_[:-PORT_FOLLOW_STATES_KEPT]:
+                    os.remove(os.path.join(states, f_))
+            except OSError:
+                pass
         now_ = time.monotonic()
         pace.append((now_, len(port_vblanks)))
         while len(pace) > 2 and now_ - pace[1][0] >= 60:
@@ -5339,6 +5349,21 @@ def follow_pcsx2_trace(args):
     return int(a, 16), int(b, 16), int(f0), int(f1 or f0)
 
 
+def follow_state_before(args, folder, frame, lines, what):
+    """(30/12, the tests' speed) the follow's latest state of the port ended before its frame `frame`
+    (follow/NAME/port_states/frame_F.bin: the same build, script and settings as the follow), or None (from the boot;
+    --trace-from-boot)"""
+    st_dir = os.path.join(folder, 'port_states')
+    if not os.path.isdir(st_dir) or getattr(args, 'trace_from_boot', False):
+        return None
+    made_ = [int(f[6:-4]) for f in os.listdir(st_dir) if f.startswith('frame_') and f.endswith('.bin') and f[6:-4].isdigit()]
+    made_ = [f for f in made_ if 0 < f < frame]
+    if not made_:
+        return None
+    lines.append(f'{what}: the port\'s pass from the follow\'s state at its frame {max(made_)}')
+    return os.path.join(st_dir, f'frame_{max(made_)}.bin')
+
+
 def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, first_frame=1, fieldmap=None):
     """(29/12, the tracing from the first difference, by itself) up to the difference the counter's values lasted
     as long on both sides: the port's frame f is PCSX2's vsync f + (gap_vsync - gap_frame). PCSX2's memory at the start
@@ -5375,8 +5400,12 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
     args.port_env = saved + ([clock] if clock not in saved else [])
     try:
         args.port_env = args.port_env + ['PS2X_EVENT_LOG=cd']
+        # (30/12, the tests' speed: the tracing's pass from the boot, the follow's states kept for it never used) from
+        # the follow's latest state before the window (follow/NAME/port_states/frame_F.bin, the same build, script and
+        # settings), said
+        start_state = follow_state_before(args, folder, lo - 1, lines, 'TRACE')
         port_run, _ = port_replay_run(args, game, script_path, hi + 1, [], f'follow-{args.name}-trace',
-                                      ram=list(range(lo - 1, hi + 1)))
+                                      ram=list(range(lo - 1, hi + 1)), load_state=start_state)
         args.port_env = [e for e in args.port_env if e != 'PS2X_EVENT_LOG=cd']
     except SystemExit as e:
         lines.append(f'TRACE: the port\'s window not made ({str(e)[:200]})')
@@ -5654,8 +5683,11 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
     try:
         # (29/12, A762: the pass ended 4 fields before the window's end, the port's frames there shorter than fields)
         # long enough for the window: its frames up to the difference, and as many more as the window's vsyncs
+        # (30/12) from the follow's state before the window: the port's frames come one a field at most, its frame
+        # at v_lo is at least frame_hi less the fields between
+        start_state = follow_state_before(args, folder, fieldmap['frame_hi'] - (gap - v_lo) - 4, lines, 'TIMING')
         port_run, _ = port_replay_run(args, game, script_path, fieldmap['frame_hi'] + 2 * (v_hi - v_lo) + 10, [],
-                                      f'follow-{args.name}-timing')
+                                      f'follow-{args.name}-timing', load_state=start_state)
     except SystemExit as e:
         lines.append(f'TIMING: the port\'s pass not made ({str(e)[:200]})')
         return
@@ -5896,11 +5928,17 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
     need = [(w, f) for w, f in pairs if w not in first_pass]
     run = None
     if need:
-        run = _sheets_pass(args, command, need, {w: n for w, n in by_pub.items() if any(w == x for x, _ in need)})
+        # (30/12, A876: the difference's picture alone, a second pass of 6 minutes from the boot) from the follow's
+        # latest state before it, the pictures taken by counter as in the follow
+        run = _sheets_pass(args, command, need, ref, folder, lines)
         if not run:
             lines.append('sheets: the port\'s pictures not made')
-            if not first_pass:
-                return
+        for w, _ in need:
+            p_ = os.path.join(folder, 'port_shots', f'counter_{ref[w][0]:x}.png')
+            if os.path.isfile(p_):
+                first_pass[w] = p_
+        if not first_pass:
+            return
     sheets = os.path.join(folder, 'sheets')
     shutil.rmtree(sheets, ignore_errors=True)
     os.makedirs(sheets)
@@ -5908,10 +5946,6 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
     for w, f in pairs:
         a_path = os.path.join(snaps, f'vsync_{w}.png')
         b_path = first_pass.get(w)
-        if not b_path and run:
-            b_path = os.path.join(run, 'shots', f'frame_{f}.png')
-            if w in by_pub and os.path.isfile(os.path.join(run, 'shots', f'publish_{by_pub[w]:06d}.png')):
-                b_path = os.path.join(run, 'shots', f'publish_{by_pub[w]:06d}.png')
         if not (b_path and os.path.isfile(a_path) and os.path.isfile(b_path)):
             continue
         (aw, ah, ar), (_, _, br) = shot_lib.prepare(a_path), shot_lib.prepare(b_path)
@@ -5919,25 +5953,31 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
         tag = 'difference' if gap_vsync is not None and w == gap_vsync else 'screen'
         shot_lib.png.write(os.path.join(sheets, f'{made:03d}_{tag}_vsync_{w}_port_{f}.png'), aw * 2, ah, rows)
         made += 1
-    lines.append(f'sheets: {made} (PCSX2 left, the port right) in {sheets}; {len(first_pass)} picture(s) from the '
-                 f'follow\'s own pass, {len(need)} from a second pass')
+    lines.append(f'sheets: {made} (PCSX2 left, the port right) in {sheets}; {len(pairs) - len(need)} picture(s) from '
+                 f'the follow\'s own pass, {len(need)} from a second pass'
+                 + (f'; NOT TAKEN: vsync(s) {", ".join(str(w) for w, _ in pairs if w not in first_pass)}'
+                    if len(first_pass) < len(pairs) else ''))
 
 
-def _sheets_pass(args, command, pairs, by_pub):
-    """The sheets' second pass: the port again from its boot up to the last pair, its pictures by frame and by the
-    renderer's publishes; the run's folder (None if not made)"""
+def _sheets_pass(args, command, pairs, ref, folder, lines):
+    """The sheets' second pass, for the pictures the follow did not take (the difference's): the port again from the
+    follow's latest state before the first of them (from the boot without one) up to the last, each picture taken by
+    the game's counter (PS2X_CAPTURE_AT_WORD) into follow/NAME/port_shots; the run's folder (None if not made)"""
     last = max(f for _, f in pairs)
-    cmd = []
-    for a in command:  # its pictures by frame and by publishes only (none asked by counter again)
-        if cmd and cmd[-1] == '--env' and a.startswith('PS2X_CAPTURE_AT_'):
+    word = next(a for a in command if a.startswith('PS2X_PAD_CLOCK=')).split('=', 1)[1]
+    cmd, drop = [], ('PS2X_CAPTURE_AT_', 'PS2X_SAVE_STATE_EVERY=', 'PS2X_SAVE_STATE_DIR=')
+    for a in command:
+        if cmd and cmd[-1] == '--env' and a.startswith(drop):
             cmd.pop()
             continue
         cmd.append(a)
     cmd[cmd.index('--frames') + 1] = str(last + 2)
     cmd[cmd.index('--name') + 1] = f'follow-{args.name}-sheets'
-    cmd += ['--shots', ','.join(str(f) for _, f in pairs)]
-    if by_pub:
-        cmd += ['--env', 'PS2X_CAPTURE_PUBLISHES=' + ','.join(str(n) for n in sorted(set(by_pub.values())))]
+    cmd += ['--env', f'PS2X_CAPTURE_AT_WORD={word}:' + ','.join(f'{ref[w][0]:x}' for w, _ in pairs),
+            '--env', 'PS2X_CAPTURE_AT_DIR=Z:' + os.path.abspath(os.path.join(folder, 'port_shots')).replace('/', '\\')]
+    state = follow_state_before(args, folder, min(f for _, f in pairs), lines, 'sheets')
+    if state:
+        cmd += ['--load-state', state]
     res = subprocess.run(cmd, capture_output=True, text=True)
     run = next((l.split('the run:', 1)[1].strip() for l in res.stdout.splitlines() if 'the run:' in l), None)
     return run if res.returncode == 0 and run else None
@@ -9971,6 +10011,8 @@ def main():
     parser.add_argument('--freerun', type=int, default=0, metavar='N',
                         help="with --resume-at: PCSX2 let run on its own N frames from the checkpoint, its frame counter "
                              "and the pad's read count noted at each change, nothing compared")
+    parser.add_argument('--trace-from-boot', action='store_true',
+                        help="(bench) the follow's tracing: the port's window from its boot, not from the follow's states")
     parser.add_argument('--until', type=int, default=0, metavar='FRAME',
                         help="PCSX2 stopped after the port's frame FRAME, the comparison made up to there: a test on one "
                              "question in minutes, not the whole recording (0, the default: to the end)")
