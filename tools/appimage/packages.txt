@@ -1,0 +1,31 @@
+# What tools/appimage/toolset.sh asks conda-forge for. packages.lock is the answer it was given (exact files and their
+# hashes) and what a release is made from: delete it to resolve again.
+gcc_impl_linux-64=15
+gxx_impl_linux-64=15
+binutils_impl_linux-64
+sysroot_linux-64=2.28
+cmake
+ninja
+pkgconf
+python=3.13
+xorg-libx11
+xorg-libxext
+xorg-libxcursor
+xorg-libxi
+xorg-libxfixes
+xorg-libxrandr
+xorg-libxscrnsaver
+xorg-libxtst
+xorg-xorgproto
+wayland
+libxkbcommon
+libegl-devel
+libgl-devel
+libgles-devel
+libglvnd-devel
+pulseaudio-client
+alsa-lib
+libudev
+pipewire
+libdecor
+dbus

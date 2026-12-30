@@ -124,6 +124,7 @@ builds without the package use the built-in CRC-32 implementation.
 | [docs/netplay.md](docs/netplay.md) | Online co-op: lockstep over UDP, the wire, desync repair, the rules, how a port hooks in |
 | [docs/texture-upscale.md](docs/texture-upscale.md) | Texture upscaling, and which textures a port marks as its art (`Texture::asset`) |
 | [docs/texture-replace.md](docs/texture-replace.md) | Texture packs: the files' names (`textureIdentity`), sizes, DDS, settings, loading |
+| [docs/appimage.md](docs/appimage.md) | A port's Linux release as an AppImage that brings its compiler (Steam Deck) |
 | [docs/perf-notes.md](docs/perf-notes.md), `docs/phase4-*` | Working notes: frame time, the phase 4 milestones |
 
 ## Releases
