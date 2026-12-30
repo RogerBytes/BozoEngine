@@ -2,6 +2,8 @@
 // The engine's link to the bench's IOP: see engine_link.h.
 #include "engine_link.h"
 
+#include "bozo/fills.h"
+
 #include <algorithm>
 #include <chrono>
 #ifdef _WIN32
@@ -93,7 +95,10 @@ namespace bozo::bench_iop
         EeSide side;
         side.write = [this](uint32_t a, const void *data, uint32_t n) {
             if (uint8_t *p = d_.runtime().memory.hostPointer(a, n))
+            {
                 std::memcpy(p, data, n);
+                fills::wrote(a, n); // (30/12, A904-A910) a port told when a read's buffer has come (bozo/fills.h)
+            }
             else
                 std::fprintf(stderr, "[bench-iop] SIF0 to 0x%08x (%u bytes): outside the EE's memory\n", a, n);
         };
@@ -109,6 +114,7 @@ namespace bozo::bench_iop
             d_.kernel().irq(true, channel);
         };
         iop_ = std::make_unique<Iop>(bios, std::move(side));
+        fills::setDeviceWrites(true);
         std::fprintf(stderr, "[bench-iop] the disc: %u sectors%s\n", disc.sectors, disc.dualType ? ", two layers" : "");
         iop_->cdvd().insert(std::move(disc));
         // the BIOS's companions, as PCSX2 finds them beside its BIOS (same name, another extension): the NVM, the
@@ -220,6 +226,7 @@ namespace bozo::bench_iop
             std::fclose(log_);
             log_ = nullptr;
         }
+        fills::setDeviceWrites(false);
         if (g_link == this)
         {
             g_link = nullptr;
