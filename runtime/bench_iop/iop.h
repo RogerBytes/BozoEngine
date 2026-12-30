@@ -49,6 +49,7 @@ namespace bozo::bench_iop
         // way (tests/bench_iop/idle_skip_test). PS2X_BENCH_IOP_NO_IDLE_SKIP=1 turns it off.
         bool idleSkip = std::getenv("PS2X_BENCH_IOP_NO_IDLE_SKIP") == nullptr;
         bool profile = false;
+        bool sifLogData = false; // (bench) PS2X_BENCH_IOP_SIFLOG=2: the SIF0's data packets in the log too
         uint64_t ticksIn[4] = {}; // (bench, profile) TSC ticks in: syncs, idle skips, instructions, the run's last advance
 
         // Runs the IOP up to the EE's cycle `eeCycle`.

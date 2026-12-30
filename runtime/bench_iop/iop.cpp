@@ -27,8 +27,11 @@ namespace bozo::bench_iop
         devices_.dma.eeSif0Ready = [this] { return eeSif0Armed_; };
         // the EE's kernel has brought the SIF up before the IOP's boot reads it (SIF_STAT_SIFINIT)
         devices_.msflg = 0x10000u;
-        if (std::getenv("PS2X_BENCH_IOP_SIFLOG"))
+        if (const char *e = std::getenv("PS2X_BENCH_IOP_SIFLOG"))
+        {
             sifLog = stderr;
+            sifLogData = std::atoi(e) >= 2;
+        }
     }
 
     void Iop::advanceTo(uint64_t eeCycle)
@@ -149,7 +152,9 @@ namespace bozo::bench_iop
     {
         const uint32_t qwords = tagLo & 0xFFFFu, id = (tagLo >> 28) & 7u;
         data.resize(4u * qwords, 0u);
-        if (sifLog && data.size() >= 4)
+        // (bench) the commands' packets (their id's bit 31 set: the SIF's system commands, RPC calls and answers);
+        // the plain data packets too with PS2X_BENCH_IOP_SIFLOG=2 (nine lines in ten, read by no comparison)
+        if (sifLog && data.size() >= 4 && (sifLogData || (data[2] & 0x80000000u)))
         {
             // one write a line (the log may be a pipe, each write a system call)
             char line[256];

@@ -5116,6 +5116,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     # (30/12, A851, rule 5: a port at half a field a second found by hand after 8 minutes) a port under a field a second
     # over a minute is stopped and the pass said SLOW (not valid)
     pace = [(time.monotonic(), 0)]
+    until_ = int(getattr(args, 'until', 0) or 0)
     while proc.poll() is None and (difference is None or run_on):
         time.sleep(2)
         take()
@@ -5131,6 +5132,14 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             break
         if difference is None:
             difference = compare(False)
+        # (30/12, A872: --until 3700, the port ran on to its frame 20796, 404 s instead of about 80) with --until, the
+        # port stopped once every value of the reference up to there is compared, 100 fields further for the logs'
+        # comparisons (disc reads, SIF packets) to hold the window whole
+        if difference is None and until_ and state['i'] >= len(a) and port_vblanks and \
+                port_vblanks[-1] >= until_ + 100:
+            open(os.path.join(run, 'stop'), 'w').close()
+            lines.append(f'the port stopped at its vblank {port_vblanks[-1]}: the reference compared up to --until {until_}')
+            break
         size_ = os.path.getsize(log_path) if os.path.isfile(log_path) else 0
         if size_ != last_size:
             last_size, still_since = size_, time.monotonic()
@@ -5845,6 +5854,10 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
         if os.path.isdir(snaps) else []
     if gap_vsync is not None:
         wanted = [w for w in wanted if w <= gap_vsync] + [gap_vsync]
+    elif int(getattr(args, 'until', 0) or 0):
+        # (30/12, A872: no difference up to --until 3700, the pictures' pass ran on to PCSX2's snapshot at 18600, 6
+        # minutes) the screens of the window compared only
+        wanted = [w for w in wanted if w <= int(args.until)]
     first_at = {}
     for (c, _), f in zip(port, port_frames):
         first_at.setdefault(c, f)
