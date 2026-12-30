@@ -164,6 +164,16 @@ namespace bozo::bench_iop
             std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " (iop cycle %llu)\n", static_cast<unsigned long long>(cpu_.cycle));
             std::fputs(line, sifLog);
         }
+        // (bench, 30/12: the IOP's answers compared word by word) every packet into EE RAM, its first words
+        if (sifLog && qwords)
+        {
+            char line[160];
+            int n = std::snprintf(line, sizeof line, "[bench-iop] sif0 to 0x%08x size %u words", tagHi & 0x1FFFFFFu, 16u * qwords);
+            for (size_t i = 0; i < 4 && i < data.size(); ++i)
+                n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %08x", data[i]);
+            std::snprintf(line + n, sizeof line - static_cast<size_t>(n), "\n");
+            std::fputs(line, sifLog);
+        }
         if (qwords && ee_.write)
             ee_.write(tagHi & 0x1FFFFFFFu, data.data(), 16u * qwords);
         // the tag's interrupt bit (the EE's kernel arms the channel with TIE) or an end tag ends the EE's channel

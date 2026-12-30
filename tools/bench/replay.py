@@ -4764,7 +4764,21 @@ def _j_port_sif(line):
             return 'SIF packet', (int(head.split('cid ')[1].split()[0], 16),) + tuple(int(x, 16) for x in words[:5])
 
 
-JOURNAL_KINDS = [(_j_pcsx2_cdread, _j_port_cdread), (_j_pcsx2_sif, _j_port_sif)]
+def _j_pcsx2_sif0(line):
+    # (30/12) the IOP's packets into EE RAM, by destination (PCSX2 logs a large one in pieces: its first piece only
+    # meets the port's packet), their first words
+    if ' dma sif0 addr ' in line and ' words' in line:
+        addr = int(line.split(' addr ', 1)[1].split()[0], 16)
+        return f'SIF0 to {addr:#x}', tuple(int(x, 16) for x in line.rsplit(' words', 1)[1].split()[:4])
+
+
+def _j_port_sif0(line):
+    if line.startswith('[bench-iop] sif0 to '):
+        w = line.split()
+        return f'SIF0 to {int(w[3], 16):#x}', tuple(int(x, 16) for x in w[7:11])
+
+
+JOURNAL_KINDS = [(_j_pcsx2_cdread, _j_port_cdread), (_j_pcsx2_sif, _j_port_sif), (_j_pcsx2_sif0, _j_port_sif0)]
 
 
 def _jf(payload):
@@ -4835,6 +4849,12 @@ def compare_journal(events, port_log, upto_vsync=None):
                        f'{_jf(pa[0])}, the port {_jf(pb[0])}')
         else:
             out.append(f'  {kind}: {n} alike, no event apart (PCSX2 {len(a) - i0}, the port {len(b) - j0} from there)')
+    # (30/12: a kind a destination, hundreds of them) the kinds apart said, earliest first, 8 at most; the rest counted
+    alike = sum(1 for l in out if 'no event apart' in l)
+    one_side = sum(1 for l in out if 'logged on one side only' in l or 'no four alike' in l)
+    out = [f'  {kind}: at PCSX2 vsync {pa[1]} (the port vblank {pb[1]}): PCSX2 {_jf(pa[0])}, the port {_jf(pb[0])}'
+           for _, kind, pa, pb in sorted(firsts, key=lambda x: x[0])[:8]]
+    out.append(f'  ({len(firsts)} kind(s) apart, {alike} alike, {one_side} logged on one side only or not paired)')
     if firsts:
         v, kind, pa, pb = min(firsts, key=lambda x: x[0])
         head = (f'JOURNAL: the first event apart: {kind} at PCSX2 vsync {v} (the port vblank {pb[1]}): PCSX2 '
