@@ -5743,62 +5743,98 @@ def compare_state_dumps(what, pairs, shown=6):
             f'STATE: {what} not compared (no dump on one side)']
 
 
+def apart_set(a, b):
+    """(30/12) the word offsets where two memories differ (4 KB blocks compared first)"""
+    out = set()
+    n = min(len(a), len(b))
+    for blk in range(0, n, 4096):
+        if a[blk:blk + 4096] != b[blk:blk + 4096]:
+            for x in range(blk, min(blk + 4096, n), 4):
+                if a[x:x + 4] != b[x:x + 4]:
+                    out.add(x)
+    return out
+
+
+def describe_words(what, words, a, b, v, shown=6):
+    """the words of a set as ranges (each its first address, its length, PCSX2's and the port's first words)"""
+    ranges, start, last = [], None, None
+    for x in sorted(words):
+        if start is None or x - last > 16:
+            if start is not None:
+                ranges.append((start, last + 4))
+            start = x
+        last = x
+    if start is not None:
+        ranges.append((start, last + 4))
+    w_ = lambda m, x: int.from_bytes(m[x:x + 4], 'little')
+    out = [f'STATE: {what} at PCSX2 vsync {v}: {len(words)} word(s) in {len(ranges)} range(s)']
+    for lo_, hi_ in ranges[:shown]:
+        out.append(f'  0x{lo_:x}-0x{hi_:x} ({(hi_ - lo_) // 4} word(s)): PCSX2 {w_(a, lo_):08x}, the port {w_(b, lo_):08x}')
+    return out
+
+
 def follow_state_compare(args, game, out, folder, ref, upto, frame_of=None):
     """(30/12, when the IOP's state starts to differ) the port's IOP and sound memory at each of PCSX2's reference
-    states up to the compared vsync, against the state's own: the first vsync apart and the last the same (STATE:
-    the run). With --state-search, narrowed between them (state_search)."""
+    states up to the compared vsync, against the state's own. The words apart at the first state are the baseline
+    (mostly the boot's: PCSX2 boots its BIOS's OSD, the port the game); the first state with words apart beyond it is
+    said, and with --state-search narrowed (state_search)."""
     dumps = os.path.join(folder, 'state_dumps')
-    found = []
-    for f in os.listdir(dumps):
-        m = re.fullmatch(r'iop_v(\d+)\.bin', f)
-        if m and int(m.group(1)) <= upto:
-            found.append(int(m.group(1)))
+    found = sorted(int(m.group(1)) for f in os.listdir(dumps)
+                   if (m := re.fullmatch(r'iop_v(\d+)\.bin', f)) and int(m.group(1)) <= upto)
     if not found:
         return ['STATE: the run\'s IOP and sound memory: no dump made (no reference state reached)']
-    out_lines, same, apart = [], {}, {}
-    for n in sorted(found):
+    out_lines, base, first_new = [], {}, {}
+    for n in found:
         iop_p, spu_p = pcsx2_state_pieces(os.path.join(out, 'states', f'vsync_{n}.p2s'))
         for what, pa, port_file in (('IOP RAM', iop_p, f'iop_v{n}.bin'), ('sound RAM', spu_p, f'spu_v{n}.bin')):
             q = open(os.path.join(dumps, port_file), 'rb').read()
-            k = min(len(pa), len(q))
-            if pa[:k] == q[:k]:
-                same.setdefault(what, n)
-                same[what] = n
-            elif what not in apart:
-                with open(os.path.join(dumps, f'pcsx2_{port_file}'), 'wb') as fh:
-                    fh.write(pa)
-                apart[what] = n
-                out_lines.extend(compare_state_dumps(f'{what} (the run, at PCSX2\'s states)',
-                                                     [(n, os.path.join(dumps, f'pcsx2_{port_file}'),
-                                                       os.path.join(dumps, port_file), 'the same moment')]))
+            words = apart_set(pa, q)
+            if what not in base:
+                base[what] = (n, words)
+                out_lines.extend(describe_words(f'{what} (the run, the first state: the baseline)', words, pa, q, n))
+            elif what not in first_new and words - base[what][1]:
+                first_new[what] = n
+                out_lines.extend(describe_words(f'{what} (the run, apart beyond the baseline)', words - base[what][1],
+                                                pa, q, n))
     try:
         import zipfile
         hw_pairs = []
-        for n in sorted(found):
+        for n in found:
             with zipfile.ZipFile(os.path.join(out, 'states', f'vsync_{n}.p2s')) as z:
                 hw_pairs.append((n, z.read('iopHwRegs.bin'), os.path.join(dumps, f'hw_v{n}.bin'), 'the same moment'))
         out_lines.extend(compare_hw_regs('IOP registers (the run, at PCSX2\'s states)', hw_pairs))
     except Exception as e:  # noqa: BLE001
         out_lines.append(f'STATE: IOP registers (the run) not compared ({e})')
     for what in ('IOP RAM', 'sound RAM'):
-        if what not in apart:
-            out_lines.append(f'STATE: {what} (the run) the same at PCSX2\'s states {", ".join(map(str, sorted(found)))}')
+        out_lines.append(f'STATE: {what} (the run): ' + (
+            f'nothing apart beyond the baseline (vsync {base[what][0]}) at the states {", ".join(map(str, found))}'
+            if what not in first_new else
+            f'apart beyond the baseline (vsync {base[what][0]}) from vsync {first_new[what]}'))
+    if getattr(args, 'state_search', False):
+        if first_new:
+            what = min(first_new, key=first_new.get)
+            hi = first_new[what]
+            lo = max(n for n in found if n < hi)
+            out_lines.extend(state_search(args, game, out, folder, ref, lo, hi, frame_of or {},
+                                          baseline={w: b[1] for w, b in base.items()},
+                                          baseline_at=base[what][0]))
         else:
-            out_lines.append(f'STATE: {what} (the run): the same last at vsync {same.get(what, "none")}, apart from '
-                             f'vsync {apart[what]}')
-    if apart and getattr(args, 'state_search', False):
-        what = min(apart, key=apart.get)
-        out_lines.extend(state_search(args, game, out, folder, ref, same.get(what, 0), apart[what], frame_of or {}))
+            # the baseline itself: from the first vsync both run (the boot's end) to the first state
+            b0 = next((v for v in range(1, len(ref)) if ref[v - 1][0] != 0), 1)
+            out_lines.extend(state_search(args, game, out, folder, ref, b0 - 1, found[0], frame_of or {}))
     return out_lines
 
 
-def state_search(args, game, out, folder, ref, lo, hi, frame_of, steps=(100, 1)):
-    """(30/12) between the last vsync the same (lo) and the first apart (hi): PCSX2's IOP and sound memory every
-    `step` vsyncs (a held window from its reference's state before lo) and the port's at the same moments (a pass
-    of its own), the first apart narrowed, then again at each vsync"""
+def state_search(args, game, out, folder, ref, lo, hi, frame_of, steps=(100, 1), baseline=None, baseline_at=None):
+    """(30/12) between lo and hi: PCSX2's IOP and sound memory every `step` vsyncs (a held window from its reference's
+    state before lo) and the port's at the same moments (a pass of its own); the words apart at the first vsync
+    compared are the baseline (unless given), the first vsync with words apart beyond it narrowed, then again at
+    each vsync: when the IOP's state starts to differ"""
     res = []
     for step in steps:
         vs = list(range(lo + step, hi + 1, step)) or [hi]
+        if baseline is None and vs[0] != lo + 1:
+            vs = [lo + 1] + vs  # the baseline's own vsync
         sdir = os.path.join(folder, 'state_search', f'step{step}')
         shutil.rmtree(sdir, ignore_errors=True)
         os.makedirs(sdir)
@@ -5823,26 +5859,44 @@ def state_search(args, game, out, folder, ref, lo, hi, frame_of, steps=(100, 1))
             return res
         finally:
             args.port_env = saved
-        first = None
+        first, last_ok, compared = None, None, 0
         for v in vs:
+            new_here = None
             for what, p_name, q_name in (('IOP RAM', f'pcsx2_v{v}.bin', f'iop_v{v}.bin'),
                                          ('sound RAM', f'pcsx2_spu_v{v}.bin', f'spu_v{v}.bin')):
                 a_, b_ = os.path.join(sdir, p_name), os.path.join(sdir, q_name)
-                if os.path.isfile(a_) and os.path.isfile(b_) and open(a_, 'rb').read() != open(b_, 'rb').read():
-                    first = (v, what, a_, b_)
-                    break
-            if first:
+                if not (os.path.isfile(a_) and os.path.isfile(b_)):
+                    continue
+                a, b = open(a_, 'rb').read(), open(b_, 'rb').read()
+                words = apart_set(a, b)
+                compared += 1
+                if baseline is None or what not in baseline:
+                    baseline = dict(baseline or {})
+                    baseline[what] = words
+                    baseline_at = v
+                    res.extend(describe_words(f'{what} (the baseline: the first vsync compared)', words, a, b, v))
+                    continue
+                if words - baseline[what] and new_here is None:
+                    new_here = (what, words - baseline[what], a, b)
+            if new_here:
+                first = (v, new_here)
                 break
-            lo = v
-        if not first:
-            res.append(f'STATE SEARCH: the same every {step} vsync(s) from {vs[0]} to {vs[-1]}')
+            last_ok = v
+        if not compared:
+            res.append(f'STATE SEARCH: nothing compared every {step} vsync(s) from {vs[0]} to {vs[-1]} (no dump)')
             return res
-        res.extend(compare_state_dumps(f'{first[1]} (every {step} vsync(s))', [(first[0], first[2], first[3], 'the same moment')]))
+        if not first:
+            res.append(f'STATE SEARCH: nothing apart beyond the baseline (vsync {baseline_at}) every {step} vsync(s) '
+                       f'from {vs[0]} to {vs[-1]}')
+            return res
+        v, (what, words, a, b) = first
+        res.extend(describe_words(f'{what} apart beyond the baseline (every {step} vsync(s))', words, a, b, v))
         res.extend(compare_hw_regs(f'IOP registers (every {step} vsync(s))',
                                    [(v_, os.path.join(sdir, f'pcsx2_hw_v{v_}.bin'), os.path.join(sdir, f'hw_v{v_}.bin'),
-                                     'the same moment') for v_ in vs if v_ <= first[0]]))
-        hi = first[0]
-    res.append(f'STATE SEARCH: the IOP\'s state first apart at PCSX2 vsync {hi}, the same at {lo}')
+                                     'the same moment') for v_ in vs if v_ <= v]))
+        lo, hi = (last_ok if last_ok is not None else lo), v
+    res.append(f'STATE SEARCH: the IOP\'s state apart beyond the baseline (vsync {baseline_at}) first at PCSX2 vsync '
+               f'{hi}, not yet at {lo}')
     return res
 
 
