@@ -5676,8 +5676,13 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
     shutil.rmtree(tdir, ignore_errors=True)
     os.makedirs(tdir)
     try:
+        # (30/12, A878: the difference's sheet missing when the tracing goes by the timing) PCSX2's picture of the
+        # difference's vsync taken in this window too, as the memories' window does
+        ref_out = os.path.join(game['runs'], 'reference', args.name, pcsx2_commit())
         pcsx2_reference(args, game, lines, window={'dir': tdir, 'from': v_lo - 2, 'to': v_hi + 1, 'names': {},
-                                                   'watch': [word], 'trace': follow_pcsx2_trace(args)})
+                                                   'watch': [word], 'trace': follow_pcsx2_trace(args),
+                                                   'snap_at': gap,
+                                                   'snap': os.path.join(ref_out, 'snapshots', f'vsync_{gap}.png')})
     except SystemExit as e:
         lines.append(f'TIMING: PCSX2\'s pass not made ({e})')
         return
