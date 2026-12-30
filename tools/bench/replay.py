@@ -5943,7 +5943,7 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
     wanted = sorted(int(f[6:-4]) for f in os.listdir(snaps) if f.startswith('vsync_') and f.endswith('.png')) \
         if os.path.isdir(snaps) else []
     if gap_vsync is not None:
-        wanted = [w for w in wanted if w <= gap_vsync] + [gap_vsync]
+        wanted = sorted(set(w for w in wanted if w <= gap_vsync) | {gap_vsync})  # (A885: the gap's picture twice)
     elif int(getattr(args, 'until', 0) or 0):
         # (30/12, A872: no difference up to --until 3700, the pictures' pass ran on to PCSX2's snapshot at 18600, 6
         # minutes) the screens of the window compared only
@@ -6229,13 +6229,22 @@ def pcsx2_reference(args, game, lines, window=None):
             # (30/12, A880: the difference's picture never written, PCSX2 closed right after the window) the picture
             # waited for (PCSX2 writes it at a next present, from its own thread), the window let run on meanwhile
             if window.get('snap'):
-                wait_ = time.monotonic() + 3
+                wait_ = time.monotonic() + 10
                 pine.lockstep(False)
-                while not (os.path.isfile(window['snap']) and os.path.getsize(window['snap']) > 0) and \
+                def whole_(p_):
+                    # (A885: the picture still being written, cut) a PNG that reads to its end
+                    try:
+                        from PIL import Image
+                        with Image.open(p_) as im_:
+                            im_.load()
+                        return True
+                    except Exception:  # noqa: BLE001
+                        return False
+                while not (os.path.isfile(window['snap']) and whole_(window['snap'])) and \
                         time.monotonic() < wait_ and pcsx2.poll() is None:
-                    time.sleep(0.05)
-                if os.path.isfile(window['snap']) and os.path.getsize(window['snap']) == 0:
-                    os.remove(window['snap'])  # (A883: written empty, the sheets' pass then stopped on it)
+                    time.sleep(0.1)
+                if os.path.isfile(window['snap']) and not whole_(window['snap']):
+                    os.remove(window['snap'])  # (A883, A885: written empty or cut, the sheets then stopped on it)
                 if not os.path.isfile(window['snap']):
                     lines.append(f'PCSX2\'s picture of vsync {window.get("snap_at")} NOT WRITTEN ({window["snap"]})')
             return out
