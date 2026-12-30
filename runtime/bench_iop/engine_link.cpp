@@ -273,6 +273,34 @@ namespace bozo::bench_iop
         if (!g_link)
             return;
         g_link->iop_->advanceTo(g_link->d_.kernel().lastCycle());
+        // (bench, 30/12: the tracing's whole state, not chosen pieces) PS2X_BENCH_IOP_DUMP_AT=<lo>-<hi>:<dir>: the IOP's
+        // RAM at each vblank's start in [lo, hi], as <dir>/iop_v<vblank>.bin (beside PCSX2's iopMemory.bin, its states)
+        {
+            static const auto at = [] {
+                struct
+                {
+                    uint64_t lo = 0, hi = 0;
+                    std::string dir;
+                } r;
+                const char *e = std::getenv("PS2X_BENCH_IOP_DUMP_AT");
+                if (!e || !*e)
+                    return r;
+                char *end = nullptr;
+                r.lo = std::strtoull(e, &end, 10);
+                if (*end == '-')
+                    r.hi = std::strtoull(end + 1, &end, 10);
+                if (*end == ':')
+                    r.dir = end + 1;
+                return r;
+            }();
+            if (!at.dir.empty() && vblank >= at.lo && vblank <= at.hi)
+                if (std::FILE *f = std::fopen((at.dir + "/iop_v" + std::to_string(vblank) + ".bin").c_str(), "wb"))
+                {
+                    const auto &ram = g_link->iop_->ram();
+                    std::fwrite(ram.data(), ram.size(), 1, f);
+                    std::fclose(f);
+                }
+        }
         // (bench) PS2X_BENCH_IOP_TIMELINE=<n>: every n vblanks, where the IOP is; PS2X_BENCH_IOP_DUMP=<file>: its RAM
         // written there each time (the last one kept: the IOP's state where a run stopped)
         static const uint64_t every = [] {

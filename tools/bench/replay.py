@@ -5382,6 +5382,41 @@ def follow_pcsx2_trace(args):
     return int(a, 16), int(b, 16), int(f0), int(f1 or f0)
 
 
+def compare_state_dumps(what, pairs, shown=6):
+    """(30/12, the tracing's whole state, not chosen pieces) a piece of the machine's state at each vsync of a window,
+    PCSX2's beside the port's: [(vsync, PCSX2's file, the port's file, the port's moment)]. The first vsync where they
+    are apart, its first word apart and the ranges apart (each its first address, its length, PCSX2's and the port's
+    first words); the same over the window otherwise. No tolerance: every byte counts."""
+    out, seen = [], 0
+    for v, a_path, b_path, at in pairs:
+        if not (os.path.isfile(a_path) and os.path.isfile(b_path)):
+            continue
+        a, b = open(a_path, 'rb').read(), open(b_path, 'rb').read()
+        n = min(len(a), len(b)) // 4 * 4
+        seen += 1
+        if a[:n] == b[:n]:
+            continue
+        ranges, start, last = [], None, None
+        for x in range(0, n, 4):
+            if a[x:x + 4] != b[x:x + 4]:
+                if start is None or x - last > 16:
+                    if start is not None:
+                        ranges.append((start, last + 4))
+                    start = x
+                last = x
+        ranges.append((start, last + 4))
+        words = sum(1 for x in range(0, n, 4) if a[x:x + 4] != b[x:x + 4])
+        w_ = lambda m, x: int.from_bytes(m[x:x + 4], 'little')
+        out.append(f'STATE: {what} first apart at PCSX2 vsync {v} (the port {at}): {words} word(s) in {len(ranges)} '
+                   f'range(s); the first at 0x{ranges[0][0]:x} (PCSX2 {w_(a, ranges[0][0]):08x}, the port '
+                   f'{w_(b, ranges[0][0]):08x}) ({a_path}, {b_path})')
+        for lo_, hi_ in ranges[:shown]:
+            out.append(f'  0x{lo_:x}-0x{hi_:x} ({(hi_ - lo_) // 4} word(s)): PCSX2 {w_(a, lo_):08x}, the port {w_(b, lo_):08x}')
+        return out
+    return [f'STATE: {what} the same at the {seen} vsync(s) of the window' if seen else
+            f'STATE: {what} not compared (no dump on one side)']
+
+
 def follow_state_before(args, folder, frame, lines, what):
     """(30/12, the tests' speed) the follow's latest state of the port ended before its frame `frame`
     (follow/NAME/port_states/frame_F.bin: the same build, script and settings as the follow), or None (from the boot;
@@ -5710,15 +5745,23 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         # (30/12, A878: the difference's sheet missing when the tracing goes by the timing) PCSX2's picture of the
         # difference's vsync taken in this window too, as the memories' window does
         ref_out = os.path.join(game['runs'], 'reference', args.name, pcsx2_commit())
+        # (30/12, the tracing's whole state, not chosen pieces) the IOP's RAM at each vsync of the window on both sides
+        iop_dir = os.path.join(tdir, 'iop')
+        os.makedirs(iop_dir, exist_ok=True)
+        iop_at = {v: os.path.join(iop_dir, f'pcsx2_v{v}.bin') for v in range(v_lo, v_hi + 1)}
         pcsx2_reference(args, game, lines, window={'dir': tdir, 'from': v_lo - 2, 'to': v_hi + 1, 'names': {},
                                                    'watch': [word], 'trace': follow_pcsx2_trace(args),
+                                                   'iop_at': iop_at,
                                                    'snap_at': gap,
                                                    'snap': os.path.join(ref_out, 'snapshots', f'vsync_{gap}.png')})
     except SystemExit as e:
         lines.append(f'TIMING: PCSX2\'s pass not made ({e})')
         return
     saved = list(getattr(args, 'port_env', None) or [])
-    args.port_env = saved + [f'PS2X_WRITE_WATCH={word:x}:4', 'PS2X_CYCLE_LOG=1', 'PS2X_EVENT_LOG=cd']
+    # the port's IOP RAM at the start of its vblank v - d + 1, PCSX2's vsync v (the follow's pairing)
+    args.port_env = saved + [f'PS2X_WRITE_WATCH={word:x}:4', 'PS2X_CYCLE_LOG=1', 'PS2X_EVENT_LOG=cd',
+                             f'PS2X_BENCH_IOP_DUMP_AT={v_lo - d + 1}-{v_hi - d + 1}:Z:'
+                             + os.path.abspath(iop_dir).replace('/', '\\')]
     try:
         # (29/12, A762: the pass ended 4 fields before the window's end, the port's frames there shorter than fields)
         # long enough for the window: its frames up to the difference, and as many more as the window's vsyncs
@@ -5732,6 +5775,11 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         return
     finally:
         args.port_env = saved
+    try:
+        lines.extend(compare_state_dumps('IOP RAM', [(v, iop_at[v], os.path.join(iop_dir, f'iop_v{v - d + 1}.bin'),
+                                                       f'its vblank {v - d + 1}') for v in sorted(iop_at)]))
+    except Exception as e:  # noqa: BLE001
+        lines.append(f'STATE: the IOP RAM not compared ({e})')
     p_ev = []
     try:
         for l in open(os.path.join(tdir, 'pcsx2_watch_window.txt'), errors='replace'):
@@ -6222,6 +6270,10 @@ def pcsx2_reference(args, game, lines, window=None):
                     pine.dump_ram(os.path.join(out, window['names'][at]))
                 if at == window.get('snap_at'):
                     pine.snapshot(window['snap'])  # the picture of frame `at`, written as the step shows it
+                if at in window.get('iop_at', {}):
+                    # (30/12, the tracing's whole state) the IOP's RAM, as the EE sees it at 0x1c000000
+                    with open(window['iop_at'][at], 'wb') as fh_:
+                        fh_.write(pine.read_block(0x1C000000, 0x200000))
                 before = at
                 pine.step(1)
                 wait = time.monotonic() + 30
