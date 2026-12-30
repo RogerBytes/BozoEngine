@@ -4972,6 +4972,135 @@ def port_state_check(args, game, script_path, at):
     return out
 
 
+LEARNED_FILE = 'learned.json'
+
+
+def built_from(game):
+    """(30/12) the installed port's sources: built_from.ini's lines (each tree's commit), {} if not read"""
+    try:
+        exe = port_build_stamp(game).rsplit(':', 1)[0]
+        out = {}
+        for line in open(os.path.join(os.path.dirname(exe), 'built_from.ini'), encoding='utf-8', errors='replace'):
+            k, _, v = line.partition('=')
+            if k.strip() and v.strip():
+                out[k.strip()] = v.strip()
+        return out
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def difference_signature(lines):
+    """(30/12, the causes kept) a difference's signature: its tracing's first finding (the first event or word
+    apart), its numbers of the moment (vsyncs, frames, vblanks, cycles) taken out, its addresses kept"""
+    for l in lines:
+        if l.startswith(('TIMING: the first event apart', 'TRACE: the first word apart', 'STATE: ')):
+            t = re.sub(r'\((?:/|[A-Za-z]:\\)[^)]*\)', '', l)  # its files
+            t = re.sub(r'\b(vsyncs?|frames?|vblanks?|cycles?|no\.|at) [0-9][0-9-]*', r'\1 #', t)
+            t = re.sub(r'\b\d{3,}\b', '#', t)
+            return ' '.join(t.split())[:300]
+    return None
+
+
+def learned_load(game):
+    path = os.path.join(game['runs'], LEARNED_FILE)
+    try:
+        return json.load(open(path, encoding='utf-8'))
+    except (OSError, ValueError):
+        return {'passes': {}, 'causes': [], 'events': [], 'seen': 0}
+
+
+def learned_save(game, data):
+    path = os.path.join(game['runs'], LEARNED_FILE)
+    with open(path + '.part', 'w', encoding='utf-8') as fh:
+        json.dump(data, fh, indent=1, ensure_ascii=False)
+    os.replace(path + '.part', path)
+
+
+def learn_from_follow(args, game, lines, gap_vsync, compared_vsyncs):
+    """(30/12, Harry: the bench learns by itself, and says what it learnt) after a valid follow: the pass beside the
+    last valid one of the same recording (AMÉLIORATION when its first difference comes later or is gone, RÉGRESSION
+    when it comes sooner), the difference's signature against the causes kept (CAUSE CONNUE), and a cause kept as
+    resolved when the difference it went with is gone after a change of the sources. Nothing is pushed: the git
+    command is only proposed. All of it in runs/<game>/learned.json, listed by --learned."""
+    data = learned_load(game)
+    now = time.strftime('%Y-%m-%d %H:%M')
+    src = built_from(game)
+    sig = difference_signature(lines) if gap_vsync is not None else None
+    key = args.name
+    last = data['passes'].get(key)
+    events = []
+    if sig:
+        known = next((c for c in data['causes'] if c['signature'] == sig), None)
+        if known and known.get('resolved_by'):
+            lines.append(f'CAUSE CONNUE: this difference\'s signature was resolved before by {known["resolved_by"]} '
+                         f'({known.get("note", "")}); a regression of that change?')
+        elif known:
+            known['seen'] = known.get('seen', 1) + 1
+            lines.append(f'CAUSE CONNUE (not resolved yet): seen {known["seen"]} times, first on {known["first"]}')
+        else:
+            data['causes'].append({'signature': sig, 'recording': key, 'first': now, 'vsync': gap_vsync, 'seen': 1,
+                                   'sources': src})
+            events.append(('nouvelle cause', f'{key}: a new difference at vsync {gap_vsync}: {sig}'))
+    if last:
+        changed = last.get('sources') != src
+        last_reach = last['difference'] if last.get('difference') is not None else last.get('compared', 0)
+        better = (last.get('difference') is not None and
+                  (gap_vsync is None and compared_vsyncs > last['difference'] or
+                   gap_vsync is not None and gap_vsync > last['difference']))
+        worse = gap_vsync is not None and gap_vsync < last_reach
+        before = (f'before: vsync {last["difference"]}' if last.get('difference') is not None
+                  else f'before: none up to vsync {last.get("compared")}') + f', {last["date"]}'
+        if better:
+            what = (f'no difference up to vsync {compared_vsyncs}' if gap_vsync is None
+                    else f'the first difference now at vsync {gap_vsync}')
+            msg = f'{key}: {what} ({before})'
+            lines.append(f'AMÉLIORATION: {msg}' + ('; the changes to push (after a look): git add -A && git commit -m '
+                                                    '"…" && git push' if changed else ''))
+            events.append(('amélioration', msg + (f'; sources {src}' if changed else '')))
+            old = next((c for c in data['causes'] if c['signature'] == last.get('signature')), None)
+            if old and changed and not old.get('resolved_by'):
+                old['resolved_by'] = ', '.join(f'{k} {v[:12]}' for k, v in sorted(src.items())) or 'a change'
+                old['note'] = f'gone in {key} on {now}'
+                events.append(('cause résolue', f'{old["signature"]}: resolved by {old["resolved_by"]}'))
+        elif worse:
+            msg = f'{key}: the first difference now at vsync {gap_vsync} ({before})'
+            lines.append(f'RÉGRESSION: {msg}')
+            events.append(('régression', msg + (f'; sources {src}, before {last.get("sources")}' if changed else '')))
+    # (a shorter pass with no difference, a --until before the last difference, says nothing past it: kept as was)
+    if not last or gap_vsync is not None or compared_vsyncs >= (
+            last['difference'] if last.get('difference') is not None else last.get('compared', 0)):
+        data['passes'][key] = {'difference': gap_vsync, 'compared': compared_vsyncs, 'signature': sig, 'date': now,
+                               'sources': src}
+    for kind, text in events:
+        data['events'].append({'date': now, 'kind': kind, 'text': text})
+    data['events'] = data['events'][-500:]
+    learned_save(game, data)
+
+
+def show_learned(game, all_=False):
+    """(30/12) --learned: what the bench learnt since the last time it was shown (--learned-all: everything), and
+    the causes kept; written to runs/<game>/learned.txt too (for an interface)"""
+    data = learned_load(game)
+    start = 0 if all_ else data.get('seen', 0)
+    out = [f'What the bench learnt{" (all)" if all_ else " since the last look"}:']
+    news = data['events'][start:] if start <= len(data['events']) else data['events']
+    out += [f'  {e["date"]}  {e["kind"]}: {e["text"]}' for e in news] or ['  nothing new']
+    out.append(f'Causes kept: {len(data["causes"])} ({sum(1 for c in data["causes"] if c.get("resolved_by"))} resolved)')
+    for c in data['causes']:
+        out.append(f'  [{"résolue: " + c["resolved_by"] if c.get("resolved_by") else "à résoudre"}] '
+                   f'{c["recording"]} vsync {c.get("vsync")}: {c["signature"]}')
+    out.append('Recordings, how far each is exact:')
+    for k, p_ in sorted(data['passes'].items()):
+        out.append(f'  {k}: ' + (f'first difference at vsync {p_["difference"]}' if p_.get('difference') is not None
+                                 else 'no difference so far') + f' ({p_["date"]})')
+    text = '\n'.join(out)
+    print(text)
+    with open(os.path.join(game['runs'], 'learned.txt'), 'w', encoding='utf-8') as fh:
+        fh.write(text + '\n')
+    data['seen'] = len(data['events'])
+    learned_save(game, data)
+
+
 def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=None):
     """(29/12) the port plays PCSX2's recording (its reference kept or made: pcsx2_reference), its pads keyed by the
     game's frame counter, and is compared with the reference counter value by counter value: the screen at each, and
@@ -5314,6 +5443,13 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                          fieldmap=fieldmap)
         follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines,
                       port_pubs=port_pubs)
+    # (30/12, Harry: the bench learns by itself) the pass beside the last valid one, the causes kept (--learned)
+    if sheets and not tag and not getattr(args, '_follow_invalid', False) and \
+            not any(l.startswith('NOT DETERMINISTIC') for l in lines):
+        try:
+            learn_from_follow(args, game, lines, v if difference else None, v)
+        except Exception as e:  # noqa: BLE001
+            lines.append(f'learned: not kept ({e})')
     return v if difference else None
 
 
@@ -10096,6 +10232,10 @@ def main():
                         help="(29/12) --port-follow: no tracing from the first difference")
     parser.add_argument('--follow-records', action='store_true',
                         help="(29/12) every PCSX2 recording followed by the port, each one's first difference (non-regression)")
+    parser.add_argument('--learned', action='store_true',
+                        help="(30/12) what the bench learnt since the last look: improvements, regressions, the causes "
+                             "kept (runs/<game>/learned.json; written to learned.txt too)")
+    parser.add_argument('--learned-all', action='store_true', help="(30/12) --learned, everything since the start")
     parser.add_argument('--known-causes', action='store_true',
                         help="(29/12) NAME followed as asked, then with each [known_causes] setting of the game: which one moves the first difference")
     parser.add_argument('--port-follow', action='store_true',
@@ -10562,6 +10702,9 @@ def main():
             args.until = c_frame + 2
     args.resync_frames, args.resync_dir = [], ''
     game = bench_game.load(args.game)
+    if getattr(args, 'learned', False) or getattr(args, 'learned_all', False):
+        show_learned(game, all_=getattr(args, 'learned_all', False))
+        return
     if getattr(args, 'pcsx2_reference', False) or getattr(args, 'pcsx2_record', False) or \
             getattr(args, 'port_follow', False) or getattr(args, 'follow_records', False) or \
             getattr(args, 'known_causes', False):
