@@ -383,6 +383,34 @@ namespace bozo::host
                     std::snprintf(buf, sizeof buf, " 0x%x=0x%x", a, val);
                     line += buf;
                 }
+                // (30/12, bench: a difference made on purpose, to test the bench's tracing) PS2X_POKE=<addr>:<value>@<vblank>
+                // (hex address and value, decimal vblank): the game's word written at that vblank's end, once
+                {
+                    static const auto poke = [] {
+                        struct
+                        {
+                            uint32_t addr = 0, value = 0;
+                            uint64_t at = 0;
+                            bool on = false;
+                        } r;
+                        if (const char *e = std::getenv("PS2X_POKE"); e && *e)
+                        {
+                            char *end = nullptr;
+                            r.addr = static_cast<uint32_t>(std::strtoul(e, &end, 16)) & 0x1FFFFFCu;
+                            if (*end == ':')
+                                r.value = static_cast<uint32_t>(std::strtoul(end + 1, &end, 16));
+                            if (*end == '@')
+                                r.at = std::strtoull(end + 1, &end, 10), r.on = true;
+                        }
+                        return r;
+                    }();
+                    if (poke.on && vblank == poke.at)
+                    {
+                        std::memcpy(self->d_->runtime().memory.ram() + poke.addr, &poke.value, 4);
+                        std::fprintf(stderr, "[bench] poke: 0x%x = 0x%x at vblank %llu (PS2X_POKE)\n", poke.addr, poke.value,
+                                     static_cast<unsigned long long>(vblank));
+                    }
+                }
                 // (30/12, bench, A883: the follow's states by frames ended, none during a film, the cause's passes run
                 // through a whole film from the last one) PS2X_SAVE_STATE_EVERY_VBLANKS=N with PS2X_SAVE_STATE_DIR: a
                 // state asked every N vblanks, as <dir>/frame_F_v_V.bin (taken at the next safe point)
