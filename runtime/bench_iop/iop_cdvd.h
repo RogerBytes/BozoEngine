@@ -45,6 +45,19 @@ namespace bozo::bench_iop
       public:
         // (bench) its state, both ways (iop_state.cpp)
         void serialize(state::Archive &a);
+        // (30/12, bench) the drive as it is: its sector, spinning, spindle setting, read-ahead (sectors buffered, the next
+        // ready at an IOP cycle, -1 none), a sector's read time and the rotation's
+        struct DriveState
+        {
+            uint32_t current = 0, spindle = 0, buffered = 0, readTime = 0, rotation = 0;
+            bool spinning = false;
+            int64_t sectorReadyAt = -1;
+        };
+        DriveState drive() const
+        {
+            return {current_, spindle_, buffered_, readTime_, rotation_, spinning_,
+                    due_[kSectorReady] ? static_cast<int64_t>(due_[kSectorReady]) : -1};
+        }
         // `irq` raises the IOP's CDVD line (I_STAT bit 2).
         Cdvd(MemoryBus &bus, Dma &dma, std::function<void()> irq);
 

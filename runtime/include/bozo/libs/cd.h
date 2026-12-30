@@ -203,6 +203,10 @@ namespace bozo::libs
     // (30/12, the bench IOP) the ADX driver's block grid from the IOP itself: a block's start (an AutoDMA transfer of
     // the SPU2's core 1 once its output runs), in IOP cycles (EE cycles / 8)
     void sofdecSetGrid(uint64_t iopCycle);
+    // (30/12, bench IOP, A839) the drive Sofdec's preparation reads through (sofdecReadyAt): the bench IOP's own, its
+    // state copied in before the read (the native drive's state is not moved when the game reads through the IOP)
+    using SofdecDriveSource = void (*)(CdState::Pcsx2Drive &drive);
+    void setSofdecDriveSource(SofdecDriveSource source);
     uint64_t sofdecEndTicks(uint64_t playVblankEe, uint64_t fieldEe, uint64_t samples);
     uint64_t sofdecReadyAt(Libraries &l, uint32_t lbn, uint32_t bufferSectors = 512);
 }

@@ -28,6 +28,7 @@ namespace bozo::bench_iop
     {
         EngineLink *g_link = nullptr; // the kernel's vblank hooks are plain functions
         void (*g_previousVblank)(uint64_t) = nullptr; // a hook set before the link (kept, run first)
+        Iop *g_sofdecIop = nullptr; // (30/12) the drive Sofdec's preparation reads through (libs::setSofdecDriveSource)
         void (*g_previousVblankEnd)() = nullptr;      // the same at the vblank's end (the bench's watched words)
         std::string biosPath_;        // the BIOS image's path (its companions are found beside it)
 
@@ -152,6 +153,17 @@ namespace bozo::bench_iop
         // (30/12, A837) the ADX driver's grid for the films' end (libs/cd.cpp sofdecEndTicks): the measured origin of the
         // native path (+198 039 IOP cycles after the 0x40c request, sif.cpp) replaced by the driver's own AutoDMA
         // blocks on core 1: the third (the first two come at their own times, 31 850 and 166 189 after the request)
+        g_sofdecIop = iop_.get();
+        libs::setSofdecDriveSource([](libs::CdState::Pcsx2Drive &d) {
+            const auto s = g_sofdecIop->cdvd().drive();
+            d.current = s.current;
+            d.spinning = s.spinning;
+            d.spindl = s.spindle;
+            d.buffered = s.buffered;
+            d.sectorReadyAt = s.sectorReadyAt;
+            d.readTime = s.readTime;
+            d.rotSpeed = s.rotation;
+        });
         iop_->spu2().admaStarted = [n = 0](int core, uint64_t cycle) mutable {
             if (core == 1 && ++n == 3 && libs::sofdecPreparation())
                 libs::sofdecSetGrid(cycle);

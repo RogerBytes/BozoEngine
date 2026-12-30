@@ -1488,6 +1488,12 @@ namespace bozo::libs
     }
 
 
+    namespace
+    {
+        SofdecDriveSource g_sofdecDriveSource = nullptr;
+    }
+    void setSofdecDriveSource(SofdecDriveSource source) { g_sofdecDriveSource = source; }
+
     void sofdecSetGrid(uint64_t iopCycle)
     {
         if (!g_sofdecGridIop)
@@ -1543,6 +1549,13 @@ namespace bozo::libs
         while (vsync <= now && field)
             vsync += field;
         const uint64_t start = vsync + (kSofdecStartFields - 1u) * field + kStartOffset;
+        if (g_sofdecDriveSource)
+        {
+            g_sofdecDriveSource(l.cd.pcsx2);
+            std::fprintf(stderr, "[bench] sofdec: the drive from the bench IOP: sector %u, %s, spindle 0x%x, %u buffered\n",
+                         l.cd.pcsx2.current, l.cd.pcsx2.spinning ? "spinning" : "stopped", l.cd.pcsx2.spindl,
+                         l.cd.pcsx2.buffered);
+        }
         const uint64_t end = pcsx2DriveRead(l.cd, start, lbn, bufferSectors);
         return end + kSofdecReadyFields * field;
     }
