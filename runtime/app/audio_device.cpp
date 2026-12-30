@@ -118,8 +118,9 @@ namespace bozo::app
         s.pushed += count;
         // The game ran ahead of real time (a burst after a stall, the boot before the frames are held to their rate):
         // what comes while the queue is beyond its limit is dropped, so the latency comes back at once instead of
-        // over the seconds the ratio would take.
-        if (ms(queued, m_options.rate) > m_options.maxQueueMs || (s.dropping && ms(queued, m_options.rate) > m_options.latencyMs))
+        // over the seconds the ratio would take. Not while the device is paused: nothing would ever drain the queue.
+        const double held = ms(queued, m_options.rate);
+        if (s.started && (held > m_options.maxQueueMs || (s.dropping && held > m_options.latencyMs)))
         {
             s.dropping = true;
             s.dropped += count;
