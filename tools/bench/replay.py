@@ -4733,6 +4733,117 @@ def follow_script(rec, frames_txt, lines):
     return ','.join(f'{k}:RAW={b.hex()}/{n}' for k, b, n in entries), unkeyed
 
 
+# (30/12, one journal of events on both sides) each kind of event both sides log: how to read it from PCSX2's event
+# log ("frame N ..." lines) and from the port's log, as (payload compared, the moment's number on that side). A new
+# kind is one entry here; a kind both sides write as "event KIND PAYLOAD" (PCSX2: "frame N event KIND PAYLOAD", the
+# port: "[bench-event] KIND PAYLOAD") is compared with no entry at all.
+def _j_pcsx2_cdread(line):
+    if ' cdread lsn ' in line:
+        w = line.split()
+        return 'disc read', (int(w[4]),)
+
+
+def _j_port_cdread(line):
+    if '[bench-iop] cdread lsn ' in line:
+        w = line.split()
+        return 'disc read', (int(w[3]),)
+
+
+def _j_pcsx2_sif(line):
+    if ' dma-out sif1 ' in line and ' words ' in line:
+        words = line.split(' words ', 1)[1].split(' cyc ')[0].split()
+        if len(words) >= 13:
+            return 'SIF packet', (int(words[6], 16),) + tuple(int(x, 16) for x in words[8:13])
+
+
+def _j_port_sif(line):
+    if '[bench-iop] sif EE->IOP cid ' in line:
+        head, _, rest = line.partition(' words ')
+        words = rest.split('(iop cycle ')[0].split()
+        if len(words) >= 5:
+            return 'SIF packet', (int(head.split('cid ')[1].split()[0], 16),) + tuple(int(x, 16) for x in words[:5])
+
+
+JOURNAL_KINDS = [(_j_pcsx2_cdread, _j_port_cdread), (_j_pcsx2_sif, _j_port_sif)]
+
+
+def _jf(payload):
+    return ' '.join(f'{x:#x}' if isinstance(x, int) else str(x) for x in payload)
+
+
+def compare_journal(events, port_log, upto_vsync=None):
+    """(30/12, one journal of events on both sides) every kind of event both sides log (JOURNAL_KINDS, and the
+    "event KIND PAYLOAD" lines of either side), each kind's sequence beside the other side's from the first four
+    alike, the first event apart of each kind; the earliest of them (by PCSX2's vsync) said first"""
+    pr, po = {}, {}
+    with open(events, encoding='utf-8', errors='replace') as fh:
+        for line in fh:
+            m = re.match(r'frame (\d+) ', line)
+            if not m:
+                continue
+            v = int(m.group(1))
+            if upto_vsync is not None and v > upto_vsync:
+                break
+            got = None
+            m2 = re.match(r'frame \d+ event (\S+) (.*)', line)
+            if m2:
+                got = (m2.group(1), tuple(m2.group(2).split()))
+            else:
+                for fp, _ in JOURNAL_KINDS:
+                    got = fp(line)
+                    if got:
+                        break
+            if got:
+                pr.setdefault(got[0], []).append((got[1], v))
+    vblank = 0
+    for line in open(port_log, encoding='utf-8', errors='replace'):
+        if line.startswith('[bench] vblank '):
+            vblank = int(line.split()[2])
+            continue
+        got = None
+        m2 = re.match(r'\[bench-event\] (\S+) (.*)', line)
+        if m2:
+            got = (m2.group(1), tuple(m2.group(2).split()))
+        else:
+            for _, fq in JOURNAL_KINDS:
+                got = fq(line)
+                if got:
+                    break
+        if got:
+            po.setdefault(got[0], []).append((got[1], vblank))
+    out, firsts = [], []
+    for kind in sorted(set(pr) | set(po)):
+        a, b = pr.get(kind, []), po.get(kind, [])
+        if not a or not b:
+            out.append(f'  {kind}: PCSX2 {len(a)}, the port {len(b)}: logged on one side only')
+            continue
+        index = {}
+        for i in range(len(a) - 3):
+            index.setdefault(tuple(x[0] for x in a[i:i + 4]), i)
+        found = next(((j, index[k]) for j in range(len(b) - 3) if (k := tuple(x[0] for x in b[j:j + 4])) in index), None)
+        if found is None:
+            out.append(f'  {kind}: no four alike in order on both sides')
+            continue
+        j0, i0 = found
+        n = 0
+        while i0 + n < len(a) and j0 + n < len(b) and a[i0 + n][0] == b[j0 + n][0]:
+            n += 1
+        if i0 + n < len(a) and j0 + n < len(b):
+            pa, pb = a[i0 + n], b[j0 + n]
+            firsts.append((pa[1], kind, pa, pb))
+            out.append(f'  {kind}: {n} alike, then at PCSX2 vsync {pa[1]} (the port vblank {pb[1]}): PCSX2 '
+                       f'{_jf(pa[0])}, the port {_jf(pb[0])}')
+        else:
+            out.append(f'  {kind}: {n} alike, no event apart (PCSX2 {len(a) - i0}, the port {len(b) - j0} from there)')
+    if firsts:
+        v, kind, pa, pb = min(firsts, key=lambda x: x[0])
+        head = (f'JOURNAL: the first event apart: {kind} at PCSX2 vsync {v} (the port vblank {pb[1]}): PCSX2 '
+                f'{_jf(pa[0])}, the port {_jf(pb[0])}')
+    else:
+        head = 'JOURNAL: no event apart in the kinds both sides log'
+    return [head] + out
+
+
 def compare_disc_reads(events, port_log, shown=4):
     """(29/12) the bench IOP's disc reads (PS2X_BENCH_IOP_CDLOG) beside PCSX2's (its event log's cdread), paired from
     the first read whose sector both have in the same order (PCSX2's BIOS reads the ELF first); the gaps between reads
@@ -5441,6 +5552,11 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                                            upto_counter=ref[min(v, len(ref) - 1)][0] if ref else None))
         except Exception as e:  # noqa: BLE001
             lines.append(f'RPC calls: not compared ({e})')
+    if any(i.startswith(('PS2X_BENCH_IOP_CDLOG=', 'PS2X_BENCH_IOP_SIFLOG=')) for i in items):
+        try:
+            lines.extend(compare_journal(os.path.join(out, 'pcsx2_events.txt'), log, upto_vsync=v))
+        except Exception as e:  # noqa: BLE001
+            lines.append(f'JOURNAL: not compared ({e})')
     if sheets and os.path.isdir(os.path.join(folder, 'state_dumps')):
         try:
             frame_of_ = {}
