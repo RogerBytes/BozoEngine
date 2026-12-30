@@ -136,14 +136,23 @@ namespace bozo::app
             {
                 SDL_PauseAudioStreamDevice(s.stream);
                 s.started = false;
-                s.rate.restart();
                 ++s.refills;
             }
         }
-        SDL_PutAudioStreamData(s.stream, frames, static_cast<int>(count * kFrameBytes));
+        QueueFill fill;
+        if (!s.started)
+        {
+            fill = fillQueue(queued, count, target, m_options.deviceFrames, m_options.rate);
+            frames += 2 * fill.skipped;
+            count -= fill.skipped;
+            s.dropped += fill.skipped;
+            s.rate.restart(); // the queue filling is not a level to smooth
+        }
+        if (count)
+            SDL_PutAudioStreamData(s.stream, frames, static_cast<int>(count * kFrameBytes));
         // The level halfway between two pushes (a push comes once a frame: the queue saws between them).
         s.rate.pushed(queued + count / 2.0);
-        if (!s.started && queued + count >= target)
+        if (fill.full)
         {
             SDL_ResumeAudioStreamDevice(s.stream);
             s.started = true;
