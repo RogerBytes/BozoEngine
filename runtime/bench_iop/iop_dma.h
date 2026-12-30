@@ -72,6 +72,11 @@ namespace bozo::bench_iop
         };
         // A device's channel (the device moves the data itself: the CDVD drive on channel 3)
         Channel &channel(int n) { return ch_[static_cast<size_t>(n)]; }
+        // (bench) the controller's own registers, as written and updated (the tracing's whole state)
+        uint32_t dpcr() const { return dpcr_; }
+        uint32_t dpcr2() const { return dpcr2_; }
+        uint32_t dicrValue() const { return dicr_; }
+        uint32_t dicr2Value() const { return dicr2_; }
         // A device's transfer done: the channel's busy bit cleared, its interrupt raised
         void complete(int n) { finish(n); }
         // A channel the DMA controller does not move itself was started (its device takes it from there)

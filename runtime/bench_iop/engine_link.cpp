@@ -267,6 +267,33 @@ namespace bozo::bench_iop
         // (bench, 30/12) the IOP's RAM and the SPU2's sound memory written as <dir>/iop_<tag>.bin and spu_<tag>.bin
         void dumpIopState(Iop &iop, const std::string &dir, const std::string &tag)
         {
+            // the IOP's hardware page as PCSX2 keeps it (iopHw, 0x1f800000-0x1f80ffff): the interrupt controller's
+            // and the DMA controller's registers at their own addresses, the rest left zero (only these compared)
+            {
+                std::vector<uint8_t> hw(0x10000, 0);
+                const auto put = [&hw](uint32_t at, uint32_t v) { std::memcpy(&hw[at], &v, 4); };
+                Devices &dv = iop.devices();
+                put(0x1070, dv.istat());
+                put(0x1074, dv.imask());
+                for (int n = 0; n < 14; ++n)
+                {
+                    const uint32_t base = n < 7 ? 0x1080u + 0x10u * static_cast<uint32_t>(n) : 0x1500u + 0x10u * static_cast<uint32_t>(n - 7);
+                    const Dma::Channel &c = dv.dma.channel(n);
+                    put(base, c.madr);
+                    put(base + 4, c.bcr);
+                    put(base + 8, c.chcr);
+                    put(base + 12, c.tadr);
+                }
+                put(0x10F0, dv.dma.dpcr());
+                put(0x10F4, iop.dicr());
+                put(0x1570, dv.dma.dpcr2());
+                put(0x1574, iop.dicr2());
+                if (std::FILE *f = std::fopen((dir + "/hw_" + tag + ".bin").c_str(), "wb"))
+                {
+                    std::fwrite(hw.data(), hw.size(), 1, f);
+                    std::fclose(f);
+                }
+            }
             if (std::FILE *f = std::fopen((dir + "/iop_" + tag + ".bin").c_str(), "wb"))
             {
                 std::fwrite(iop.ram().data(), iop.ram().size(), 1, f);

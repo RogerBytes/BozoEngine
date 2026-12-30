@@ -5560,6 +5560,38 @@ def pcsx2_state_pieces(p2s):
         return z.read('iopMemory.bin'), z.read('SPU2.bin')[65540:65540 + 0x200000]
 
 
+IOP_HW_REGS = {0x1070: 'I_STAT', 0x1074: 'I_MASK', 0x10F0: 'DPCR', 0x10F4: 'DICR', 0x1570: 'DPCR2', 0x1574: 'DICR2'}
+for _n in range(14):
+    _b = 0x1080 + 0x10 * _n if _n < 7 else 0x1500 + 0x10 * (_n - 7)
+    for _k, _r in enumerate(('MADR', 'BCR', 'CHCR', 'TADR')):
+        IOP_HW_REGS[_b + 4 * _k] = f'DMA{_n} {_r}'
+
+
+def compare_hw_regs(what, pairs):
+    """(30/12, the tracing's whole state) the IOP's interrupt and DMA controllers' registers, PCSX2's hardware page
+    (iopHw) beside the port's at the same addresses: [(vsync, PCSX2's file or bytes, the port's file, its moment)]; the
+    first vsync where one is apart, each register apart said by name"""
+    seen = 0
+    for v, a_, b_, at in pairs:
+        if isinstance(a_, (bytes, bytearray)):
+            a = a_
+        elif os.path.isfile(a_):
+            a = open(a_, 'rb').read()
+        else:
+            continue
+        if not os.path.isfile(b_):
+            continue
+        b = open(b_, 'rb').read()
+        seen += 1
+        w_ = lambda m, x: int.from_bytes(m[x:x + 4], 'little')
+        apart = [(o, n) for o, n in sorted(IOP_HW_REGS.items()) if w_(a, o) != w_(b, o)]
+        if apart:
+            return [f'STATE: {what} first apart at PCSX2 vsync {v} (the port {at}): ' + ', '.join(
+                f'{n} PCSX2 {w_(a, o):08x} the port {w_(b, o):08x}' for o, n in apart[:12])
+                + (f' (+{len(apart) - 12} more)' if len(apart) > 12 else '')]
+    return [f'STATE: {what} the same at the {seen} vsync(s)' if seen else f'STATE: {what} not compared (no dump)']
+
+
 def compare_state_dumps(what, pairs, shown=6):
     """(30/12, the tracing's whole state, not chosen pieces) a piece of the machine's state at each vsync of a window,
     PCSX2's beside the port's: [(vsync, PCSX2's file, the port's file, the port's moment)]. The first vsync where they
@@ -5623,6 +5655,15 @@ def follow_state_compare(args, game, out, folder, ref, upto, frame_of=None):
                 out_lines.extend(compare_state_dumps(f'{what} (the run, at PCSX2\'s states)',
                                                      [(n, os.path.join(dumps, f'pcsx2_{port_file}'),
                                                        os.path.join(dumps, port_file), 'the same moment')]))
+    try:
+        import zipfile
+        hw_pairs = []
+        for n in sorted(found):
+            with zipfile.ZipFile(os.path.join(out, 'states', f'vsync_{n}.p2s')) as z:
+                hw_pairs.append((n, z.read('iopHwRegs.bin'), os.path.join(dumps, f'hw_v{n}.bin'), 'the same moment'))
+        out_lines.extend(compare_hw_regs('IOP registers (the run, at PCSX2\'s states)', hw_pairs))
+    except Exception as e:  # noqa: BLE001
+        out_lines.append(f'STATE: IOP registers (the run) not compared ({e})')
     for what in ('IOP RAM', 'sound RAM'):
         if what not in apart:
             out_lines.append(f'STATE: {what} (the run) the same at PCSX2\'s states {", ".join(map(str, sorted(found)))}')
@@ -5681,6 +5722,9 @@ def state_search(args, game, out, folder, ref, lo, hi, frame_of, steps=(100, 1))
             res.append(f'STATE SEARCH: the same every {step} vsync(s) from {vs[0]} to {vs[-1]}')
             return res
         res.extend(compare_state_dumps(f'{first[1]} (every {step} vsync(s))', [(first[0], first[2], first[3], 'the same moment')]))
+        res.extend(compare_hw_regs(f'IOP registers (every {step} vsync(s))',
+                                   [(v_, os.path.join(sdir, f'pcsx2_hw_v{v_}.bin'), os.path.join(sdir, f'hw_v{v_}.bin'),
+                                     'the same moment') for v_ in vs if v_ <= first[0]]))
         hi = first[0]
     res.append(f'STATE SEARCH: the IOP\'s state first apart at PCSX2 vsync {hi}, the same at {lo}')
     return res
@@ -6050,6 +6094,9 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         lines.extend(compare_state_dumps('sound RAM', [(v, iop_at[v].replace('pcsx2_v', 'pcsx2_spu_v'),
                                                          os.path.join(iop_dir, f'spu_v{v - d + 1}.bin'),
                                                          f'its vblank {v - d + 1}') for v in sorted(iop_at)]))
+        lines.extend(compare_hw_regs('IOP registers', [(v, iop_at[v].replace('pcsx2_v', 'pcsx2_hw_v'),
+                                                        os.path.join(iop_dir, f'hw_v{v - d + 1}.bin'),
+                                                        f'its vblank {v - d + 1}') for v in sorted(iop_at)]))
     except Exception as e:  # noqa: BLE001
         lines.append(f'STATE: the IOP RAM not compared ({e})')
     p_ev = []
@@ -6551,6 +6598,12 @@ def pcsx2_reference(args, game, lines, window=None):
                     except (RuntimeError, OSError) as e_:
                         lines.append(f'STATE: PCSX2\'s IOP and sound RAM not dumped ({e_}): a PCSX2 without them')
                         window['iop_at'] = {}
+                    if window.get('iop_at') and not window.get('no_hw'):
+                        try:
+                            pine.dump_iop_hw(window['iop_at'][at].replace('pcsx2_v', 'pcsx2_hw_v'))
+                        except (RuntimeError, OSError) as e_:
+                            lines.append(f'STATE: PCSX2\'s IOP registers not dumped ({e_}): a PCSX2 without them')
+                            window['no_hw'] = True
                 before = at
                 pine.step(1)
                 wait = time.monotonic() + 30
