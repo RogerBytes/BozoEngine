@@ -4796,6 +4796,61 @@ def compare_sif_packets(events, port_log, shown=4):
     return out
 
 
+def compare_disc_sectors(events, port_log, upto_vsync, offset, shown=6):
+    """(30/12, A864, rule 5: a file read at another place found by hand) the disc reads paired by their first sector
+    over the whole pass, up to the vsync compared: the reads one side made and the other did not (another file, another
+    language), and the paired reads more than two fields apart (PCSX2's vsync against the port's vblank + offset)"""
+    pr = []
+    with open(events, encoding='utf-8', errors='replace') as fh:
+        for line in fh:
+            if ' cdread lsn ' in line:
+                p = line.split()
+                if int(p[1]) > upto_vsync:
+                    break
+                pr.append((int(p[1]), int(p[4]), int(p[6])))
+    po, vb = [], 0
+    for line in open(port_log, encoding='utf-8', errors='replace'):
+        if line.startswith('[bench] vsync '):
+            vb = int(line.split()[2])
+            if vb + offset > upto_vsync:
+                break
+        elif '[bench-iop] cdread lsn ' in line:
+            p = line.split()
+            po.append((vb + offset, int(p[3]), int(p[5])))
+    # the sectors each side read (the boot left out: PCSX2's BIOS loads its modules where the port does not): a read is
+    # "only" when none of its sectors was read by the other side (a film's stream read in other pieces is not)
+    boot = 200
+    pr = [x for x in pr if x[0] >= boot]
+    po = [x for x in po if x[0] >= boot]
+    sa, sb = set(), set()
+    for v, l, n in pr:
+        sa.update(range(l, l + n))
+    for v, l, n in po:
+        sb.update(range(l, l + n))
+    only_a = [(v, l, n) for v, l, n in pr if not any(x in sb for x in range(l, l + n))]
+    only_b = [(v, l, n) for v, l, n in po if not any(x in sa for x in range(l, l + n))]
+    firsts_b = {}
+    for v, l, n in po:
+        firsts_b.setdefault(l, []).append(v)
+    seen_a = {}
+    apart = []
+    for v, l, n in pr:
+        i = seen_a.get(l, 0)
+        seen_a[l] = i + 1
+        if l in firsts_b and i < len(firsts_b[l]) and abs(firsts_b[l][i] - v) > 2:
+            apart.append((firsts_b[l][i] - v, v, l))
+    out = [f'disc sectors: {len(pr)} reads in PCSX2, {len(po)} in the port from vsync {boot} to {upto_vsync}; '
+           f'{len(only_a)} only in PCSX2, {len(only_b)} only in the port (no sector in common), '
+           f'{len(apart)} starting at the same sector more than 2 fields apart']
+    if only_a:
+        out.append('  only in PCSX2: ' + ', '.join(f'{l} ({n}) at {v}' for v, l, n in only_a[:shown]))
+    if only_b:
+        out.append('  only in the port: ' + ', '.join(f'{l} ({n}) at {v}' for v, l, n in only_b[:shown]))
+    if apart:
+        out.append('  apart: ' + ', '.join(f'{l} at {v} ({d:+d})' for d, v, l in apart[:shown]))
+    return out
+
+
 def compare_rpc_calls(events, port_log, upto_vsync, shown=8, upto_counter=None):
     """(30/12, A842, rule 5: the ADX driver's 0x408/0x409 per film found missing by hand) the EE's RPC calls to the IOP
     (SIF command 0x8000000a) counted by client and function on both sides, PCSX2's up to the vsync the port's pass
@@ -5148,6 +5203,12 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             lines.extend(compare_disc_reads(os.path.join(out, 'pcsx2_events.txt'), log))
         except Exception as e:  # noqa: BLE001
             lines.append(f'disc reads: not compared ({e})')
+        try:
+            k_ = min(p_, len(port_vblanks) - 1)
+            lines.extend(compare_disc_sectors(os.path.join(out, 'pcsx2_events.txt'), log, v,
+                                              v - port_vblanks[k_] if port_vblanks else 0))
+        except Exception as e:  # noqa: BLE001
+            lines.append(f'disc sectors: not compared ({e})')
     if any(i.startswith('PS2X_BENCH_IOP_SIFLOG=') for i in items):
         try:
             lines.extend(compare_sif_packets(os.path.join(out, 'pcsx2_events.txt'), log))
