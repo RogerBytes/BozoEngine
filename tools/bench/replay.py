@@ -4688,7 +4688,27 @@ def follow_states(st_dir):
     return sorted(out)
 
 
-def follow_script(rec, frames_txt, lines):
+def pad_polls(events):
+    """(30/12, A902: PCSX2's input recording's frames run 4 to 6 ahead of its vsyncs: a stick nudge of the recording's
+    frame 492 read by the game at vsync 488, keyed 4 vsyncs late in the port) the pad's polls PCSX2 logs (the bench's
+    PCSX2 from 5560f1f: "padcmd slot 0 cmd 0x42 ... buttons B sticks a b c d"): {vsync: its first 6 bytes}"""
+    out = {}
+    if not os.path.isfile(events):
+        return out
+    pat = re.compile(r'frame (\d+) padcmd slot 0 cmd 0x42 .* buttons ([0-9a-f]{4}) sticks ([0-9a-f]{2}) ([0-9a-f]{2}) '
+                     r'([0-9a-f]{2}) ([0-9a-f]{2})')
+    with open(events, encoding='utf-8', errors='replace') as fh:
+        for line in fh:
+            if ' padcmd ' not in line:
+                continue
+            m = pat.match(line)
+            if m:
+                b = int(m.group(2), 16)
+                out[int(m.group(1))] = bytes([b >> 8, b & 0xFF] + [int(m.group(k), 16) for k in range(3, 7)])
+    return out
+
+
+def follow_script(rec, frames_txt, lines, events=None):
     """(29/12, the port follows PCSX2) PCSX2's recording as the port's pad script keyed by the game's frame counter
     (the engine's PS2X_PAD_CLOCK), the pad's 18 bytes exactly as PCSX2 replays them ("RAW=" entries: the buttons, the
     sticks and the pressures, not the buttons alone): the bytes of the recording's frame k (PCSX2's vsync k) keyed by the
@@ -4705,6 +4725,20 @@ def follow_script(rec, frames_txt, lines):
         v, c, _ = line.split()
         counter[int(v)] = int(c)
     by_key, unkeyed = {}, []
+    polls = pad_polls(events) if events else {}
+    if polls:
+        # the bytes the game really read at each vsync (PCSX2's polls), the pressures from the recording's frame that
+        # holds the same first 6 bytes (the nearest at or after it), keyed by the counter once the frame before ran
+        rebuilt = []
+        for v in range(len(frames)):
+            p6 = polls.get(v)
+            if p6 is None:
+                rebuilt.append(bytes(18))
+                continue
+            full = next((frames[k] for k in range(v, min(v + 12, len(frames))) if frames[k][:6] == p6), None)
+            rebuilt.append(full if full is not None else p6 + bytes(12))
+        lines.append(f'pad: from PCSX2\'s own polls ({len(polls)} vsyncs; the recording\'s frames ahead of them)')
+        frames = rebuilt
     for k, b in enumerate(frames):
         if k - 1 not in counter:
             continue  # the boot's first frame, or past the reference's end (--until): not played
@@ -5309,7 +5343,8 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     frame_word, scene_word = game['anchors']['frame'], game['anchors']['scene']
     extra_words = [int(w) for w in game['anchors'].get('extra', [])]
     rec = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.name, 'pcsx2.p2m2')
-    script, unkeyed = follow_script(rec, os.path.join(out, 'frames.txt'), lines)
+    script, unkeyed = follow_script(rec, os.path.join(out, 'frames.txt'), lines,
+                                    events=os.path.join(out, 'pcsx2_events.txt'))
     folder = os.path.join(game['runs'], 'follow', args.name)
     os.makedirs(folder, exist_ok=True)
     script_path = os.path.join(folder, 'pad_script.txt')
@@ -6709,7 +6744,7 @@ def reduce_events(ev_path, lines):
     # (A783: a log already reduced, 231 MB, read again at each run) a mark beside it once reduced
     if not os.path.isfile(ev_path) or os.path.getsize(ev_path) < 200 * 1024 * 1024 or os.path.isfile(ev_path + '.reduced'):
         return
-    keep = re.compile(r'frame \d+ (vsync |cdread|cdseek |adma |intc |syscall 0x1[0-9a-b] )')
+    keep = re.compile(r'frame \d+ (vsync |cdread|cdseek |adma |intc |syscall 0x1[0-9a-b] |padcmd |keyo)')
     before = os.path.getsize(ev_path)
     try:
         with open(ev_path, errors='replace') as src, open(ev_path + '.part', 'w', encoding='utf-8') as dst:
