@@ -202,7 +202,25 @@ namespace
         check(v2 == v && r.atEnd(), "file round trip");
         check(throws([&] { state::readFile(path, "GAME-2"); }), "another game's file");
         check(throws([&] { state::readFile(path + ".missing", "GAME-1"); }), "a missing file");
+        // Over a file that is there: the new one in its place, nothing left beside it.
+        state::Archive w2;
+        uint32_t next = 0xBEEF;
+        w2.begin("s");
+        state::fields(w2, next);
+        w2.end();
+        state::writeFile(path, "GAME-1", w2);
+        state::Archive r2 = state::readFile(path, "GAME-1");
+        r2.begin("s");
+        state::fields(r2, v2);
+        r2.end();
+        check(v2 == next && !std::filesystem::exists(path + ".tmp"), "a save over an older one");
         std::filesystem::remove(path);
+        // What cannot be replaced (here a folder) stays, and the unfinished file goes.
+        std::filesystem::create_directories(std::filesystem::path(path) / "kept");
+        check(throws([&] { state::writeFile(path, "GAME-1", w); }), "a save that cannot be put in place");
+        check(std::filesystem::exists(std::filesystem::path(path) / "kept") && !std::filesystem::exists(path + ".tmp"),
+              "a failed save leaves what was there, and no temporary file");
+        std::filesystem::remove_all(path);
     }
 
     void runtimes()

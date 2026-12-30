@@ -64,7 +64,7 @@ host's random number; stale or foreign packets are dropped), epoch (counts state
 | `Input` | both | link clock for the round trip, an `ack` per player taken from the peer (the first frame not yet held), then a block per player given to it: a guest sends its own, the host every player's but the receiver's (the frames from the peer's ack on, up to 64, pressures only when the buttons do not give them; the blocks share the datagram), up to 4 hashes. It is also the keepalive (every 100 ms) and is repeated every 12 ms while the peer lacks frames. |
 | `StateOffer` | host to guest | sizes, chunk count, xxh64 of the packed bytes, the frame, the epoch's players (a bit per slot) |
 | `StateChunk` | host to guest | one chunk of 1024 bytes |
-| `StateAck` | guest to host | `base` and a 64 bit bitmap of the chunks held; `done` when loaded |
+| `StateAck` | guest to host | `base` and a 64 bit bitmap of the chunks held; `done` when loaded; `attempt` counts the guest's fresh starts (every chunk came, the checksum was wrong): the host sends them all again, and after three the guest gives up |
 | `StateFail` | guest to host | the state did not load, why |
 | `Resync` | guest to host | send the state again (a desync the guest found) |
 | `Bye` | both | the session ends, why |
@@ -154,7 +154,11 @@ When the session goes live both machines replace their cards by a **virtual copy
 host's card folder is read into the copy (the guest's cards come in the host's state), the game saves into the
 copy, and **no real card is written** while the session lasts. The guest's own cards are untouched. When the session ends the
 copy of the session is written to `<cardFolder>/netplay/<date-time>/mc0, mc1` (`Lockstep::exportCards`), as folders
-of saves the player can copy into a card folder. Nothing replaces a real card without the player doing it.
+of saves the player can copy into a card folder; also when it ends while a state is on its way. Then the player's own
+cards come back (`McState::makeReal`), read again from their folder: to the game the card was changed for another, its open
+files are closed, and **what it saves from then on is written to the player's real card**. No session save is put on a real
+card by the engine. While a machine still waits for the safe moment of its first state, its game is not in the session yet
+and saves to its own cards.
 
 ## Determinism
 

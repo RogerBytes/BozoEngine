@@ -64,7 +64,7 @@ namespace bozo
         const std::vector<uint8_t> &image() const { return image_; }
         bool contains(uint32_t addr, uint32_t size = 1) const
         {
-            return addr >= imageBase_ && addr - imageBase_ + size <= image_.size();
+            return addr >= imageBase_ && uint64_t{addr - imageBase_} + size <= image_.size();
         }
         uint32_t read32(uint32_t addr) const; // 0 outside the image
 

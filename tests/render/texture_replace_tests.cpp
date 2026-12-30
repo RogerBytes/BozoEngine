@@ -254,6 +254,20 @@ int main()
             const uint64_t refused = r.stats().refused;
             check(!waitFor(e, loading) && !waitFor(f, loading) && !waitFor(g, loading) && r.stats().refused == refused + 3u,
                   "a DDS without its chain, not BC7, or 3x: refused");
+            // A header that claims a huge image (its whole chain, no data): refused, the game goes on.
+            const auto huge = asset(4, 4, 25), wide = asset(4, 4, 26);
+            const auto claim = [&](const std::shared_ptr<const Texture> &t, uint32_t w, uint32_t h, uint32_t levels) {
+                const auto path = folder / (stem(t) + ".dds");
+                writeDds(path, 4, 4, 0, 0);
+                std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+                for (const auto &[at, v] : {std::pair<int, uint32_t>{12, h}, {16, w}, {28, levels}})
+                    file.seekp(at), file.write(reinterpret_cast<const char *>(&v), 4);
+            };
+            claim(huge, 0xFFFFFFF0u, 0xFFFFFFF0u, 32);
+            claim(wide, 0x80000000u, 4, 32);
+            check(r.rescan(), "the huge ones seen");
+            check(!waitFor(huge, loading) && !waitFor(wide, loading) && r.stats().refused == refused + 5u,
+                  "a DDS that claims a huge image: refused");
         }
         // ---- a replacement saved without the texture's alpha takes it back; any other alpha stays the file's ----
         {

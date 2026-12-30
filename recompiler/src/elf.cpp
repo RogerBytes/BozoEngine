@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <new>
 #include <sstream>
 
 namespace bozo
@@ -131,14 +132,24 @@ namespace bozo
             return fail("no loadable segment");
 
         // The image: one block covering every segment.
-        uint32_t lo = 0xFFFFFFFFu, hi = 0;
+        uint32_t lo = 0xFFFFFFFFu;
+        uint64_t hi = 0;
         for (const auto &s : segments_)
         {
             lo = std::min(lo, s.vaddr);
-            hi = std::max(hi, s.vaddr + std::max(s.memSize, s.fileSize));
+            hi = std::max(hi, uint64_t{s.vaddr} + std::max(s.memSize, s.fileSize));
         }
+        if (hi > (uint64_t{1} << 32))
+            return fail("segment past the end of the address space");
         imageBase_ = lo;
-        image_.assign(hi - lo, 0);
+        try
+        {
+            image_.assign(static_cast<size_t>(hi - lo), 0);
+        }
+        catch (const std::bad_alloc &)
+        {
+            return fail("segments too far apart: no memory for the image");
+        }
         for (const auto &s : segments_)
             std::memcpy(image_.data() + (s.vaddr - lo), b.data() + s.fileOffset, s.fileSize);
 

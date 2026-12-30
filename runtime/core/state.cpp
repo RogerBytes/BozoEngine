@@ -5,12 +5,28 @@
 #include <cstdio>
 #include <cstring>
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 namespace bozo::state
 {
     namespace
     {
         constexpr char kMagic[8] = {'B', 'O', 'Z', 'O', 'S', 'A', 'V', 'E'};
         constexpr uint32_t kVersion = 1;
+
+        // `from` becomes `to` in one step: there is no moment without a file at `to` (the old one or the new one).
+        bool replaceFile(const std::string &from, const std::string &to)
+        {
+#if defined(_WIN32)
+            return MoveFileExA(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING) != 0; // (rename refuses an existing `to`)
+#else
+            return std::rename(from.c_str(), to.c_str()) == 0;
+#endif
+        }
     }
 
     void Archive::raw(void *p, size_t n)
@@ -100,9 +116,11 @@ namespace bozo::state
             std::remove(temp.c_str());
             throw Error("save state: cannot write " + temp);
         }
-        std::remove(path.c_str());
-        if (std::rename(temp.c_str(), path.c_str()) != 0)
+        if (!replaceFile(temp, path))
+        {
+            std::remove(temp.c_str());
             throw Error("save state: cannot rename " + temp + " to " + path);
+        }
     }
 
     Archive readFile(const std::string &path, const std::string &game)

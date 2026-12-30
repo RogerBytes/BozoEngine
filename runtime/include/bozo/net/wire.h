@@ -204,6 +204,7 @@ namespace bozo::net
         uint32_t base = 0;  // every chunk before it is held
         uint64_t mask = 0;  // bit i: chunk base + 1 + i is held
         bool done = false;  // the state is complete and loaded
+        uint8_t attempt = 0; // counts the receiver's fresh starts: it held every chunk, but the checksum was wrong
     };
 
     std::vector<uint8_t> encode(const Header &h, const HelloBody &b);

@@ -257,7 +257,7 @@ namespace bozo::net
         // a new epoch without it begins (0: no one left).
         std::array<uint32_t, 4> cut_{};
         StateReceiver receiver_;
-        bool takeReady_ = false;
+        bool takeReady_ = false, takeCorrupt_ = false;
         uint16_t incomingEpoch_ = 0;
         uint8_t incomingPlayers_ = 0;
         uint64_t lastResync_ = 0;
