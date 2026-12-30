@@ -6423,6 +6423,57 @@ def compare_seeds(game, out, port_log):
             out_extra.append(f'  SEED T3: not measured (PCSX2 {pc_t3}, the port {port_t3})')
     except Exception as e_:  # noqa: BLE001
         out_extra.append(f'  SEED T3: not measured ({e_})')
+    # (30/12, A925, rule 5: read by hand) the routines the seed's counters come from (state.txt's trace line): each side's
+    # last counters' set before the seed and the stop after it, as a place in its field (cycles after the vsync before)
+    try:
+        trace_lines = []
+        if os.path.isfile(path):
+            for l in open(path, errors='replace'):
+                m = re.match(r'f (\d+) pc ([0-9a-f]{8}) .* cyc (\d+)', l)
+                if m:
+                    trace_lines.append((int(m.group(1)), int(m.group(2), 16), int(m.group(3))))
+        pc_vs = {}
+        ev = os.path.join(out, 'pcsx2_events.txt')
+        if os.path.isfile(ev):
+            for l in open(ev, errors='replace'):
+                m = re.match(r'frame (\d+) vsync iop \d+ ee (\d+)', l)
+                if m:
+                    pc_vs[int(m.group(1))] = int(m.group(2))
+                    if int(m.group(1)) > 3000:
+                        break
+        port_vs, port_w = [], []
+        for l in open(port_log, errors='replace'):
+            m = re.match(r'\[bench\] vsync (\d+) cycle (\d+)', l)
+            if m:
+                port_vs.append((int(m.group(1)), int(m.group(2))))
+            m = re.match(r'\[bench\] clock read write (PCCR) pc 0x([0-9a-f]+) value 0x([0-9a-f]+) cycle (\d+)', l)
+            if m:
+                port_w.append((int(m.group(2), 16), int(m.group(3), 16), int(m.group(4))))
+
+        def place(cycle, vsyncs):
+            before = [(n, c) for n, c in vsyncs if c <= cycle]
+            return (before[-1][0], cycle - before[-1][1]) if before else (None, None)
+        seed_pc = next((c for f, a, c in trace_lines if a == ins_ - 0x28), None)
+        pc_set = [(f, c) for f, a, c in trace_lines if a == 0x42c968 and seed_pc is not None and c < seed_pc]
+        pc_stop = [(f, c) for f, a, c in trace_lines if a == 0x42c998 and seed_pc is not None and c < seed_pc]
+        po_set = [c for a, v, c in port_w if v & 0x80000000 and seed_cycle is not None and c < seed_cycle]
+        po_stop = [c for a, v, c in port_w if not v & 0x80000000 and seed_cycle is not None and c < seed_cycle]
+        if pc_set and pc_stop and po_set and po_stop:
+            # PCSX2's vsync lines give the EE cycle on 32 bits: a traced instruction's place from its own frame's vsync
+            def place_pc(fc):
+                f_, c_ = fc
+                for k_ in range(f_ + 1, f_ - 4, -1):  # the frame's count moves near its vsync, not at its line
+                    if k_ in pc_vs and ((c_ - pc_vs[k_]) & 0xFFFFFFFF) < 0x40000000:
+                        return k_, (c_ - pc_vs[k_]) & 0xFFFFFFFF
+                return None, None
+            a1, a2 = place_pc(pc_set[-1]), place_pc(pc_stop[-1])
+            b1, b2 = place(po_set[-1], port_vs), place(po_stop[-1], port_vs)
+            out_extra.append(f'  SEED counters: set at PCSX2 vsync {a1[0]} +{a1[1]}, the port vsync {b1[0]} +{b1[1]} '
+                             f'({b1[1] - a1[1]:+d}); stopped at PCSX2 vsync {a2[0]} +{a2[1]}, the port vsync {b2[0]} +{b2[1]} '
+                             f'({b2[1] - a2[1]:+d}); counted PCSX2 {pc_stop[-1][1] - pc_set[-1][1]}, the port {po_stop[-1] - po_set[-1]} '
+                             f'cycles')
+    except Exception as e_:  # noqa: BLE001
+        out_extra.append(f'  SEED counters: not compared ({e_})')
     line = (f'SEED ({what_ or "seed"}): PCSX2 ' + (f'0x{pc_v:x} (its EE cycle {cyc})' if pc_v is not None else 'not traced')
             + ', the port ' + (f'0x{port_v:x}' if port_v is not None else 'not logged'))
     if pc_v is not None and port_v is not None:
