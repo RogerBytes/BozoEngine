@@ -4708,6 +4708,40 @@ def pad_polls(events):
     return out
 
 
+
+def console_language_check(port_log):
+    """(30/12, A904-A905: the port in English, PCSX2 in French; found by hand in the NVM's bytes) the language each side's
+    console gives the game: PCSX2's from the NVM beside its BIOS (PCSX2.ini [Folders] Bios, [Filenames] BIOS), the
+    port's from its log's OSD line. The NVM's second configuration block is at 0x2B0 (BIOS v1.70 and later), its
+    language the low 5 bits of the block's byte 0x11."""
+    nvm = None
+    folder = probe.get_ini(probe.INI, 'Folders', 'Bios')
+    name = probe.get_ini(probe.INI, 'Filenames', 'BIOS')
+    if folder and name:
+        if not os.path.isabs(folder):
+            folder = os.path.join(os.path.dirname(os.path.dirname(probe.INI)), folder)
+        for ext in ('.NVM', '.nvm'):
+            path = os.path.join(folder, os.path.splitext(name)[0] + ext)
+            if os.path.exists(path):
+                nvm = open(path, 'rb').read()
+                break
+    pcsx2 = nvm[0x2B0 + 0x11] & 0x1F if nvm and len(nvm) >= 0x2C2 else None
+    port = None
+    try:
+        for l in open(port_log, errors='replace'):
+            m = re.search(r"the OSD settings from the console's NVM: \S+ \(language (\d+)", l)
+            if m:
+                port = int(m.group(1))
+                break
+    except OSError:
+        pass
+    if pcsx2 is None or port is None:
+        return f'console language: PCSX2 {pcsx2 if pcsx2 is not None else "unknown"}, the port ' \
+               f'{port if port is not None else "unknown"} (not compared)'
+    if pcsx2 != port:
+        return f'LANGUAGE APART: PCSX2\'s console gives the game language {pcsx2} (its NVM), the port\'s {port}'
+    return f'console language: {port} on both sides'
+
 def follow_script(rec, frames_txt, lines, events=None):
     """(29/12, the port follows PCSX2) PCSX2's recording as the port's pad script keyed by the game's frame counter
     (the engine's PS2X_PAD_CLOCK), the pad's 18 bytes exactly as PCSX2 replays them ("RAW=" entries: the buttons, the
@@ -5587,6 +5621,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         args._follow_invalid = True
     lines.append(f'the port followed {args.name}: {len(port)} frames in {time.monotonic() - started:.0f} s ({run}); '
                  f'{len(script.split(",")) if script else 0} pad entries (exact bytes), {len(unkeyed)} frames not keyed')
+    lines.append(console_language_check(os.path.join(run, 'port.log')))
     # (30/12, A870: the port stopped at frame 0 on a fault, read by hand in port.log) the port's own stop line, and a
     # pass whose port ran no frame said not valid at once
     if not port:
