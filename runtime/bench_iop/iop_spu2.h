@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// The bench's IOP sound processor (bench-only): the SPU2's two cores, as the public PS2 notes describe them, with the
-// behaviour PCSX2 gives them (pcsx2/SPU2), written again here so that what the IOP's sound driver sees is PCSX2's:
+// The bench's IOP sound processor (bench-only): the SPU2's two cores, from the public notes on the PlayStation sound
+// processors and the PS2's register map; PCSX2's source (pcsx2/SPU2) read as documentation for its behaviour and
+// timing, no passage of it copied (iop_spu2.cpp):
 //   - the registers at 0x1f900000-0x1f9007ff (each core's 24 voices, its mixing, its effects area, its transfer
 //     registers; then the master and effect volumes, the S/PDIF block) and the 2 MB of sound memory;
 //   - the 48 kHz tick (768 IOP cycles): keys on and off, each voice's ADPCM blocks decoded and their loop flags
@@ -168,6 +169,10 @@ namespace bozo::bench_iop
         void dmaReadStart(int core, uint32_t madr, uint32_t halfwords, uint64_t cycle);
         void finishDmaWrite(int core);
         void finishDmaRead(int core);
+        template <typename Move>
+        uint32_t transferPiece(int core, uint32_t &iopAddress, Move move);
+        uint16_t dataPort(Core &c, const uint16_t *write); // TSA's halfword read (write null) or written
+        void writeCoreReg(Core &c, int core, uint32_t reg, uint32_t offset, uint16_t value);
         void dmaInterrupt(int core);
         uint16_t readReg(uint32_t offset, uint64_t cycle);
         void writeReg(uint32_t offset, uint16_t value);
@@ -182,8 +187,8 @@ namespace bozo::bench_iop
         uint16_t spdifOut_ = 0, spdifInfo_ = 0, spdifMode_ = 0, spdifMedia_ = 0, spdifProtect_ = 0;
         int playMode_ = 0;
         bool irqDma_[2] = {false, false};
-        uint64_t lastClock_ = 0; // the tick clock (PCSX2's lClocks)
-        uint32_t cycles_ = 0;    // ticks run (PCSX2's Cycles)
+        uint64_t lastClock_ = 0; // the tick clock: the IOP cycle of the last tick
+        uint32_t cycles_ = 0;    // ticks run
         uint32_t outPos_ = 0;
         std::set<unsigned> noted_;
     };

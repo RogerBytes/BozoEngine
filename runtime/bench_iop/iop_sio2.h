@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The bench's IOP controller port interface (bench-only): the SIO2 at 0x1f808200-0x1f808280 (its command queue, its
 // port settings, its data bytes in and out, its status, its interrupt on the IOP's line 17) and DMA channels 11 and 12,
-// with what PCSX2 puts behind it (pcsx2/SIO), written again here:
+// written for the bench; PCSX2's source (pcsx2/SIO) read as documentation for what it puts behind it, no passage of
+// it copied:
 //   - port 1: a DualShock 2 (digital, then analog and pressure modes as the game asks: commands 0x40-0x4F), its
 //     buttons and sticks given by the bench; port 2: nothing connected (as the bench's PCSX2 has it);
 //   - memory card slot 1: an 8 MB card image with ECC (PCSX2's .ps2), read and written in place (commands 0x11-0xF7);
@@ -80,6 +81,8 @@ namespace bozo::bench_iop
             uint8_t smallMotor = 0xFF, largeMotor = 0xFF;
             std::array<uint8_t, 2> motors{};
             uint8_t send(uint8_t byte);
+            uint8_t answerAt(size_t at) const;
+            void takeEffect(size_t at, uint8_t byte);
         };
         struct Card
         {

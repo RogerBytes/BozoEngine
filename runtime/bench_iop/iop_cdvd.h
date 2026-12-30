@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The bench's IOP disc drive (bench-only): the CDVD controller's registers at 0x1f402004-0x1f40203f, as the public PS2
-// notes describe them, with the behaviour and the timing PCSX2 gives them (CDVD.cpp), written again here:
+// notes describe them, written for the bench; PCSX2's source (CDVD.cpp) read as documentation for its behaviour and
+// timing values, no passage of it copied; results checked identical by tests:
 //   - N commands (0x04, parameters in 0x05): nop, reset, standby, stop, pause, seek, the CD, CDDA and DVD reads, the
 //     table of contents, the disc key, the spindle; their end raises the IOP's line 2 (I_STAT bit 2) with the reason in
 //     0x08 (acknowledged by writing it back);
@@ -125,6 +126,7 @@ namespace bozo::bench_iop
         void sCommand(uint8_t command);
         bool startRead(uint8_t command);
         uint32_t startSeek(uint32_t sector, bool dvdMode, bool toClv);
+        float radialPosition() const;
         uint32_t rotationTime(bool dvdMode) const;
         uint32_t blockReadTime(bool dvdMode) const;
         void actionEvent();

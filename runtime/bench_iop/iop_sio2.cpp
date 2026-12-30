@@ -20,156 +20,132 @@ namespace bozo::bench_iop
 
     // ---- the pad (PCSX2's DualShock 2) -------------------------------------------------------------------------------
 
+    // A DualShock 2 answers each byte of a packet as it arrives. The first three answers are the header (a filler,
+    // the pad's mode, or 0xF3 in configuration, then 0x5A); after them each command's answer depends only on the
+    // byte's place in the packet and on the pad's state before the byte, and the byte then takes effect.
+    namespace
+    {
+        struct FixedAnswer
+        {
+            uint8_t command, at, value;
+        };
+        // the answers that are constants (any place not listed answers 0)
+        constexpr FixedAnswer kFixed[] = {
+            {0x40, 5, 0x02}, {0x40, 8, 0x5a},                                   // button masks (set-up)
+            {0x45, 3, 0x03}, {0x45, 4, 0x02}, {0x45, 6, 0x02}, {0x45, 7, 0x01}, // a standard pad's model
+            {0x47, 5, 0x02}, {0x47, 7, 0x01},                                   // its constants
+            {0x4f, 8, 0x5a},                                                    // the answer's layout set
+        };
+        // 0x41 (the pressures' mask) in analog or pressure mode
+        constexpr FixedAnswer kMaskAnalog[] = {{0x41, 3, 0xff}, {0x41, 4, 0xff}, {0x41, 5, 0x03}, {0x41, 8, 0x5a}};
+        // 0x46 and 0x4C (the actuators' and the modes' tables), by the table asked for in the packet's fourth byte
+        constexpr uint8_t kTable46[2][4] = {{0x01, 0x02, 0x00, 0x0a}, {0x01, 0x01, 0x01, 0x14}}; // places 5 to 8
+        constexpr uint8_t kTable4c[2] = {0x04, 0x07};                                          // place 6
+        // 0x42's places 9 to 20: the pressure of the button at that bit of the button word
+        constexpr int kPressureOrder[12] = {13, 15, 12, 14, 4, 5, 6, 7, 2, 3, 0, 1};
+
+        uint8_t fixedAnswer(const FixedAnswer *list, size_t count, uint8_t command, size_t at)
+        {
+            for (size_t i = 0; i < count; ++i)
+                if (list[i].command == command && list[i].at == at)
+                    return list[i].value;
+            return 0x00;
+        }
+    }
+
     uint8_t Sio2::Pad::send(uint8_t byte)
     {
-        uint8_t ret = 0;
-        const auto pressureOf = [&](int bit) -> uint8_t {
+        const size_t at = received++;
+        if (at == 1)
+            command = byte;
+        const uint8_t answer = answerAt(at);
+        takeEffect(at, byte);
+        return answer;
+    }
+
+    uint8_t Sio2::Pad::answerAt(size_t at) const
+    {
+        if (at < 3)
+            return at == 0 ? 0x00 : at == 1 ? (config ? 0xF3 : mode) : 0x5a;
+        switch (command)
+        {
+        case 0x42: // the buttons, the sticks, the pressures
+        {
+            if (at == 3 || at == 4)
+                return static_cast<uint8_t>(at == 3 ? buttons >> 8 : buttons);
+            const uint8_t sticks[4] = {rx, ry, lx, ly};
+            if (at <= 8)
+                return sticks[at - 5];
+            if (at > 20)
+                return 0x00;
+            const int bit = kPressureOrder[at - 9];
             const int input = kPressureInput[bit];
             return (input >= 0 && pressed(buttons, bit)) ? pressure[static_cast<size_t>(input)] : 0;
-        };
-        switch (received)
-        {
-        case 0: ret = 0x00; break;
-        case 1:
-            command = byte;
-            ret = config ? 0xF3 : mode;
-            break;
-        case 2: ret = 0x5a; break;
+        }
+        case 0x41:
+            return (mode == 0x79 || mode == 0x73) ? fixedAnswer(kMaskAnalog, std::size(kMaskAnalog), command, at) : 0x00;
+        case 0x45:
+            return at == 5 ? (analogLight ? 1 : 0) : fixedAnswer(kFixed, std::size(kFixed), command, at);
+        case 0x46:
+            return at >= 5 && at <= 8 ? kTable46[stage ? 1 : 0][at - 5] : 0x00;
+        case 0x4c:
+            return at == 6 ? kTable4c[stage ? 1 : 0] : 0x00;
+        case 0x4d: // the motors' mapping: the one before the packet
+            return at == 3 ? smallMotor : at == 4 ? largeMotor : 0xff;
         default:
-            switch (command)
+            return fixedAnswer(kFixed, std::size(kFixed), command, at);
+        }
+    }
+
+    void Sio2::Pad::takeEffect(size_t at, uint8_t byte)
+    {
+        if (at < 3)
+            return;
+        switch (command)
+        {
+        case 0x42: // the motors' values
+            if (at <= 4)
+                motors[at - 3] = byte;
+            break;
+        case 0x43: // configuration entered or left
+            if (at == 3)
+                config = byte != 0;
+            break;
+        case 0x44: // digital or analog, locked or not
+            if (at == 3)
             {
-            case 0x40: ret = received == 5 ? 0x02 : received == 8 ? 0x5a : 0x00; break;
-            case 0x41:
-                if (mode == 0x79 || mode == 0x73)
-                    ret = (received == 3 || received == 4) ? 0xff : received == 5 ? 0x03 : received == 8 ? 0x5a : 0x00;
-                else
-                    ret = 0x00;
-                break;
-            case 0x42: // the buttons, the sticks, the pressures
-                switch (received)
-                {
-                case 3:
-                    motors[0] = byte;
-                    ret = static_cast<uint8_t>(buttons >> 8);
-                    break;
-                case 4:
-                    motors[1] = byte;
-                    ret = static_cast<uint8_t>(buttons);
-                    break;
-                case 5: ret = rx; break;
-                case 6: ret = ry; break;
-                case 7: ret = lx; break;
-                case 8: ret = ly; break;
-                case 9: ret = pressureOf(13); break;
-                case 10: ret = pressureOf(15); break;
-                case 11: ret = pressureOf(12); break;
-                case 12: ret = pressureOf(14); break;
-                case 13: ret = pressureOf(4); break;
-                case 14: ret = pressureOf(5); break;
-                case 15: ret = pressureOf(6); break;
-                case 16: ret = pressureOf(7); break;
-                case 17: ret = pressureOf(2); break;
-                case 18: ret = pressureOf(3); break;
-                case 19: ret = pressureOf(0); break;
-                case 20: ret = pressureOf(1); break;
-                default: ret = 0x00; break;
-                }
-                break;
-            case 0x43: // enter or leave the configuration
-                if (received == 3)
-                    config = byte != 0;
-                ret = 0x00;
-                break;
-            case 0x44: // digital or analog
-                if (received == 3)
-                {
-                    analogLight = byte != 0;
-                    mode = analogLight ? 0x73 : 0x41;
-                }
-                else if (received == 4)
-                    analogLocked = byte == 0x03;
-                ret = 0x00;
-                break;
-            case 0x45:
-                switch (received)
-                {
-                case 3: ret = 0x03; break; // a standard pad
-                case 4: ret = 0x02; break;
-                case 5: ret = analogLight ? 1 : 0; break;
-                case 6: ret = 0x02; break;
-                case 7: ret = 0x01; break;
-                default: ret = 0x00; break;
-                }
-                break;
-            case 0x46:
-                switch (received)
-                {
-                case 3: stage = byte != 0; ret = 0x00; break;
-                case 5: ret = 0x01; break;
-                case 6: ret = stage ? 0x01 : 0x02; break;
-                case 7: ret = stage ? 0x01 : 0x00; break;
-                case 8: ret = stage ? 0x14 : 0x0a; break;
-                default: ret = 0x00; break;
-                }
-                break;
-            case 0x47: ret = received == 5 ? 0x02 : received == 7 ? 0x01 : 0x00; break;
-            case 0x4c:
-                if (received == 3)
-                {
-                    stage = byte != 0;
-                    ret = 0x00;
-                }
-                else
-                    ret = received == 6 ? (stage ? 0x07 : 0x04) : 0x00;
-                break;
-            case 0x4d: // the motors' mapping
-                if (received == 3)
-                {
-                    ret = smallMotor;
-                    smallMotor = byte;
-                }
-                else if (received == 4)
-                {
-                    ret = largeMotor;
-                    largeMotor = byte;
-                }
-                else
-                    ret = 0xff;
-                break;
-            case 0x4f: // the answer's bytes: digital, analog or with pressures
-                switch (received)
-                {
-                case 3: responseBytes = byte; ret = 0x00; break;
-                case 4: responseBytes |= static_cast<uint32_t>(byte) << 8; ret = 0x00; break;
-                case 5:
-                    responseBytes |= static_cast<uint32_t>(byte) << 16;
-                    if (responseBytes == 0x3f)
-                    {
-                        analogLight = true;
-                        mode = 0x73;
-                    }
-                    else if (responseBytes == 0x3ffff)
-                    {
-                        analogLight = true;
-                        mode = 0x79;
-                    }
-                    else
-                    {
-                        analogLight = false;
-                        mode = 0x41;
-                    }
-                    ret = 0x00;
-                    break;
-                case 8: ret = 0x5a; break;
-                default: ret = 0x00; break;
-                }
-                break;
-            default: ret = 0x00; break;
+                analogLight = byte != 0;
+                mode = analogLight ? 0x73 : 0x41;
+            }
+            else if (at == 4)
+                analogLocked = byte == 0x03;
+            break;
+        case 0x46:
+        case 0x4c:
+            if (at == 3)
+                stage = byte != 0;
+            break;
+        case 0x4d:
+            if (at == 3)
+                smallMotor = byte;
+            else if (at == 4)
+                largeMotor = byte;
+            break;
+        case 0x4f: // the answer's bytes (24 bits): 0x3F analog, 0x3FFFF with the pressures, else digital
+            if (at >= 3 && at <= 5)
+            {
+                const uint32_t shift = static_cast<uint32_t>(8 * (at - 3));
+                responseBytes = (at == 3 ? 0u : responseBytes) | static_cast<uint32_t>(byte) << shift;
+            }
+            if (at == 5)
+            {
+                analogLight = responseBytes == 0x3f || responseBytes == 0x3ffff;
+                mode = responseBytes == 0x3ffff ? 0x79 : analogLight ? 0x73 : 0x41;
             }
             break;
+        default:
+            break;
         }
-        ++received;
-        return ret;
     }
 
     // ---- the memory card ---------------------------------------------------------------------------------------------
@@ -343,27 +319,26 @@ namespace bozo::bench_iop
         case 0xf0: // authentication: an XOR of 8 bytes, or a fixed answer
         {
             const uint8_t m = takeIn();
-            switch (m)
+            // the sub-commands by what they answer: the XOR of the 8 bytes sent, 14 bytes, or 5
+            constexpr uint32_t kXorSet = 1u << 0x01 | 1u << 0x02 | 1u << 0x04 | 1u << 0x0f | 1u << 0x11 | 1u << 0x13;
+            constexpr uint32_t kLongSet = 1u << 0x06 | 1u << 0x07 | 1u << 0x0b;
+            constexpr uint32_t kShortSet = 0x1fffffu & ~kXorSet & ~kLongSet; // the others up to 0x14
+            const uint32_t bit = m <= 0x14 ? 1u << m : 0u;
+            if (bit & kXorSet)
             {
-            case 0x01: case 0x02: case 0x04: case 0x0f: case 0x11: case 0x13:
-            {
-                out_.push_back(0x00);
-                out_.push_back(0x2b);
+                out_.insert(out_.end(), {0x00, 0x2b});
                 uint8_t x = 0;
                 for (int i = 0; i < 8; ++i)
                 {
                     x ^= takeIn();
                     out_.push_back(0x00);
                 }
-                out_.push_back(x);
-                out_.push_back(card.term);
-                break;
+                out_.insert(out_.end(), {x, card.term});
             }
-            case 0x06: case 0x07: case 0x0b: terminator2b(14); break;
-            case 0x00: case 0x03: case 0x05: case 0x08: case 0x09: case 0x0a: case 0x0c: case 0x0d: case 0x0e:
-            case 0x10: case 0x12: case 0x14: terminator2b(5); break;
-            default: break;
-            }
+            else if (bit & kLongSet)
+                terminator2b(14);
+            else if (bit & kShortSet)
+                terminator2b(5);
             break;
         }
         case 0xf3:

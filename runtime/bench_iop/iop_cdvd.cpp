@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// The bench's IOP disc drive: see iop_cdvd.h. The figures are PCSX2's (CDVD_internal.h): a CD's 75 sectors a second
+// The bench's IOP disc drive: see iop_cdvd.h. The timing figures are PCSX2's values (CDVD_internal.h, read as
+// documentation): a CD's 75 sectors a second
 // at x1 and a DVD's 675, the maximum rotations a minute at x1 (CD 497, DVD 1515), the full seek (100 ms) and the fast
 // one (30 ms), the fast-seek and contiguous-read distances, the sectors of a full CD and DVD side, 333 ms of spin-up,
 // 166 ms to stop, 12 IOP cycles a word to hand a sector over.
@@ -30,7 +31,21 @@ namespace bozo::bench_iop
         constexpr uint32_t kFastSeekDelta[2] = {4371, 14764}; // CD, DVD
         constexpr uint32_t kContiguousDelta[2] = {8, 16};
         constexpr uint32_t kCdSide = 360000, kDvdSide = 2298496;
-        constexpr uint8_t kParamLength[16] = {0, 0, 0, 0, 0, 4, 11, 11, 11, 1, 255, 255, 7, 2, 11, 1};
+        // The parameter bytes an N command takes (-1: any number): seek 4, the three reads and the disc key's read
+        // 11, the table of contents and the spindle 1, the key's set-up 7, its layer 2
+        int nParameters(uint32_t command)
+        {
+            switch (command)
+            {
+            case 0x05: return 4;
+            case 0x06: case 0x07: case 0x08: case 0x0E: return 11;
+            case 0x09: case 0x0F: return 1;
+            case 0x0C: return 7;
+            case 0x0D: return 2;
+            case 0x0A: case 0x0B: return -1;
+            default: return 0;
+            }
+        }
 
         // Ready (0x05) bits, status (0x0A) values
         constexpr uint8_t kError = 0x01, kReady = 0x40, kBusy = 0x80;
@@ -81,50 +96,55 @@ namespace bozo::bench_iop
 
     // ---- the drive's time ----------------------------------------------------------------------------------------
 
-    uint32_t Cdvd::rotationTime(bool dvdMode) const
+    // How far the head is across the layer it reads (0 at the centre, 1 at the edge)
+    float Cdvd::radialPosition() const
     {
-        const float maxRotation = static_cast<float>(dvdMode ? kDvdMaxRotation : kCdMaxRotation);
-        if (spindle_ & kSpindleCav)
-        {
-            const float perSecond = maxRotation * static_cast<float>(speed_) / 60.0f;
-            const float msPerRotation = 1000.0f / perSecond;
-            return static_cast<uint32_t>((static_cast<float>(kIopHz) / 1000.0f) * msPerRotation);
-        }
-        // CLV: the disc turns faster near its centre (the speed falls to 40% at the outer edge)
-        uint32_t sectors = kCdSide, offset = 0;
+        uint32_t layerSectors = kCdSide, layerStart = 0;
         if (isDvd())
         {
-            sectors = kDvdSide;
+            layerSectors = kDvdSide;
             if (disc_.dualType && seekTo_ >= disc_.layer1Start)
-                offset = disc_.layer1Start;
+                layerStart = disc_.layer1Start;
         }
-        const float position = (1.0f - ((static_cast<float>(seekTo_ - offset) / static_cast<float>(sectors)) * 0.60f)) + 0.40f;
-        const float clvSpeed = std::min(static_cast<float>(speed_), dvdMode ? 1.6f : 10.3f);
-        const float perSecond = static_cast<float>(maxRotation * clvSpeed * position) / 60.0f;
-        const float msPerRotation = 1000.0f / perSecond;
-        return static_cast<uint32_t>((static_cast<float>(kIopHz) / 1000.0f) * msPerRotation);
+        return static_cast<float>(seekTo_ - layerStart) / static_cast<float>(layerSectors);
+    }
+
+    namespace
+    {
+        // IOP cycles for one turn of a disc turning at the given rate (turns a minute), in single precision
+        uint32_t cyclesPerTurn(float turnsPerMinute)
+        {
+            const float turnsPerSecond = turnsPerMinute / 60.0f;
+            const float turnMilliseconds = 1000.0f / turnsPerSecond;
+            return static_cast<uint32_t>((static_cast<float>(kIopHz) / 1000.0f) * turnMilliseconds);
+        }
+
+        // The highest speed multiple a constant-linear-velocity read reaches
+        float clvSpeedCap(uint32_t speed, bool dvdMode) { return std::min(static_cast<float>(speed), dvdMode ? 1.6f : 10.3f); }
+
+        // The share of the full rate at a radial position: 40% at the centre, rising linearly to 100% at the edge
+        float rateAt(float radial) { return radial * 0.60f + 0.40f; }
+    }
+
+    uint32_t Cdvd::rotationTime(bool dvdMode) const
+    {
+        const float fullRate = static_cast<float>(dvdMode ? kDvdMaxRotation : kCdMaxRotation);
+        if (spindle_ & kSpindleCav)
+            return cyclesPerTurn(fullRate * static_cast<float>(speed_));
+        // CLV: the disc turns faster near its centre (the speed falls to 40% at the outer edge)
+        const float slowing = (1.0f - radialPosition() * 0.60f) + 0.40f;
+        return cyclesPerTurn(fullRate * clvSpeedCap(speed_, dvdMode) * slowing);
     }
 
     uint32_t Cdvd::blockReadTime(bool dvdMode) const
     {
-        const uint32_t perSecond = dvdMode ? kDvdSectorsPerSecond : kCdSectorsPerSecond;
-        if (spindle_ & kSpindleCav)
-        {
-            // CAV: 40% of the rate at the centre, all of it at the edge
-            uint32_t sectors = kCdSide, offset = 0;
-            if (isDvd())
-            {
-                sectors = kDvdSide;
-                if (disc_.dualType && seekTo_ >= disc_.layer1Start)
-                    offset = disc_.layer1Start;
-            }
-            const float position = ((static_cast<float>(seekTo_ - offset) / static_cast<float>(sectors)) * 0.60f) + 0.40f;
-            const float cycles = static_cast<float>(kIopHz) / (static_cast<float>(perSecond * speed_) * position);
-            return static_cast<uint32_t>(static_cast<int>(cycles));
-        }
-        const float cycles = static_cast<float>(kIopHz) /
-                             static_cast<float>(static_cast<float>(perSecond) * std::min(static_cast<float>(speed_), dvdMode ? 1.6f : 10.3f));
-        return static_cast<uint32_t>(static_cast<int>(cycles));
+        const uint32_t sectorsPerSecond = dvdMode ? kDvdSectorsPerSecond : kCdSectorsPerSecond;
+        float sectorRate = 0;
+        if (spindle_ & kSpindleCav) // CAV: 40% of the rate at the centre, all of it at the edge
+            sectorRate = static_cast<float>(sectorsPerSecond * speed_) * rateAt(radialPosition());
+        else
+            sectorRate = static_cast<float>(sectorsPerSecond) * clvSpeedCap(speed_, dvdMode);
+        return static_cast<uint32_t>(static_cast<int>(static_cast<float>(kIopHz) / sectorRate));
     }
 
     // The cycles until a read's first step (or a seek's end) from the head where it is.
@@ -144,10 +164,11 @@ namespace bozo::bench_iop
         if (spinning_ && toClv)
         {
             // the spindle's change of speed: about 333 ms for a full spin-up
-            const float clock = static_cast<float>(kIopHz);
-            const float oldRpm = (clock / static_cast<float>(oldRotation)) * 60.0f;
-            const float newRpm = (clock / static_cast<float>(rotation_)) * 60.0f;
-            speedChange = static_cast<uint32_t>(static_cast<int>((clock / 1000.0f) * (0.054950495049505f * std::abs(newRpm - oldRpm))));
+            const float hz = static_cast<float>(kIopHz);
+            const auto turnsPerMinute = [hz](uint32_t cyclesPerTurn) { return (hz / static_cast<float>(cyclesPerTurn)) * 60.0f; };
+            const float msPerRpm = 0.054950495049505f; // the spindle's acceleration: milliseconds for each turn a minute gained
+            const float changeMs = msPerRpm * std::abs(turnsPerMinute(rotation_) - turnsPerMinute(oldRotation));
+            speedChange = static_cast<uint32_t>(static_cast<int>((hz / 1000.0f) * changeMs));
             cancelReadAhead();
         }
         setStatus(kStatusSeek);
@@ -433,14 +454,15 @@ namespace bozo::bench_iop
         if (clockFields_ < fieldsPerSecond)
             return;
         clockFields_ -= fieldsPerSecond;
-        static constexpr uint8_t kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
         if (++clock.second < 60) return;
         clock.second = 0;
         if (++clock.minute < 60) return;
         clock.minute = 0;
         if (++clock.hour < 24) return;
         clock.hour = 0;
-        const uint8_t days = (clock.month == 2 && clock.year % 4 == 0) ? 29 : kDays[(clock.month + 11) % 12];
+        // the month's length: 30 or 31 alternating (July and August both 31), February 28 or 29 (every fourth year)
+        const unsigned m = clock.month >= 1 && clock.month <= 12 ? clock.month : 1u;
+        const uint8_t days = m == 2 ? (clock.year % 4 == 0 ? 29 : 28) : static_cast<uint8_t>(30 + ((m + (m >> 3)) & 1));
         if (++clock.day <= days) return;
         clock.day = 1;
         if (++clock.month <= 12) return;
@@ -553,7 +575,7 @@ namespace bozo::bench_iop
             setIrq();
             return done();
         }
-        if (nParamCount_ != kParamLength[command] && kParamLength[command] != 255)
+        if (nParameters(command) >= 0 && nParamCount_ != static_cast<uint32_t>(nParameters(command)))
         {
             error_ = 0x22;
             ready_ |= kError;
@@ -829,6 +851,16 @@ namespace bozo::bench_iop
         if (address < 0x1f402004u || address >= 0x1f402040u)
             return false;
         const unsigned key = address - 0x1f402000u;
+        // the disc key's 16 bytes: three groups of five (0x20-0x24, 0x28-0x2C, 0x30-0x34), then 0x38
+        for (unsigned group = 0; group < 3; ++group)
+        {
+            const unsigned first = 0x20u + 8u * group;
+            if (key >= first && key < first + 5u)
+            {
+                value = key_[5u * group + (key - first)];
+                return true;
+            }
+        }
         switch (key)
         {
         case 0x04: value = nCommand_; break;
@@ -863,9 +895,6 @@ namespace bozo::bench_iop
                     sReady_ |= 0x40u;
             }
             break;
-        case 0x20: case 0x21: case 0x22: case 0x23: case 0x24: value = key_[key - 0x20u]; break;
-        case 0x28: case 0x29: case 0x2A: case 0x2B: case 0x2C: value = key_[key - 0x23u]; break;
-        case 0x30: case 0x31: case 0x32: case 0x33: case 0x34: value = key_[key - 0x26u]; break;
         case 0x38: value = key_[15]; break;
         case 0x39: value = keyXor_; break;
         case 0x3A: value = decSet_; break;
