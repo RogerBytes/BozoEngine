@@ -7,11 +7,12 @@ objects, strips and texture records through these writers. The loaders' headers 
 
   mesh.py     the mesh pack writer and reader (PS2XMSH1)
   texture.py  the texture pack writer and reader (PS2XTEX1), PS2 texel formats unpacked
+  gltf.py     glTF 2.0 files (.glb) of the models, for Blender: meshes, pictures, skeletons, skins, motions
   ps2.py      PS2 data helpers a converter needs: VIF codes, DMA chains in a linked image, GS A+D register blocks, ELF
               segments
 
 A port's tool imports them with BozoEngine's tools directory on sys.path:
 
   sys.path.insert(0, os.path.join(<BozoEngine>, 'tools'))
-  from native_pack import mesh, texture, ps2
+  from native_pack import gltf, mesh, texture, ps2
 """
