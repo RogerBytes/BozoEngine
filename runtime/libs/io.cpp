@@ -414,6 +414,26 @@ namespace bozo::libs
                 g.ret(0);
                 return;
             }
+            // (30/12, bench: PS2X_BENCH_IPU=1) channels 3 and 4 started on the bench's IPU as libdma's code starts them:
+            // the address (TADR in chain mode, else MADR and QWC), then CHCR with STR
+            const uint32_t base = kChannelBase[ch];
+            if ((ch == 3u || ch == kIpuTo) && benchIpu(l, base))
+            {
+                const uint64_t now = l.now(g) + l.dispatcher()->clockOffset();
+                if ((Mode & 0xcu) == 4u)
+                {
+                    bench_ipu::write(base + 0x20u, 4, 0, now);
+                    bench_ipu::write(base + 0x30u, 4, g.arg(1), now);
+                }
+                else
+                {
+                    bench_ipu::write(base + 0x10u, 4, g.arg(1), now);
+                    bench_ipu::write(base + 0x20u, 4, g.arg(2), now);
+                }
+                bench_ipu::write(base, 4, Mode, now);
+                g.ret(0);
+                return;
+            }
             if (ch > 2 && ch != kIpuTo)
                 throw std::runtime_error("native libdma: transfer needs a native data producer");
             if (!l.dispatcher())
@@ -456,6 +476,14 @@ namespace bozo::libs
         {
             const uint32_t ch = sdkChannel(g);
             ++l.io.nativeSynchronizations;
+            if ((ch == 3u || ch == kIpuTo) && benchIpu(l, kChannelBase[ch]))
+            {
+                const bool running = (bench_ipu::read(kChannelBase[ch], 4, l.now(g) + l.dispatcher()->clockOffset()) & 0x100u) != 0;
+                if (running && g.arg(1) != 1u)
+                    throw std::runtime_error("native libdma: blocking wait on the bench's IPU channel");
+                g.ret(running ? 1 : 0);
+                return;
+            }
             if (ch < 3u && l.dispatcher() && port::nativeGraphics(&l.dispatcher()->runtime()))
             {
                 g.ret(0);
@@ -516,6 +544,14 @@ namespace bozo::libs
 
         void pauseDma(Libraries &l, Guest &g)
         {
+            if (const uint32_t ch = sdkChannel(g); (ch == 3u || ch == kIpuTo) && benchIpu(l, kChannelBase[ch]))
+            {
+                const uint64_t now = l.now(g) + l.dispatcher()->clockOffset();
+                const uint32_t old = static_cast<uint32_t>(bench_ipu::read(kChannelBase[ch], 4, now));
+                bench_ipu::write(kChannelBase[ch], 4, old & ~0x100u, now);
+                g.retU(old);
+                return;
+            }
             auto &c = l.io.channels[sdkChannel(g)];
             const uint32_t old = c.chcr;
             c.chcr = old & ~0x100u;
@@ -526,6 +562,14 @@ namespace bozo::libs
         void restartDma(Libraries &l, Guest &g)
         {
             const uint32_t ch = sdkChannel(g);
+            if ((ch == 3u || ch == kIpuTo) && benchIpu(l, kChannelBase[ch]))
+            {
+                const uint64_t now = l.now(g) + l.dispatcher()->clockOffset();
+                const uint32_t old = static_cast<uint32_t>(bench_ipu::read(kChannelBase[ch], 4, now));
+                bench_ipu::write(kChannelBase[ch], 4, g.arg(1), now);
+                g.ret((old >> 8) & 1);
+                return;
+            }
             auto &c = l.io.channels[ch];
             const uint32_t old = c.chcr;
             c.chcr = g.arg(1);
