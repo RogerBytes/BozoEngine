@@ -137,7 +137,7 @@ newest="$(printf '%s\n%s\n' "$mine" "$theirs" | sort -V | tail -n 1)"
 unpack=
 if [ ! -x "$app/kit/toolchain/bin/g++" ]; then
     unpack=yes                                              # nothing there, or a release without the compiler
-elif [ "$newest" = "$mine" ] && ! cmp -s "$from/.appimage" "$app/.appimage"; then
+elif [ "$newest" = "$mine" ] && [ "$(cat "$from/.appimage")" != "$(cat "$app/.appimage" 2>/dev/null)" ]; then
     unpack=yes                                              # an older one, or an unpacking that was cut short
 fi
 if [ -n "$unpack" ]; then
