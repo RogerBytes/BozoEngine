@@ -5147,6 +5147,19 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         difference = compare(True)
     lines.append(f'the port followed {args.name}: {len(port)} frames in {time.monotonic() - started:.0f} s ({run}); '
                  f'{len(script.split(",")) if script else 0} pad entries (exact bytes), {len(unkeyed)} frames not keyed')
+    # (30/12, A870: the port stopped at frame 0 on a fault, read by hand in port.log) the port's own stop line, and a
+    # pass whose port ran no frame said not valid at once
+    if not port:
+        try:
+            for l in open(os.path.join(run, 'port.log'), errors='replace'):
+                if l.startswith('sc3: stopped') or '[native:fault]' in l:
+                    lines.append('NOT VALID: the port ran no frame: ' + l.strip()[:300])
+                    break
+            else:
+                lines.append('NOT VALID: the port ran no frame (nothing in its log says why)')
+        except OSError:
+            lines.append('NOT VALID: the port ran no frame (no port.log)')
+        args._follow_invalid = True
     # (29/12, A766: "the IOP's timing not measured ... its rules off" in port.log, found by hand, the result used for
     # two runs) a rule the settings ask for that the port says it turned off: the pass is not valid, said at once
     off = []
