@@ -658,6 +658,17 @@ namespace bozo::host
                          d.osdConfig, (d.osdConfig >> 16) & 0x1Fu, (d.osdConfig >> 1) & 3u);
             // its whole state in the save states (the bench's port states start a tracing near its difference)
             sections_.add(benchIop_->stateSection());
+            // (30/12, bench: PS2X_BOOT_CLOCK=<cycles>; A919-A922) the console's clocks as they stand when the game
+            // starts: its BIOS ran before it (T3 counting lines, COP0 Count), the port's EE starts at the game. The
+            // cycles before the game, measured on PCSX2 by the bench (boot_clock.txt), added to what the game reads of
+            // the clocks (the same offset PS2X_CLOCK_DRIFT moves)
+            if (const char *e = std::getenv("PS2X_BOOT_CLOCK"); e && *e)
+            {
+                const int64_t boot = std::strtoll(e, nullptr, 10);
+                d.addClockOffset(boot);
+                std::fprintf(stderr, "[bench] boot clock %lld cycles (a line %llu cycles)\n", static_cast<long long>(boot),
+                             static_cast<unsigned long long>(d.kernel().hblank()));
+            }
         }
 #endif
         if (!opt_.out.empty())
