@@ -724,12 +724,23 @@ namespace bozo::app
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f * u, 20.0f * u));
             if (ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar))
             {
+                // Each line, and the two buttons, in the middle of the longest one's width.
+                const char *const warning = "Its file is removed from the disk: this cannot be undone.";
+                const std::string summary = stateSlotSummary(slot);
+                const float left = ImGui::GetCursorPosX();
+                const float width = std::max(ImGui::CalcTextSize(warning).x, ImGui::CalcTextSize(summary.c_str()).x);
+                const auto centre = [&](float item) { ImGui::SetCursorPosX(left + std::max(0.0f, (width - item) * 0.5f)); };
                 ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.2f);
+                centre(ImGui::CalcTextSize(title).x);
                 ImGui::TextUnformatted(title);
                 ImGui::PopFont();
-                ImGui::TextUnformatted(stateSlotSummary(slot).c_str());
-                ImGui::TextDisabled("Its file is removed from the disk: this cannot be undone.");
+                centre(ImGui::CalcTextSize(summary.c_str()).x);
+                ImGui::TextUnformatted(summary.c_str());
+                centre(ImGui::CalcTextSize(warning).x);
+                ImGui::TextDisabled("%s", warning);
                 ImGui::Dummy(ImVec2(0.0f, 6.0f * u));
+                const ImGuiStyle &style = ImGui::GetStyle();
+                centre(ImGui::CalcTextSize("Keep it").x + ImGui::CalcTextSize("Delete").x + style.FramePadding.x * 4.0f + style.ItemSpacing.x);
                 if (ui::button("Keep it"))
                     ImGui::CloseCurrentPopup();
                 ImGui::SetItemDefaultFocus();
