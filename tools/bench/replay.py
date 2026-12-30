@@ -5775,6 +5775,46 @@ def describe_words(what, words, a, b, v, shown=6):
     return out
 
 
+def window_beyond_first(iop_dir, vsyncs, d):
+    """(30/12, A895: 98,367 words of the EE's memory apart at a window's first frame, its "first word apart" the noise
+    of a film's buffers) each piece of the window's state (the EE's memory from 0x100000, the IOP's, the sound's):
+    the words apart at the window's first vsync are its baseline; the first vsync where words apart beyond it come,
+    and those words, said. The EE's dumps (32 MB each) deleted once read."""
+    out = []
+    for what, p_pat, q_pat, lo_byte in (('EE RAM', 'pcsx2_ee_v{}.bin', 'ee_v{}.bin', ANALYSIS_REGION[0]),
+                                        ('IOP RAM', 'pcsx2_v{}.bin', 'iop_v{}.bin', 0),
+                                        ('sound RAM', 'pcsx2_spu_v{}.bin', 'spu_v{}.bin', 0)):
+        base, base_v, found = None, None, None
+        for v in vsyncs:
+            a_, b_ = os.path.join(iop_dir, p_pat.format(v)), os.path.join(iop_dir, q_pat.format(v - d + 1))
+            if not (os.path.isfile(a_) and os.path.isfile(b_)):
+                continue
+            a, b = open(a_, 'rb').read(), open(b_, 'rb').read()
+            words = {x for x in apart_set(a, b) if x >= lo_byte}
+            if base is None:
+                base, base_v = words, v
+                continue
+            new_ = words - base
+            if new_:
+                found = describe_words(f'{what} apart beyond the window\'s first vsync {base_v} ({len(base)} word(s) '
+                                       f'there)', new_, a, b, v)
+                break
+        if base is None:
+            out.append(f'STATE: {what} in the window: not compared (no dump)')
+        elif found:
+            out.extend(found)
+        else:
+            out.append(f'STATE: {what} in the window: nothing apart beyond its first vsync {base_v} ({len(base)} word(s) '
+                       f'there)')
+    for f in os.listdir(iop_dir):  # the EE's dumps: 32 MB each
+        if 'ee_v' in f:
+            try:
+                os.remove(os.path.join(iop_dir, f))
+            except OSError:
+                pass
+    return out
+
+
 def follow_state_compare(args, game, out, folder, ref, upto, frame_of=None):
     """(30/12, when the IOP's state starts to differ) the port's IOP and sound memory at each of PCSX2's reference
     states up to the compared vsync, against the state's own. The words apart at the first state are the baseline
@@ -6236,7 +6276,7 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         iop_at = {v: os.path.join(iop_dir, f'pcsx2_v{v}.bin') for v in range(v_lo, v_hi + 1)}
         pcsx2_reference(args, game, lines, window={'dir': tdir, 'from': v_lo - 2, 'to': v_hi + 1, 'names': {},
                                                    'watch': [word], 'trace': follow_pcsx2_trace(args),
-                                                   'iop_at': iop_at,
+                                                   'iop_at': iop_at, 'ee_too': True,
                                                    'snap_at': gap,
                                                    'snap': os.path.join(ref_out, 'snapshots', f'vsync_{gap}.png')})
     except SystemExit as e:
@@ -6266,6 +6306,7 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         lines.extend(compare_state_dumps('sound RAM', [(v, iop_at[v].replace('pcsx2_v', 'pcsx2_spu_v'),
                                                          os.path.join(iop_dir, f'spu_v{v - d + 1}.bin'),
                                                          f'its vblank {v - d + 1}') for v in sorted(iop_at)]))
+        lines.extend(window_beyond_first(iop_dir, sorted(iop_at), d))
         lines.extend(compare_hw_regs('IOP registers', [(v, iop_at[v].replace('pcsx2_v', 'pcsx2_hw_v'),
                                                         os.path.join(iop_dir, f'hw_v{v - d + 1}.bin'),
                                                         f'its vblank {v - d + 1}') for v in sorted(iop_at)]))
@@ -6770,6 +6811,8 @@ def pcsx2_reference(args, game, lines, window=None):
                     except (RuntimeError, OSError) as e_:
                         lines.append(f'STATE: PCSX2\'s IOP and sound RAM not dumped ({e_}): a PCSX2 without them')
                         window['iop_at'] = {}
+                    if window.get('iop_at') and window.get('ee_too'):
+                        pine.dump_ram(window['iop_at'][at].replace('pcsx2_v', 'pcsx2_ee_v'))
                     if window.get('iop_at') and not window.get('no_hw'):
                         try:
                             pine.dump_iop_hw(window['iop_at'][at].replace('pcsx2_v', 'pcsx2_hw_v'))

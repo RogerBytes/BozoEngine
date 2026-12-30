@@ -385,7 +385,15 @@ namespace bozo::bench_iop
                 return r;
             }();
             if (!at.dir.empty() && vblank >= at.lo && vblank <= at.hi)
+            {
                 dumpIopState(*g_link->iop_, at.dir, "v" + std::to_string(vblank));
+                // the EE's memory too (32 MB), at the same moment (the window's whole state)
+                if (std::FILE *f = std::fopen((at.dir + "/ee_v" + std::to_string(vblank) + ".bin").c_str(), "wb"))
+                {
+                    std::fwrite(g_link->d_.runtime().memory.ram(), 0x2000000, 1, f);
+                    std::fclose(f);
+                }
+            }
         }
         // (bench) PS2X_BENCH_IOP_TIMELINE=<n>: every n vblanks, where the IOP is; PS2X_BENCH_IOP_DUMP=<file>: its RAM
         // written there each time (the last one kept: the IOP's state where a run stopped)
