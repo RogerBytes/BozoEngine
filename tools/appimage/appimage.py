@@ -79,7 +79,7 @@ endforeach()
 
 PKG_CONFIG = '''#!/bin/sh
 # The kit's development files only, wherever the kit is.
-tools="$(cd "$(dirname "$0")/.." && pwd)"
+tools="$(cd "${0%/*}/.." && pwd)"
 unset PKG_CONFIG_PATH
 export PKG_CONFIG_SYSROOT_DIR="$tools/@SYSROOT@"
 export PKG_CONFIG_LIBDIR="$tools/@SYSROOT@/usr/lib/pkgconfig"
