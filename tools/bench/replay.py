@@ -5052,9 +5052,22 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     log_path, last_size, still_since = os.path.join(run, 'port.log'), -1, time.monotonic()
     # (29/12, the IOP's speed measured over a whole pass) --follow-run-on: the port not stopped at the first difference
     run_on = getattr(args, 'follow_run_on', False)
+    # (30/12, A851, rule 5: a port at half a field a second found by hand after 8 minutes) a port under a field a second
+    # over a minute is stopped and the pass said SLOW (not valid)
+    pace = [(time.monotonic(), 0)]
     while proc.poll() is None and (difference is None or run_on):
         time.sleep(2)
         take()
+        now_ = time.monotonic()
+        pace.append((now_, len(port_vblanks)))
+        while len(pace) > 2 and now_ - pace[1][0] >= 60:
+            pace.pop(0)
+        if now_ - pace[0][0] >= 60 and port_vblanks and len(port_vblanks) - pace[0][1] < (now_ - pace[0][0]):
+            open(os.path.join(run, 'stop'), 'w').close()
+            lines.append(f'NOT VALID: the port SLOW ({len(port_vblanks) - pace[0][1]} fields in {now_ - pace[0][0]:.0f} s, '
+                         f'at its vblank {port_vblanks[-1]}): stopped')
+            args._follow_invalid = True
+            break
         if difference is None:
             difference = compare(False)
         size_ = os.path.getsize(log_path) if os.path.isfile(log_path) else 0
