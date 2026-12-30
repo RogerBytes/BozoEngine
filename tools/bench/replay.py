@@ -5171,6 +5171,18 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         at_ = sorted({ref[w][0] for w in (int(f[6:-4]) for f in (os.listdir(snaps_) if os.path.isdir(snaps_) else [])
                                           if f.startswith('vsync_') and f.endswith('.png') and f[6:-4].isdigit())
                       if w <= lim_ and w < len(ref) and ref[w][0] != 0})
+        # (30/12, when the IOP's state starts to differ) the port's IOP and sound memory at each vsync PCSX2's
+        # reference kept a state at (states/vsync_N.p2s, every 2000 vsyncs), compared after the pass
+        dumps_dir = os.path.join(folder, 'state_dumps')
+        shutil.rmtree(dumps_dir, ignore_errors=True)
+        os.makedirs(dumps_dir)
+        ref_states = sorted(int(f[6:-4]) for f in os.listdir(os.path.join(out, 'states'))
+                            if f.startswith('vsync_') and f.endswith('.p2s') and f[6:-4].isdigit()) \
+            if os.path.isdir(os.path.join(out, 'states')) else []
+        trig_ = state_dump_triggers(ref, [n for n in ref_states if n <= lim_], frame_word)
+        if trig_ and any(i.startswith('PS2X_BENCH_IOP=') for i in items):
+            command += ['--env', f'PS2X_STATE_DUMP_AT_WORD={trig_}',
+                        '--env', 'PS2X_STATE_DUMP_DIR=Z:' + os.path.abspath(dumps_dir).replace('/', '\\')]
         if at_:
             command += ['--env', f'PS2X_CAPTURE_AT_WORD={frame_word:x}:' + ','.join(f'{c:x}' for c in at_),
                         '--env', 'PS2X_CAPTURE_AT_DIR=Z:' + os.path.abspath(shots_dir).replace('/', '\\')]
@@ -5429,6 +5441,14 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                                            upto_counter=ref[min(v, len(ref) - 1)][0] if ref else None))
         except Exception as e:  # noqa: BLE001
             lines.append(f'RPC calls: not compared ({e})')
+    if sheets and os.path.isdir(os.path.join(folder, 'state_dumps')):
+        try:
+            frame_of_ = {}
+            for (c_, _), f_ in zip(port, port_frames):
+                frame_of_.setdefault(c_, f_)
+            lines.extend(follow_state_compare(args, game, out, folder, ref, v, frame_of_))
+        except Exception as e:  # noqa: BLE001
+            lines.append(f'STATE: the run\'s IOP and sound memory not compared ({e})')
     if sheets:
         # the tracing first: its PCSX2 pass takes the picture of the difference's own vsync, for its sheet
         if difference and not getattr(args, 'no_follow_trace', False) and not getattr(args, '_follow_invalid', False):
@@ -5518,6 +5538,28 @@ def follow_pcsx2_trace(args):
     return int(a, 16), int(b, 16), int(f0), int(f1 or f0)
 
 
+def state_dump_triggers(ref, vsyncs, word):
+    """(30/12, when the IOP's state starts to differ) the port's dumps asked at the same moments as PCSX2's vsyncs:
+    each vsync v's dump made at the start of the port's vblank after the one whose counter value and run position
+    (consecutive vsyncs with it, from 0) are PCSX2's at v - 1 (the follow pairs them so up to the first difference).
+    PS2X_STATE_DUMP_AT_WORD's value, or None."""
+    pos, out = [], []
+    for i, (c, _) in enumerate(ref):
+        pos.append(pos[-1] + 1 if i and ref[i - 1][0] == c else 0)
+    for v in sorted(vsyncs):
+        if 1 <= v < len(ref) and ref[v - 1][0] != 0:
+            out.append(f'{ref[v - 1][0]:x}@{pos[v - 1]}=v{v}')
+    return f'{word:x}:' + ','.join(out) if out else None
+
+
+def pcsx2_state_pieces(p2s):
+    """(30/12) PCSX2's state file: its IOP RAM (iopMemory.bin) and its sound memory (SPU2.bin from byte 65540, found
+    against the bench's own dump: 99.9 % the same)"""
+    import zipfile
+    with zipfile.ZipFile(p2s) as z:
+        return z.read('iopMemory.bin'), z.read('SPU2.bin')[65540:65540 + 0x200000]
+
+
 def compare_state_dumps(what, pairs, shown=6):
     """(30/12, the tracing's whole state, not chosen pieces) a piece of the machine's state at each vsync of a window,
     PCSX2's beside the port's: [(vsync, PCSX2's file, the port's file, the port's moment)]. The first vsync where they
@@ -5551,6 +5593,97 @@ def compare_state_dumps(what, pairs, shown=6):
         return out
     return [f'STATE: {what} the same at the {seen} vsync(s) of the window' if seen else
             f'STATE: {what} not compared (no dump on one side)']
+
+
+def follow_state_compare(args, game, out, folder, ref, upto, frame_of=None):
+    """(30/12, when the IOP's state starts to differ) the port's IOP and sound memory at each of PCSX2's reference
+    states up to the compared vsync, against the state's own: the first vsync apart and the last the same (STATE:
+    the run). With --state-search, narrowed between them (state_search)."""
+    dumps = os.path.join(folder, 'state_dumps')
+    found = []
+    for f in os.listdir(dumps):
+        m = re.fullmatch(r'iop_v(\d+)\.bin', f)
+        if m and int(m.group(1)) <= upto:
+            found.append(int(m.group(1)))
+    if not found:
+        return ['STATE: the run\'s IOP and sound memory: no dump made (no reference state reached)']
+    out_lines, same, apart = [], {}, {}
+    for n in sorted(found):
+        iop_p, spu_p = pcsx2_state_pieces(os.path.join(out, 'states', f'vsync_{n}.p2s'))
+        for what, pa, port_file in (('IOP RAM', iop_p, f'iop_v{n}.bin'), ('sound RAM', spu_p, f'spu_v{n}.bin')):
+            q = open(os.path.join(dumps, port_file), 'rb').read()
+            k = min(len(pa), len(q))
+            if pa[:k] == q[:k]:
+                same.setdefault(what, n)
+                same[what] = n
+            elif what not in apart:
+                with open(os.path.join(dumps, f'pcsx2_{port_file}'), 'wb') as fh:
+                    fh.write(pa)
+                apart[what] = n
+                out_lines.extend(compare_state_dumps(f'{what} (the run, at PCSX2\'s states)',
+                                                     [(n, os.path.join(dumps, f'pcsx2_{port_file}'),
+                                                       os.path.join(dumps, port_file), 'the same moment')]))
+    for what in ('IOP RAM', 'sound RAM'):
+        if what not in apart:
+            out_lines.append(f'STATE: {what} (the run) the same at PCSX2\'s states {", ".join(map(str, sorted(found)))}')
+        else:
+            out_lines.append(f'STATE: {what} (the run): the same last at vsync {same.get(what, "none")}, apart from '
+                             f'vsync {apart[what]}')
+    if apart and getattr(args, 'state_search', False):
+        what = min(apart, key=apart.get)
+        out_lines.extend(state_search(args, game, out, folder, ref, same.get(what, 0), apart[what], frame_of or {}))
+    return out_lines
+
+
+def state_search(args, game, out, folder, ref, lo, hi, frame_of, steps=(100, 1)):
+    """(30/12) between the last vsync the same (lo) and the first apart (hi): PCSX2's IOP and sound memory every
+    `step` vsyncs (a held window from its reference's state before lo) and the port's at the same moments (a pass
+    of its own), the first apart narrowed, then again at each vsync"""
+    res = []
+    for step in steps:
+        vs = list(range(lo + step, hi + 1, step)) or [hi]
+        sdir = os.path.join(folder, 'state_search', f'step{step}')
+        shutil.rmtree(sdir, ignore_errors=True)
+        os.makedirs(sdir)
+        names = {v: os.path.join(sdir, f'pcsx2_v{v}.bin') for v in vs}
+        try:
+            pcsx2_reference(args, game, res, window={'dir': sdir, 'from': max(vs[0] - 1, 1), 'to': vs[-1] + 1,
+                                                     'names': {}, 'iop_at': names})
+        except SystemExit as e:
+            res.append(f'STATE SEARCH: PCSX2\'s window not made ({e})')
+            return res
+        saved = list(getattr(args, 'port_env', None) or [])
+        trig = state_dump_triggers(ref, vs, game['anchors']['frame'])
+        args.port_env = saved + [f'PS2X_STATE_DUMP_AT_WORD={trig}',
+                                 'PS2X_STATE_DUMP_DIR=Z:' + os.path.abspath(sdir).replace('/', '\\')]
+        try:
+            # its frames: up to the port's first frame with PCSX2's counter at the last vsync asked, and a few more
+            last_f = frame_of.get(ref[min(vs[-1] + 1, len(ref) - 1)][0]) or max(frame_of.values() or [0])
+            port_replay_run(args, game, os.path.join(folder, 'pad_script.txt'), last_f + 5, [],
+                            f'follow-{args.name}-state')
+        except SystemExit as e:
+            res.append(f'STATE SEARCH: the port\'s pass not made ({str(e)[:200]})')
+            return res
+        finally:
+            args.port_env = saved
+        first = None
+        for v in vs:
+            for what, p_name, q_name in (('IOP RAM', f'pcsx2_v{v}.bin', f'iop_v{v}.bin'),
+                                         ('sound RAM', f'pcsx2_spu_v{v}.bin', f'spu_v{v}.bin')):
+                a_, b_ = os.path.join(sdir, p_name), os.path.join(sdir, q_name)
+                if os.path.isfile(a_) and os.path.isfile(b_) and open(a_, 'rb').read() != open(b_, 'rb').read():
+                    first = (v, what, a_, b_)
+                    break
+            if first:
+                break
+            lo = v
+        if not first:
+            res.append(f'STATE SEARCH: the same every {step} vsync(s) from {vs[0]} to {vs[-1]}')
+            return res
+        res.extend(compare_state_dumps(f'{first[1]} (every {step} vsync(s))', [(first[0], first[2], first[3], 'the same moment')]))
+        hi = first[0]
+    res.append(f'STATE SEARCH: the IOP\'s state first apart at PCSX2 vsync {hi}, the same at {lo}')
+    return res
 
 
 def follow_state_before(args, folder, frame, lines, what):
@@ -10288,6 +10421,9 @@ def main():
     parser.add_argument('--freerun', type=int, default=0, metavar='N',
                         help="with --resume-at: PCSX2 let run on its own N frames from the checkpoint, its frame counter "
                              "and the pad's read count noted at each change, nothing compared")
+    parser.add_argument('--state-search', action='store_true',
+                        help="(30/12) the follow's IOP and sound memory apart at PCSX2's states: the first vsync apart "
+                             "narrowed (every 100 vsyncs, then each)")
     parser.add_argument('--trace-memory', action='store_true',
                         help="(bench, a test of the tracing) the follow's tracing by the memories even where the frames "
                              "and fields are apart")

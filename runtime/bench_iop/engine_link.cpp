@@ -262,6 +262,65 @@ namespace bozo::bench_iop
         return s;
     }
 
+    namespace
+    {
+        // (bench, 30/12) the IOP's RAM and the SPU2's sound memory written as <dir>/iop_<tag>.bin and spu_<tag>.bin
+        void dumpIopState(Iop &iop, const std::string &dir, const std::string &tag)
+        {
+            if (std::FILE *f = std::fopen((dir + "/iop_" + tag + ".bin").c_str(), "wb"))
+            {
+                std::fwrite(iop.ram().data(), iop.ram().size(), 1, f);
+                std::fclose(f);
+            }
+            if (std::FILE *f = std::fopen((dir + "/spu_" + tag + ".bin").c_str(), "wb"))
+            {
+                const auto &sound = iop.spu2().soundMemory();
+                std::fwrite(sound.data(), sizeof(uint16_t), sound.size(), f);
+                std::fclose(f);
+            }
+        }
+
+        // (bench, 30/12: when the IOP's state starts to differ) PS2X_STATE_DUMP_AT_WORD=<word>:<v>@<k>=<tag>,... with
+        // PS2X_STATE_DUMP_DIR: at the vblank's end where the game's word holds v for the k-th vblank in a row (from 0),
+        // the next vblank's start is dumped as <tag> (the moment PCSX2's states of the same vsync are taken)
+        struct DumpAtWord
+        {
+            uint32_t word = 0;
+            std::map<std::pair<uint32_t, uint32_t>, std::string> at;
+            std::string dir, pending;
+            uint32_t last = 0xFFFFFFFFu, run = 0;
+        };
+        DumpAtWord &dumpAtWord()
+        {
+            static DumpAtWord d = [] {
+                DumpAtWord r;
+                const char *e = std::getenv("PS2X_STATE_DUMP_AT_WORD");
+                const char *dir = std::getenv("PS2X_STATE_DUMP_DIR");
+                if (!e || !*e || !dir || !*dir)
+                    return r;
+                r.dir = dir;
+                char *end = nullptr;
+                r.word = static_cast<uint32_t>(std::strtoul(e, &end, 16)) & 0x1FFFFFCu;
+                for (const char *p = *end == ':' ? end + 1 : end; *p;)
+                {
+                    char *e2 = nullptr;
+                    const uint32_t v = static_cast<uint32_t>(std::strtoul(p, &e2, 16));
+                    if (e2 == p || *e2 != '@')
+                        break;
+                    const uint32_t k = static_cast<uint32_t>(std::strtoul(e2 + 1, &e2, 10));
+                    std::string tag;
+                    if (*e2 == '=')
+                        for (++e2; *e2 && *e2 != ','; ++e2)
+                            tag += *e2;
+                    r.at[{v, k}] = tag;
+                    p = *e2 == ',' ? e2 + 1 : e2;
+                }
+                return r;
+            }();
+            return d;
+        }
+    }
+
     void EngineLink::vblankStart(uint64_t vblank)
     {
         // the IOP's lines written every 50 vblanks in one write (each write to the bench's pipe costs under Wine: a
@@ -273,6 +332,11 @@ namespace bozo::bench_iop
         if (!g_link)
             return;
         g_link->iop_->advanceTo(g_link->d_.kernel().lastCycle());
+        if (DumpAtWord &dw = dumpAtWord(); !dw.pending.empty())
+        {
+            dumpIopState(*g_link->iop_, dw.dir, dw.pending);
+            dw.pending.clear();
+        }
         // (bench, 30/12: the tracing's whole state, not chosen pieces) PS2X_BENCH_IOP_DUMP_AT=<lo>-<hi>:<dir>: the IOP's
         // RAM at each vblank's start in [lo, hi], as <dir>/iop_v<vblank>.bin (beside PCSX2's iopMemory.bin, its states)
         {
@@ -294,20 +358,7 @@ namespace bozo::bench_iop
                 return r;
             }();
             if (!at.dir.empty() && vblank >= at.lo && vblank <= at.hi)
-            {
-                if (std::FILE *f = std::fopen((at.dir + "/iop_v" + std::to_string(vblank) + ".bin").c_str(), "wb"))
-                {
-                    const auto &ram = g_link->iop_->ram();
-                    std::fwrite(ram.data(), ram.size(), 1, f);
-                    std::fclose(f);
-                }
-                if (std::FILE *f = std::fopen((at.dir + "/spu_v" + std::to_string(vblank) + ".bin").c_str(), "wb"))
-                {
-                    const auto &sound = g_link->iop_->spu2().soundMemory();
-                    std::fwrite(sound.data(), sizeof(uint16_t), sound.size(), f);
-                    std::fclose(f);
-                }
-            }
+                dumpIopState(*g_link->iop_, at.dir, "v" + std::to_string(vblank));
         }
         // (bench) PS2X_BENCH_IOP_TIMELINE=<n>: every n vblanks, where the IOP is; PS2X_BENCH_IOP_DUMP=<file>: its RAM
         // written there each time (the last one kept: the IOP's state where a run stopped)
@@ -407,6 +458,19 @@ namespace bozo::bench_iop
             g_previousVblankEnd();
         if (!g_link)
             return;
+        if (DumpAtWord &dw = dumpAtWord(); !dw.at.empty())
+        {
+            uint32_t v = 0;
+            if (const uint8_t *p = g_link->d_.runtime().memory.hostPointer(dw.word, 4))
+                std::memcpy(&v, p, 4);
+            dw.run = v == dw.last ? dw.run + 1 : 0;
+            dw.last = v;
+            if (auto it = dw.at.find({v, dw.run}); it != dw.at.end())
+            {
+                dw.pending = it->second;
+                dw.at.erase(it);
+            }
+        }
         g_link->iop_->advanceTo(g_link->d_.kernel().lastCycle());
         g_link->iop_->vblank(false);
     }
