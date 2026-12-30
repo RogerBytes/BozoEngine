@@ -5580,8 +5580,10 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines,
                       port_pubs=port_pubs)
     # (30/12, Harry: the bench learns by itself) the pass beside the last valid one, the causes kept (--learned)
+    # (a difference made on purpose, PS2X_POKE: a test of the bench, nothing learnt from it)
     if sheets and not tag and not getattr(args, '_follow_invalid', False) and \
-            not any(l.startswith('NOT DETERMINISTIC') for l in lines):
+            not any(l.startswith('NOT DETERMINISTIC') for l in lines) and \
+            not any(e.startswith('PS2X_POKE=') for e in items):
         try:
             learn_from_follow(args, game, lines, v if difference else None, v)
         except Exception as e:  # noqa: BLE001
