@@ -4809,7 +4809,8 @@ def compare_extra_words(words_txt, ref, port, port_extra, extra_words, shown=6):
         pc.setdefault(int(w, 16), []).append((int(v), int(val, 16)))
     for k, w in enumerate(extra_words):
         a_ = [(ref[v][0] if v < len(ref) else None, val, v) for v, val in pc.get(w, [])]
-        b_, last_ = [], None
+        # (30/12, A841) both sides from 0 (PCSX2's words.txt holds stores only: the port's first 0 is no change)
+        b_, last_ = [], 0
         for i, ex in enumerate(port_extra):
             if ex[k] != last_:
                 b_.append((port[i][0], ex[k], i))
@@ -6018,7 +6019,7 @@ def pcsx2_reference(args, game, lines, window=None):
             with open(os.path.join(out, 'words.txt'), 'w', encoding='utf-8') as fh:
                 fh.write('# vsync word value (PCSX2: an extra word changed, once that vsync\'s frame ran)\n')
                 for w in extra_words:
-                    last_ = None
+                    last_ = 0
                     for v in sorted(values[w]):
                         if values[w][v] != last_:
                             fh.write(f'{v} {w:x} {values[w][v]:x}\n')
