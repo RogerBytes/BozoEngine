@@ -76,6 +76,19 @@ add_library(bozo_libs STATIC
   libs/snd.cpp
   libs/snd989.cpp)
 target_link_libraries(bozo_libs PUBLIC bozo_runtime_core bozo_audio)
+# The bench's IPU (runtime/bench_ipu, bench-only: off unless PS2X_BENCH_IPU=1): PCSX2's own IPU and its DMA channels
+# (bench_ipu/pcsx2, PCSX2's files under their GPL licence, never proposed as they are) for a game's own film player.
+add_library(bozo_bench_ipu STATIC
+  bench_ipu/ipu_device.cpp
+  bench_ipu/pcsx2/IPU.cpp
+  bench_ipu/pcsx2/IPU_Fifo.cpp
+  bench_ipu/pcsx2/IPUdma.cpp
+  bench_ipu/pcsx2/IPU_MultiISA.cpp
+  bench_ipu/pcsx2/IPUdither.cpp
+  bench_ipu/pcsx2/yuv2rgb.cpp)
+target_include_directories(bozo_bench_ipu PRIVATE bench_ipu/pcsx2)
+target_compile_options(bozo_bench_ipu PRIVATE -msse4.1 -w)
+target_link_libraries(bozo_libs PRIVATE bozo_bench_ipu)
 target_compile_options(bozo_libs PRIVATE -Wall -Wextra)
 
 # The native renderer (bozo/render/: moved from the team's fork code, phase 4): its game side (frames published, their

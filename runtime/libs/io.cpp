@@ -8,6 +8,7 @@
 
 #include "bozo/ee/dispatcher.h"
 #include "bozo/libs/libraries.h"
+#include "../bench_ipu/ipu_device.h"
 #include "bozo/port.h"
 #include <stdexcept>
 #include <cstring>
@@ -120,6 +121,33 @@ namespace bozo::libs
             l.dispatcher()->kernel().irq(true, ch);
         }
 
+        // (30/12, bench: PS2X_BENCH_IPU=1) PCSX2's IPU and its channels 3 and 4 (runtime/bench_ipu), attached on their
+        // first access: the EE's memory, the kernel's native deadlines and its DMAC and INTC interrupts
+        bool benchIpu(Libraries &l, uint32_t a)
+        {
+            if (!bench_ipu::enabled() || !bench_ipu::owns(a))
+                return false;
+            if (!bench_ipu::attached() && l.dispatcher())
+            {
+                Libraries *lib = &l;
+                bench_ipu::Host h;
+                h.memory = [lib](uint32_t address) { return lib->dispatcher()->runtime().memory.hostPointer(address, 16); };
+                h.schedule = [lib](uint32_t key, uint64_t cycle, std::function<void(uint64_t)> fn) {
+                    lib->dispatcher()->kernel().scheduleNative(key, cycle, std::move(fn));
+                };
+                h.cancel = [lib](uint32_t key) { lib->dispatcher()->kernel().cancelDeadline(key); };
+                h.dmacIrq = [lib](uint32_t ch) {
+                    lib->io.stat |= 1u << ch;
+                    lib->io.cpcondDone |= 1u << ch;
+                    lib->dispatcher()->kernel().irq(true, ch);
+                };
+                h.intcIrq = [lib](uint32_t cause) { lib->dispatcher()->kernel().irq(false, cause); };
+                bench_ipu::attach(std::move(h));
+                std::fprintf(stderr, "[bench] the IPU is PCSX2's (PS2X_BENCH_IPU)\n");
+            }
+            return bench_ipu::attached();
+        }
+
     }
 
     bool ioKnown(uint32_t address, uint32_t size, bool store)
@@ -128,6 +156,8 @@ namespace bozo::libs
         uint32_t reg = 0;
         if (timerOf(a, reg) >= 0)
             return size == 4;
+        if (bench_ipu::enabled() && bench_ipu::owns(a))
+            return size == 1 || size == 2 || size == 4 || size == 8;
         if (channelOf(a, reg) >= 0)
             return size == 1 || size == 2 || size == 4;
         if (a >= 0x1000E000u && a <= 0x1000E060u && (a & 0xFu) == 0)
@@ -151,12 +181,14 @@ namespace bozo::libs
         return false;
     }
 
-    uint64_t ioLoad(Libraries &l, uint32_t address, uint32_t, uint32_t &timerPending, uint64_t cycle)
+    uint64_t ioLoad(Libraries &l, uint32_t address, uint32_t size, uint32_t &timerPending, uint64_t cycle)
     {
         IoState &io = l.io;
         const uint32_t a = address & 0x1FFFFFFFu;
         uint64_t v = 0;
         uint32_t reg = 0;
+        if (benchIpu(l, a))
+            return bench_ipu::read(a, size, cycle);
         if (const int n = timerOf(a, reg); n >= 0)
         {
             IoState::Timer &t = io.timers[static_cast<uint32_t>(n)];
@@ -218,6 +250,13 @@ namespace bozo::libs
         // decoder took the transfer (asked for more data), before the store's own effect (libraries.md section 11).
         if (io.channels[kIpuTo].running && io.ipuDemand && !io.hostAccess)
             complete(l, kIpuTo);
+        if (benchIpu(l, a))
+        {
+            bench_ipu::write(a, size, value, cycle);
+            return;
+        }
+        if (a == 0x1000E000u && bench_ipu::enabled())
+            bench_ipu::dctrl(v);
         if (const int n = timerOf(a, reg); n >= 0)
         {
             IoState::Timer &t = io.timers[static_cast<uint32_t>(n)];
