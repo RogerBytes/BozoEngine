@@ -183,3 +183,7 @@ phasestate 0x46e980 0xf80 camera
 # The padtable by the match's clock, a held clock told apart by the frame counter (16/12, test 580: the clock at 0
 # from 1509 to 1514).
 padhold 0x473e08 frame-number
+# (30/12, A924) the routines that set the performance counters (0x42c910: PCCR, PCR0 and PCR1 written, from kernel mode
+# by an eret) and stop them (0x42c988: PCCR's CTE cleared): PCR0 in the seed is the time between the game's last set and
+# its stop at the boot; traced in PCSX2's reference beside the seed (BENCH_TRACE's second range), the port's in its log
+trace 0x42c910 0x42c9a4 performance-counters-set-and-stop

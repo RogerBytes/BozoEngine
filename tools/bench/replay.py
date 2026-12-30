@@ -7274,7 +7274,7 @@ def pcsx2_reference(args, game, lines, window=None):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed'  # (29/12) watched words, PCSX2's states and pictures
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2'  # (29/12) watched words, PCSX2's states and pictures
     # (30/12, A840) the game's other watched words ([anchors] extra: a film player's state...) in the reference too
     extra_words = [int(w) for w in game['anchors'].get('extra', [])]
     if extra_words:
@@ -7354,7 +7354,13 @@ def pcsx2_reference(args, game, lines, window=None):
         seeds_ = load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
         if seeds_:
             ins_ = seeds_[0][0]
-            environment['BENCH_TRACE'] = f'{ins_ - 0x28:x}-{ins_ + 4:x}@0-3000:' + os.path.join(out, 'seed_trace.txt')
+            extra_ = ''
+            for l_ in open(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'), encoding='utf-8'):
+                m_ = re.match(r'trace\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', l_)
+                if m_:  # (30/12) a second range: the routines setting what the seed reads
+                    extra_ = f',{int(m_.group(1), 16):x}-{int(m_.group(2), 16):x}'
+                    break
+            environment['BENCH_TRACE'] = f'{ins_ - 0x28:x}-{ins_ + 4:x}{extra_}@0-3000:' + os.path.join(out, 'seed_trace.txt')
     iso = game.get('pcsx2', {}).get('iso', '')
     pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=open(os.path.join(out, 'pcsx2.log'), 'wb'),
                              stderr=subprocess.STDOUT, env=environment)

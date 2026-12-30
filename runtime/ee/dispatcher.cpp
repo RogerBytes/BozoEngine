@@ -580,6 +580,8 @@ namespace bozo::ee
     }
     void Dispatcher::cop0Write(R5900Context *ctx, Runtime *, uint32_t reg, uint32_t value)
     {
+        if (reg == kCop0Pccr || reg == kCop0Pcr0 || reg == kCop0Pcr1) // (30/12) the counters set, beside their reads
+            clockRead(ctx, reg == kCop0Pccr ? "write PCCR" : reg == kCop0Pcr0 ? "write PCR0" : "write PCR1", value);
         switch (reg)
         {
         case kCop0Pccr:
