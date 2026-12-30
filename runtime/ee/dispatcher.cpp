@@ -347,7 +347,9 @@ namespace bozo::ee
         {
             // (29/12, bench: PS2X_CYCLE_LOG) each di and ei, where and when, beside PCSX2's (A760: the game's DI
             // section of 4.85 million cycles holding back the vblank of vsync 162)
-            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+            // (30/12, A862: with the game's own film player 1 160 pairs a field, a 500 MB log) only with
+            // PS2X_CYCLE_LOG_DI=1 (nothing of the bench reads them)
+            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG_DI") != nullptr;
             if (cycleLog && ctx)
                 std::fprintf(stderr, "[bench] ee %s pc 0x%x cycle %llu\n", enabled ? "ei" : "di", ctx->pc,
                              static_cast<unsigned long long>(ctx->cycles));

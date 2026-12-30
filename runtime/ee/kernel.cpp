@@ -639,7 +639,7 @@ namespace bozo::ee
         emit(kOpIrq, {dmac ? 1u : 0u, cause, enabled ? 1u : 0u});
         if (!enabled)
         {
-            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG_DI") != nullptr; // (30/12) as the di/ei lines
             if (cycleLog && !dmac && ((intcPending_ & bit) != 0))
                 std::fprintf(stderr, "[bench] intc %u merged (pending, masked) cycle %llu\n", cause,
                              static_cast<unsigned long long>(lastCycle_));
