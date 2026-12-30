@@ -244,6 +244,7 @@ namespace bozo::ee
         void trap(uint8_t *, R5900Context *, Runtime *) override;
         void unimplemented(uint8_t *, R5900Context *, Runtime *, uint32_t word) override;
         void eret(uint8_t *, R5900Context *, Runtime *) override;
+        void interruptsChanged(uint8_t *, R5900Context *ctx, Runtime *, bool enabled) override;
         uint32_t cop0Read(R5900Context *, Runtime *, uint32_t reg) override;
         void cop0Write(R5900Context *, Runtime *, uint32_t reg, uint32_t value) override;
         bool cop0Condition(R5900Context *, Runtime *) override;
@@ -258,6 +259,9 @@ namespace bozo::ee
         // Pinned mode (kernel.md section 4): asynchronous events are taken where the host says (the reference's
         // points), not when the EE clock reaches them; everything else is decided as in free mode.
         bool pinned = false;
+        // Free mode: while a thread has the interrupts off (di), events and thread switches wait for ei, as on the EE
+        // (kernel.md section 3). Off: they come at any checkpoint, the game's critical sections or not.
+        bool holdInterruptsOff = false;
         // How a stop leaves guest code. Off: by throwing StopGuest, which unwinds every C++ frame between the stop and
         // the dispatcher (each one's destructors run). On: by a jump straight back to the dispatcher (__builtin_longjmp),
         // no frame unwound: a host may set it only when nothing between holds anything to destroy (the generated code,
@@ -318,6 +322,7 @@ namespace bozo::ee
         void updateVblankHandler();
         uint64_t framesCompleted_ = 0;
         uint64_t checkpoints_ = 0; // checkpoints passed (while guest code runs: its context's count)
+        uint64_t heldSince_ = 0; // interrupts off: since when events and switches wait (0: they do not)
         uint64_t sliceStart_ = 0;  // the running thread's time slice began here
         uint32_t timerPending_ = 0;
         bool inGuest_ = false;

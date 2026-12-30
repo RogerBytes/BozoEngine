@@ -216,6 +216,7 @@ namespace bozo::host
                          std::string &error)
     {
         d_ = &d;
+        d.holdInterruptsOff = opt_.holdInterruptsOff;
         instructionHandler_ = registry ? registry->instructionHandler() : nullptr;
         siteHandler_ = instructionHandler_ ? instructionHandler_ : registry ? registry->siteHandler() : nullptr;
         if (registry)
