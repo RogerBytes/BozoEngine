@@ -339,6 +339,10 @@ namespace bozo::host
             // ends after vsync v's start and its handlers (SC3's vblank handler bumps 0x473e08 there: PCSX2's frame 148
             // ends with 2, the port's start of vblank 66 showed 1, the handler not run yet). The vblank's number: the
             // starts so far, as before.
+            {
+                static char buffer[1 << 20];
+                std::setvbuf(stderr, buffer, _IOFBF, sizeof buffer);
+            }
             ee::Kernel::benchVblankEndHook = [] {
                 const uint64_t vblank = self && self->d_ ? self->d_->kernel().vblankCount() : 0;
                 static const std::vector<uint32_t> at = [] {
@@ -369,6 +373,9 @@ namespace bozo::host
                     line += buf;
                 }
                 std::fprintf(stderr, "%s\n", line.c_str());
+                // (30/12, A858: 98.6% of the game thread in WriteFile, a write per line of the bench's logs under Wine)
+                // stderr buffered once the watch runs, written out at each vblank's end
+                std::fflush(stderr);
             };
         }
         if (const char *clock = std::getenv("PS2X_PAD_CLOCK"); clock && *clock)
