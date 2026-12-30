@@ -5987,7 +5987,12 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
     for w, f in pairs:
         a_path = os.path.join(snaps, f'vsync_{w}.png')
         a_tag = ''
-        usable = lambda p_: os.path.isfile(p_) and os.path.getsize(p_) > 0  # (A883: a picture written empty)
+        def usable(p_):  # (A883, A885: a picture written empty or cut)
+            try:
+                shot_lib.prepare(p_)
+                return True
+            except Exception:  # noqa: BLE001
+                return False
         if not usable(a_path) and usable(os.path.join(snaps, f'vsync_{w + 1}.png')):
             # (30/12, A881: PCSX2's picture of the difference's vsync not written in the tracing's window) the
             # reference's own picture of the next vsync, said in the sheet's name
