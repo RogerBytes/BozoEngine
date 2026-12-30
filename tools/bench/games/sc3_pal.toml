@@ -22,6 +22,10 @@ iso = "~/Jeux/roms/ps2/SoulCalibur III Arcade Edition PS2 PAL v0.3.iso"
 [anchors]
 frame = 0x473E08   # the game's frame counter (sc3_addresses.txt: FrameNumber)
 scene = 0x4F3808   # the screen it is on (sc3_addresses.txt: Scene)
+# (30/12, A840) other words compared as they change, each at the game's counter (replay.py compare_extra_words):
+# Sofdec's player state (handle 0x54E714 + 4: 1 preparing, 2 playing, 3 ended, 0 stopped; doc 18 A577), the films'
+# preparation and end on both sides
+extra = [0x54E718]
 
 [port]
 program = "sc3.exe"          # in the Lutris game's folder

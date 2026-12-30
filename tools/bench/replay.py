@@ -4796,6 +4796,39 @@ def compare_sif_packets(events, port_log, shown=4):
     return out
 
 
+def compare_extra_words(words_txt, ref, port, port_extra, extra_words, shown=6):
+    """(30/12, A840) the extra words ([anchors] extra) as they changed on both sides, each change at the game's
+    counter it came in (PCSX2: words.txt's vsync's counter in frames.txt; the port: its vblank's), compared in order:
+    the first change at another counter or to another value said, with its lead in fields."""
+    out_ = []
+    pc = {}
+    for line in open(words_txt, encoding='utf-8'):
+        if line.startswith('#'):
+            continue
+        v, w, val = line.split()
+        pc.setdefault(int(w, 16), []).append((int(v), int(val, 16)))
+    for k, w in enumerate(extra_words):
+        a_ = [(ref[v][0] if v < len(ref) else None, val, v) for v, val in pc.get(w, [])]
+        b_, last_ = [], None
+        for i, ex in enumerate(port_extra):
+            if ex[k] != last_:
+                b_.append((port[i][0], ex[k], i))
+                last_ = ex[k]
+        # PCSX2's changes past the port's last counter not compared
+        top = port[-1][0] if port else 0
+        a_ = [x for x in a_ if x[0] is not None and x[0] <= top]
+        bad = next((i for i in range(min(len(a_), len(b_))) if a_[i][:2] != b_[i][:2]), None)
+        if bad is None:
+            out_.append(f'word 0x{w:x}: {min(len(a_), len(b_))} changes alike (value and counter): '
+                        + ', '.join(f'{val:x} at {c}' for c, val, _ in a_[:shown]))
+        else:
+            x, y = a_[bad], b_[bad]
+            out_.append(f'word 0x{w:x}: change {bad + 1} apart: PCSX2 {x[1]:x} at counter {x[0]} (vsync {x[2]}), the port '
+                        f'{y[1]:x} at counter {y[0]} (its vblank {y[2]}); before it: '
+                        + (', '.join(f'{val:x} at {c}' for c, val, _ in a_[max(0, bad - shown):bad]) or 'none'))
+    return out_
+
+
 def port_state_check(args, game, script_path, at):
     """(29/12) a state of the port made at frame `at` and the pass resumed from it against the pass from the boot: the
     EE's memory compared to the byte PORT_STATE_CHECK and 120 frames on (with PS2X_BENCH_IOP: the IOP in the state)"""
@@ -4838,6 +4871,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         args._iop_given = True
         iop_timing_env(args, game, lines)
     frame_word, scene_word = game['anchors']['frame'], game['anchors']['scene']
+    extra_words = [int(w) for w in game['anchors'].get('extra', [])]
     rec = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.name, 'pcsx2.p2m2')
     script, unkeyed = follow_script(rec, os.path.join(out, 'frames.txt'), lines)
     folder = os.path.join(game['runs'], 'follow', args.name)
@@ -4858,7 +4892,8 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     frames = int(getattr(args, 'until', 0) or 0) or len(ref)
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames + 200), '--name',
                f'follow-{args.name}{tag}', '--pad-script', script_path, '--game', game['path'],
-               '--watch', f'{frame_word:x},{scene_word:x}', '--env', f'PS2X_PAD_CLOCK={frame_word:x}',
+               '--watch', ','.join(f'{w:x}' for w in [frame_word, scene_word] + extra_words),
+               '--env', f'PS2X_PAD_CLOCK={frame_word:x}',
                '--env', 'PS2X_WATCH_AT_VBLANK=1']
     if not GAME_RAND:
         command.append('--native-rand')
@@ -4906,7 +4941,9 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     # (29/12, A755: a port frame of a load spans several fields, the counter 2 -> 12 in one) the port's values at each
     # vblank's start (PS2X_WATCH_AT_VBLANK: once the field before ran), beside PCSX2's at each vsync; the port's frame
     # each vblank came in kept for the tracing's windows
-    pat = re.compile(r'\[bench\] vblank (\d+) frame (\d+) watch 0x([0-9a-f]+)=0x([0-9a-f]+) 0x([0-9a-f]+)=0x([0-9a-f]+)')
+    pat = re.compile(r'\[bench\] vblank (\d+) frame (\d+) watch((?: 0x[0-9a-f]+=0x[0-9a-f]+)+)')
+    pair = re.compile(r'0x([0-9a-f]+)=0x([0-9a-f]+)')
+    port_extra = []  # each vblank's extra words
     port, port_frames, done_i, v, p_, difference, pos, rest = [], [], 0, 0, 0, None, 0, ''
     port_vblanks = []
     boot_lengths = []
@@ -4926,8 +4963,9 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         for line in text[:cut].splitlines():
             m = pat.search(line)
             if m:
-                vals = {int(m.group(3), 16): int(m.group(4), 16), int(m.group(5), 16): int(m.group(6), 16)}
+                vals = {int(a_, 16): int(b_, 16) for a_, b_ in pair.findall(m.group(3))}
                 port.append((vals.get(frame_word, 0), vals.get(scene_word, 0)))
+                port_extra.append(tuple(vals.get(w, 0) for w in extra_words))
                 port_frames.append(int(m.group(2)))
                 port_vblanks.append(int(m.group(1)))
 
@@ -5043,6 +5081,13 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                      f'first value both show; values shown by one side only: '
                      + (', '.join(f'{w} {c} for {n}' for w, c, n in boot_skipped) or 'none'))
     lines.append(difference or f'the same over {done_i} counter values ({v} vsyncs)')
+    # (30/12, A840, rule 5: a film's preparation and end read by hand in the port's log) the extra words' changes
+    # compared, each at the game's counter it came in on both sides
+    if extra_words:
+        try:
+            lines.extend(compare_extra_words(os.path.join(out, 'words.txt'), ref, port, port_extra, extra_words))
+        except Exception as e:  # noqa: BLE001
+            lines.append(f'extra words: not compared ({e})')
     # (29/12, rule 5: the disc reads compared by hand once) with the bench's IOP, its disc reads against PCSX2's
     if any(i.startswith('PS2X_BENCH_IOP_CDLOG=') for i in items):
         try:
@@ -5742,6 +5787,10 @@ def pcsx2_reference(args, game, lines, window=None):
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
     stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc'  # (29/12) watched words, PCSX2's states and pictures
+    # (30/12, A840) the game's other watched words ([anchors] extra: a film player's state...) in the reference too
+    extra_words = [int(w) for w in game['anchors'].get('extra', [])]
+    if extra_words:
+        stamp += ' extra ' + ','.join(f'{w:x}' for w in extra_words)
     done = os.path.join(out, 'done.txt')
     until = int(getattr(args, 'until', 0) or 0) or len(frames)
     reference_out = out
@@ -5751,6 +5800,17 @@ def pcsx2_reference(args, game, lines, window=None):
         out = window['dir']
         done = os.path.join(out, 'done.txt')
         os.makedirs(out, exist_ok=True)
+    elif os.path.isfile(done) and open(done).read().split('\n')[0] == stamp and \
+            int(open(done).read().split('\n')[1] or 0) >= until:
+        pass
+    if not window and os.path.isfile(done) and open(done).read().split('\n')[0] != stamp:
+        # (30/12) a reference made again for new words keeps the length the last one had (no long pass lost)
+        try:
+            until = max(until, int(open(done).read().split('\n')[1] or 0))
+        except ValueError:
+            pass
+    if window:
+        pass
     elif os.path.isfile(done) and open(done).read().split('\n')[0] == stamp and \
             int(open(done).read().split('\n')[1] or 0) >= until:
         lines.append(f'the reference of {args.name}: kept ({out})')
@@ -5887,7 +5947,7 @@ def pcsx2_reference(args, game, lines, window=None):
         # the screen's words watched (each store logged with its vsync); frames.txt made from them at the end: each
         # vsync's line the words' values once that vsync's frame ran (the last store logged at or before it)
         watch_log = os.path.join(out, 'pcsx2_watch.txt')
-        for word in (frame_word, scene_word):
+        for word in [frame_word, scene_word] + extra_words:
             pine.watch(word, 4, watch_log)
         last = -1
         # (29/12, the tests' speed) a state of PCSX2 every REFERENCE_STATE_EVERY vsyncs (states/vsync_N.p2s): a tracing
@@ -5934,7 +5994,7 @@ def pcsx2_reference(args, game, lines, window=None):
             pine.watch_clear()
         except RuntimeError:
             pass
-        values = {frame_word: {}, scene_word: {}}
+        values = {w: {} for w in [frame_word, scene_word] + extra_words}
         import re as _re
         for line in open(watch_log, encoding='utf-8', errors='replace'):
             m = _re.match(r'frame (\d+) \S+ 0x[0-9a-f]+ ra 0x[0-9a-f]+ watch 0x([0-9a-f]+) addr 0x([0-9a-f]+) '
@@ -5953,6 +6013,16 @@ def pcsx2_reference(args, game, lines, window=None):
                     if v in values[w]:
                         cur[w] = values[w][v]
                 fh.write(f'{v} {cur[frame_word]} {cur[scene_word]:x}\n')
+        if extra_words:
+            # (30/12) words.txt: each extra word's value at each vsync it changed (the last store logged at or before it)
+            with open(os.path.join(out, 'words.txt'), 'w', encoding='utf-8') as fh:
+                fh.write('# vsync word value (PCSX2: an extra word changed, once that vsync\'s frame ran)\n')
+                for w in extra_words:
+                    last_ = None
+                    for v in sorted(values[w]):
+                        if values[w][v] != last_:
+                            fh.write(f'{v} {w:x} {values[w][v]:x}\n')
+                            last_ = values[w][v]
         try:
             pine.record_stop()
         except RuntimeError:
