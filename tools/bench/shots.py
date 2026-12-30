@@ -1,6 +1,5 @@
 """The bench's screenshots compared: a PCSX2 run's and a port run's pictures of the same name (a route's `shot`), brought
-to the same frame first (the black bars around the game's picture cut off: the port letterboxes a 16:9 picture in its
-window, PCSX2 shows 4:3; both scaled to the game's own 640x448), then measured: each one's mean brightness, how far
+to the same frame first (cut to 4:3 by their size, centred; both scaled to the game's own 640x448), then measured: each one's mean brightness, how far
 they are apart (the mean difference, 0-255, and the share of the picture that differs clearly), with a picture of the
 three side by side (PCSX2, the port, the difference made brighter).
 
@@ -10,7 +9,6 @@ import os
 import png
 
 GAME_SIZE = (640, 448)
-BAR = 10          # a row or column darker than this on average is a bar (or black)
 CLEAR = 40        # a pixel differing by more than this (on its brightest channel) differs clearly
 
 try:
@@ -35,28 +33,19 @@ def luminance_rows(w, h, rows):
 
 
 def crop_bars(w, h, rows):
-    """The picture without its black bars (unchanged when it is all dark: a black screen). (12/12: the port's 640x480
-    window has no bars, the game's picture fills it; cutting 16 rows there scaled the pictures apart.)"""
-    lines = luminance_rows(w, h, rows)
-    top = next((y for y in range(h) if lines[y] > BAR), None)
-    if top is None:
-        return w, h, rows
-    bottom = max(y for y in range(h) if lines[y] > BAR) + 1
-    columns = [0.0] * w
-    for row in rows[top:bottom]:
-        greens = row[1::3]
-        for x in range(w):
-            columns[x] += greens[x]
-    count = bottom - top
-    # A dark picture's rows can pass while no column's green does (a red or blue picture): then no side bars.
-    lit = [x for x in range(w) if columns[x] / count > BAR]
-    left, right = (lit[0], lit[-1] + 1) if lit else (0, w)
-    # Only bars worth the name (a few pixels of dark edge are the game's own picture).
-    if top < h * 0.04 and h - bottom < h * 0.04:
-        top, bottom = 0, h
-    if left < w * 0.04 and w - right < w * 0.04:
-        left, right = 0, w
-    return right - left, bottom - top, [row[left * 3:right * 3] for row in rows[top:bottom]]
+    """The picture cut to the game's 4:3 by its size alone, centred: a wider picture loses columns on both sides, a
+    taller one rows. (30/12, A904-A905: bars found from the picture's brightness cut the dark part of a mostly dark
+    screen, the title screen without its background, and scaled the rest up to fill the sheet; PCSX2's snapshots,
+    825x619, and the port's, 640x480, are both 4:3 with no bars.)"""
+    if w * 3 > h * 4:
+        keep = (h * 4 + 1) // 3
+        left = (w - keep) // 2
+        return keep, h, [row[left * 3:(left + keep) * 3] for row in rows]
+    if w * 3 < h * 4:
+        keep = (w * 3 + 2) // 4
+        top = (h - keep) // 2
+        return w, keep, rows[top:top + keep]
+    return w, h, rows
 
 
 def scale(w, h, rows, size=GAME_SIZE):
