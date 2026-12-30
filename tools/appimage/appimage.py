@@ -25,6 +25,7 @@ VP2S_Recomp contributors), whose choice of files and licence list this keeps.
 import argparse
 import glob
 import hashlib
+import io
 import json
 import os
 import re
@@ -52,11 +53,24 @@ MODULES = ('x11', 'x11-xcb', 'xcb', 'xau', 'xdmcp', 'pthread-stubs', 'xext', 'xc
 PYTHON_LEFT_OUT = {'test', 'idlelib', 'tkinter', 'turtledemo', 'ensurepip', 'site-packages', '__pycache__', 'lib2to3'}
 GLIBC = re.compile(r'(ld-linux-x86-64|lib(c|m|dl|rt|pthread|util|resolv|nsl|crypt|anl))\.so')
 # Their packages do not name their source's address.
-GNU_SOURCES = (('gcc_impl', 'https://ftp.gnu.org/gnu/gcc/gcc-%s/'), ('gxx_impl', 'https://ftp.gnu.org/gnu/gcc/gcc-%s/'),
-               ('libstdcxx', 'https://ftp.gnu.org/gnu/gcc/gcc-%s/'), ('libgcc', 'https://ftp.gnu.org/gnu/gcc/gcc-%s/'),
-               ('binutils_impl', 'https://ftp.gnu.org/gnu/binutils/binutils-%s.tar.xz'),
-               ('ld_impl', 'https://ftp.gnu.org/gnu/binutils/binutils-%s.tar.xz'),
-               ('sysroot', 'https://ftp.gnu.org/gnu/glibc/glibc-%s.tar.xz'))
+GNU_SOURCES = (('gcc_impl', 'https://ftp.gnu.org/gnu/gcc/gcc-{0}/gcc-{0}.tar.xz'),
+               ('gxx_impl', 'https://ftp.gnu.org/gnu/gcc/gcc-{0}/gcc-{0}.tar.xz'),
+               ('libstdcxx', 'https://ftp.gnu.org/gnu/gcc/gcc-{0}/gcc-{0}.tar.xz'),
+               ('libgcc', 'https://ftp.gnu.org/gnu/gcc/gcc-{0}/gcc-{0}.tar.xz'),
+               ('binutils_impl', 'https://ftp.gnu.org/gnu/binutils/binutils-{0}.tar.xz'),
+               ('ld_impl', 'https://ftp.gnu.org/gnu/binutils/binutils-{0}.tar.xz'),
+               ('readline', 'https://ftp.gnu.org/gnu/readline/readline-{0}.tar.gz'))
+# The packages made of AlmaLinux's: <a binary package's address in the recipe>: its source package.
+SOURCE_RPMS = ((re.compile(r'^(https://repo\.almalinux\.org/vault/[^/]+/)[^/]+/x86_64/os/Packages/glibc-(\d[^/]*)\.x86_64\.rpm$'),
+                r'\1BaseOS/Source/Packages/glibc-\2.src.rpm'),
+               (re.compile(r'^(https://repo\.almalinux\.org/vault/[^/]+/)[^/]+/x86_64/os/Packages/kernel-headers-(\d[^/]*)\.x86_64\.rpm$'),
+                r'\1BaseOS/Source/Packages/kernel-\2.src.rpm'))
+# A licence that asks for the source along with the program.
+COPYLEFT = re.compile(r'GPL|MPL|CDDL|EPL')
+# The AppImage's own start program (toolset.sh's runtime) and the LGPL library in it, as its build script names them.
+RUNTIME_SOURCES = ('https://github.com/AppImage/type2-runtime/archive/20251108.tar.gz',
+                   'https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz',
+                   'https://github.com/vasi/squashfuse/archive/0.5.2.tar.gz')
 
 TOOLCHAIN_CMAKE = '''# The compiler set of the AppImage (BozoEngine's tools/appimage). Headers and libraries come only from the kit.
 set(bozo_tools "${CMAKE_CURRENT_LIST_DIR}")
@@ -205,11 +219,13 @@ class Toolset:
 
     def __init__(self, env, dest):
         self.env, self.dest = env, dest
+        self.used = set()  # the environment's files that are in it
 
     def copy(self, rel, to=None):
         """A file or link of the environment, at the same place or at to; a link's target comes along."""
         to = to or rel
         src, dst = os.path.join(self.env, rel), os.path.join(self.dest, to)
+        self.used.add(rel)
         if os.path.lexists(dst):
             return
         os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -305,6 +321,7 @@ class Toolset:
             for d in ('lib', 'share'):
                 src = os.path.join(self.env, d, 'pkgconfig', m + '.pc')
                 if os.path.isfile(src):
+                    self.used.add('%s/pkgconfig/%s.pc' % (d, m))
                     with open(src, encoding='utf-8') as f:
                         text = f.read()
                     os.makedirs(os.path.join(self.dest, lib, 'pkgconfig'), exist_ok=True)
@@ -354,32 +371,131 @@ def sha256(path):
     return h.hexdigest()
 
 
-def licences(env, tools, dest):
-    """The packages' licences, with where each package and its source come from."""
+def licences(env, used, dest):
+    """The licences of the packages that have a file in used, with where each package and its source come from. Returns
+    (name, licence, source addresses, the package's info folder) of each."""
     os.makedirs(dest)
-    used = set(re.sub(r'^%s/usr/' % re.escape(SYSROOT), '', os.path.relpath(p, tools)) for p in files_of(tools))
-    used |= set(os.path.relpath(p, tools) for p in files_of(tools))
     lines = ['The compiler set in kit/toolchain: programs and development files of conda-forge (https://conda-forge.org),',
              'without their debug information. Each package\'s recipe, with the address of its source code, is in the package',
              'at the address given.', '']
+    packages, left = [], set(used)
     for meta in sorted(glob.glob(os.path.join(env, 'conda-meta', '*.json'))):
         with open(meta) as f:
             m = json.load(f)
-        if not used.intersection(m.get('files') or ()):
+        files = m.get('files') or ()
+        if not used.intersection(files):
             continue
-        lines.append('%s %s  (%s)\n    %s' % (m['name'], m['version'], m.get('license') or '?', m.get('url') or ''))
+        left.difference_update(files)
+        licence = m.get('license') or '?'
+        lines.append('%s %s  (%s)\n    %s' % (m['name'], m['version'], licence, m.get('url') or ''))
         info = os.path.join(m.get('extracted_package_dir') or (m.get('link') or {}).get('source') or '', 'info')
         if os.path.isdir(os.path.join(info, 'licenses')):
             shutil.copytree(os.path.join(info, 'licenses'), os.path.join(dest, m['name']))
+        urls = set()
         for name in ('rendered_recipe.yaml', 'meta.yaml'):
             if os.path.isfile(os.path.join(info, 'recipe', name)):
                 with open(os.path.join(info, 'recipe', name), encoding='utf-8', errors='replace') as f:
-                    urls = re.findall(r'\burl:\s*["\']?(\w+://\S+?)["\']?\s*$', f.read(), re.M)
-                lines += ['    source: ' + u for u in sorted(set(urls)) if '://conda.anaconda.org/' not in u]
+                    urls = set(re.findall(r'\burl:\s*["\']?(\w+://\S+?)["\']?\s*$', f.read(), re.M))
                 break
-        lines += ['    source: ' + (a % m['version'] if '%s' in a else a) for start, a in GNU_SOURCES if m['name'].startswith(start)]
+        sources = set(a.format(m['version']) for start, a in GNU_SOURCES if m['name'].startswith(start))
+        for u in urls:
+            if '://conda.anaconda.org/' in u:
+                continue
+            if u.endswith('.x86_64.rpm'):
+                sources.update(pattern.sub(to, u) for pattern, to in SOURCE_RPMS if pattern.match(u))
+            else:
+                sources.add(u)
+        lines += ['    source: ' + u for u in sorted(sources)]
+        packages.append((m['name'], licence, sorted(sources), info))
+    if left:
+        fail('no package has %s' % ', '.join(sorted(left)[:5]))
+    lines += ['', 'The start of the AppImage itself (MIT; it holds libfuse, LGPL-2.1, and squashfuse, BSD-2-Clause):']
+    lines += ['    source: ' + u for u in RUNTIME_SOURCES]
     with open(os.path.join(dest, 'PACKAGES.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
+    return packages
+
+
+def write_sources(packages, toolset, own_ffmpeg, result):
+    """<result>: a tar of the sources of the programs and libraries whose licence asks for them, each checked against
+    sources.lock (made here for the addresses it lacks), with conda-forge's recipes and patches and this tool."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    lock = os.path.join(here, 'sources.lock')
+    pins = {}
+    if os.path.isfile(lock):
+        with open(lock, encoding='utf-8') as f:
+            pins = dict(line.strip().split('#sha256:') for line in f if '#sha256:' in line)
+    urls = set(RUNTIME_SOURCES)
+    recipes = []
+    for name, licence, sources, info in packages:
+        if not COPYLEFT.search(licence):
+            continue
+        if not sources:
+            fail('%s (%s) names no source' % (name, licence))
+        urls.update(sources)
+        recipes.append((name, os.path.join(info, 'recipe')))
+    if own_ffmpeg:
+        with open(os.path.join(toolset, 'ffmpeg', 'SOURCE.txt'), encoding='utf-8') as f:
+            urls.add(re.search(r'https://\S+', f.read()).group(0))
+    cache = os.path.join(toolset, 'downloads', 'sources')
+    os.makedirs(cache, exist_ok=True)
+    files, new = [], []
+    for u in sorted(urls):
+        # An archive GitHub makes is named after its tag only: the project's name goes first.
+        name = u.rsplit('/', 1)[1]
+        m = re.match(r'https://github\.com/[^/]+/([^/]+)/archive/', u)
+        if m and not name.startswith(m.group(1)):
+            name = m.group(1) + '-' + name
+        path = os.path.join(cache, name)
+        if not (os.path.isfile(path) and pins.get(u) == sha256(path)):
+            subprocess.run(['curl', '-fsSL', '--retry', '5', '--retry-all-errors', '-o', path + '.part', u], check=True)
+            os.replace(path + '.part', path)
+        digest = sha256(path)
+        if u not in pins:
+            new.append(u)
+            pins[u] = digest
+        elif pins[u] != digest:
+            os.unlink(path)
+            fail('%s is not the file sources.lock names (SHA-256 %s)' % (u, digest))
+        files.append((name, path))
+    if new:
+        log('  added to sources.lock: %s' % ', '.join(new))
+        with open(lock, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('# Made by tools/appimage/appimage.py --sources.\n')
+            f.writelines('%s#sha256:%s\n' % (u, pins[u]) for u in sorted(pins))
+    top = os.path.basename(result)[:-len('.tar')]
+
+    def plain(info):
+        info.uid = info.gid = info.mtime = 0
+        info.uname = info.gname = ''
+        info.mode = 0o755 if info.isdir() or info.mode & 0o100 else 0o644
+        return info
+
+    readme = ('The source code of the GPL and LGPL programs and libraries in the AppImage of the same name.\n\n'
+              'sources/   as their authors published them (AlmaLinux: its source packages, with their patches)\n'
+              'recipes/   how conda-forge built each package, with the patches it added\n'
+              'appimage/  what puts them together: toolset.sh, then appimage.py\n').encode()
+    with tarfile.open(result, 'w', format=tarfile.PAX_FORMAT) as tf:
+        info = tarfile.TarInfo(top + '/README.txt')
+        info.size = len(readme)
+        tf.addfile(info, io.BytesIO(readme))
+        for name, path in files:
+            tf.add(path, '%s/sources/%s' % (top, name), filter=plain)
+        for name, folder in sorted(recipes):
+            if not os.path.isdir(folder):
+                fail('no recipe of %s (%s)' % (name, folder))
+            tf.add(folder, '%s/recipes/%s' % (top, name), filter=plain)
+        for name in ('appimage.py', 'toolset.sh', 'packages.txt', 'packages.lock', 'sources.lock'):
+            tf.add(os.path.join(here, name), '%s/appimage/%s' % (top, name), filter=plain)
+    write_sha256(result)
+    log('%s: %.0f MB, %d sources, %d recipes' % (os.path.basename(result), os.path.getsize(result) / 1e6, len(files), len(recipes)))
+
+
+def write_sha256(path):
+    digest = sha256(path)
+    with open(path + '.sha256', 'w', newline='\n') as f:
+        f.write('%s *%s\n' % (digest, os.path.basename(path)))
+    return digest
 
 
 def icon_png(ico):
@@ -417,6 +533,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     for name in ('release', 'toolset', 'port', 'out'):
         ap.add_argument('--' + name, required=True)
+    ap.add_argument('--sources', action='store_true', help='also <the AppImage>-sources.tar, which its licences ask for')
     args = ap.parse_args()
     release, toolset, out = (os.path.realpath(p) for p in (args.release, args.toolset, args.out))
     with open(args.port, encoding='utf-8') as f:
@@ -445,9 +562,11 @@ def main():
     log('[toolchain]')
     tools = os.path.join(root, 'kit', 'toolchain')
     os.makedirs(tools)
-    Toolset(env, tools).fill()
+    filled = Toolset(env, tools)
+    filled.fill()
     ffmpeg = os.path.join(root, 'kit', 'ffmpeg')
-    if os.path.isdir(ffmpeg):
+    own_ffmpeg = not os.path.isdir(ffmpeg)
+    if not own_ffmpeg:
         log('  the release has its own kit/ffmpeg: kept')
     else:
         os.makedirs(os.path.join(ffmpeg, 'lib'))
@@ -458,7 +577,7 @@ def main():
             shutil.copy2(os.path.join(toolset, 'ffmpeg/lib/lib%s.a' % lib), os.path.join(ffmpeg, 'lib'))
         for n in ('COPYING.LGPLv2.1', 'LICENSE.md', 'SOURCE.txt'):
             shutil.copy2(os.path.join(toolset, 'ffmpeg', n), notices)
-    licences(env, tools, os.path.join(root, 'LICENSES', 'toolchain'))
+    packages = licences(env, filled.used, os.path.join(root, 'LICENSES', 'toolchain'))
 
     log('[AppImage]')
     names = {'NAME': port['name'], 'TITLE': port['title'], 'TOP': top, 'LAUNCHER': port['launcher'], 'PLAY': port['play']}
@@ -490,12 +609,12 @@ def main():
             with open(part, 'rb') as g:
                 shutil.copyfileobj(g, f, 1 << 20)
     os.chmod(result, 0o755)
-    digest = sha256(result)
-    with open(result + '.sha256', 'w', newline='\n') as f:
-        f.write('%s *%s\n' % (digest, os.path.basename(result)))
+    digest = write_sha256(result)
     size = sum(os.lstat(p).st_size for p in files_of(app))
     shutil.rmtree(work)
     log('%s: %.0f MB (unpacked %.0f MB), SHA-256 %s' % (os.path.basename(result), os.path.getsize(result) / 1e6, size / 1e6, digest))
+    if args.sources:
+        write_sources(packages, toolset, own_ffmpeg, result + '-sources.tar')
 
 
 if __name__ == '__main__':
