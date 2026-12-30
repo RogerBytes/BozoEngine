@@ -2299,12 +2299,17 @@ void main()
         from.index();
         to.index();
         Match &m = m_match;
+        // How the older frame's objects moved when that frame was the newer one (below).
+        std::vector<uint8_t> before;
+        if (m.to == from.serial && m.motion.size() == from.batches.size())
+            before.swap(m.motion);
         m.from = from.serial;
         m.to = to.serial;
         const size_t n = to.batches.size();
         m.previous.assign(n, -1);
         m.kind.assign(n, kUnmatched);
         m.cut.assign(n, 0u);
+        m.motion.assign(n, kNew);
         m.cutViews.clear();
         // A teleport: the object moved more than 30% of the screen's width, or, in the camera's space, by more than half
         // its distance (a respawn, the next of several alike objects). A cut: in a view (a split screen's: its clip),
@@ -2312,7 +2317,7 @@ void main()
         const float jumpPixels = 0.3f * to.screen.width, cutPixels = 0.075f * to.screen.width;
         struct View
         {
-            uint32_t matched = 0, moved = 0;
+            uint32_t matched = 0, moved = 0, teleported = 0;
         };
         std::unordered_map<uint64_t, View> views;
         std::unordered_map<uint32_t, bool> used; // the older frame's objects (first batches) taken
@@ -2365,6 +2370,21 @@ void main()
                 t[2] = batch.matrix[15];
             }
         };
+        // How far an object is from where an older one was, or from where the camera's move d (null: not known) takes that
+        // one: the less of the two.
+        const auto apart = [&](const Batch &older, const Batch &newer, const float *d)
+        {
+            float a[3], b[3];
+            translation(older, a);
+            translation(newer, b);
+            float least = std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+            if (d && older.hasParts && newer.hasParts)
+            {
+                transformPoint(d, older.object + 12, a);
+                least = std::min(least, std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
+            }
+            return least;
+        };
         // How a matched object is drawn between the two frames (teleport, spin or between), counted for its view.
         const auto classify = [&](size_t i, int32_t match)
         {
@@ -2401,6 +2421,7 @@ void main()
             View &view = views[viewOf(b.clip)];
             view.matched += moved >= 0.0f ? 1u : 0u; // negative: nothing of it on the screen to tell by
             view.moved += teleport || moved > cutPixels ? 1u : 0u;
+            view.teleported += teleport ? 1u : 0u;
         };
         // First the objects alone of their kind in their view (a split screen's: its clip): matched as they are. The
         // alike ones (the same model placed several times, no instance of its own) wait for the camera's move.
@@ -2431,36 +2452,52 @@ void main()
         }
         // The camera's move in each view, from the objects alone of their kind: an object fixed in the world goes from
         // A to A' = D A in the camera's space (D: the camera's move); D taken from the object most others agree with
-        // (the scenery), none when too few do (a cut, a view of moving cars).
+        // (the scenery), none when too few do (a cut, a view of moving cars). Agreeing closely counts twice: a car that
+        // moves a little is near enough to the scenery to be taken for it, and all of it then seemed to move. The objects
+        // that stood still a frame before are tried first. The alike ones, often most of the scenery, vote as well: each
+        // that finds an older one exactly where the move takes it. Without them a slow car's own parts won.
         struct Move
         {
             bool known = false;
             float d[16];
         };
         std::unordered_map<uint64_t, Move> moves;
-        if (!alike.empty())
         {
             std::unordered_map<uint64_t, std::vector<size_t>> unique; // view -> objects matched alone, between
             for (size_t i = 0; i < n; ++i)
                 if (m.kind[i] == kLerp && to.batches[i].hasParts && from.batches[static_cast<size_t>(m.previous[i])].hasParts &&
                     to.keys.find(to.batches[i].key) == i)
                     unique[viewOf(to.batches[i].clip)].push_back(i);
+            std::unordered_map<uint64_t, std::vector<size_t>> copies; // view -> the alike ones
+            for (const size_t i : alike)
+                if (to.batches[i].hasParts)
+                    copies[viewOf(to.batches[i].clip)].push_back(i);
             for (auto &[view, list] : unique)
             {
+                const std::vector<size_t> &many = copies[view];
+                const size_t votes = std::min<size_t>(many.size(), 20u);
                 if (list.size() < 4u)
                     continue;
-                const size_t tries = std::min<size_t>(list.size(), 12u), checks = std::min<size_t>(list.size(), 40u);
-                uint32_t bestScore = 0;
+                const size_t checks = std::min<size_t>(list.size(), 40u);
+                std::vector<size_t> candidates;
+                if (!before.empty())
+                    for (const size_t i : list)
+                        if (before[static_cast<size_t>(m.previous[i])] == kStanding)
+                            candidates.push_back(i);
+                if (candidates.size() < 4u)
+                    candidates = list;
+                const size_t tries = std::min<size_t>(candidates.size(), 24u);
+                uint32_t bestScore = 0, bestNear = 0;
                 Move &move = moves[view];
                 for (size_t t = 0; t < tries; ++t)
                 {
-                    const size_t i = list[t * list.size() / tries];
+                    const size_t i = candidates[t * candidates.size() / tries];
                     const Batch &b = to.batches[i], &p = from.batches[static_cast<size_t>(m.previous[i])];
                     float inverse[16], d[16];
                     if (!invertAffine(p.object, inverse))
                         continue;
                     multiply(b.object, inverse, d);
-                    uint32_t score = 0;
+                    uint32_t score = 0, near = 0;
                     for (size_t c = 0; c < checks; ++c)
                     {
                         const size_t j = list[c * list.size() / checks];
@@ -2468,15 +2505,37 @@ void main()
                         float predicted[3];
                         transformPoint(d, pj.object + 12, predicted);
                         const float error = std::hypot(predicted[0] - bj.object[12], predicted[1] - bj.object[13], predicted[2] - bj.object[14]);
-                        score += error < 0.02f * std::hypot(bj.object[12], bj.object[13], bj.object[14]) + 0.5f ? 1u : 0u;
+                        const float distance = std::hypot(bj.object[12], bj.object[13], bj.object[14]);
+                        near += error < 0.02f * distance + 0.5f ? 1u : 0u;
+                        score += (error < 0.02f * distance + 0.5f ? 1u : 0u) + (error < 0.001f * distance ? 1u : 0u);
+                    }
+                    for (size_t c = 0; c < votes; ++c)
+                    {
+                        const Batch &bj = to.batches[many[c * many.size() / votes]];
+                        const float reach = 0.001f * std::hypot(bj.object[12], bj.object[13], bj.object[14]);
+                        const auto group = from.ofBase(bj.base);
+                        for (const auto &[base, candidate] : group.first(std::min<size_t>(group.size(), 32u)))
+                        {
+                            const Batch &pj = from.batches[candidate];
+                            float predicted[3];
+                            if (!pj.hasParts || viewOf(pj.clip) != view)
+                                continue;
+                            transformPoint(d, pj.object + 12, predicted);
+                            if (std::hypot(predicted[0] - bj.object[12], predicted[1] - bj.object[13], predicted[2] - bj.object[14]) < reach)
+                            {
+                                score += 2u;
+                                break;
+                            }
+                        }
                     }
                     if (score > bestScore)
                     {
                         bestScore = score;
+                        bestNear = near;
                         std::memcpy(move.d, d, sizeof(d));
                     }
                 }
-                move.known = bestScore >= 3u && bestScore * 2u >= checks;
+                move.known = bestNear >= 3u && bestNear * 2u >= checks;
             }
         }
         // The alike ones: the nearest of the older frame's in the same view, where it was either moved by the camera's
@@ -2484,7 +2543,24 @@ void main()
         // apart better. Ambiguous when another one lies within twice that distance (a row of alike objects passing
         // about one spacing a frame: the nearest is the wrong one, the row would seem to run backwards): drawn where it
         // is now, as an unmatched one.
+        // The object nearest to an older one chooses first: one just come into view, far from them all, would otherwise
+        // take the place of an alike one that has not moved, which then jumped for a frame.
+        std::vector<std::pair<float, size_t>> order;
+        order.reserve(alike.size());
         for (const size_t i : alike)
+        {
+            const Batch &b = to.batches[i];
+            const uint64_t view = viewOf(b.clip);
+            const auto found = moves.find(view);
+            const Move *move = found != moves.end() && found->second.known && b.hasParts ? &found->second : nullptr;
+            float nearest = 1e30f;
+            for (const auto &[base, candidate] : from.ofBase(b.base))
+                if (viewOf(from.batches[candidate].clip) == view)
+                    nearest = std::min(nearest, apart(from.batches[candidate], b, move ? move->d : nullptr));
+            order.emplace_back(nearest, i);
+        }
+        std::stable_sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+        for (const auto &[nearest, i] : order)
         {
             const Batch &b = to.batches[i];
             float tb[3];
@@ -2547,6 +2623,74 @@ void main()
             }
             classify(i, choice);
         }
+        // Scenery stands still. A match that has it leap away is another object of its kind, come into view as it left:
+        // not matched, or it would slide across from the other's place. Only told where the camera's move is known (most
+        // of what it sees stands), for a model seen standing far more often than moving and an object that was not moving
+        // a frame before (or hardly ever does): a car keeps its match, or loses it for the one frame it is taken for scenery. Several models that
+        // leap by the same move are one body's parts (a car hit while it stood): they keep theirs.
+        struct Step { size_t object, older; uint64_t base; float move[3], length, distance; };
+        std::unordered_map<uint64_t, std::vector<Step>> steps; // by view
+        for (size_t i = 0; i < n; ++i)
+        {
+            const Batch &b = to.batches[i];
+            if (m.previous[i] < 0 || !b.hasParts || to.keys.find(b.key) != i)
+                continue;
+            m.motion[i] = kMoving;
+            const uint64_t view = viewOf(b.clip);
+            const auto older = static_cast<size_t>(m.previous[i]);
+            const auto found = moves.find(view);
+            if (found == moves.end() || !found->second.known || !from.batches[older].hasParts)
+                continue;
+            float stood[3];
+            transformPoint(found->second.d, from.batches[older].object + 12, stood);
+            Step step{i, older, b.base, {b.object[12] - stood[0], b.object[13] - stood[1], b.object[14] - stood[2]}, 0.0f, std::hypot(b.object[12], b.object[13], b.object[14])};
+            step.length = std::hypot(step.move[0], step.move[1], step.move[2]);
+            if (step.length < 0.002f * step.distance)
+                m.motion[i] = kStanding;
+            steps[view].push_back(step);
+        }
+        if (m.models.size() > 8192u)
+            m.models.clear();
+        for (auto &[view, seen] : steps)
+        {
+            const auto standing = std::count_if(seen.begin(), seen.end(), [&](const Step &s) { return m.motion[s.object] == kStanding; });
+            if (standing * 2 < static_cast<std::ptrdiff_t>(seen.size()))
+            {
+                for (const Step &s : seen)
+                    m.motion[s.object] = before.empty() ? uint8_t(kNew) : before[s.older];
+                continue;
+            }
+            const float *d = moves.find(view)->second.d;
+            std::vector<const Step *> leaps;
+            for (const Step &s : seen)
+            {
+                auto &model = m.models[s.base];
+                if (model.standing + model.moving >= 512u) // what it did lately counts most
+                {
+                    model.standing /= 2u;
+                    model.moving /= 2u;
+                }
+                // Hardly ever seen moving: scenery, whatever the frame before made of it.
+                const bool fixed = model.standing >= 100u && model.standing >= 50u * model.moving;
+                const bool leapt = m.motion[s.object] != kStanding && apart(from.batches[s.older], to.batches[s.object], d) > 0.02f * s.distance;
+                const uint8_t was = before.empty() ? uint8_t(kMoving) : before[s.older];
+                if (m.motion[s.object] == kStanding)
+                    ++model.standing;
+                else if (was == kMoving && !(fixed && leapt))
+                    model.moving += before.empty() ? 0u : 1u; // twice in a row: a single leap may be a wrong match
+                else if (model.standing >= 8u && model.standing >= 4u * model.moving && leapt)
+                    leaps.push_back(&s);
+            }
+            for (const Step *leap : leaps)
+            {
+                const auto together = std::count_if(leaps.begin(), leaps.end(), [&](const Step *other)
+                    { return other->base != leap->base && std::hypot(other->move[0] - leap->move[0], other->move[1] - leap->move[1], other->move[2] - leap->move[2]) < 0.25f * leap->length; });
+                if (together >= 4)
+                    continue;
+                m.previous[leap->object] = -1;
+                m.kind[leap->object] = kUnmatched;
+            }
+        }
         // Each object's other batches as its first.
         for (size_t i = 0; i < n; ++i)
             if (to.batches[i].key != 0u)
@@ -2557,7 +2701,15 @@ void main()
                 }
         for (const auto &[id, view] : views)
             if (view.matched >= 6u && view.moved * 10u >= view.matched * 6u)
-                m.cutViews[id] = true;
+            {
+                // A fast turn moves everything on the screen as a cut does. Told apart by the camera's move, where it is
+                // known: a turn of less than 15 degrees that leaves the objects near their places is no cut.
+                const auto found = moves.find(id);
+                const float *d = found != moves.end() && found->second.known ? found->second.d : nullptr;
+                const bool turn = d && (d[0] + d[5] + d[10] - 1.0f) * 0.5f > 0.966f && view.teleported * 10u < view.matched * 6u;
+                if (!turn)
+                    m.cutViews[id] = true;
+            }
         if (!m.cutViews.empty())
             for (size_t i = 0; i < n; ++i)
                 m.cut[i] = m.cutViews.count(viewOf(to.batches[i].clip)) != 0u ? 1u : 0u;
