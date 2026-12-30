@@ -4752,7 +4752,8 @@ def _j_port_cdread(line):
 def _j_pcsx2_sif(line):
     if ' dma-out sif1 ' in line and ' words ' in line:
         words = line.split(' words ', 1)[1].split(' cyc ')[0].split()
-        if len(words) >= 13:
+        # (A899) the commands only (their id's bit 31), as the port logs them: not the plain data sent
+        if len(words) >= 13 and int(words[6], 16) & 0x80000000:
             return 'SIF packet', (int(words[6], 16),) + tuple(int(x, 16) for x in words[8:13])
 
 
@@ -4778,14 +4779,36 @@ def _j_port_sif0(line):
         return f'SIF0 to {int(w[3], 16):#x}', tuple(int(x, 16) for x in w[7:11])
 
 
-JOURNAL_KINDS = [(_j_pcsx2_cdread, _j_port_cdread), (_j_pcsx2_sif, _j_port_sif), (_j_pcsx2_sif0, _j_port_sif0)]
+def _j_pcsx2_spu(line):
+    # (30/12) the sound processor's voices keyed on and off, its AutoDMA blocks
+    w = line.split()
+    if len(w) > 7 and w[2] in ('keyon', 'keyoff'):
+        return f'SPU {w[2]}', (int(w[4]), int(w[6])) + ((int(w[8], 16), int(w[10], 16)) if w[2] == 'keyon' and len(w) > 10 else ())
+    if len(w) > 6 and w[2] == 'adma':
+        return 'SPU AutoDMA', (int(w[4]), int(w[6]))
+
+
+def _j_port_spu(line):
+    if line.startswith('[bench-iop] SPU2 key '):
+        m = re.match(r'\[bench-iop\] SPU2 key (on|off): core (\d+), voice (\d+)(?:, from (0x[0-9a-f]+), pitch (0x[0-9a-f]+))?', line)
+        if m:
+            return f'SPU key{m.group(1)}', (int(m.group(2)), int(m.group(3))) + (
+                (int(m.group(4), 16), int(m.group(5), 16)) if m.group(4) else ())
+    if line.startswith('[bench-iop] SPU2 AutoDMA: core '):
+        m = re.match(r'\[bench-iop\] SPU2 AutoDMA: core (\d+), (\d+) bytes', line)
+        if m:
+            return 'SPU AutoDMA', (int(m.group(1)), int(m.group(2)))
+
+
+JOURNAL_KINDS = [(_j_pcsx2_cdread, _j_port_cdread), (_j_pcsx2_sif, _j_port_sif), (_j_pcsx2_sif0, _j_port_sif0),
+                 (_j_pcsx2_spu, _j_port_spu)]
 
 
 def _jf(payload):
     return ' '.join(f'{x:#x}' if isinstance(x, int) else str(x) for x in payload)
 
 
-def compare_journal(events, port_log, upto_vsync=None):
+def compare_journal(events, port_log, upto_vsync=None, from_vsync=0, from_vblank=0):
     """(30/12, one journal of events on both sides) every kind of event both sides log (JOURNAL_KINDS, and the
     "event KIND PAYLOAD" lines of either side), each kind's sequence beside the other side's from the first four
     alike, the first event apart of each kind; the earliest of them (by PCSX2's vsync) said first"""
@@ -4798,6 +4821,8 @@ def compare_journal(events, port_log, upto_vsync=None):
             v = int(m.group(1))
             if upto_vsync is not None and v > upto_vsync:
                 break
+            if v < from_vsync:  # (A899: the boot's packets, PCSX2's BIOS loading its modules, not the game's)
+                continue
             got = None
             m2 = re.match(r'frame \d+ event (\S+) (.*)', line)
             if m2:
@@ -4814,6 +4839,8 @@ def compare_journal(events, port_log, upto_vsync=None):
         if line.startswith('[bench] vblank '):
             vblank = int(line.split()[2])
             continue
+        if vblank < from_vblank:
+            continue
         got = None
         m2 = re.match(r'\[bench-event\] (\S+) (.*)', line)
         if m2:
@@ -4825,7 +4852,7 @@ def compare_journal(events, port_log, upto_vsync=None):
                     break
         if got:
             po.setdefault(got[0], []).append((got[1], vblank))
-    out, firsts = [], []
+    out, firsts, moved = [], [], []
     for kind in sorted(set(pr) | set(po)):
         a, b = pr.get(kind, []), po.get(kind, [])
         if not a or not b:
@@ -4842,6 +4869,15 @@ def compare_journal(events, port_log, upto_vsync=None):
         n = 0
         while i0 + n < len(a) and j0 + n < len(b) and a[i0 + n][0] == b[j0 + n][0]:
             n += 1
+        # (30/12) the moments of the events alike: PCSX2's vsync less the port's vblank, the usual offset (the most
+        # common), and the first event alike that came in another field
+        if n:
+            import collections
+            offs = [a[i0 + k][1] - b[j0 + k][1] for k in range(n)]
+            usual = collections.Counter(offs).most_common(1)[0][0]
+            k = next((k for k in range(n) if offs[k] != usual), None)
+            if k is not None:
+                moved.append((a[i0 + k][1], kind, a[i0 + k], b[j0 + k], offs[k] - usual))
         if i0 + n < len(a) and j0 + n < len(b):
             pa, pb = a[i0 + n], b[j0 + n]
             firsts.append((pa[1], kind, pa, pb))
@@ -4849,12 +4885,35 @@ def compare_journal(events, port_log, upto_vsync=None):
                        f'{_jf(pa[0])}, the port {_jf(pb[0])}')
         else:
             out.append(f'  {kind}: {n} alike, no event apart (PCSX2 {len(a) - i0}, the port {len(b) - j0} from there)')
+    # (30/12, A899: the IOP's command 0x80000019 sent to the EE at every vsync in PCSX2, never in the port) the SIF
+    # commands each side's IOP sent (the packets into EE RAM whose third word is a command id), counted: those one
+    # side sends and the other never does, with their first moment
+    cmds = []
+    for side, seqs in (('PCSX2', pr), ('the port', po)):
+        cnt, first_at = {}, {}
+        for kind_, evs in seqs.items():
+            if not kind_.startswith('SIF0 to '):
+                continue
+            for pay, at_ in evs:
+                if len(pay) >= 3 and pay[2] & 0xFFFFFF00 == 0x80000000:
+                    cnt[pay[2]] = cnt.get(pay[2], 0) + 1
+                    first_at.setdefault(pay[2], at_)
+        cmds.append((cnt, first_at))
+    (cp_, fp_), (cq_, fq_) = cmds
+    only = [(fp_[c], f'the IOP\'s command {c:#x} sent {cp_[c]} times in PCSX2 (first at its vsync {fp_[c]}), never in the port')
+            for c in cp_ if c not in cq_] + \
+           [(fq_[c], f'the IOP\'s command {c:#x} sent {cq_[c]} times in the port (first at its vblank {fq_[c]}), never in PCSX2')
+            for c in cq_ if c not in cp_]
     # (30/12: a kind a destination, hundreds of them) the kinds apart said, earliest first, 8 at most; the rest counted
     alike = sum(1 for l in out if 'no event apart' in l)
     one_side = sum(1 for l in out if 'logged on one side only' in l or 'no four alike' in l)
     out = [f'  {kind}: at PCSX2 vsync {pa[1]} (the port vblank {pb[1]}): PCSX2 {_jf(pa[0])}, the port {_jf(pb[0])}'
            for _, kind, pa, pb in sorted(firsts, key=lambda x: x[0])[:8]]
     out.append(f'  ({len(firsts)} kind(s) apart, {alike} alike, {one_side} logged on one side only or not paired)')
+    out.extend(f'  ONE SIDE ONLY: {t}' for _, t in sorted(only)[:6])
+    for v_, kind, pa, pb, by in sorted(moved, key=lambda x: x[0])[:6]:
+        out.append(f'  moment: {kind} {_jf(pa[0])} at PCSX2 vsync {v_} (the port vblank {pb[1]}): '
+                   f'{abs(by)} field(s) {"later" if by < 0 else "sooner"} in the port than the usual offset')
     if firsts:
         v, kind, pa, pb = min(firsts, key=lambda x: x[0])
         head = (f'JOURNAL: the first event apart: {kind} at PCSX2 vsync {v} (the port vblank {pb[1]}): PCSX2 '
@@ -5574,7 +5633,12 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             lines.append(f'RPC calls: not compared ({e})')
     if any(i.startswith(('PS2X_BENCH_IOP_CDLOG=', 'PS2X_BENCH_IOP_SIFLOG=')) for i in items):
         try:
-            lines.extend(compare_journal(os.path.join(out, 'pcsx2_events.txt'), log, upto_vsync=v))
+            # from the game's start on both sides: its counter's first value other than 0
+            j_v = next((i for i, (c_, _) in enumerate(ref) if c_), 0)
+            j_q = next((port_vblanks[i] for i, (c_, _) in enumerate(port) if c_), 0)
+            lines.append(f'JOURNAL: from the game\'s start, PCSX2 vsync {j_v}, the port vblank {j_q}')
+            lines.extend(compare_journal(os.path.join(out, 'pcsx2_events.txt'), log, upto_vsync=v, from_vsync=j_v,
+                                         from_vblank=j_q))
         except Exception as e:  # noqa: BLE001
             lines.append(f'JOURNAL: not compared ({e})')
     if sheets and os.path.isdir(os.path.join(folder, 'state_dumps')):
