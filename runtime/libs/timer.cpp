@@ -44,17 +44,24 @@ namespace bozo::libs
 
         void arm(Libraries &l, uint32_t slot, uint64_t cycle);
 
+        // The EE cycles until the host's clock reaches `hostDue` (0: it has, or there is no host clock). The clock is
+        // read once: read again for the time left, it could have passed the deadline since, and the time left below
+        // zero set the deadline centuries ahead (a thread that slept forever: a load that never ended).
+        uint64_t hostCyclesLeft(const TimerState &t, int64_t hostDue)
+        {
+            const int64_t left = t.hostClock ? hostDue - t.hostClock() : 0;
+            return left <= 0 ? 0 : std::max<uint64_t>(static_cast<uint64_t>(left) * (kEeHz / 1000) / 1000000, 1);
+        }
+
         void fire(Libraries &l, uint32_t slot, uint32_t tag, uint64_t due)
         {
             TimerState &t = l.timers;
             TimerState::Counter &c = t.counters[slot];
             if (c.tag != tag || !c.armed || !c.running)
                 return;
-            if (t.hostClock && c.hostDue > t.hostClock())
+            if (const uint64_t left = hostCyclesLeft(t, c.hostDue))
             {
-                const auto left = static_cast<uint64_t>(c.hostDue - t.hostClock());
-                l.scheduleDeadline(kCounterKeys | slot, due + left * (kEeHz / 1000) / 1000000, kDeadlineTimerFire,
-                                   {slot, tag, 0});
+                l.scheduleDeadline(kCounterKeys | slot, due + left, kDeadlineTimerFire, {slot, tag, 0});
                 return;
             }
             const int32_t id = idOf(slot, c);
@@ -403,11 +410,10 @@ namespace bozo::libs
             const auto d = t.delays.find(thread);
             if (d == t.delays.end())
                 return;
-            if (t.hostClock && d->second > t.hostClock())
+            if (const uint64_t left = hostCyclesLeft(t, d->second))
             {
-                const auto left = static_cast<uint64_t>(d->second - t.hostClock());
-                l.scheduleDeadline(kDelayKeys | static_cast<uint32_t>(thread), due + left * (kEeHz / 1000) / 1000000,
-                                   kDeadlineDelayDue, {static_cast<uint32_t>(thread), 0, 0});
+                l.scheduleDeadline(kDelayKeys | static_cast<uint32_t>(thread), due + left, kDeadlineDelayDue,
+                                   {static_cast<uint32_t>(thread), 0, 0});
                 return;
             }
             t.delays.erase(d);

@@ -441,6 +441,30 @@ namespace
         a.k().processEvents(a.k().nextEvent());
         check(a.k().handlerQueued(), "fires on the host's deadline");
     }
+
+    // The host's clock goes on while it is read: a deadline found not reached, and passed a moment later, stays near.
+    void hostClockPassesTheDeadline()
+    {
+        for (const bool alarm : {false, true})
+        {
+            Rig r;
+            int64_t host = 0, step = 0;
+            r.t().hostClock = [&] { return host += step; };
+            if (alarm)
+                r.call("SetTimerAlarm", {kBusHz / 1000, 0x300000, 0});
+            else
+                r.call("DelayThread", {1000});
+            const uint64_t due = r.k().nextEvent();
+            host = 1'000'000 - 4;
+            step = 3; // 1 ns before the deadline at the first look, past it at the next
+            r.k().processEvents(due);
+            const uint64_t again = r.k().nextEvent();
+            check(again > due && again <= due + 1000, alarm ? "the alarm is due again at once" : "the delay is due again at once");
+            r.k().processEvents(again);
+            check(alarm ? r.k().handlerQueued() : r.k().thread(1)->state != ee::ThreadState::Waiting,
+                  alarm ? "and fires" : "and ends");
+        }
+    }
 }
 
 int main()
@@ -455,6 +479,7 @@ int main()
         delays();
         delayInHandler();
         hostDeadlines();
+        hostClockPassesTheDeadline();
         delayRuns();
         alarmRuns();
     }
