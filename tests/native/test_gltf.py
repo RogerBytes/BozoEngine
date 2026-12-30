@@ -110,6 +110,29 @@ class Writing(unittest.TestCase):
         self.assertEqual(grow['interpolation'], 'CUBICSPLINE')
         self.assertEqual(rows(d, blob, grow['output']), [(0,) * 3, (1,) * 3, (5,) * 3, (6,) * 3, (2,) * 3, (0,) * 3])
 
+    def test_shapes(self):
+        g = Gltf('test')
+        parts = [Primitive(SQUARE, FACES, [(0.0, 0.0, 1.0)] * 4, shapes=[{2: ((0, 0, 5), (0, 1, 0)), 0: ((1, 0, 0), None)}, {}]),
+                 Primitive(SQUARE, FACES, shapes=[{}, {3: ((0, -2, 0), None)}])]
+        face = g.place('face', g.mesh('face', parts, ['smile', 'blink']))
+        m = g.motion('m')
+        m.track(face, 'weights', [0, 1], [(0, 0), (1, 0.5)])
+        g.motion('n').track(face, 'weights', [0, 1], [(0, 0), (1, 0.5)], tangents=[((1, 2), (3, 4)), ((5, 6), (7, 8))])
+        d, blob = parse(g.encode())
+        mesh = d['meshes'][0]
+        self.assertEqual((mesh['weights'], mesh['extras']), ([0, 0], {'targetNames': ['smile', 'blink']}))
+        smile, blink = mesh['primitives'][0]['targets']
+        self.assertEqual(rows(d, blob, smile['POSITION']), [(1, 0, 0), (0, 0, 0), (0, 0, 5), (0, 0, 0)])
+        self.assertEqual(rows(d, blob, smile['NORMAL']), [(0, 0, 0), (0, 0, 0), (0, 1, 0), (0, 0, 0)])
+        self.assertEqual(d['accessors'][smile['POSITION']]['max'], [1, 0, 5])
+        self.assertEqual(rows(d, blob, blink['POSITION']), [(0, 0, 0)] * 4)
+        self.assertEqual(rows(d, blob, mesh['primitives'][1]['targets'][1]['POSITION'])[3], (0, -2, 0))
+        self.assertNotIn('NORMAL', mesh['primitives'][1]['targets'][1])
+        line, curve = (a['samplers'][0] for a in d['animations'])
+        self.assertEqual(d['animations'][0]['channels'][0]['target'], {'node': face, 'path': 'weights'})
+        self.assertEqual(rows(d, blob, line['output']), [(0,), (0,), (1,), (0.5,)])
+        self.assertEqual([v for v, in rows(d, blob, curve['output'])], [1, 2, 0, 0, 3, 4, 5, 6, 1, 0.5, 7, 8])
+
     def test_torn_skin(self):
         self.assertEqual(arm()[0].skin_problems(), [])
         self.assertEqual(len(arm(((1, 0, 0, 0), (0, 1, 0, 500), (0, 0, 1, 0)))[0].skin_problems()), 1)
@@ -145,7 +168,15 @@ class Refusing(unittest.TestCase):
         far = g.mesh('far', [Primitive(SQUARE, FACES, weights=[[(2, 1.0)]] * 4)])
         self.refuses(g.place, 'far', far, skin=0)
         self.refuses(g.place, 'far', far)
+        self.refuses(g.mesh, 'm', [Primitive(SQUARE, FACES, shapes=[{}])])
+        self.refuses(g.mesh, 'm', [Primitive(SQUARE, FACES)], ['smile'])
+        self.refuses(g.mesh, 'm', [Primitive(SQUARE, FACES, shapes=[{4: ((0, 0, 0), None)}])], ['smile'])
         m = g.motion('m')
+        plain = g.place('plain', g.mesh('plain', [Primitive(SQUARE, FACES)]))
+        face = g.place('face', g.mesh('face', [Primitive(SQUARE, FACES, shapes=[{}])], ['smile']))
+        self.refuses(m.track, plain, 'weights', [0], [()])
+        self.refuses(m.track, high, 'weights', [0], [(1,)])
+        self.refuses(m.track, face, 'weights', [0], [(1, 1)])
         self.refuses(m.track, high, 'rotation', [1, 0], [(0, 0, 0, 1)] * 2)
         self.refuses(m.track, high, 'rotation', [-1, 0], [(0, 0, 0, 1)] * 2)
         self.refuses(m.track, high, 'rotation', [], [])
