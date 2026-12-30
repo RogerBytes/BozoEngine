@@ -294,12 +294,20 @@ namespace bozo::bench_iop
                 return r;
             }();
             if (!at.dir.empty() && vblank >= at.lo && vblank <= at.hi)
+            {
                 if (std::FILE *f = std::fopen((at.dir + "/iop_v" + std::to_string(vblank) + ".bin").c_str(), "wb"))
                 {
                     const auto &ram = g_link->iop_->ram();
                     std::fwrite(ram.data(), ram.size(), 1, f);
                     std::fclose(f);
                 }
+                if (std::FILE *f = std::fopen((at.dir + "/spu_v" + std::to_string(vblank) + ".bin").c_str(), "wb"))
+                {
+                    const auto &sound = g_link->iop_->spu2().soundMemory();
+                    std::fwrite(sound.data(), sizeof(uint16_t), sound.size(), f);
+                    std::fclose(f);
+                }
+            }
         }
         // (bench) PS2X_BENCH_IOP_TIMELINE=<n>: every n vblanks, where the IOP is; PS2X_BENCH_IOP_DUMP=<file>: its RAM
         // written there each time (the last one kept: the IOP's state where a run stopped)

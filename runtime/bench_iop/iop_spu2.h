@@ -142,6 +142,8 @@ namespace bozo::bench_iop
             uint32_t dmaPtr = 0, dmaReadPtr = 0; // IOP addresses
         };
 
+        // (bench) the 2 MB of sound memory, as PCSX2's _spu2mem (the tracing's whole state)
+        const std::vector<uint16_t> &soundMemory() const { return sound_; }
       private:
         uint16_t &raw(uint32_t offset) { return regs_[(offset & 0x7FEu) >> 1]; }
         int16_t mem(uint32_t a) const { return static_cast<int16_t>(sound_[a & 0xFFFFFu]); }

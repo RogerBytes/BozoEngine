@@ -21,6 +21,7 @@ BENCH_PAD, BENCH_SNAPSHOT = 0x26, 0x27
 BENCH_LOCKSTEP, BENCH_STEP, BENCH_HELD = 0x30, 0x31, 0x32
 BENCH_TRACE, BENCH_TRACE_CLEAR, BENCH_EVENTS = 0x33, 0x34, 0x35
 BENCH_RECORD_NEW, BENCH_RECORD_PLAY, BENCH_RECORD_STOP = 0x37, 0x38, 0x39  # (29/12) PCSX2's input recording
+BENCH_DUMP_IOP, BENCH_DUMP_SPU = 0x3A, 0x3B  # (30/12) the IOP's RAM, the SPU2's sound RAM
 DEFAULT_SLOT = 28011
 STATUS_NAMES = {0: 'running', 1: 'paused', 2: 'shutdown'}
 
@@ -73,6 +74,14 @@ class Pine:
 
     def frame_advance(self, n=1):
         self._call(BENCH_FRAME_ADVANCE, struct.pack('<I', n))
+
+    def dump_iop(self, path):
+        """(30/12) the IOP's RAM (2 MB) written to path"""
+        self._call(BENCH_DUMP_IOP, self._path(path))
+
+    def dump_spu(self, path):
+        """(30/12) the SPU2's sound RAM (2 MB) written to path"""
+        self._call(BENCH_DUMP_SPU, self._path(path))
 
     def dump_scratch(self, path):
         """(20/12, A1d) the EE's scratchpad (16 KB) to path (the bench PCSX2's op 0x36)."""

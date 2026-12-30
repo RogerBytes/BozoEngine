@@ -5778,6 +5778,9 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
     try:
         lines.extend(compare_state_dumps('IOP RAM', [(v, iop_at[v], os.path.join(iop_dir, f'iop_v{v - d + 1}.bin'),
                                                        f'its vblank {v - d + 1}') for v in sorted(iop_at)]))
+        lines.extend(compare_state_dumps('sound RAM', [(v, iop_at[v].replace('pcsx2_v', 'pcsx2_spu_v'),
+                                                         os.path.join(iop_dir, f'spu_v{v - d + 1}.bin'),
+                                                         f'its vblank {v - d + 1}') for v in sorted(iop_at)]))
     except Exception as e:  # noqa: BLE001
         lines.append(f'STATE: the IOP RAM not compared ({e})')
     p_ev = []
@@ -6271,26 +6274,14 @@ def pcsx2_reference(args, game, lines, window=None):
                 if at == window.get('snap_at'):
                     pine.snapshot(window['snap'])  # the picture of frame `at`, written as the step shows it
                 if at in window.get('iop_at', {}):
-                    # (30/12, the tracing's whole state) the IOP's RAM as the EE's side reaches it (A887: zeros at
-                    # 0x1c000000 through PINE): the first of its windows that is not all zeros, kept for the rest
-                    data_ = None
-                    for base_ in ([window['iop_base']] if window.get('iop_base') else [0xBC000000, 0x9C000000, 0x1C000000]):
-                        try:
-                            data_ = pine.read_block(base_, 0x200000)
-                        except RuntimeError:
-                            data_ = None
-                        if data_ and any(data_):
-                            if not window.get('iop_base'):
-                                window['iop_base'] = base_
-                                lines.append(f'STATE: PCSX2\'s IOP RAM read at 0x{base_:08x}')
-                            break
-                        data_ = None
-                    if data_ is None:
-                        lines.append('STATE: PCSX2\'s IOP RAM not readable (zeros at 0xbc000000, 0x9c000000, 0x1c000000)')
+                    # (30/12, the tracing's whole state) the IOP's RAM and the SPU2's sound RAM (the bench's PCSX2's
+                    # dumps; A887, A888: not readable through the EE's side)
+                    try:
+                        pine.dump_iop(window['iop_at'][at])
+                        pine.dump_spu(window['iop_at'][at].replace('pcsx2_v', 'pcsx2_spu_v'))
+                    except (RuntimeError, OSError) as e_:
+                        lines.append(f'STATE: PCSX2\'s IOP and sound RAM not dumped ({e_}): a PCSX2 without them')
                         window['iop_at'] = {}
-                    else:
-                        with open(window['iop_at'][at], 'wb') as fh_:
-                            fh_.write(data_)
                 before = at
                 pine.step(1)
                 wait = time.monotonic() + 30
