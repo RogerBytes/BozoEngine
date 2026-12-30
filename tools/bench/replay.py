@@ -4609,6 +4609,13 @@ def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=
             shots = [f for f in shots if f > plan[2]]
             watch_frames = [(max(a, plan[2] + 1), b) for a, b in watch_frames if b > plan[2]]
             command[command.index('--shots') + 1] = ','.join(str(f) for f in shots)
+    if load_state is None and '-cause-' in name and getattr(args, '_follow_folder', None):
+        # (30/12, the tracing's speed: in a follow, no --resume-at, each pass of the cause's chain from the boot) the
+        # follow's latest state before the pass's first frame needed (its memories, or the frame it watches)
+        need_ = min(ram) if ram else frames - 4
+        load_state = follow_state_before(args, args._follow_folder, need_, [], 'CAUSE')
+        if load_state:
+            print(f'{name}: from the follow\'s state {os.path.basename(load_state)}', flush=True)
     if load_state:
         command += ['--load-state', load_state]
     if card:
@@ -5026,6 +5033,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         if at_:
             command += ['--env', f'PS2X_CAPTURE_AT_WORD={frame_word:x}:' + ','.join(f'{c:x}' for c in at_),
                         '--env', 'PS2X_CAPTURE_AT_DIR=Z:' + os.path.abspath(shots_dir).replace('/', '\\')]
+    args._follow_folder = folder if sheets else None  # (30/12) the follow's states for the cause's passes
     started = time.monotonic()
     # (29/12, the tests' speed: stopped at the first difference) the port's log read while it runs, each counter value
     # compared once the next one comes; at the first difference the run is stopped (port.py's stop file)
@@ -5392,7 +5400,7 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
         # paired frame to vsync only where the port's frames are its fields; else straight to the timing, said
         lines.append('TRACE: the port\'s frames and fields apart around the difference: the memories not paired; '
                      'the timing traced') if fieldmap['d'] != off else None
-        if fieldmap['d'] != off:
+        if fieldmap['d'] != off and not getattr(args, 'trace_memory', False):
             follow_timing(args, game, script_path, folder, game['anchors']['frame'], lines, fieldmap)
             return
     lo, hi = max(1, first_frame, gap_frame - 2 * w), gap_frame + 1
@@ -10047,6 +10055,9 @@ def main():
     parser.add_argument('--freerun', type=int, default=0, metavar='N',
                         help="with --resume-at: PCSX2 let run on its own N frames from the checkpoint, its frame counter "
                              "and the pad's read count noted at each change, nothing compared")
+    parser.add_argument('--trace-memory', action='store_true',
+                        help="(bench, a test of the tracing) the follow's tracing by the memories even where the frames "
+                             "and fields are apart")
     parser.add_argument('--trace-from-boot', action='store_true',
                         help="(bench) the follow's tracing: the port's window from its boot, not from the follow's states")
     parser.add_argument('--until', type=int, default=0, metavar='FRAME',
