@@ -5183,6 +5183,18 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     take()
     if difference is None:
         difference = compare(True)
+    # (30/12, A879: the port's log stopped at its vblank 3415 with no end line, the pass said "the same over 3350
+    # values" as if whole) a port ended before --until with no difference and no stop of the bench's: not valid
+    if not difference and until_ and not getattr(args, '_follow_invalid', False) and \
+            not os.path.exists(os.path.join(run, 'stop')) and (not port_vblanks or port_vblanks[-1] < until_):
+        tail_ = ''
+        try:
+            tail_ = [l.strip() for l in open(log, errors='replace')][-1][:200]
+        except (OSError, IndexError):
+            pass
+        lines.append(f'NOT VALID: the port ended at its vblank {port_vblanks[-1] if port_vblanks else 0} before '
+                     f'--until {until_}, nobody stopping it (its log\'s last line: {tail_})')
+        args._follow_invalid = True
     lines.append(f'the port followed {args.name}: {len(port)} frames in {time.monotonic() - started:.0f} s ({run}); '
                  f'{len(script.split(",")) if script else 0} pad entries (exact bytes), {len(unkeyed)} frames not keyed')
     # (30/12, A870: the port stopped at frame 0 on a fault, read by hand in port.log) the port's own stop line, and a
