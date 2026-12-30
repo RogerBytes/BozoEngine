@@ -33,6 +33,7 @@ namespace bozo::bench_iop
 #include <iterator>
 #include <cstdlib>
 #include <set>
+#include <thread>
 #include <utility>
 
 namespace bozo::host
@@ -385,6 +386,49 @@ namespace bozo::host
                 // (30/12, A873) the renderer's publishes so far: the sheets' captures by moment (PS2X_CAPTURE_PUBLISHES)
                 line += " pub " + std::to_string(render::Renderer::instance().publishes());
                 std::fprintf(stderr, "%s\n", line.c_str());
+                // (30/12, bench) PS2X_CAPTURE_AT_WORD=<address>:<value,...> (hex): the window's picture at the first
+                // vblank end where the word holds each value (counter_<value>.png in PS2X_CAPTURE_AT_DIR), the game held
+                // there until it is written (the sheets taken in the follow's own pass). The host's wait only: nothing
+                // of the console's time moves meanwhile.
+                static const auto asked = [] {
+                    std::pair<uint32_t, std::set<uint32_t>> r{0, {}};
+                    const char *e = std::getenv("PS2X_CAPTURE_AT_WORD");
+                    if (!e || !*e)
+                        return r;
+                    char *end = nullptr;
+                    r.first = static_cast<uint32_t>(std::strtoul(e, &end, 16)) & 0x1FFFFFCu;
+                    for (const char *p = (*end == ':') ? end + 1 : end; *p;)
+                    {
+                        char *e2 = nullptr;
+                        const unsigned long v = std::strtoul(p, &e2, 16);
+                        if (e2 == p)
+                            break;
+                        r.second.insert(static_cast<uint32_t>(v));
+                        p = *e2 == ',' ? e2 + 1 : e2;
+                    }
+                    return r;
+                }();
+                static std::set<uint32_t> taken;
+                static uint64_t asks = 0;
+                if (!asked.second.empty())
+                {
+                    uint32_t val = 0;
+                    std::memcpy(&val, ram + asked.first, 4);
+                    if (asked.second.count(val) && taken.insert(val).second)
+                    {
+                        render::Renderer &r = render::Renderer::instance();
+                        std::snprintf(r.benchCaptureName, sizeof r.benchCaptureName, "counter_%x.png", val);
+                        r.benchCaptureAsk.store(++asks, std::memory_order_release);
+                        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                        while (r.benchCaptureMade.load(std::memory_order_acquire) != asks &&
+                               std::chrono::steady_clock::now() < limit)
+                            std::this_thread::sleep_for(std::chrono::microseconds(200));
+                        std::fprintf(stderr, "[bench] capture: counter 0x%x at vblank %llu, %llu published: %s\n", val,
+                                     static_cast<unsigned long long>(vblank),
+                                     static_cast<unsigned long long>(r.publishes()),
+                                     r.benchCaptureMade.load(std::memory_order_acquire) == asks ? "taken" : "NOT TAKEN (5 s)");
+                    }
+                }
                 // (30/12, A858: 98.6% of the game thread in WriteFile, a write per line of the bench's logs under Wine)
                 // stderr buffered once the watch runs, written out at each vblank's end
                 std::fflush(stderr);

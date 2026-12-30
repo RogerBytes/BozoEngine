@@ -5007,6 +5007,20 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         win_states = 'Z:' + os.path.abspath(states).replace('/', '\\')
         command += ['--env', f'PS2X_SAVE_STATE_EVERY={PORT_FOLLOW_STATE_EVERY}',
                     '--env', f'PS2X_SAVE_STATE_DIR={win_states}']
+        # (30/12, the tests' speed: the sheets' second pass) the port's picture at each PCSX2 snapshot's counter taken in
+        # this pass (PS2X_CAPTURE_AT_WORD: at the first vblank whose counter is that one, the game held until it is
+        # written), follow/NAME/port_shots/counter_<hex>.png; the sheets' pass made only for the pictures missing
+        shots_dir = os.path.join(folder, 'port_shots')
+        shutil.rmtree(shots_dir, ignore_errors=True)
+        os.makedirs(shots_dir)
+        snaps_ = os.path.join(out, 'snapshots')
+        lim_ = int(getattr(args, 'until', 0) or 0) or len(ref)
+        at_ = sorted({ref[w][0] for w in (int(f[6:-4]) for f in (os.listdir(snaps_) if os.path.isdir(snaps_) else [])
+                                          if f.startswith('vsync_') and f.endswith('.png') and f[6:-4].isdigit())
+                      if w <= lim_ and w < len(ref) and ref[w][0] != 0})
+        if at_:
+            command += ['--env', f'PS2X_CAPTURE_AT_WORD={frame_word:x}:' + ','.join(f'{c:x}' for c in at_),
+                        '--env', 'PS2X_CAPTURE_AT_DIR=Z:' + os.path.abspath(shots_dir).replace('/', '\\')]
     started = time.monotonic()
     # (29/12, the tests' speed: stopped at the first difference) the port's log read while it runs, each counter value
     # compared once the next one comes; at the first difference the run is stopped (port.py's stop file)
@@ -5877,8 +5891,48 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
     if not pairs:
         lines.append('sheets: no picture to pair (no PCSX2 snapshot, or its counter never reached by the port)')
         return
+    first_pass = {w: os.path.join(folder, 'port_shots', f'counter_{ref[w][0]:x}.png') for w, _ in pairs}
+    first_pass = {w: p for w, p in first_pass.items() if os.path.isfile(p)}
+    need = [(w, f) for w, f in pairs if w not in first_pass]
+    run = None
+    if need:
+        run = _sheets_pass(args, command, need, {w: n for w, n in by_pub.items() if any(w == x for x, _ in need)})
+        if not run:
+            lines.append('sheets: the port\'s pictures not made')
+            if not first_pass:
+                return
+    sheets = os.path.join(folder, 'sheets')
+    shutil.rmtree(sheets, ignore_errors=True)
+    os.makedirs(sheets)
+    made = 0
+    for w, f in pairs:
+        a_path = os.path.join(snaps, f'vsync_{w}.png')
+        b_path = first_pass.get(w)
+        if not b_path and run:
+            b_path = os.path.join(run, 'shots', f'frame_{f}.png')
+            if w in by_pub and os.path.isfile(os.path.join(run, 'shots', f'publish_{by_pub[w]:06d}.png')):
+                b_path = os.path.join(run, 'shots', f'publish_{by_pub[w]:06d}.png')
+        if not (b_path and os.path.isfile(a_path) and os.path.isfile(b_path)):
+            continue
+        (aw, ah, ar), (_, _, br) = shot_lib.prepare(a_path), shot_lib.prepare(b_path)
+        rows = [bytes(x) + bytes(y) for x, y in zip(ar, br)]
+        tag = 'difference' if gap_vsync is not None and w == gap_vsync else 'screen'
+        shot_lib.png.write(os.path.join(sheets, f'{made:03d}_{tag}_vsync_{w}_port_{f}.png'), aw * 2, ah, rows)
+        made += 1
+    lines.append(f'sheets: {made} (PCSX2 left, the port right) in {sheets}; {len(first_pass)} picture(s) from the '
+                 f'follow\'s own pass, {len(need)} from a second pass')
+
+
+def _sheets_pass(args, command, pairs, by_pub):
+    """The sheets' second pass: the port again from its boot up to the last pair, its pictures by frame and by the
+    renderer's publishes; the run's folder (None if not made)"""
     last = max(f for _, f in pairs)
-    cmd = list(command)
+    cmd = []
+    for a in command:  # its pictures by frame and by publishes only (none asked by counter again)
+        if cmd and cmd[-1] == '--env' and a.startswith('PS2X_CAPTURE_AT_'):
+            cmd.pop()
+            continue
+        cmd.append(a)
     cmd[cmd.index('--frames') + 1] = str(last + 2)
     cmd[cmd.index('--name') + 1] = f'follow-{args.name}-sheets'
     cmd += ['--shots', ','.join(str(f) for _, f in pairs)]
@@ -5886,26 +5940,7 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
         cmd += ['--env', 'PS2X_CAPTURE_PUBLISHES=' + ','.join(str(n) for n in sorted(set(by_pub.values())))]
     res = subprocess.run(cmd, capture_output=True, text=True)
     run = next((l.split('the run:', 1)[1].strip() for l in res.stdout.splitlines() if 'the run:' in l), None)
-    if res.returncode != 0 or not run:
-        lines.append('sheets: the port\'s pictures not made')
-        return
-    sheets = os.path.join(folder, 'sheets')
-    shutil.rmtree(sheets, ignore_errors=True)
-    os.makedirs(sheets)
-    made = 0
-    for w, f in pairs:
-        a_path = os.path.join(snaps, f'vsync_{w}.png')
-        b_path = os.path.join(run, 'shots', f'frame_{f}.png')
-        if w in by_pub and os.path.isfile(os.path.join(run, 'shots', f'publish_{by_pub[w]:06d}.png')):
-            b_path = os.path.join(run, 'shots', f'publish_{by_pub[w]:06d}.png')
-        if not (os.path.isfile(a_path) and os.path.isfile(b_path)):
-            continue
-        (aw, ah, ar), (_, _, br) = shot_lib.prepare(a_path), shot_lib.prepare(b_path)
-        rows = [bytes(x) + bytes(y) for x, y in zip(ar, br)]
-        tag = 'difference' if gap_vsync is not None and w == gap_vsync else 'screen'
-        shot_lib.png.write(os.path.join(sheets, f'{made:03d}_{tag}_vsync_{w}_port_{f}.png'), aw * 2, ah, rows)
-        made += 1
-    lines.append(f'sheets: {made} (PCSX2 left, the port right) in {sheets}')
+    return run if res.returncode == 0 and run else None
 
 
 def reduce_events(ev_path, lines):

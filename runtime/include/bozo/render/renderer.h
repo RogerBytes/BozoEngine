@@ -598,6 +598,11 @@ namespace bozo::render
         std::shared_ptr<const Frame> publishedOverlay() const;
         std::shared_ptr<const Frame> backdrop() const;
         uint64_t publishes() const;
+        // (bench, 30/12) a picture the game side asks for at a moment it counts (PS2X_CAPTURE_AT_WORD): the name
+        // written, then the ask's number; the window presents the pictures published so far, writes it and gives
+        // the number back in benchCaptureMade (the game waits for it there)
+        char benchCaptureName[64] = {};
+        std::atomic<uint64_t> benchCaptureAsk{0}, benchCaptureMade{0};
         // The game's own frames published (publishes() less a movie's pictures): lockstep waits for a frame's end only
         // after one of these.
         uint64_t gamePublishes() const;

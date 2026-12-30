@@ -794,9 +794,12 @@ namespace bozo::app
                 nextPresent = Clock::now();
             }
             bool isFresh;
+            // (bench, 30/12) a picture asked by the game side, waiting for it (PS2X_CAPTURE_AT_WORD): presented now
+            const uint64_t captureAsk = renderer.benchCaptureAsk.load(std::memory_order_acquire);
+            const bool captureAsked = captureAsk != 0 && captureAsk != renderer.benchCaptureMade.load(std::memory_order_relaxed);
             if (rate == 0)
             {
-                isFresh = renderer.waitForFrame(seen, 1.0 / 30.0);
+                isFresh = renderer.waitForFrame(seen, captureAsked ? 0.0 : 1.0 / 30.0) || captureAsked;
                 if (lockstep)
                 {
                     if (!isFresh)
@@ -812,8 +815,11 @@ namespace bozo::app
                     {
                         lockstepGames = games;
                         const auto limit = Clock::now() + std::chrono::seconds(1);
+                        // (30/12, A874: the game's own Sofdec, a film's pictures published at each field with no frame
+                        // ended, the window at one present a second, the sheets' pictures seconds late) nor once the
+                        // game has published again: that frame's end is not coming before its next picture
                         while (game.framesEnded() == lockstepFrames && !renderer.holdWaiting() && Clock::now() < limit &&
-                               !thread.done.load(std::memory_order_acquire))
+                               renderer.publishes() == seen && !captureAsked && !thread.done.load(std::memory_order_acquire))
                             std::this_thread::yield();
                         lockstepFrames = game.framesEnded();
                     }
@@ -974,6 +980,16 @@ namespace bozo::app
                                  static_cast<unsigned long long>(captureAt), static_cast<unsigned long long>(framesBefore));
                 if (options.onCaptured)
                     options.onCaptured(captureAt);
+            }
+            if (captureAsked)
+            {
+                static const std::string askDir = [] {
+                    const char *e = std::getenv("PS2X_CAPTURE_AT_DIR");
+                    return std::string(e ? e : ".");
+                }();
+                ensureDir(askDir);
+                writer.capture(askDir + "/" + renderer.benchCaptureName, pw, ph);
+                renderer.benchCaptureMade.store(captureAsk, std::memory_order_release);
             }
             while (nextPublishCapture < capturePublishes.size() && seen >= capturePublishes[nextPublishCapture])
             {
