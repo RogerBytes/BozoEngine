@@ -119,9 +119,11 @@ path, so that the films' timing (the player's states, its disc reads, its waits 
   tables, the hardware's coefficients) and common idioms.
 - This work is done with AI assistance.
 
-## 6. Open points for the review
+## 6. Open points for the review, and the proposals
 
-1. The seam's shape (section 2.2).
-2. Whether running the console's IOP code in bench builds is acceptable (section 2.3), or whether the project wants a
-   table-driven model instead, accepting that the bench is then not exact.
-3. Whether the IPU model belongs with the IOP model under the same option, or in its own option.
+1. **The seam's shape** (section 2.2). Proposed: a single optional function in the engine, empty by default; empty,
+   the IOP's time is computed exactly as today (989SND's clock); the bench sets it when its IOP model runs.
+2. **Running the console's IOP code in bench builds** (section 2.3). Proposed: the model executes IOP code, for the
+   exactness the bench needs; the alternative is a table-driven model, accepting that the bench is then not exact.
+3. **The IPU model's option** (section 3). Proposed: under the same `BOZO_BENCH` option as the IOP model, since both
+   are bench-only.
