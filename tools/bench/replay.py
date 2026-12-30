@@ -5677,6 +5677,8 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         if trig_ and any(i.startswith('PS2X_BENCH_IOP=') for i in items):
             command += ['--env', f'PS2X_STATE_DUMP_AT_WORD={trig_}',
                         '--env', 'PS2X_STATE_DUMP_DIR=Z:' + os.path.abspath(dumps_dir).replace('/', '\\')]
+            # (30/12, A916) the EE's memory too: the game's random state compared at PCSX2's states
+            command += ['--env', 'PS2X_STATE_DUMP_EE=1']
         if at_:
             command += ['--env', f'PS2X_CAPTURE_AT_WORD={frame_word:x}:' + ','.join(f'{c:x}' for c in at_),
                         '--env', 'PS2X_CAPTURE_AT_DIR=Z:' + os.path.abspath(shots_dir).replace('/', '\\')]
@@ -6247,6 +6249,10 @@ def follow_state_compare(args, game, out, folder, ref, upto, frame_of=None):
             f'nothing apart beyond the baseline (vsync {base[what][0]}) at the states {", ".join(map(str, found))}'
             if what not in first_new else
             f'apart beyond the baseline (vsync {base[what][0]}) from vsync {first_new[what]}'))
+    try:
+        out_lines.extend(compare_random_states(game, out, dumps, found))
+    except Exception as e:  # noqa: BLE001
+        out_lines.append(f'RANDOM: not compared at the states ({e})')
     if getattr(args, 'state_search', False):
         if first_new:
             what = min(first_new, key=first_new.get)
@@ -6261,6 +6267,54 @@ def follow_state_compare(args, game, out, folder, ref, upto, frame_of=None):
             out_lines.extend(state_search(args, game, out, folder, ref, b0 - 1, found[0], frame_of or {}))
     return out_lines
 
+
+
+def compare_random_states(game, out, dumps, found):
+    """(30/12, A916: Quick Play's opponent another one, its file read at vsync 19186 another; found by hand in the disc
+    reads and the packs' leaves) the game's random state (state.txt's "random" and "decided" lines) in PCSX2's states
+    (eeMemory.bin) and in the port's EE memory at the same moments (ee_v<N>.bin, PS2X_STATE_DUMP_EE): the first state
+    where a part is apart, with its first word apart. The port's EE dumps removed once compared (32 MB each)."""
+    import zipfile
+    base = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+    parts = load_state(base) or []
+    blocks = [(('*0x%x+0x%x' % (p['pointer'], p['address'])) if p['pointer'] is not None else '0x%x' % p['address'],
+               p['pointer'], p['address'], p['size']) for p in parts]
+    blocks += [('0x%x (decided)' % a, None, a, n) for a, n in load_decided(base)]
+    if not blocks:
+        return ['RANDOM: no random state known for this game (state.txt)']
+    same_at, first = [], None
+    for n in found:
+        ee_p = os.path.join(dumps, f'ee_v{n}.bin')
+        if not os.path.isfile(ee_p):
+            continue
+        q = open(ee_p, 'rb').read()
+        with zipfile.ZipFile(os.path.join(out, 'states', f'vsync_{n}.p2s')) as z:
+            a = z.read('eeMemory.bin')
+        apart = []
+        for name, ptr, addr, size in blocks:
+            def at(mem, ptr=ptr, addr=addr):
+                if ptr is None:
+                    return addr & 0x1FFFFFF
+                return (struct.unpack_from('<I', mem, ptr & 0x1FFFFFF)[0] + addr) & 0x1FFFFFF
+            ia, ib = at(a), at(q)
+            xa, xb = a[ia:ia + size], q[ib:ib + size]
+            if xa != xb:
+                k = next(i for i in range(0, min(len(xa), len(xb)), 4) if xa[i:i + 4] != xb[i:i + 4])
+                apart.append(f'{name} (+0x{k:x}: PCSX2 {xa[k:k + 4][::-1].hex()}, the port {xb[k:k + 4][::-1].hex()})')
+        if apart and first is None:
+            first = (n, apart)
+        elif not apart and first is None:
+            same_at.append(n)
+        try:
+            os.remove(ee_p)
+        except OSError:
+            pass
+    if not same_at and first is None:
+        return ['RANDOM: not compared (no EE dump of the port at PCSX2\'s states)']
+    if first is None:
+        return [f'RANDOM: the game\'s random state the same at the states {", ".join(map(str, same_at))}']
+    return [f'RANDOM: the game\'s random state the same at the states {", ".join(map(str, same_at)) or "none"}; '
+            f'first apart at PCSX2 vsync {first[0]}: ' + '; '.join(first[1][:4])]
 
 def state_search(args, game, out, folder, ref, lo, hi, frame_of, steps=(100, 1), baseline=None, baseline_at=None):
     """(30/12) between lo and hi: PCSX2's IOP and sound memory every `step` vsyncs (a held window from its reference's

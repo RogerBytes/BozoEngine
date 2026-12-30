@@ -378,6 +378,15 @@ namespace bozo::bench_iop
         if (DumpAtWord &dw = dumpAtWord(); !dw.pending.empty())
         {
             dumpIopState(*g_link->iop_, dw.dir, dw.pending);
+            // (30/12, A916: Quick Play's opponent another one at vsync 19186) the EE's memory at the same moment with
+            // PS2X_STATE_DUMP_EE=1, the game's random state compared at PCSX2's states (ee_<tag>.bin, 32 MB)
+            static const bool ee = [] { const char *e = std::getenv("PS2X_STATE_DUMP_EE"); return e && *e == '1'; }();
+            if (ee)
+                if (std::FILE *f = std::fopen((dw.dir + "/ee_" + dw.pending + ".bin").c_str(), "wb"))
+                {
+                    std::fwrite(g_link->d_.runtime().memory.ram(), 0x2000000, 1, f);
+                    std::fclose(f);
+                }
             dw.pending.clear();
         }
         // (bench, 30/12: the tracing's whole state, not chosen pieces) PS2X_BENCH_IOP_DUMP_AT=<lo>-<hi>:<dir>: the IOP's
