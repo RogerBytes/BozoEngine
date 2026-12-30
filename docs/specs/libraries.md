@@ -355,7 +355,7 @@ result over.
 |---|---|
 | `sceMcInit` | 0; the cards count as new again (next) |
 | `sceMcGetInfo(port, slot, type, free, format)` | 0; writes type 2 (PS2 card), the free clusters (`0x2000` on an empty 8 MB card), format 1 at once (each pointer when not null); its result is -1 at the first call on a port after `sceMcInit` (and before it), 0 after |
-| `sceMcGetDir(port, slot, name, mode, maxent, table)` | 0; writes the matching entries at once (64-byte `sceMcTblGetDir`: created and modified dates, size, attributes, name); a listing with a wildcard starts with `.` and `..` (attributes `0x80a3`, the date 2001-06-18 12:00:00: the reference's deterministic clock, as `sceCdReadClock`); its result is the count, -4 when nothing matches (a folder that is not there included), 0 for a continued listing past its end |
+| `sceMcGetDir(port, slot, name, mode, maxent, table)` | 0; writes the matching entries at once (64-byte `sceMcTblGetDir`: created and modified dates, size, attributes, name); a listing with a wildcard starts with `.` and `..` (attributes `0x80a3`, the date 2001-06-18 12:00:00: the reference's deterministic clock, as `sceCdReadClock`); its result is the count, -4 when nothing matches (a folder that is not there included), 0 for a continued listing past its end; a negative `maxent` counts the matches without a limit and writes no table (it may be null): VP2's title screen counts its saves so, and starts on LOAD GAME when there is one |
 | `sceMcSync(mode, cmd, result)` | 1; writes the last operation's result (not `cmd`) |
 
 ### 7.1 Card images (`bozo/libs/mc_image.h`)
