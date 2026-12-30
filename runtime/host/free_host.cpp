@@ -383,6 +383,22 @@ namespace bozo::host
                     std::snprintf(buf, sizeof buf, " 0x%x=0x%x", a, val);
                     line += buf;
                 }
+                // (30/12, bench, A883: the follow's states by frames ended, none during a film, the cause's passes run
+                // through a whole film from the last one) PS2X_SAVE_STATE_EVERY_VBLANKS=N with PS2X_SAVE_STATE_DIR: a
+                // state asked every N vblanks, as <dir>/frame_F_v_V.bin (taken at the next safe point)
+                {
+                    static const uint64_t everyV = [] {
+                        const char *e = std::getenv("PS2X_SAVE_STATE_EVERY_VBLANKS");
+                        return e && *e ? std::strtoull(e, nullptr, 10) : 0ull;
+                    }();
+                    static const std::string stateDir = [] {
+                        const char *e = std::getenv("PS2X_SAVE_STATE_DIR");
+                        return std::string(e ? e : "");
+                    }();
+                    if (everyV && !stateDir.empty() && vblank && vblank % everyV == 0)
+                        self->requestSave(stateDir + "/frame_" + std::to_string(self->stats_.frames) + "_v_" +
+                                          std::to_string(vblank) + ".bin");
+                }
                 // (30/12, A873) the renderer's publishes so far: the sheets' captures by moment (PS2X_CAPTURE_PUBLISHES)
                 line += " pub " + std::to_string(render::Renderer::instance().publishes());
                 std::fprintf(stderr, "%s\n", line.c_str());

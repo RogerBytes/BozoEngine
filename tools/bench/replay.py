@@ -4671,9 +4671,21 @@ def end_bench_pcsx2():
 
 
 REFERENCE_STATE_EVERY = 2000  # (29/12) PCSX2's states in its reference: 11 for a 22,000-vsync recording
-PORT_FOLLOW_STATE_EVERY = 100  # (29/12) the port's in a follow (38 MB each); (30/12, A876: none before the difference
-# at the port's frame ~1,400 with 4000, the tracing's passes from the boot) every 100 frames, the 3 newest kept
+PORT_FOLLOW_STATE_EVERY = 300  # (29/12) the port's in a follow (38 MB each); (30/12, A876: none before the difference
+# at the port's frame ~1,400 with every 4000 frames; A883: by frames ended, none during a film, a cause's pass through a
+# whole film) every 300 vblanks (PS2X_SAVE_STATE_EVERY_VBLANKS), the 3 newest kept
 PORT_FOLLOW_STATES_KEPT = 3
+PORT_STATE_NAME = re.compile(r'frame_(\d+)(?:_v_(\d+))?\.bin$')
+
+
+def follow_states(st_dir):
+    """(30/12) the follow's states: [(vblank or 0, frame, file name)], oldest first"""
+    out = []
+    for f in os.listdir(st_dir) if os.path.isdir(st_dir) else []:
+        m = PORT_STATE_NAME.match(f)
+        if m:
+            out.append((int(m.group(2) or 0), int(m.group(1)), f))
+    return sorted(out)
 
 
 def follow_script(rec, frames_txt, lines):
@@ -5017,7 +5029,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         # (30/12, A877: the timing's pass from a state, its log without the boot's steps) the disc's events in the
         # follow's own log (from the boot), for the steps (follow_steps)
         command += ['--env', 'PS2X_EVENT_LOG=cd']
-        command += ['--env', f'PS2X_SAVE_STATE_EVERY={PORT_FOLLOW_STATE_EVERY}',
+        command += ['--env', f'PS2X_SAVE_STATE_EVERY_VBLANKS={PORT_FOLLOW_STATE_EVERY}',
                     '--env', f'PS2X_SAVE_STATE_DIR={win_states}']
         # (30/12, the tests' speed: the sheets' second pass) the port's picture at each PCSX2 snapshot's counter taken in
         # this pass (PS2X_CAPTURE_AT_WORD: at the first vblank whose counter is that one, the game held until it is
@@ -5151,9 +5163,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         take()
         if sheets:  # (30/12) the follow's states rolled: the newest kept (the disk's rule)
             try:
-                st_ = sorted((int(f[6:-4]), f) for f in os.listdir(states)
-                             if f.startswith('frame_') and f.endswith('.bin') and f[6:-4].isdigit())
-                for _, f_ in st_[:-PORT_FOLLOW_STATES_KEPT]:
+                for _, _, f_ in follow_states(states)[:-PORT_FOLLOW_STATES_KEPT]:
                     os.remove(os.path.join(states, f_))
             except OSError:
                 pass
@@ -5379,12 +5389,13 @@ def follow_state_before(args, folder, frame, lines, what):
     st_dir = os.path.join(folder, 'port_states')
     if not os.path.isdir(st_dir) or getattr(args, 'trace_from_boot', False):
         return None
-    made_ = [int(f[6:-4]) for f in os.listdir(st_dir) if f.startswith('frame_') and f.endswith('.bin') and f[6:-4].isdigit()]
-    made_ = [f for f in made_ if 0 < f < frame]
+    # (a state is asked at a vblank and taken at the next safe point: its frame may be one more than its name's)
+    made_ = [x for x in follow_states(st_dir) if 0 < x[1] < frame - 1]
     if not made_:
         return None
-    lines.append(f'{what}: the port\'s pass from the follow\'s state at its frame {max(made_)}')
-    return os.path.join(st_dir, f'frame_{max(made_)}.bin')
+    v_, f_, name_ = made_[-1]
+    lines.append(f'{what}: the port\'s pass from the follow\'s state at its frame {f_}' + (f' (vblank {v_})' if v_ else ''))
+    return os.path.join(st_dir, name_)
 
 
 def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, first_frame=1, fieldmap=None):
@@ -6000,7 +6011,7 @@ def _sheets_pass(args, command, pairs, ref, folder, lines):
     the game's counter (PS2X_CAPTURE_AT_WORD) into follow/NAME/port_shots; the run's folder (None if not made)"""
     last = max(f for _, f in pairs)
     word = next(a for a in command if a.startswith('PS2X_PAD_CLOCK=')).split('=', 1)[1]
-    cmd, drop = [], ('PS2X_CAPTURE_AT_', 'PS2X_SAVE_STATE_EVERY=', 'PS2X_SAVE_STATE_DIR=')
+    cmd, drop = [], ('PS2X_CAPTURE_AT_', 'PS2X_SAVE_STATE_EVERY', 'PS2X_SAVE_STATE_DIR=')
     for a in command:
         if cmd and cmd[-1] == '--env' and a.startswith(drop):
             cmd.pop()
