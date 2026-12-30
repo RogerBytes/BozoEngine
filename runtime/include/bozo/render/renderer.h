@@ -692,15 +692,25 @@ namespace bozo::render
             kSpin = 2,     // turned over 90 degrees (a wheel): its place between, its turn the newer frame's
             kTeleport = 3, // moved too far (a respawn): as the newer frame has it
         };
+        enum : uint8_t // since the frame before, in the world
+        {
+            kNew = 0,      // not in that frame
+            kStanding = 1,
+            kMoving = 2,
+        };
         struct Match
         {
             uint64_t from = 0, to = 0;     // the frames' serials
             std::vector<int32_t> previous; // per batch of the newer: the older's batch with its matrix (-1: none)
             std::vector<uint8_t> kind;
             std::vector<uint8_t> cut;      // its view cut away (the camera): as the newer frame has it
+            std::vector<uint8_t> motion;   // kNew, kStanding, kMoving
             std::unordered_map<uint64_t, bool> cutViews;
+            struct Model { uint32_t standing = 0, moving = 0; }; // how often its objects were seen so
+            std::unordered_map<uint64_t, Model> models;          // by base, over the run
         } m_match;
         void matchFrames(const Frame &from, const Frame &to);
+        friend struct FrameMatchTests; // tests/render/frame_match_tests.cpp
         std::vector<Vertex> m_trackedScratch; // present thread: a tracked batch's vertices as drawn
         PresentInfo m_lastPresent;            // present thread
 

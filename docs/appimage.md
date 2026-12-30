@@ -24,6 +24,20 @@ that place cannot be written, and starts the launcher there. From then on it is 
 
 A release whose kit already has a static FFmpeg (`kit/ffmpeg`) keeps its own; it must link with glibc 2.28.
 
+## RecompLauncher
+
+RecompLauncher (recomplauncher.com) never runs an AppImage: it unpacks it with its own reader into the game's folder and
+follows the `recomplauncher.json` at its top. The release's files are the AppImage's top, so that folder is the one the
+`.tar.gz` gives, plus `kit/toolchain`, `kit/ffmpeg` and `AppRun`, and the port's `recomplauncher.json` works as it is: its
+`prepare` must run `kit/toolchain/bin/python3` when it is there (TMB_Recomp's `kit/python3` script). `APPIMAGE` is not set
+there, and `AppRun` then uses the folder it is in.
+
+**The store's list must name the AppImage.** It has one file pattern per system. While a port's says
+`<NAME>-*-linux.tar.gz`, a Steam Deck gets the archive without a compiler and stops with "the build needs gcc, g++, ...".
+Once a release has an AppImage made by this version of the tool, the Linux pattern must become `<NAME>-*-x86_64.AppImage`.
+AppImages made with the tool of BozoEngine 0.7.123 or older have the release one folder deeper and no `recomplauncher.json` where
+RecompLauncher looks: leave the pattern alone until the port's latest release has a newer one.
+
 The tool can come from a newer BozoEngine than the one the port pins: it only reads the port's release.
 
 The system still gives glibc (2.28 or newer for what is built; the launcher asks for what the release's runner has), the
@@ -51,5 +65,7 @@ player to take the new AppImage: an install that updated itself keeps its old co
 **Publish the sources with the AppImage.** GCC, glibc and others are GPL or LGPL: `appimage.py --sources` also writes
 `<the AppImage>-sources.tar` (about 450 MB), their sources and patches with this tool, to attach to the same release.
 `tools/appimage/sources.lock` pins them; `--sources` adds what it lacks after `packages.lock` or FFmpeg moved.
+A server that answers with another file than the pinned one, or an empty one, is passed over for a second address
+(`MIRRORS` in the tool), where the file has one.
 
 The idea, the choice of files and the FFmpeg recipe come from SylphiaWindy's AppImage of VP2S_Recomp (MIT).

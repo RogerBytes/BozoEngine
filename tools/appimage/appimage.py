@@ -12,6 +12,9 @@ The port's appimage.json:
    "play": "game/play_tmb.sh",        made by the build: --play starts it
    "icon": "source/launcher/tmb.ico"} an .ico with a PNG picture
 
+The release's files are the AppImage's top, its recomplauncher.json among them: RecompLauncher never runs an AppImage, it
+unpacks it, and gets the same folder as from the .tar.gz, with the compiler.
+
 At its first start the AppImage unpacks itself into the release's folder beside it, and starts the launcher there: an
 ordinary, writable release folder whose kit/ also has toolchain/ and ffmpeg/. The launcher's own Update button goes on
 working (a .tar.gz update leaves both alone), and a newer AppImage updates the folder the same way.
@@ -105,8 +108,9 @@ APPRUN = r'''#!/bin/sh
 #   (no argument)      unpacks or updates @TOP@/ beside the AppImage, then the launcher
 #   --play [options]   starts the built game; the launcher when there is none yet
 # BOZO_APPIMAGE_DIR: the folder to unpack in, instead of the AppImage's.
-here="$(dirname "$(readlink -f "$0")")"
-from="$here/@TOP@"
+# Its top is the release's folder: where someone else unpacked it (RecompLauncher, --appimage-extract) there is no
+# APPIMAGE, and it is used as it is.
+from="$(dirname "$(readlink -f "$0")")"
 
 tell() { # <kind: note or error> <text>
     echo "$2" >&2
@@ -120,24 +124,40 @@ fail() { tell error "$1"; exit 1; }
 # 1.2.0-test.1 as 1.2.0~test.1, which sort -V puts before 1.2.0.
 version() { sed -n '/^version *=/{s/^version *= *//;s/-/~/;p;}' "$1/source/release.ini" 2>/dev/null; }
 
+# The release's files, not the AppImage's own.
+unpack_release() {
+    for path in "$from"/* "$from"/.[!.]*; do
+        case "${path##*/}" in AppRun|.DirIcon|.appimage|@NAME@.desktop|@NAME@.png|'*'|'.[!.]*') continue ;; esac
+        # Replaced, not written over: a running program's file cannot be written to.
+        cp -a --remove-destination "$path" "$app/" || return 1
+    done
+    cp "$from/.appimage" "$app/.appimage"
+}
+
 base="${BOZO_APPIMAGE_DIR:-}"
-if [ -z "$base" ]; then
-    base="$(dirname "$(readlink -f "${APPIMAGE:-$0}")")"
-    if [ ! -w "$base" ]; then
-        base="${XDG_DATA_HOME:-$HOME/.local/share}/@NAME@"
+if [ -z "$base" ] && [ -z "${APPIMAGE:-}" ] && [ -w "$from" ]; then
+    app="$from"
+else
+    if [ -z "$base" ]; then
+        base="$(dirname "$(readlink -f "${APPIMAGE:-$0}")")"
+        if [ ! -w "$base" ]; then
+            base="${XDG_DATA_HOME:-$HOME/.local/share}/@NAME@"
+        fi
     fi
+    mkdir -p "$base" || fail "Cannot make the folder $base."
+    base="$(readlink -f "$base")"
+    app="$base/@TOP@"
 fi
-mkdir -p "$base" || fail "Cannot make the folder $base."
-base="$(readlink -f "$base")"
-app="$base/@TOP@"
 
 mine="$(version "$from")"
 theirs="$(version "$app")"
 newest="$(printf '%s\n%s\n' "$mine" "$theirs" | sort -V | tail -n 1)"
 unpack=
-if [ ! -x "$app/kit/toolchain/bin/g++" ]; then
+if [ "$app" = "$from" ]; then
+    :
+elif [ ! -x "$app/kit/toolchain/bin/g++" ]; then
     unpack=yes                                              # nothing there, or a release without the compiler
-elif [ "$newest" = "$mine" ] && ! cmp -s "$from/.appimage" "$app/.appimage"; then
+elif [ "$newest" = "$mine" ] && [ "$(cat "$from/.appimage")" != "$(cat "$app/.appimage" 2>/dev/null)" ]; then
     unpack=yes                                              # an older one, or an unpacking that was cut short
 fi
 if [ -n "$unpack" ]; then
@@ -154,9 +174,7 @@ if [ -n "$unpack" ]; then
     else
         # The release's own folders go first, so that no file only the older one had stays and is built.
         rm -rf "$app/source" "$app/kit" "$app/LICENSES"
-        # Replaced, not written over: a running program's file cannot be written to.
-        cp -a --remove-destination "$from/." "$app/" || fail "Cannot unpack into $app."
-        cp "$from/.appimage" "$app/.appimage" || fail "Cannot unpack into $app."
+        unpack_release || fail "Cannot unpack into $app."
     fi
 fi
 
@@ -416,6 +434,41 @@ def licences(env, used, dest):
     return packages
 
 
+# Second addresses of the sources: the same files, held to the same sources.lock.
+BUILDROOT = 'https://sources.buildroot.net/'
+MIRRORS = [
+    (r'http://dbus\.freedesktop\.org/releases/dbus/', BUILDROOT + 'dbus/'),
+    (r'https?://ftp\.gnu\.org/(?:pub/)?gnu/', 'https://ftpmirror.gnu.org/'),
+    (r'https://downloads\.sourceforge\.net/project/mpg123/mpg123/[^/]+/', 'https://www.mpg123.de/download/'),
+    (r'https://ffmpeg\.org/releases/', BUILDROOT + 'ffmpeg/'),
+    (r'https://git\.kernel\.org/.*/keyutils\.git/snapshot/', BUILDROOT + 'keyutils/'),
+    (r'https://github\.com/libsndfile/libsndfile/releases/download/[^/]+/', BUILDROOT + 'libsndfile/'),
+    (r'https://github\.com/madler/zlib/releases/download/[^/]+/', 'https://zlib.net/fossils/'),
+    (r'https://www\.freedesktop\.org/software/pulseaudio/releases/', BUILDROOT + 'pulseaudio/'),
+]
+
+
+def fetch_source(url, path, pin):
+    """url's file at path, from it or a second address: the one with the SHA-256 pin. A server can answer 200 with an
+    empty file (git.kernel.org, 2026-12-30), which curl takes for a success. No pin yet: url's own file, not empty."""
+    addresses = [url]
+    if pin:
+        addresses += [re.sub(old, lambda m: new, url) for old, new in MIRRORS if re.match(old, url)]
+    part, tried = path + '.part', []
+    for address in addresses * 2:
+        got = subprocess.run(['curl', '-fsSL', '--retry', '3', '--retry-all-errors', '-o', part, address]).returncode
+        digest = sha256(part) if got == 0 and os.path.isfile(part) else None
+        if digest and (digest == pin if pin else os.path.getsize(part)):
+            os.replace(part, path)
+            return
+        tried.append('  %s: %s' % (address, 'curl stopped with %d' % got if got else 'an empty file' if digest and
+                                   not os.path.getsize(part) else 'SHA-256 %s' % digest))
+        log(tried[-1])
+        if os.path.isfile(part):
+            os.unlink(part)
+    fail('no address gave %s%s\n%s' % (os.path.basename(path), ' (SHA-256 %s)' % pin if pin else '', '\n'.join(tried)))
+
+
 def write_sources(packages, toolset, own_ffmpeg, result):
     """<result>: a tar of the sources of the programs and libraries whose licence asks for them, each checked against
     sources.lock (made here for the addresses it lacks), with conda-forge's recipes and patches and this tool."""
@@ -448,15 +501,10 @@ def write_sources(packages, toolset, own_ffmpeg, result):
             name = m.group(1) + '-' + name
         path = os.path.join(cache, name)
         if not (os.path.isfile(path) and pins.get(u) == sha256(path)):
-            subprocess.run(['curl', '-fsSL', '--retry', '5', '--retry-all-errors', '-o', path + '.part', u], check=True)
-            os.replace(path + '.part', path)
-        digest = sha256(path)
+            fetch_source(u, path, pins.get(u))
         if u not in pins:
             new.append(u)
-            pins[u] = digest
-        elif pins[u] != digest:
-            os.unlink(path)
-            fail('%s is not the file sources.lock names (SHA-256 %s)' % (u, digest))
+            pins[u] = sha256(path)
         files.append((name, path))
     if new:
         log('  added to sources.lock: %s' % ', '.join(new))
@@ -553,7 +601,16 @@ def main():
         epoch = max(int(i.mtime) for i in tf.getmembers())
         tf.extractall(app, **({'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}))
     top = tops.pop()
-    root = os.path.join(app, top)
+    # The release's folder becomes the AppImage's top.
+    os.rename(app, os.path.join(work, 'release'))
+    os.rename(os.path.join(work, 'release', top), app)
+    os.rmdir(os.path.join(work, 'release'))
+    root = app
+    for own in ('AppRun', '.DirIcon', '.appimage', port['name'] + '.desktop', port['name'] + '.png'):
+        if os.path.lexists(os.path.join(root, own)):
+            fail('the release has a file named %s, the AppImage\'s own' % own)
+    if not os.path.isfile(os.path.join(root, 'recomplauncher.json')):
+        log('  the release has no recomplauncher.json: RecompLauncher cannot set the game up from this AppImage')
     for need in (port['launcher'], port['icon'], 'source/release.ini', 'kit'):
         if not os.path.exists(os.path.join(root, need)):
             fail('the release has no %s' % need)
@@ -596,7 +653,7 @@ def main():
     os.symlink(port['name'] + '.png', os.path.join(app, '.DirIcon'))
     # What an unpacked folder came from: AppRun writes it last.
     with open(os.path.join(tools, '.id')) as f:
-        write(top + '/.appimage', '%s\n%s\n%s' % (m.group(1), sha256(release), f.read()))
+        write('.appimage', '%s\n%s\n%s' % (m.group(1), sha256(release), f.read()))
     home = os.path.expanduser('~')
     check_tree(app, release_files, [p for p in (home, out) if len(p) > 5 and p != '/root'])
 

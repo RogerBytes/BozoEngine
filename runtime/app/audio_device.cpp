@@ -4,6 +4,7 @@
 // See bozo/app/audio_device.h.
 #include "bozo/app/audio_device.h"
 #include "bozo/app/live_debug.h"
+#include "bozo/app/queue_rate.h"
 
 #include <SDL3/SDL.h>
 
@@ -27,9 +28,8 @@ namespace bozo::app
     {
         SDL_AudioStream *stream = nullptr;
         std::atomic<bool> started{false};
-        double level = -1;  // the queue's smoothed level (frames)
+        QueueRate rate;
         float ratio = 1.0f;
-        double drift = 0; // the device's clock against the game's, learnt from the queue (a fraction: +0.005 plays 0.5% faster)
         bool dropping = false;
         std::atomic<uint64_t> underruns{0}, missing{0};
         mutable std::mutex mutex; // the counters below (the game's thread and stats())
@@ -118,8 +118,9 @@ namespace bozo::app
         s.pushed += count;
         // The game ran ahead of real time (a burst after a stall, the boot before the frames are held to their rate):
         // what comes while the queue is beyond its limit is dropped, so the latency comes back at once instead of
-        // over the seconds the ratio would take.
-        if (ms(queued, m_options.rate) > m_options.maxQueueMs || (s.dropping && ms(queued, m_options.rate) > m_options.latencyMs))
+        // over the seconds the ratio would take. Not while the device is paused: nothing would ever drain the queue.
+        const double held = ms(queued, m_options.rate);
+        if (s.started && (held > m_options.maxQueueMs || (s.dropping && held > m_options.latencyMs)))
         {
             s.dropping = true;
             s.dropped += count;
@@ -136,15 +137,23 @@ namespace bozo::app
             {
                 SDL_PauseAudioStreamDevice(s.stream);
                 s.started = false;
-                s.level = -1;
                 ++s.refills;
             }
         }
-        SDL_PutAudioStreamData(s.stream, frames, static_cast<int>(count * kFrameBytes));
+        QueueFill fill;
+        if (!s.started)
+        {
+            fill = fillQueue(queued, count, target, m_options.deviceFrames, m_options.rate);
+            frames += 2 * fill.skipped;
+            count -= fill.skipped;
+            s.dropped += fill.skipped;
+            s.rate.restart(); // the queue filling is not a level to smooth
+        }
+        if (count)
+            SDL_PutAudioStreamData(s.stream, frames, static_cast<int>(count * kFrameBytes));
         // The level halfway between two pushes (a push comes once a frame: the queue saws between them).
-        const double level = queued + count / 2.0;
-        s.level = s.level < 0 ? level : s.level + 0.02 * (level - s.level);
-        if (!s.started && queued + count >= target)
+        s.rate.pushed(queued + count / 2.0);
+        if (fill.full)
         {
             SDL_ResumeAudioStreamDevice(s.stream);
             s.started = true;
@@ -159,17 +168,7 @@ namespace bozo::app
             s.queueMs = ms(queued, m_options.rate);
             s.minQueueMs = std::min(s.minQueueMs, ms(queued, m_options.rate));
             s.maxQueueMs = std::max(s.maxQueueMs, ms(queued + count, m_options.rate));
-            // Two parts. The drift: a device whose clock is off (a virtual device, Elgato Wave Link's, takes another
-            // device's clock: Steambot's 0.1.2 skipped in every line of dialogue on one) keeps the queue off its target,
-            // and the drift follows that slowly (a queue 50% off moves it 0.015% a second at 30 pushes a second, up to
-            // 2%): a steady speed, learnt in the first seconds, no pitch change anyone hears from one moment to the next.
-            // Then the level: proportional, on the level smoothed over a second or two (one late frame barely moves it), a
-            // queue 75% off its target plays 0.3% faster or slower. A late frame's dip costs no pitch: a dry queue is
-            // refilled (above), not caught up by the ratio (1% there let music go off-key for a second, Steambot #141).
-            const double error = (s.level - target) / target;
-            if (!s.dropping)
-                s.drift = std::clamp(s.drift + error * 0.00001, -0.02, 0.02);
-            const float ratio = static_cast<float>(1.0 + s.drift + std::clamp(error * 0.004, -0.003, 0.003));
+            const float ratio = static_cast<float>(s.rate.follow(target, !s.dropping));
             s.summaryLow = std::min(s.summaryLow, ratio);
             s.summaryHigh = std::max(s.summaryHigh, ratio);
             if (std::fabs(ratio - s.ratio) > 0.0001f)
@@ -185,10 +184,10 @@ namespace bozo::app
             std::fprintf(stderr,
                          "[audio] queue %.1f ms (%.1f-%.1f), device %.1f ms, ratio %.4f, underruns %llu (+%llu), dropped %llu "
                          "frames (+%llu), refilled %llu times, drift %+.3f%%\n",
-                         ms(std::max(s.level, 0.0), m_options.rate), s.minQueueMs, s.maxQueueMs, s.deviceMs, s.ratio,
+                         ms(std::max(s.rate.level(), 0.0), m_options.rate), s.minQueueMs, s.maxQueueMs, s.deviceMs, s.ratio,
                          static_cast<unsigned long long>(underruns), static_cast<unsigned long long>(underruns - s.lastUnderruns),
                          static_cast<unsigned long long>(s.dropped), static_cast<unsigned long long>(s.dropped - s.lastDropped),
-                         static_cast<unsigned long long>(s.refills), s.drift * 100.0);
+                         static_cast<unsigned long long>(s.refills), s.rate.drift() * 100.0);
             s.lastUnderruns = underruns;
             s.lastDropped = s.dropped;
         }
@@ -199,7 +198,7 @@ namespace bozo::app
             std::fprintf(stderr,
                          "[audio] the last minute: queue %.1f ms, ratio %.4f-%.4f (drift %+.3f%%), underruns %llu, refilled %llu "
                          "times, dropped %llu frames\n",
-                         ms(std::max(s.level, 0.0), m_options.rate), s.summaryLow, s.summaryHigh, s.drift * 100.0,
+                         ms(std::max(s.rate.level(), 0.0), m_options.rate), s.summaryLow, s.summaryHigh, s.rate.drift() * 100.0,
                          static_cast<unsigned long long>(underruns - s.summaryUnderruns),
                          static_cast<unsigned long long>(s.refills - s.summaryRefills),
                          static_cast<unsigned long long>(s.dropped - s.summaryDropped));
@@ -221,12 +220,12 @@ namespace bozo::app
         out.underruns = s.underruns.load(std::memory_order_relaxed);
         out.missing = s.missing.load(std::memory_order_relaxed);
         out.refills = s.refills;
-        out.queueMs = s.level < 0 ? 0 : ms(s.level, m_options.rate);
+        out.queueMs = s.rate.level() < 0 ? 0 : ms(s.rate.level(), m_options.rate);
         out.minQueueMs = s.minQueueMs > 1e8 ? 0 : s.minQueueMs;
         out.maxQueueMs = s.maxQueueMs;
         out.deviceMs = s.deviceMs;
         out.ratio = s.ratio;
-        out.drift = s.drift;
+        out.drift = s.rate.drift();
         return out;
     }
 }
