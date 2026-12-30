@@ -334,14 +334,15 @@ class Toolset:
                 todo.append(os.path.join(self.dest, to, lib))
 
     def strip(self):
+        """The programs and the compiler's own libraries, the same bytes on every machine (-D: no dates in an archive)."""
         tool = os.path.join(self.env, 'bin', TRIPLET + '-strip')
         for p in files_of(self.dest):
-            if os.path.islink(p) or '/sysroot/' in p and '/sysroot/usr/lib/' not in p:
+            if os.path.islink(p) or '/sysroot/' in p:
                 continue
             if is_elf(p) and not p.endswith('.o') or p.endswith('.a'):
                 mode = os.stat(p).st_mode
                 os.chmod(p, mode | 0o200)
-                subprocess.run([tool, '--strip-debug' if p.endswith('.a') else '--strip-unneeded', p], check=True)
+                subprocess.run([tool, '-D', '--strip-debug' if p.endswith('.a') else '--strip-unneeded', p], check=True)
                 os.chmod(p, mode)
 
 
