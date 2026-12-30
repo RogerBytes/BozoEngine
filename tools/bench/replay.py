@@ -4796,6 +4796,40 @@ def compare_sif_packets(events, port_log, shown=4):
     return out
 
 
+def compare_rpc_calls(events, port_log, upto_vsync, shown=8):
+    """(30/12, A842, rule 5: the ADX driver's 0x408/0x409 per film found missing by hand) the EE's RPC calls to the IOP
+    (SIF command 0x8000000a) counted by client and function on both sides, PCSX2's up to the vsync the port's pass
+    reached; the pairs whose counts differ said (a call the port makes natively, never sent to the IOP)"""
+    import collections
+    pc, po = collections.Counter(), collections.Counter()
+    first = {}
+    with open(events, encoding='utf-8', errors='replace') as fh:
+        for line in fh:
+            if ' dma-out sif1 ' not in line or ' words ' not in line:
+                continue
+            f = int(line.split()[1])
+            if f > upto_vsync:
+                break
+            words = line.split(' words ', 1)[1].split(' cyc ')[0].split()
+            if len(words) >= 13 and int(words[6], 16) == 0x8000000a:
+                k = (int(words[11], 16), int(words[12], 16))
+                pc[k] += 1
+                first.setdefault(k, []).append(f)
+    for line in open(port_log, encoding='utf-8', errors='replace'):
+        if '[bench-iop] sif EE->IOP cid 0x8000000a ' in line:
+            words = line.partition(' words ')[2].split('(iop cycle ')[0].split()
+            if len(words) >= 5:
+                po[(int(words[3], 16), int(words[4], 16))] += 1
+    diff = [k for k in sorted(set(pc) | set(po)) if pc[k] != po[k]]
+    if not diff:
+        return [f'RPC calls: the same counts by client and function on both sides ({sum(pc.values())} to vsync {upto_vsync})']
+    out = [f'RPC calls: {len(diff)} client/function pair(s) counted differently (PCSX2 to vsync {upto_vsync}):']
+    for k in diff[:shown]:
+        out.append(f'  client {k[0]:#x} function {k[1]:#x}: PCSX2 {pc[k]}, the port {po[k]}'
+                   + (f' (PCSX2 at vsyncs {", ".join(map(str, first[k][:6]))})' if k in first else ''))
+    return out
+
+
 def compare_extra_words(words_txt, ref, port, port_extra, extra_words, shown=6):
     """(30/12, A840) the extra words ([anchors] extra) as they changed on both sides, each change at the game's
     counter it came in (PCSX2: words.txt's vsync's counter in frames.txt; the port: its vblank's), compared in order:
@@ -5100,6 +5134,10 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             lines.extend(compare_sif_packets(os.path.join(out, 'pcsx2_events.txt'), log))
         except Exception as e:  # noqa: BLE001
             lines.append(f'SIF packets: not compared ({e})')
+        try:
+            lines.extend(compare_rpc_calls(os.path.join(out, 'pcsx2_events.txt'), log, v))
+        except Exception as e:  # noqa: BLE001
+            lines.append(f'RPC calls: not compared ({e})')
     if sheets:
         # the tracing first: its PCSX2 pass takes the picture of the difference's own vsync, for its sheet
         if difference and not getattr(args, 'no_follow_trace', False) and not getattr(args, '_follow_invalid', False):
