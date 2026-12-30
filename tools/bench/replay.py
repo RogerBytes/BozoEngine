@@ -5967,13 +5967,18 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
     made = 0
     for w, f in pairs:
         a_path = os.path.join(snaps, f'vsync_{w}.png')
+        a_tag = ''
+        if not os.path.isfile(a_path) and os.path.isfile(os.path.join(snaps, f'vsync_{w + 1}.png')):
+            # (30/12, A881: PCSX2's picture of the difference's vsync not written in the tracing's window) the
+            # reference's own picture of the next vsync, said in the sheet's name
+            a_path, a_tag = os.path.join(snaps, f'vsync_{w + 1}.png'), f'_pcsx2_{w + 1}'
         b_path = first_pass.get(w)
         if not (b_path and os.path.isfile(a_path) and os.path.isfile(b_path)):
             continue
         (aw, ah, ar), (_, _, br) = shot_lib.prepare(a_path), shot_lib.prepare(b_path)
         rows = [bytes(x) + bytes(y) for x, y in zip(ar, br)]
         tag = 'difference' if gap_vsync is not None and w == gap_vsync else 'screen'
-        shot_lib.png.write(os.path.join(sheets, f'{made:03d}_{tag}_vsync_{w}_port_{f}.png'), aw * 2, ah, rows)
+        shot_lib.png.write(os.path.join(sheets, f'{made:03d}_{tag}_vsync_{w}{a_tag}_port_{f}.png'), aw * 2, ah, rows)
         made += 1
     lines.append(f'sheets: {made} (PCSX2 left, the port right) in {sheets}; {len(pairs) - len(need)} picture(s) from '
                  f'the follow\'s own pass, {len(need)} from a second pass'
@@ -6200,7 +6205,7 @@ def pcsx2_reference(args, game, lines, window=None):
             # (30/12, A880: the difference's picture never written, PCSX2 closed right after the window) the picture
             # waited for (PCSX2 writes it at a next present, from its own thread), the window let run on meanwhile
             if window.get('snap'):
-                wait_ = time.monotonic() + 15
+                wait_ = time.monotonic() + 3
                 pine.lockstep(False)
                 while not os.path.isfile(window['snap']) and time.monotonic() < wait_ and pcsx2.poll() is None:
                     time.sleep(0.05)
