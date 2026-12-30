@@ -416,6 +416,41 @@ def licences(env, used, dest):
     return packages
 
 
+# Second addresses of the sources: the same files, held to the same sources.lock.
+BUILDROOT = 'https://sources.buildroot.net/'
+MIRRORS = [
+    (r'http://dbus\.freedesktop\.org/releases/dbus/', BUILDROOT + 'dbus/'),
+    (r'https?://ftp\.gnu\.org/(?:pub/)?gnu/', 'https://ftpmirror.gnu.org/'),
+    (r'https://downloads\.sourceforge\.net/project/mpg123/mpg123/[^/]+/', 'https://www.mpg123.de/download/'),
+    (r'https://ffmpeg\.org/releases/', BUILDROOT + 'ffmpeg/'),
+    (r'https://git\.kernel\.org/.*/keyutils\.git/snapshot/', BUILDROOT + 'keyutils/'),
+    (r'https://github\.com/libsndfile/libsndfile/releases/download/[^/]+/', BUILDROOT + 'libsndfile/'),
+    (r'https://github\.com/madler/zlib/releases/download/[^/]+/', 'https://zlib.net/fossils/'),
+    (r'https://www\.freedesktop\.org/software/pulseaudio/releases/', BUILDROOT + 'pulseaudio/'),
+]
+
+
+def fetch_source(url, path, pin):
+    """url's file at path, from it or a second address: the one with the SHA-256 pin. A server can answer 200 with an
+    empty file (git.kernel.org, 2026-12-30), which curl takes for a success. No pin yet: url's own file, not empty."""
+    addresses = [url]
+    if pin:
+        addresses += [re.sub(old, lambda m: new, url) for old, new in MIRRORS if re.match(old, url)]
+    part, tried = path + '.part', []
+    for address in addresses * 2:
+        got = subprocess.run(['curl', '-fsSL', '--retry', '3', '--retry-all-errors', '-o', part, address]).returncode
+        digest = sha256(part) if got == 0 and os.path.isfile(part) else None
+        if digest and (digest == pin if pin else os.path.getsize(part)):
+            os.replace(part, path)
+            return
+        tried.append('  %s: %s' % (address, 'curl stopped with %d' % got if got else 'an empty file' if digest and
+                                   not os.path.getsize(part) else 'SHA-256 %s' % digest))
+        log(tried[-1])
+        if os.path.isfile(part):
+            os.unlink(part)
+    fail('no address gave %s%s\n%s' % (os.path.basename(path), ' (SHA-256 %s)' % pin if pin else '', '\n'.join(tried)))
+
+
 def write_sources(packages, toolset, own_ffmpeg, result):
     """<result>: a tar of the sources of the programs and libraries whose licence asks for them, each checked against
     sources.lock (made here for the addresses it lacks), with conda-forge's recipes and patches and this tool."""
@@ -448,15 +483,10 @@ def write_sources(packages, toolset, own_ffmpeg, result):
             name = m.group(1) + '-' + name
         path = os.path.join(cache, name)
         if not (os.path.isfile(path) and pins.get(u) == sha256(path)):
-            subprocess.run(['curl', '-fsSL', '--retry', '5', '--retry-all-errors', '-o', path + '.part', u], check=True)
-            os.replace(path + '.part', path)
-        digest = sha256(path)
+            fetch_source(u, path, pins.get(u))
         if u not in pins:
             new.append(u)
-            pins[u] = digest
-        elif pins[u] != digest:
-            os.unlink(path)
-            fail('%s is not the file sources.lock names (SHA-256 %s)' % (u, digest))
+            pins[u] = sha256(path)
         files.append((name, path))
     if new:
         log('  added to sources.lock: %s' % ', '.join(new))
