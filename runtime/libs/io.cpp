@@ -215,6 +215,14 @@ namespace bozo::libs
                     timerPending = static_cast<uint32_t>(period);
                 t.lastRead = count;
                 v = count;
+                // (30/12, bench: PS2X_CLOCK_READ_LOG=<n>) a timer's count read, as the EE's clocks are (dispatcher.cpp)
+                static long left = [] { const char *e = std::getenv("PS2X_CLOCK_READ_LOG"); return e && *e ? std::atol(e) : 0L; }();
+                if (left > 0)
+                {
+                    --left;
+                    std::fprintf(stderr, "[bench] clock read T%d value 0x%x cycle %llu mode 0x%x base %llu start 0x%x\n", n, count,
+                                 static_cast<unsigned long long>(cycle), t.mode, static_cast<unsigned long long>(t.base), t.start);
+                }
             }
             else
                 v = reg == 1 ? t.mode : t.comp;

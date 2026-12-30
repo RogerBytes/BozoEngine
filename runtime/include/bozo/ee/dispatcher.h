@@ -318,6 +318,7 @@ namespace bozo::ee
         std::map<uint32_t, KernelCall> kernelCalls_;
         uint64_t cycle_ = 0;
         uint32_t pccr_ = 0;
+        uint32_t clockRead(const R5900Context *ctx, const char *what, uint32_t value) const;
         uint32_t pcr_[2] = {0, 0};
         uint64_t perfSince_ = 0;
         uint32_t epc_ = 0;

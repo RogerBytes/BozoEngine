@@ -543,14 +543,27 @@ namespace bozo::ee
         const uint64_t running = pccr_ & kPccrCountEnable ? now(ctx) - perfSince_ : 0;
         return pcr_[counter] + static_cast<uint32_t>(running);
     }
+    // (30/12, bench: PS2X_CLOCK_READ_LOG=<n>) the first n reads of the EE's clocks (COP0 Count, the performance
+    // counters) logged with their pc and the EE cycle: the game's seed made from them set beside PCSX2's (its trace)
+    uint32_t Dispatcher::clockRead(const R5900Context *ctx, const char *what, uint32_t value) const
+    {
+        static long left = [] { const char *e = std::getenv("PS2X_CLOCK_READ_LOG"); return e && *e ? std::atol(e) : 0L; }();
+        if (left > 0)
+        {
+            --left;
+            std::fprintf(stderr, "[bench] clock read %s pc 0x%x value 0x%x cycle %llu pccr 0x%x\n", what, ctx->pc, value,
+                         static_cast<unsigned long long>(now(ctx)), pccr_);
+        }
+        return value;
+    }
     uint32_t Dispatcher::cop0Read(R5900Context *ctx, Runtime *, uint32_t reg)
     {
         switch (reg)
         {
-        case 9: return static_cast<uint32_t>(now(ctx) + clockOffset_);
+        case 9: return clockRead(ctx, "Count", static_cast<uint32_t>(now(ctx) + clockOffset_));
         case kCop0Pccr: return pccr_;
-        case kCop0Pcr0: return perfCounter(ctx, 0);
-        case kCop0Pcr1: return perfCounter(ctx, 1);
+        case kCop0Pcr0: return clockRead(ctx, "PCR0", perfCounter(ctx, 0));
+        case kCop0Pcr1: return clockRead(ctx, "PCR1", perfCounter(ctx, 1));
         case kCop0Epc: return epc_;
         case kCop0ErrorEpc: return errorEpc_;
         default: break;
