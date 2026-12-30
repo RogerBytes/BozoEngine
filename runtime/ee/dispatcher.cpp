@@ -540,7 +540,14 @@ namespace bozo::ee
     }
     uint32_t Dispatcher::perfCounter(const R5900Context *ctx, int counter) const
     {
-        const uint64_t running = pccr_ & kPccrCountEnable ? now(ctx) - perfSince_ : 0;
+        // (30/12, A920: PCR1 counted with its event 16, "counter disabled", PCSX2's stayed 0: the game's seed adds both)
+        // each counter counts only while its event is one that runs with the clock (the reference counts EVENT 1-3
+        // and 12-15 as cycles, the others not at all) and one of its mode bits (EXL, K, S, U) is set
+        const uint32_t shift = counter == 0 ? 0u : 10u;
+        const uint32_t event = (pccr_ >> (5u + shift)) & 0x1Fu;
+        const bool counted = (event >= 1u && event <= 3u) || (event >= 12u && event <= 15u);
+        const bool modes = ((pccr_ >> (1u + shift)) & 0xFu) != 0u;
+        const uint64_t running = (pccr_ & kPccrCountEnable) && counted && modes ? now(ctx) - perfSince_ : 0;
         return pcr_[counter] + static_cast<uint32_t>(running);
     }
     // (30/12, bench: PS2X_CLOCK_READ_LOG=<n>) the first n reads of the EE's clocks (COP0 Count, the performance

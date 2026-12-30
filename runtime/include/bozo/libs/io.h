@@ -32,6 +32,7 @@ namespace bozo::libs
             uint64_t base = 0;      // the EE cycle the count was last written
             uint32_t start = 0;     // the count written then
             uint32_t lastRead = ~0u; // the last value read (a poll that reads it again charges a period)
+            bool countWritten = false; // the count written by the game (T3's boot count no longer applies)
         };
         std::array<Timer, 4> timers{Timer{}, Timer{}, Timer{}, Timer{0x83u}};
         // TMB's frame boundary (a port override) restarts the count inside it; while that override is answered from a

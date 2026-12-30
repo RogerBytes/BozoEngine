@@ -210,16 +210,30 @@ namespace bozo::libs
                 // Tn_COUNT: the count written last plus the periods since; reading the same count again (a poll loop)
                 // charges a period at the next checkpoint (calllog.md section 2).
                 const uint64_t period = timerPeriod(l, t.mode);
-                const uint32_t count = static_cast<uint32_t>((t.start + (cycle - t.base) / period) & 0xFFFFu);
+                // (30/12, bench: PS2X_BOOT_T3=<count>) T3 as the console's kernel left it when the game started: it
+                // counts horizontal blanks from the BIOS's start, long before the game (A920: the game's seed reads it
+                // at its boot, 0x8efd in PCSX2); the port's EE starts at the game, so its count from there, measured on
+                // PCSX2 by the bench (boot_clock.txt), until the game writes the count itself
+                static const uint32_t bootT3 = [] {
+                    const char *e = std::getenv("PS2X_BOOT_T3");
+                    return e && *e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) & 0xFFFFu : 0u;
+                }();
+                const uint32_t start = (n == 3 && !t.countWritten) ? bootT3 : t.start;
+                const uint32_t count = static_cast<uint32_t>((start + (cycle - t.base) / period) & 0xFFFFu);
                 if (count == t.lastRead)
                     timerPending = static_cast<uint32_t>(period);
                 t.lastRead = count;
                 v = count;
                 // (30/12, bench: PS2X_CLOCK_READ_LOG=<n>) a timer's count read, as the EE's clocks are (dispatcher.cpp)
-                static long left = [] { const char *e = std::getenv("PS2X_CLOCK_READ_LOG"); return e && *e ? std::atol(e) : 0L; }();
-                if (left > 0)
+                static long budget[4] = {-1, -1, -1, -1}; // each timer's own n reads (T0's polls do not use up T3's)
+                if (budget[n] < 0)
                 {
-                    --left;
+                    const char *e = std::getenv("PS2X_CLOCK_READ_LOG");
+                    budget[n] = e && *e ? std::atol(e) : 0L;
+                }
+                if (budget[n] > 0)
+                {
+                    --budget[n];
                     std::fprintf(stderr, "[bench] clock read T%d value 0x%x cycle %llu mode 0x%x base %llu start 0x%x\n", n, count,
                                  static_cast<unsigned long long>(cycle), t.mode, static_cast<unsigned long long>(t.base), t.start);
                 }
@@ -285,6 +299,7 @@ namespace bozo::libs
             {
                 t.start = v & 0xFFFFu;
                 t.base = cycle;
+                t.countWritten = true;
                 // A restart keeps the last read, the port's (TMB's frame end: match1p #34736003) and the game's alike:
                 // the next read of the same count is a poll (stage-level0 #13062314: the game read 0, wrote 0, read 0
                 // again).

@@ -1427,6 +1427,13 @@ def iop_timing_env(args, game, lines):
             k, _, v = line.strip().partition('=')
             if k == 'PS2X_BOOT_VBLANK_PHASE' and v.isdigit():
                 values[k] = v
+    # (30/12, A920) T3's count at the game's start, measured by compare_seeds on the last run (rule 1)
+    clock_path = os.path.join(game['runs'], 'boot_clock.txt')
+    if os.path.isfile(clock_path):
+        for line in open(clock_path, encoding='utf-8'):
+            k, _, v = line.strip().partition('=')
+            if k == 'PS2X_BOOT_T3' and v:
+                values[k] = v
     given = [k for k in values if not any(e.startswith(k + '=') for e in env)]
     args.port_env = env + [f'{k}={values[k]}' for k in given]
     lines.append('the IOP\'s timing (measured, ' + path + '): ' + (', '.join(f'{k}={values[k]}' for k in sorted(values))
@@ -5736,6 +5743,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         # (30/12) the port's seed at its boot (state.txt's seed lines: the seeding function's first argument)
         for _, _, fn_, _ in load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')):
             command += ['--env', f'PS2X_SEED_LOG={fn_:x}']
+            command += ['--env', 'PS2X_CLOCK_READ_LOG=64']  # (30/12) the clocks the seed reads (compare_seeds)
         if at_:
             command += ['--env', f'PS2X_CAPTURE_AT_WORD={frame_word:x}:' + ','.join(f'{c:x}' for c in at_),
                         '--env', 'PS2X_CAPTURE_AT_DIR=Z:' + os.path.abspath(shots_dir).replace('/', '\\')]
@@ -6361,11 +6369,58 @@ def compare_seeds(game, out, port_log):
             # the seed's instruction (andi rt, rs, imm): its result as the next instruction sees it
             pc_v = rs & (code & 0xFFFF) if (code >> 26) == 0x0C else rs
             cyc = int(m.group(5))
+    # (30/12, A920) T3's count as each side read it there: PCSX2's from its trace (a load from T3_COUNT, 0x10001800, the
+    # value in the next traced line naming its register), the port's from its clock log; the boot's T3 count for the
+    # port's next run kept in runs/<game>/boot_clock.txt (PS2X_BOOT_T3), measured, never set by hand
+    out_extra = []
+    try:
+        trace = [l.split() for l in open(path, errors='replace')] if os.path.isfile(path) else []
+        pc_t3 = None
+        for i, t in enumerate(trace):
+            code = int(t[5], 16)
+            if (code >> 26) == 0x23 and ((int(t[7][-8:], 16) + ((code & 0xFFFF) ^ 0x8000) - 0x8000) & 0x1FFFFFFF) == 0x10001800:
+                reg = (code >> 16) & 31
+                for u in trace[i + 1:]:
+                    c2 = int(u[5], 16)
+                    if ((c2 >> 21) & 31) == reg:
+                        pc_t3 = int(u[7][-8:], 16)
+                        break
+                    if ((c2 >> 16) & 31) == reg:
+                        pc_t3 = int(u[9][-8:], 16)
+                        break
+                break
+        port_t3 = None
+        seed_cycle = None
+        for l in open(port_log, errors='replace'):
+            m = re.match(r'\[bench\] clock read PCR0 pc 0x([0-9a-f]+) value \S+ cycle (\d+)', l)
+            if m and int(m.group(1), 16) == ins_ - 0x28:
+                seed_cycle = int(m.group(2))
+            m = re.match(r'\[bench\] clock read T3 value 0x([0-9a-f]+) cycle (\d+)', l)
+            if m and seed_cycle is not None and int(m.group(2)) >= seed_cycle:
+                port_t3 = int(m.group(1), 16)
+                break
+        if pc_t3 is not None and port_t3 is not None:
+            boot_path = os.path.join(game['runs'], 'boot_clock.txt')
+            old_ = 0
+            if os.path.isfile(boot_path):
+                for l in open(boot_path):
+                    if l.startswith('PS2X_BOOT_T3='):
+                        old_ = int(l.split('=', 1)[1], 0)
+            new_ = (old_ + pc_t3 - port_t3) & 0xFFFF
+            with open(boot_path, 'w') as fh:
+                fh.write(f'# measured by replay.py (compare_seeds): T3 at the seed PCSX2 0x{pc_t3:x}, the port 0x{port_t3:x} '
+                         f'with PS2X_BOOT_T3=0x{old_:x}\nPS2X_BOOT_T3=0x{new_:x}\n')
+            out_extra.append(f'  SEED T3: PCSX2 0x{pc_t3:x}, the port 0x{port_t3:x} (boot count 0x{old_:x}); the port\'s next '
+                             f'boot count 0x{new_:x} ({boot_path})')
+        else:
+            out_extra.append(f'  SEED T3: not measured (PCSX2 {pc_t3}, the port {port_t3})')
+    except Exception as e_:  # noqa: BLE001
+        out_extra.append(f'  SEED T3: not measured ({e_})')
     line = (f'SEED ({what_ or "seed"}): PCSX2 ' + (f'0x{pc_v:x} (its EE cycle {cyc})' if pc_v is not None else 'not traced')
             + ', the port ' + (f'0x{port_v:x}' if port_v is not None else 'not logged'))
     if pc_v is not None and port_v is not None:
         line = ('SEED APART: ' if pc_v != port_v else 'SEED the same: ') + line[line.index(': ') + 2:]
-    return [line]
+    return [line] + out_extra
 
 def compare_random_states(game, out, dumps, found):
     """(30/12, A916: Quick Play's opponent another one, its file read at vsync 19186 another; found by hand in the disc
