@@ -6354,7 +6354,7 @@ def compare_random_states(game, out, dumps, found):
             xa, xb = a[ia:ia + size], q[ib:ib + size]
             if xa != xb:
                 k = next(i for i in range(0, min(len(xa), len(xb)), 4) if xa[i:i + 4] != xb[i:i + 4])
-                apart.append(f'{name} (+0x{k:x}: PCSX2 {xa[k:k + 4][::-1].hex()}, the port {xb[k:k + 4][::-1].hex()})')
+                apart.append(f'{name} (+0x{k:x}: PCSX2 {xa[k:k + 8][::-1].hex()}, the port {xb[k:k + 8][::-1].hex()})')
         if apart and first is None:
             first = (n, apart)
         elif not apart and first is None:
