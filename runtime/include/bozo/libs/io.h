@@ -18,6 +18,7 @@ namespace bozo::libs
                (a >= 0x12000000u && a < 0x12002000u);   // GS privileged registers
     }
     class Libraries;
+    class Guest;
 
     struct IoState
     {
@@ -93,4 +94,7 @@ namespace bozo::libs
     uint64_t ioLoad(Libraries &l, uint32_t address, uint32_t size, uint32_t &timerPending, uint64_t cycle);
     // A store: the register's new state and what it starts (a transfer's completion: D_STAT, the DMAC interrupt).
     void ioStore(Libraries &l, uint32_t address, uint32_t size, uint64_t value, uint64_t cycle);
+    // (30/12, bench: PS2X_BENCH_IPU=1) a quadword at the IPU's FIFOs (0x10007000 out, 0x10007010 in): true when the
+    // bench's IPU took it
+    bool benchIpuFifo(Libraries &l, Guest &g, uint32_t address, bool store, uint64_t value[2]);
 }

@@ -181,6 +181,19 @@ namespace bozo::libs
         return false;
     }
 
+    bool benchIpuFifo(Libraries &l, Guest &g, uint32_t address, bool store, uint64_t value[2])
+    {
+        const uint32_t a = address & 0x1FFFFFF0u;
+        if (!bench_ipu::enabled() || (a != 0x10007000u && a != 0x10007010u) || !benchIpu(l, 0x10002000u))
+            return false;
+        const uint64_t now = l.now(g) + l.dispatcher()->clockOffset();
+        if (store)
+            bench_ipu::fifoWrite(a, value, now);
+        else
+            bench_ipu::fifoRead(a, value, now);
+        return true;
+    }
+
     uint64_t ioLoad(Libraries &l, uint32_t address, uint32_t size, uint32_t &timerPending, uint64_t cycle)
     {
         IoState &io = l.io;

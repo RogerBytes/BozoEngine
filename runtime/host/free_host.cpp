@@ -768,6 +768,12 @@ namespace bozo::host
             value[1] = 0;
             return;
         }
+        if (size == 16)
+        {
+            libs::Guest g(d_->runtime(), ctx);
+            if (libs::benchIpuFifo(libs_, g, address, false, value))
+                return;
+        }
         ++stats_.ioAccesses;
         if (opt_.profileIo) ++stats_.ioSites[{ctx->pc, address}][0];
         watchdog(ctx);
@@ -796,6 +802,13 @@ namespace bozo::host
         }
         if (benchIop_ && benchIop_->ioWrite(address, value[0]))
             return;
+        if (size == 16)
+        {
+            uint64_t q[2] = {value[0], value[1]};
+            libs::Guest g(d_->runtime(), ctx);
+            if (libs::benchIpuFifo(libs_, g, address, true, q))
+                return;
+        }
         ++stats_.ioAccesses;
         if (opt_.profileIo) ++stats_.ioSites[{ctx->pc, address}][1];
         if (!libs::ioKnown(address, size, true))
