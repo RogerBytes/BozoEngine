@@ -153,8 +153,9 @@ namespace bozo::host
         // The game's thread: everything that makes the run depend on the host's clock or devices is switched off, while a
         // session is live: the host-clock timers, the sound engine's real-time clock, the EE clock's catch-up to the host's
         // time, the stall sound, the deterministic mode of the frame steps (determinism.h), the memory cards kept in
-        // memory only. Off again at the session's end (the cards stay in memory).
-        void setLockstep(bool on);
+        // memory only. Off again at the session's end: the player's own cards come back (McState::makeReal; `played`: the
+        // game ran in the session, on its cards).
+        void setLockstep(bool on, bool played = true);
         bool lockstep() const { return lockstep_.load(std::memory_order_relaxed); }
         // At the safe point only: the whole state as a save would write it (throws state::Error), the game frames ended,
         // and why it cannot be saved now (empty: it can).
@@ -288,6 +289,7 @@ namespace bozo::host
         {
             bool determinism = false, soundClock = false, cdClock = false;
             std::function<int64_t()> timerClock;
+            std::string cardFolder; // the player's own cards, virtual during the session
         } savedModes_;
         std::string unsaveable();
         void serializeAll(state::Archive &a);

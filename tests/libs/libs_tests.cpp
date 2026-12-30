@@ -463,6 +463,56 @@ void cardDirectoryPages()
     eq("exact lookup exhausted", query("SAVE/z.bin", 1, 1), -4);
     eq("missing directory", query("SAV/*", 0, 1), -4);
 }
+// An online session's virtual cards, then the player's own again: what is saved afterwards reaches the disk, and nothing of the
+// session does.
+static void cardsAfterSession()
+{
+    const auto root = std::filesystem::temp_directory_path() /
+                      ("bozo-mc-session-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto onDisk = [&](const char *name) { return std::filesystem::exists(root / "mc0" / name); };
+    {
+        Machine m;
+        m.libs.mc.hostDirectory = root.string();
+        const auto open = [&](const char *name) {
+            m.string(0x110000, name);
+            m.call("sceMcOpen", {0, 0, 0x110000, 0x203});
+            return uint32_t(m.result());
+        };
+        const auto write = [&](uint32_t fd, const char *text) {
+            m.string(0x111000, text);
+            m.call("sceMcWrite", {fd, 0x111000, uint32_t(std::strlen(text))});
+            return m.result();
+        };
+        const uint32_t own = open("own");
+        write(own, "mine");
+        // A session that ended before the game ran in it: the game's open file goes on.
+        m.libs.mc.makeVirtual(m.libs.mc.date);
+        m.libs.mc.makeReal(root.string(), m.libs.mc.date, false);
+        eq("a file open across a session that did not begin", write(own, "+"), 1);
+        eq("its bytes on the host", std::filesystem::file_size(root / "mc0" / "own"), 5);
+        m.call("sceMcClose", {own});
+        m.result();
+        m.call("sceMcGetInfo", {0, 0, 0, 0, 0});
+        m.result();
+
+        m.libs.mc.makeVirtual(m.libs.mc.date);
+        const uint32_t session = open("session"), over = open("own");
+        eq("a session's save", write(session, "abc"), 3);
+        eq("over the player's file", write(over, "XXXX"), 4);
+        eq("not on the host", onDisk("session"), 0);
+        m.libs.mc.makeReal(root.string(), m.libs.mc.date, true);
+        eq("a save the session cut does not go on in the player's file", write(over, "YYYY"), -4);
+        std::ifstream in(root / "mc0" / "own", std::ios::binary);
+        eq("the player's file as it was", std::string(std::istreambuf_iterator<char>(in), {}) == "mine+", 1);
+        eq("the session's save is not on the player's card", onDisk("session") || m.libs.mc.cards[0].exists("session"), 0);
+        m.call("sceMcGetInfo", {0, 0, 0, 0, 0});
+        eq("the card changed", m.result(), -1);
+        eq("a save after the session", write(open("after"), "z"), 1);
+        eq("is on the host", onDisk("after"), 1);
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+}
 void nativeCardFlushPersistence() {
     const auto root=std::filesystem::temp_directory_path()/
         ("bozo-mc-flush-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -1344,6 +1394,7 @@ int main()
     nativeDualLayerIso();
     nativeCardDirectories();
     cardDirectoryPages();
+    cardsAfterSession();
     liveScriptInput();
     recordInput();
     scriptSticks();

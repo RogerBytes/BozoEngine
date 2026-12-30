@@ -1162,7 +1162,7 @@ namespace bozo::host
 
     // ---- Lockstep netplay ----
 
-    void FreeHost::setLockstep(bool on)
+    void FreeHost::setLockstep(bool on, bool played)
     {
         if (on == lockstep_.load(std::memory_order_relaxed))
             return;
@@ -1176,6 +1176,7 @@ namespace bozo::host
             libs_.snd.realTimeClock = false;
             libs_.cd.hostClock = false;
             libs_.timers.hostClock = nullptr;
+            savedModes_.cardFolder = libs_.mc.hostDirectory;
             libs_.mc.makeVirtual(libs_.mc.date);
             soundDue_.store(false, std::memory_order_relaxed);
             lockstep_.store(true, std::memory_order_relaxed);
@@ -1187,6 +1188,7 @@ namespace bozo::host
             libs_.snd.realTimeClock = savedModes_.soundClock;
             libs_.cd.hostClock = savedModes_.cdClock;
             libs_.timers.hostClock = savedModes_.timerClock;
+            libs_.mc.makeReal(savedModes_.cardFolder, libs_.mc.date, played);
             lastHostClockNs_ = 0;
         }
     }

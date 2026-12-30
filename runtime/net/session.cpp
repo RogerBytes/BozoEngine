@@ -665,7 +665,9 @@ namespace bozo::net
                 if (!(o.players & (1u << localSlot_)) || !receiver_.begin(o))
                     return;
                 incoming_ = true;
-                takeReady_ = false;
+                // The same state offered again (another player joined meanwhile) is kept: already whole, no chunk comes.
+                takeReady_ = receiver_.verify();
+                takeCorrupt_ = false;
                 incomingEpoch_ = h.epoch;
                 incomingPlayers_ = o.players;
                 incomingNames_ = o.names;
@@ -704,8 +706,11 @@ namespace bozo::net
                     takeReady_ = true;
                     cv_.notify_all();
                 }
-                else
-                    receiver_.cancel(), receiver_.begin(receiver_.offer()); // corrupt: start the transfer over
+                else if (!receiver_.restart()) // corrupt: every chunk again, a few times
+                {
+                    takeCorrupt_ = true;
+                    cv_.notify_all();
+                }
             }
             return;
         }
@@ -1115,8 +1120,9 @@ namespace bozo::net
         OfferBody offer;
         {
             std::unique_lock lock(m_);
-            cv_.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] { return takeReady_ || state_ == SessionState::Ended; });
-            if (!takeReady_ || state_ == SessionState::Ended)
+            cv_.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] { return takeReady_ || takeCorrupt_ || state_ == SessionState::Ended; });
+            failed = takeCorrupt_ && state_ != SessionState::Ended;
+            if (failed || !takeReady_ || state_ == SessionState::Ended)
                 return false;
             packed = receiver_.packed();
             offer = receiver_.offer();
@@ -1151,7 +1157,7 @@ namespace bozo::net
             text_ = "The host's state did not load: " + why;
         }
         incoming_ = false;
-        takeReady_ = false;
+        takeReady_ = takeCorrupt_ = false;
         receiver_.cancel();
     }
 }

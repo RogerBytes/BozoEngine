@@ -164,6 +164,7 @@ namespace bozo::net
         std::unique_ptr<NetInput> netInput_;
         libs::PadInput *previousInput_ = nullptr;
         bool entered_ = false, isHost_ = false;
+        bool played_ = false; // an epoch began since enter(): the cards are the session's
         uint32_t nextLocal_ = 0;
         uint32_t interval_ = 60;
         int64_t hashDue_ = -1;
@@ -194,6 +195,7 @@ namespace bozo::net
         uint8_t holdPlayers = 0;
         unsigned loss = 0, reorder = 0;
         uint64_t corruptAt = 0;
+        std::string problem; // the first option whose value is not a number it takes: start() refuses with it
         bool consume(const std::string &arg, const std::function<std::string()> &value);
         // Starts what was asked (after the Lockstep exists, before the game runs). True when none was asked.
         bool start(Lockstep &lockstep, std::string &error) const;

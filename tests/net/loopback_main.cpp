@@ -23,7 +23,8 @@ int main(int argc, char **argv)
     opt.quiet = true;
     opt.sound = false;
     opt.gameTag = "NETGUEST";
-    std::string dumpRam, portVersion = "loopback-1";
+    std::string dumpRam, portVersion = "loopback-1", saveAfter;
+    uint64_t busyFrom = ~0ull; // no state can be taken or loaded from this frame on
     bozo::net::CommandLine net;
     bool joinAgain = false;
     uint32_t busyMs = 0;   // no state can be taken or loaded for this long (a movie)
@@ -46,6 +47,12 @@ int main(int argc, char **argv)
             joinAgain = true;
         else if (a == "--busy-ms")
             busyMs = static_cast<uint32_t>(std::stoul(value()));
+        else if (a == "--busy-from")
+            busyFrom = std::stoull(value());
+        else if (a == "--card-dir")
+            opt.cardDir = value();
+        else if (a == "--save-after") // a file saved on the first card once the session is over
+            saveAfter = value();
         else if (a == "--safe-late")
             safeLate = true;
         else if (net.consume(a, value))
@@ -70,14 +77,20 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "setUp: %s\n", error.c_str());
         return 2;
     }
-    if (busyMs || safeLate)
+    if (busyMs || safeLate || busyFrom != ~0ull)
     {
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(busyMs);
         host.stateSections()->add({"busy", [](bozo::state::Archive &) {},
-                                   [&host, until, safeLate, frame = ~0ull, asked = 0u]() mutable -> std::string {
+                                   [&host, until, safeLate, busyFrom, frame = ~0ull, asked = 0u]() mutable -> std::string {
                                        if (std::chrono::steady_clock::now() < until)
                                        {
                                            std::this_thread::sleep_for(std::chrono::milliseconds(50)); // few frames meanwhile
+                                           return "busy";
+                                       }
+                                       if (host.framesEnded() >= busyFrom)
+                                       {
+                                           if (host.lockstep())
+                                               std::fprintf(stderr, "busy in lockstep\n");
                                            return "busy";
                                        }
                                        if (frame != host.framesEnded())
@@ -89,6 +102,7 @@ int main(int argc, char **argv)
     options.gameTag = opt.gameTag;
     options.portVersion = portVersion;
     options.hold = net.hold;
+    options.cardFolder = opt.cardDir;
     options.holdPlayers = net.holdPlayers;
     bozo::net::Lockstep lockstep(host, options);
     if (!net.start(lockstep, error))
@@ -113,6 +127,14 @@ int main(int argc, char **argv)
     if (again.joinable())
         again.join();
     lockstep.finish();
+    if (!saveAfter.empty())
+    {
+        bozo::libs::McState &mc = host.libraries().mc;
+        if (!mc.formatted) // the program has no card call: what its first one would do
+            mc.makeReal(mc.hostDirectory, mc.date, false);
+        mc.cards[0].create(saveAfter, false, mc.date).data = {1, 2, 3};
+        mc.cards[0].changed(saveAfter);
+    }
     uint32_t hash = 0, counter = 0;
     std::memcpy(&hash, d.runtime().memory.ram() + 0x181000, 4);
     std::memcpy(&counter, d.runtime().memory.ram() + 0x181004, 4);

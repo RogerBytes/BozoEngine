@@ -109,7 +109,8 @@ namespace bozo::net::lz
             const size_t literals = length(token >> 4, ok);
             if (!ok || literals > packedSize - in || literals > outSize - o)
                 return false;
-            std::memcpy(out + o, packed + in, literals);
+            if (literals) // (an empty output has no address to give memcpy)
+                std::memcpy(out + o, packed + in, literals);
             in += literals;
             o += literals;
             if (in == packedSize) // the last sequence has no match

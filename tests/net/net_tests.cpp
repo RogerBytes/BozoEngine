@@ -338,6 +338,38 @@ namespace
             bad.onChunk(i, copy.data(), copy.size());
         }
         check(bad.complete() && !bad.verify(), "a flipped byte fails the checksum");
+        // It then asks for everything again, and the sender, which had it all acknowledged, sends it again.
+        const auto deliver = [](StateSender &from, StateReceiver &to, uint64_t at, bool corrupt) {
+            for (int round = 0; round < 200 && !to.complete(); ++round, at += 50)
+            {
+                std::vector<uint32_t> due;
+                from.due(at, 40, 0, due);
+                for (uint32_t i : due)
+                {
+                    size_t n = 0;
+                    const uint8_t *p = from.chunk(i, n);
+                    std::vector<uint8_t> copy(p, p + n);
+                    copy[0] ^= corrupt && i == 0;
+                    to.onChunk(i, copy.data(), n);
+                }
+                from.onAck(to.ack());
+            }
+            return to.complete();
+        };
+        StateSender again;
+        StateReceiver retry;
+        again.begin(packed, raw.size(), 4242);
+        retry.begin(again.offer());
+        check(deliver(again, retry, 1000, true) && !retry.verify() && again.done(), "a corrupt state, all acknowledged");
+        const AckBody stale = retry.ack();
+        check(retry.restart() && !retry.complete(), "the receiver starts over");
+        again.onAck(retry.ack());
+        again.onAck(stale);
+        check(!again.done() && again.acknowledged() == 0, "so does the sender, whatever comes late from before");
+        check(deliver(again, retry, 100000, false) && retry.verify(), "and the state is whole");
+        for (int i = 1; i < StateReceiver::kMaxRestarts; ++i)
+            check(retry.restart(), "a few times");
+        check(!retry.restart(), "but not for ever");
         OfferBody absurd = tx.offer();
         absurd.chunks = 0xFFFFFFF0u;
         check(!StateReceiver::sane(absurd), "an absurd offer is refused before anything is allocated");
@@ -640,6 +672,120 @@ namespace
         check(d == Session::Delivery::Restart, "a guest leaving during a transfer restarts it");
         check(h.give(301, state, {0}), "and the one left takes the new state");
         check(h.host.players() == 0x3 && playTogether({&h.host, &h.guests[0]}, 301, 60), "two play on");
+    }
+
+    // A guest that has the whole state but has not loaded it yet (it waits for a safe moment) when another player joins: the
+    // same state is offered again, and it can still take it.
+    void joinWhileAStateWaits()
+    {
+        const std::vector<uint8_t> state(20000, 8);
+        Session host;
+        std::array<Session, 2> guests;
+        std::string error;
+        SessionConfig hc = hostConfig();
+        hc.maxPlayers = 4;
+        check(host.start(hc, error) && guests[0].start(guestConfig(host.status().port), error), "late join: started");
+        check(until([&] { return host.needsState() && guests[0].status().state == SessionState::Accepted; }, 5000), "late join: one guest");
+        std::vector<uint8_t> got;
+        uint32_t at = 0;
+        const auto take = [&](Session &g) {
+            bool failed = false;
+            got.clear();
+            for (int i = 0; i < 60 && !g.takeState(got, at, 50, failed) && !failed; ++i)
+            {
+            }
+            return got == state;
+        };
+        check(host.offerState(state, 70) && take(guests[0]), "late join: the first guest has the state");
+        check(guests[1].start(guestConfig(host.status().port), error), "late join: a second guest");
+        std::string why;
+        Session::Delivery d = Session::Delivery::Pending;
+        for (int i = 0; i < 100 && (d = host.delivery(why, 50)) == Session::Delivery::Pending; ++i)
+        {
+        }
+        check(d == Session::Delivery::Restart && host.offerState(state, 70), "late join: the state is offered again");
+        check(take(guests[1]), "late join: the second guest has it"); // (the new offer reached the first one too by then)
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        check(take(guests[0]), "late join: the first guest still has it");
+        for (Session &g : guests)
+        {
+            g.stateLoaded(true, "");
+            g.beginEpoch(70);
+        }
+        for (int i = 0; i < 100 && (d = host.delivery(why, 50)) == Session::Delivery::Pending; ++i)
+        {
+        }
+        check(d == Session::Delivery::Done, "late join: delivered to both");
+    }
+
+    // A host that is not ours: it gives slots that do not exist, then a state whose bytes are not its checksum's.
+    void badHost()
+    {
+        UdpSocket host;
+        std::string error;
+        check(host.open(0, true, error), "bad host: a socket");
+        Session guest;
+        check(guest.start(guestConfig(host.port()), error), "bad host: the guest starts");
+        Endpoint from;
+        std::array<uint8_t, 2048> buffer{};
+        // The next datagram of `type` (nothing decoded past its header), within 3 s.
+        const auto next = [&](Type type, Header &h, Reader &r) {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            while (std::chrono::steady_clock::now() < end)
+            {
+                const int n = host.receive(from, buffer.data(), buffer.size(), 50);
+                if (n > 0 && decodeHeader(buffer.data(), static_cast<size_t>(n), h, r) && h.type == type)
+                    return true;
+            }
+            return false;
+        };
+        const auto send = [&](const std::vector<uint8_t> &d) { host.send(from, d.data(), d.size()); };
+        Header h;
+        Reader r(nullptr, 0);
+        check(next(Type::Hello, h, r), "bad host: the guest asks");
+        const Header accept{Type::Accept, 77, 0};
+        AcceptBody a;
+        a.build = build();
+        a.delay = 3;
+        a.hashInterval = 8;
+        a.peers = 2;
+        for (const auto &[hostSlot, guestSlot] : {std::pair<int, int>{0, 32}, {200, 1}, {1, 1}})
+        {
+            a.hostSlot = static_cast<uint8_t>(hostSlot), a.guestSlot = static_cast<uint8_t>(guestSlot);
+            send(encode(accept, a));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        check(guest.status().state == SessionState::Connecting, "slots that do not exist are not taken");
+        a.hostSlot = 0, a.guestSlot = 1;
+        send(encode(accept, a));
+        check(until([&] { return guest.status().state == SessionState::Accepted; }, 3000), "good ones are");
+
+        const std::vector<uint8_t> raw(100, 3);
+        StateSender sender;
+        sender.begin(lz::compress(raw.data(), raw.size()), raw.size(), 40);
+        sender.setPlayers(0x3);
+        check(sender.offer().chunks == 1, "bad host: a state of one chunk");
+        send(encode(Header{Type::StateOffer, 77, 1}, sender.offer()));
+        size_t size = 0;
+        const uint8_t *chunk = sender.chunk(0, size);
+        std::vector<uint8_t> bad(chunk, chunk + size);
+        bad[0] ^= 1;
+        bool failed = false;
+        std::vector<uint8_t> got;
+        uint32_t at = 0;
+        for (int attempt = 1; attempt <= StateReceiver::kMaxRestarts + 1; ++attempt)
+        {
+            send(encodeChunk(Header{Type::StateChunk, 77, 1}, 0, bad.data(), bad.size()));
+            if (attempt > StateReceiver::kMaxRestarts)
+                break;
+            AckBody ack;
+            check(until([&] { return next(Type::StateAck, h, r) && decode(r, ack) && ack.attempt == attempt; }, 3000) && ack.base == 0,
+                  "a corrupt state is asked for again");
+        }
+        for (int i = 0; i < 40 && !failed; ++i)
+            if (guest.takeState(got, at, 50, failed))
+                break;
+        check(failed, "and given up when it never comes right");
     }
 
     // A machine may wait for its safe moment (a movie, a long load) far longer than the time a silent peer is given up
@@ -995,6 +1141,8 @@ int main()
         group(4, 0, 0, "four players on a clean link");
         group(4, 20, 10, "four players losing 20% and reordering 10%");
         groupJoinsAndRefusals();
+        joinWhileAStateWaits();
+        badHost();
         stall();
         hashes();
         bigState();

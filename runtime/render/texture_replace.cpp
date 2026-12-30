@@ -14,8 +14,9 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
-#include <deque>
 #include <cstring>
+#include <deque>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -165,6 +166,13 @@ namespace bozo::render
             }
             height = word(12);
             width = word(16);
+            if (width > kUpscaleMaxSide || height > kUpscaleMaxSide) // before anything is allocated for it
+            {
+                char text[80];
+                std::snprintf(text, sizeof(text), "%ux%u (at most %u each way)", width, height, kUpscaleMaxSide);
+                why = text;
+                return false;
+            }
             const uint32_t count = std::max(1u, word(28));
             uint32_t chain = 1;
             for (uint32_t side = std::max(width, height); side > 1u; side >>= 1)
@@ -383,7 +391,15 @@ namespace bozo::render
                 lock.unlock();
                 const auto start = std::chrono::steady_clock::now();
                 std::string why;
-                std::shared_ptr<const Texture> copy = load(job, why);
+                std::shared_ptr<const Texture> copy;
+                try
+                {
+                    copy = load(job, why);
+                }
+                catch (const std::exception &e) // one file (no memory for it) must not end the game
+                {
+                    why = e.what();
+                }
                 const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
                 lock.lock();
                 --busy;

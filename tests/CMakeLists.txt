@@ -583,6 +583,15 @@ if(MINGW)
   target_link_options(bozo-instruction-patch-tests PRIVATE -static)
 endif()
 add_test(NAME guarded_instruction_adaptations COMMAND bozo-instruction-patch-tests)
+
+# ELF files whose program headers lie: refused, never read or written outside the image.
+add_executable(bozo-elf-tests instr/elf_tests.cpp)
+target_link_libraries(bozo-elf-tests PRIVATE bozo_recomp_lib)
+if(MINGW)
+  target_link_options(bozo-elf-tests PRIVATE -static)
+endif()
+add_test(NAME elf_segments COMMAND bozo-elf-tests)
+
 add_executable(bozo-library-binding-tests native/library_binding_tests.cpp)
 target_link_libraries(bozo-library-binding-tests PRIVATE bozo_libs)
 if(MINGW)

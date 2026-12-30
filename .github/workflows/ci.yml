@@ -30,3 +30,32 @@ jobs:
           cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOZO_PS1=ON
           cmake --build build/ci -j 2
           ctest --test-dir build/ci --output-on-failure
+  # The window, settings and presentation code (BOZO_APP), which the jobs above leave out.
+  app:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: What SDL3 is made with
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev
+      - name: Build and test
+        run: |
+          cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOZO_APP=ON -DBOZO_PS1=ON -DBOZO_INVITES=OFF
+          cmake --build build/ci -j 4
+          ctest --test-dir build/ci --output-on-failure -LE gpu
+  # Reads and writes out of bounds, and undefined behaviour, fail the tests.
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Build and test
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=None -DBOZO_PS1=ON -DBOZO_INVITES=OFF \
+            -DCMAKE_CXX_FLAGS="-O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          cmake --build build/ci -j 4
+          ctest --test-dir build/ci --output-on-failure
