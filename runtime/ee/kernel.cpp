@@ -87,7 +87,26 @@ namespace bozo::ee
                 nextStart_ = v;
         nextEnd_ = nextStart_ + vblankLength();
         fieldPerFrame_ = std::getenv("PS2X_FIELD_PER_FRAME") != nullptr;
+        // (30/12, bench: PS2X_HSYNC_PCSX2=1) the lines counted from the console's power-on as the reference counts them:
+        // the BIOS's time before the game (PS2X_BOOT_CLOCK, measured by the bench) run through at the video mode the
+        // console starts in (the reference's before any is set: the frame rate PS2X_FIELD_UNSET_60 gives, 525 lines,
+        // interlaced), each of its vertical blanks a field apart, on the same phase as the game's first one
+        if (const char *e = std::getenv("PS2X_BOOT_CLOCK"); e && *e)
+            bootClock_ = std::strtoull(e, nullptr, 10);
+        if (const char *e = std::getenv("PS2X_BOOT_T3_LINES"); e && *e)
+            bootT3Lines_ = std::strtoull(e, nullptr, 10);
+        if (const char *e = std::getenv("PS2X_HSYNC_PCSX2"); e && *e == '1')
+        {
+            hsyncOn_ = true;
+            hsync_.setMode(0, fieldCycles_ == fieldCycles(60, 1) ? 30.0 : 59.94 / 2.0, 525, true);
+            const uint64_t first = nextStart_ + bootClock_;
+            for (uint64_t v = first % fieldCycles_; v < first; v += fieldCycles_)
+                hsync_.vsyncStart(v);
+        }
     }
+
+    uint64_t Kernel::hblanksAt(uint64_t at) { return hsync_.hblanks(at + bootClock_); }
+    uint64_t Kernel::nextHblankAt(uint64_t at) { return hsync_.nextHblank(at + bootClock_) - bootClock_; }
 
     bool Kernel::holdVblank() const
     {
@@ -940,6 +959,8 @@ namespace bozo::ee
                              static_cast<unsigned long long>(nextStart_));
             fieldCycles_ = c;
             lines_ = numerator / denominator < 55 ? 625 : 525;
+            if (hsyncOn_) // (30/12) the lines' new length from the mode's change (interlaced: the bench's games)
+                hsync_.setMode(lastCycle_ + bootClock_, lines_ == 625 ? 25.0 : 59.94 / 2.0, lines_, true);
             // the vblank to come takes the new mode's length (PCSX2: the next segment's length from the new timing)
             if (keepDrawing)
                 nextEnd_ = nextStart_ + vblankLength();
@@ -1080,6 +1101,8 @@ namespace bozo::ee
                          static_cast<unsigned long long>(benchIdleCycles));
             benchIdleCycles = 0;
         }
+        if (hsyncOn_) // the field's fractions of a line added at its vertical blank's start
+            hsync_.vsyncStart(nextStart_ + bootClock_);
         ++vblankCount_;
         ++vblanksThisFrame_;
         if (benchVblankHook)

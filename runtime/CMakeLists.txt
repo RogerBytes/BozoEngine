@@ -7,6 +7,7 @@ add_library(bozo_runtime_core STATIC
   core/precise_sleep.cpp
   core/runtime_core.cpp
   core/state.cpp
+  ee/hsync.cpp
   ee/kernel.cpp
   ee/dispatcher.cpp
   ee/host_stack.cpp

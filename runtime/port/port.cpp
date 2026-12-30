@@ -72,6 +72,18 @@ namespace bozo::port
 
     uint64_t now(Runtime *rt) { return dispatcher(rt).now(); }
     uint64_t clockDrift(Runtime *rt) { return dispatcher(rt).clockOffset(); }
+    bool hsyncLines(Runtime *rt) { return kernel(rt).hsyncTimeline(); }
+    // the clock the game reads: the EE's plus the drift the bench gives (the clock offset less the boot's own time)
+    static uint64_t readClock(Runtime *rt)
+    {
+        return dispatcher(rt).now() + dispatcher(rt).clockOffset() - kernel(rt).bootClock();
+    }
+    uint64_t lineTimer(Runtime *rt) { return kernel(rt).hblanksAt(readClock(rt)) - kernel(rt).bootT3Lines(); }
+    uint64_t cyclesToNextHblank(Runtime *rt)
+    {
+        const uint64_t at = readClock(rt), next = kernel(rt).nextHblankAt(at);
+        return next > at ? next - at : 1;
+    }
 
     void accountCycles(Runtime *rt, R5900Context *ctx, uint64_t cycles)
     {

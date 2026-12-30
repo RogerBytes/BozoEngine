@@ -1432,7 +1432,7 @@ def iop_timing_env(args, game, lines):
     if os.path.isfile(clock_path):
         for line in open(clock_path, encoding='utf-8'):
             k, _, v = line.strip().partition('=')
-            if k == 'PS2X_BOOT_CLOCK' and v.lstrip('-').isdigit():
+            if k in ('PS2X_BOOT_CLOCK', 'PS2X_BOOT_T3_LINES') and v.lstrip('-').isdigit():
                 values[k] = v
     given = [k for k in values if not any(e.startswith(k + '=') for e in env)]
     args.port_env = env + [f'{k}={values[k]}' for k in given]
@@ -6406,19 +6406,43 @@ def compare_seeds(game, out, port_log):
                 break
         if pc_t3 is not None and port_t3 is not None:
             boot_path = os.path.join(game['runs'], 'boot_clock.txt')
-            old_ = 0
+            old_ = {}
             if os.path.isfile(boot_path):
                 for l in open(boot_path):
-                    if l.startswith('PS2X_BOOT_CLOCK='):
-                        old_ = int(l.split('=', 1)[1])
-            line_ = line_cycles or (5898240 * 2 // 625)  # a PAL line (the engine says its own when given a boot clock)
-            new_ = old_ + ((pc_t3 - port_t3) & 0xFFFF) * line_
-            if pc_t3 != port_t3:
+                    k_, _, v_ = l.strip().partition('=')
+                    if k_.startswith('PS2X_') and v_.lstrip('-').isdigit():
+                        old_[k_] = int(v_)
+            new_ = dict(old_)
+            # (30/12) the console's power-on before the port's cycle 0: the vsync before the seed on each side (PCSX2's
+            # cycle on its vsync line, the port's on its own), the same vsync of the game's
+            pc_vs_ = {}
+            ev_ = os.path.join(out, 'pcsx2_events.txt')
+            if os.path.isfile(ev_):
+                for l in open(ev_, errors='replace'):
+                    m = re.match(r'frame (\d+) vsync iop \d+ ee (\d+)', l)
+                    if m:
+                        pc_vs_[int(m.group(1))] = int(m.group(2))
+                        if len(pc_vs_) > 600:
+                            break
+            po_vs_ = []
+            for l in open(port_log, errors='replace'):
+                m = re.match(r'\[bench\] vsync (\d+) cycle (\d+)', l)
+                if m:
+                    po_vs_.append(int(m.group(2)))
+            pc_before = max((c for c in pc_vs_.values() if c <= cyc), default=None) if cyc is not None else None
+            po_before = max((c for c in po_vs_ if c <= seed_cycle), default=None) if seed_cycle is not None else None
+            if pc_before is not None and po_before is not None:
+                new_['PS2X_BOOT_CLOCK'] = pc_before - po_before
+            # timer 3 there: the lines before the BIOS started it, so that the port's count is PCSX2's
+            if True:  # (used by the engine only with PS2X_HSYNC_PCSX2)
+                new_['PS2X_BOOT_T3_LINES'] = max(0, old_.get('PS2X_BOOT_T3_LINES', 0) + ((port_t3 - pc_t3 + 0x8000) & 0xFFFF) - 0x8000)
+            if new_ != old_:
                 with open(boot_path, 'w') as fh:
-                    fh.write(f'# measured by replay.py (compare_seeds): T3 at the seed PCSX2 0x{pc_t3:x}, the port 0x{port_t3:x} '
-                             f'with PS2X_BOOT_CLOCK={old_} (a line {line_} cycles)\nPS2X_BOOT_CLOCK={new_}\n')
-            out_extra.append(f'  SEED T3: PCSX2 0x{pc_t3:x}, the port 0x{port_t3:x} (boot clock {old_} cycles)'
-                             + (f'; the port\'s next boot clock {new_} cycles ({boot_path})' if pc_t3 != port_t3 else ': the same'))
+                    fh.write(f'# measured by replay.py (compare_seeds): T3 at the seed PCSX2 0x{pc_t3:x}, the port 0x{port_t3:x}; '
+                             f'the vsync before it PCSX2 {pc_before}, the port {po_before}; with {old_}\n')
+                    fh.writelines(f'{k_}={v_}\n' for k_, v_ in sorted(new_.items()))
+            out_extra.append(f'  SEED T3: PCSX2 0x{pc_t3:x}, the port 0x{port_t3:x} (with {old_})'
+                             + (f'; next run {new_} ({boot_path})' if new_ != old_ else ': the same'))
         else:
             out_extra.append(f'  SEED T3: not measured (PCSX2 {pc_t3}, the port {port_t3})')
     except Exception as e_:  # noqa: BLE001

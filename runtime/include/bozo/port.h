@@ -137,6 +137,13 @@ namespace bozo::port
     // PS2X_CLOCK_DRIFT (the bench): the cycles added to what the game reads of the console's clocks; a port whose own
     // overrides answer the game's clock reads (SC3's lines, its frame clock) adds it to theirs. 0 without it.
     uint64_t clockDrift(Runtime *rt);
+    // (30/12, bench: PS2X_HSYNC_PCSX2) timer 3 as the game finds it on the line clock (the reference's line count from
+    // power-on, the BIOS's time included, less the lines before the BIOS started it), and the cycles to the next line:
+    // what a port's own answer to the game's line reads takes. False from hsyncLines when the count is not kept (the
+    // port's own division of the clock then).
+    bool hsyncLines(Runtime *rt);
+    uint64_t lineTimer(Runtime *rt);
+    uint64_t cyclesToNextHblank(Runtime *rt);
     constexpr uint64_t kEeClockHz = 294912000ull;
     // The vblanks started so far.
     uint64_t vblankCount(Runtime *rt);

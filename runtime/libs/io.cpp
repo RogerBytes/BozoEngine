@@ -211,7 +211,18 @@ namespace bozo::libs
                 // charges a period at the next checkpoint (calllog.md section 2).
                 const uint64_t period = timerPeriod(l, t.mode);
                 const uint32_t start = t.start;
-                const uint32_t count = static_cast<uint32_t>((start + (cycle - t.base) / period) & 0xFFFFu);
+                uint32_t count = static_cast<uint32_t>((start + (cycle - t.base) / period) & 0xFFFFu);
+                // (30/12, bench: PS2X_HSYNC_PCSX2=1) on the horizontal blank's clock, the blanks the reference's line
+                // count gives between the count's base and now (the console's lines since power-on); T3 never written by
+                // the game counts from where the BIOS started it (PS2X_BOOT_T3_LINES, measured by the bench)
+                if ((t.mode & 3u) == 3u && l.dispatcher() && l.dispatcher()->kernel().hsyncTimeline())
+                {
+                    ee::Kernel &k = l.dispatcher()->kernel();
+                    const uint64_t boot = k.bootClock();
+                    const uint64_t now = cycle >= boot ? cycle - boot : 0, base = t.base >= boot ? t.base - boot : 0;
+                    const uint64_t from = (n == 3 && t.base == 0 && t.start == 0) ? k.bootT3Lines() : k.hblanksAt(base);
+                    count = static_cast<uint32_t>((start + k.hblanksAt(now) - from) & 0xFFFFu);
+                }
                 if (count == t.lastRead)
                     timerPending = static_cast<uint32_t>(period);
                 t.lastRead = count;

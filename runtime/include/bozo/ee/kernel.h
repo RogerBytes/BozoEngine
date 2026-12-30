@@ -6,6 +6,8 @@
 // contexts the kernel keeps for every thread and stacked handler.
 #pragma once
 
+#include "bozo/ee/hsync.h"
+
 #include "bozo/host_stack.h"
 #include "bozo/state.h"
 
@@ -349,6 +351,16 @@ namespace bozo::ee
         uint64_t field() const { return fieldCycles_; } // a field's length in EE cycles
         // A horizontal blank's length in EE cycles, from the field rate the game set (525 lines NTSC, 625 PAL).
         uint64_t hblank() const { return fieldCycles_ * 2 / lines_; }
+        // (30/12, bench: PS2X_HSYNC_PCSX2=1) the horizontal blanks started by the port's EE cycle `at` since the console's
+        // power-on (the BIOS's time before the game, PS2X_BOOT_CLOCK, included), and the cycle the next one starts at;
+        // false when the reference's line count is off (the lines then a plain division of the clock)
+        bool hsyncTimeline() const { return hsyncOn_; }
+        uint64_t hblanksAt(uint64_t at);
+        uint64_t nextHblankAt(uint64_t at);
+        uint64_t bootClock() const { return bootClock_; }
+        // the line count at which the BIOS started timer 3 (PS2X_BOOT_T3_LINES, measured by the bench): its count as the
+        // game finds it is the lines since
+        uint64_t bootT3Lines() const { return bootT3Lines_; }
         uint64_t vblankLength() const; // a vblank's cycles (PS2X_VBLANK_PCSX2: PCSX2's per mode)
         // The next scheduler event's cycle.
         uint64_t nextEvent() const;
@@ -468,6 +480,9 @@ namespace bozo::ee
         int32_t frameThread_ = 0;
         uint32_t vblanksThisFrame_ = 0;
         uint64_t lastCycle_ = 0, heldStart_ = 0; // heldStart_: a held vblank's own time
+        HsyncTimeline hsync_;
+        bool hsyncOn_ = false;
+        uint64_t bootClock_ = 0, bootT3Lines_ = 0;
         bool holdVblank() const;
         struct Deadline
         {
