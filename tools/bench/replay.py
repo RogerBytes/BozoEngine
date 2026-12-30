@@ -5214,14 +5214,20 @@ def built_from(game):
 
 
 def difference_signature(lines):
-    """(30/12, the causes kept) a difference's signature: its tracing's first finding (the first event or word
-    apart), its numbers of the moment (vsyncs, frames, vblanks, cycles) taken out, its addresses kept"""
+    """(30/12, the causes kept) a difference's signature: the screens apart at the first difference and its tracing's
+    first finding (the first event or word apart), their numbers of the moment (vsyncs, frames, vblanks, cycles) taken
+    out, their addresses kept. (A904: the tracing's first finding alone, the same "write" against "vblank" at two
+    differences, said a regression of the first one's fix)"""
+    screens = next((re.sub(r'.*(PCSX2 counter \d+ screen \w+).*(the port counter \d+ screen \w+).*', r'\1 \2', l)
+                    for l in lines if l.startswith('FIRST DIFFERENCE')), '')
+    screens = re.sub(r'counter \d+ ', '', screens)
     for l in lines:
         if l.startswith(('TIMING: the first event apart', 'TRACE: the first word apart', 'STATE: ')):
             t = re.sub(r'\((?:/|[A-Za-z]:\\)[^)]*\)', '', l)  # its files
             t = re.sub(r'\b(vsyncs?|frames?|vblanks?|cycles?|no\.|at) [0-9][0-9-]*', r'\1 #', t)
             t = re.sub(r'\b\d{3,}\b', '#', t)
-            return ' '.join(t.split())[:300]
+            t = re.sub(r'value [0-9a-f]+', 'value #', t)  # (a counter's value: the moment's)
+            return (screens + ' | ' if screens else '') + ' '.join(t.split())[:300]
     return None
 
 
