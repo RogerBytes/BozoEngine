@@ -198,7 +198,11 @@ namespace bozo::bench_iop
     uint32_t EngineLink::osdConfigFromNvm() const
     {
         const auto &nvm = iop_->cdvd().nvm;
-        const uint8_t *p = nvm.data() + 0x280 + 0xF; // config1 (BIOS 1.70 and up) + 0xF
+        // (30/12, A904: the port in English, PCSX2 in French) the second configuration block, at 0x2B0 on BIOS v1.70 and
+        // later (the same block the mechacon's configuration reads give, iop_cdvd.cpp), 0x300 before; 0x280 was read
+        // here, an empty part of this NVM, and the language came out 0. Its settings start at its byte 0xF.
+        const bool newLayout = romver_.size() >= 4 && std::stoi(romver_.substr(0, 4)) >= 170;
+        const uint8_t *p = nvm.data() + (newLayout ? 0x2B0 : 0x300) + 0xF;
         uint32_t c = p[1] & 0x1Fu;                    // SPDIF, screen type, video output, the Japanese switch
         c |= static_cast<uint32_t>(p[0]) << 5;        // the PS1 driver's settings
         c |= static_cast<uint32_t>((p[2] & 0xE0u) >> 5) << 13; // the OSD's version
