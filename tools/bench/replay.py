@@ -5987,14 +5987,19 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
     for w, f in pairs:
         a_path = os.path.join(snaps, f'vsync_{w}.png')
         a_tag = ''
-        if not os.path.isfile(a_path) and os.path.isfile(os.path.join(snaps, f'vsync_{w + 1}.png')):
+        usable = lambda p_: os.path.isfile(p_) and os.path.getsize(p_) > 0  # (A883: a picture written empty)
+        if not usable(a_path) and usable(os.path.join(snaps, f'vsync_{w + 1}.png')):
             # (30/12, A881: PCSX2's picture of the difference's vsync not written in the tracing's window) the
             # reference's own picture of the next vsync, said in the sheet's name
             a_path, a_tag = os.path.join(snaps, f'vsync_{w + 1}.png'), f'_pcsx2_{w + 1}'
         b_path = first_pass.get(w)
         if not (b_path and os.path.isfile(a_path) and os.path.isfile(b_path)):
             continue
-        (aw, ah, ar), (_, _, br) = shot_lib.prepare(a_path), shot_lib.prepare(b_path)
+        try:
+            (aw, ah, ar), (_, _, br) = shot_lib.prepare(a_path), shot_lib.prepare(b_path)
+        except (OSError, ValueError) as e:
+            lines.append(f'sheets: vsync {w} not made ({e})')
+            continue
         rows = [bytes(x) + bytes(y) for x, y in zip(ar, br)]
         tag = 'difference' if gap_vsync is not None and w == gap_vsync else 'screen'
         shot_lib.png.write(os.path.join(sheets, f'{made:03d}_{tag}_vsync_{w}{a_tag}_port_{f}.png'), aw * 2, ah, rows)
@@ -6226,8 +6231,11 @@ def pcsx2_reference(args, game, lines, window=None):
             if window.get('snap'):
                 wait_ = time.monotonic() + 3
                 pine.lockstep(False)
-                while not os.path.isfile(window['snap']) and time.monotonic() < wait_ and pcsx2.poll() is None:
+                while not (os.path.isfile(window['snap']) and os.path.getsize(window['snap']) > 0) and \
+                        time.monotonic() < wait_ and pcsx2.poll() is None:
                     time.sleep(0.05)
+                if os.path.isfile(window['snap']) and os.path.getsize(window['snap']) == 0:
+                    os.remove(window['snap'])  # (A883: written empty, the sheets' pass then stopped on it)
                 if not os.path.isfile(window['snap']):
                     lines.append(f'PCSX2\'s picture of vsync {window.get("snap_at")} NOT WRITTEN ({window["snap"]})')
             return out
