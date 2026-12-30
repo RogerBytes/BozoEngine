@@ -42,6 +42,9 @@ namespace bozo::host
         bool printGameOutput = false; // the game's printf
         bool profileIo = false; // count remaining device reads/writes by guest function and address
         uint32_t stallFields = 600;   // end the run when no game frame ended for this many fields of EE time (0: never)
+        // The game's critical sections (di ... ei) keep other threads out, as on the EE (Dispatcher::holdInterruptsOff).
+        // For a game whose threads share lists behind them. Off by default: it moves the points where threads switch.
+        bool holdInterruptsOff = false;
         // The game on the host's clock (a window): port::Host::realTime() true, deterministic() false (the port holds
         // its frames to their rate: FramePacer). Off: as fast as the host makes frames, nothing host-timed.
         bool realTime = false;

@@ -187,6 +187,14 @@ dispatcher adds, all from the logs:
 | An out-call | its record's `cycleAfter - cycle` | the log's flags say whether it left to the dispatcher |
 | An EE timer read | the log's pending cycles, charged at the next checkpoint | |
 
+**Interrupts off.** The reference took events and switched threads at any checkpoint, whatever Status.EIE said, and
+pinned mode does. On the EE nothing takes the processor from a thread between `di` and `ei` but its own kernel calls, and
+games keep their lists that way. In free mode with `Dispatcher::holdInterruptsOff` (a port's
+`FreeOptions::holdInterruptsOff`; off by default, as it moves the switches) a checkpoint of a thread with EIE clear goes
+on, and what waited comes at the first checkpoint after `ei`. It holds for a time slice (65,536 cycles) at most: a loop
+that polls for an interrupt's work with them off would never end. Shinobido's threads corrupted the list of files to load
+without it (a load of 300 motions crashed about 1 time in 40).
+
 **Frames.** Guest code stops by unwinding to the dispatcher (a C++ exception, `ee::StopGuest`) with the context's pc
 at the point it goes on from; the dispatcher later runs it on through the generated resume entries (every function
 can be entered at any label and at the return address after each call). So, as in the reference, a function whose
