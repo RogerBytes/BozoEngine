@@ -14,6 +14,13 @@ found. The files are the player's, made on their PC from their own disc: never p
   walk.track(hip, 'rotation', seconds, quaternions)
   g.write(path)
 
+A mesh's shapes (morph targets, Blender's shape keys: a face's smile, a closed eye) are what each vertex moves by at the
+full amount, and a motion's 'weights' how much of each is on:
+
+  face = g.mesh('face', [Primitive(..., shapes=[{vertex: ((dx, dy, dz), (nx, ny, nz)), ...}, ...])], shapes=['smile', ...])
+  head = g.place('face', face)
+  walk.track(head, 'weights', seconds, [(0.0, ...), (1.0, ...)])   # one a shape, 1 = all of it
+
 Matrices are 3 rows of 4 (rotation and scale, then the translation) of a column-vector transform. Quaternions are
 x y z w and turn as glTF's do; a game whose own turn the other way needs them conjugated. A vertex's weights are a list
 of (joint, weight), the joint counted in its skin's list; the four heaviest are kept and made to add up to 1.
@@ -87,11 +94,12 @@ def png(width, height, rgba):
 
 class Primitive:
     """The triangles of a mesh that share a material. triangles: three vertices each, the front counter-clockwise.
-    normals, uvs, colours (0..255, RGBA) and weights ([(joint, weight), ...]) are one a vertex, or None."""
+    normals, uvs, colours (0..255, RGBA) and weights ([(joint, weight), ...]) are one a vertex, or None. shapes: for each
+    shape of the mesh the vertices it moves, {vertex: (what its position changes by, what its normal does or None)}."""
 
-    def __init__(self, positions, triangles, normals=None, uvs=None, colours=None, weights=None, material=None):
+    def __init__(self, positions, triangles, normals=None, uvs=None, colours=None, weights=None, material=None, shapes=None):
         self.positions, self.triangles, self.normals, self.uvs = positions, triangles, normals, uvs
-        self.colours, self.weights, self.material = colours, weights, material
+        self.colours, self.weights, self.material, self.shapes = colours, weights, material, shapes
 
     def joints(self):
         """Four joints and four weights a vertex."""
@@ -109,14 +117,15 @@ class Primitive:
 
 class Motion:
     """One animation. Times are seconds."""
-    PATHS = {'translation': 'VEC3', 'rotation': 'VEC4', 'scale': 'VEC3'}
+    PATHS = {'translation': 'VEC3', 'rotation': 'VEC4', 'scale': 'VEC3', 'weights': 'SCALAR'}
 
     def __init__(self, gltf, name):
         self.gltf, self.name, self.channels, self.samplers, self.taken = gltf, name, [], [], set()
 
     def track(self, node, path, times, values, tangents=None, step=False):
-        """Moves a node's rotation, translation or scale. tangents: (into the key, out of it) for each key, by the
-        second, for a cubic spline. A key repeated at one time is a jump, of which the last one stays."""
+        """Moves a node's rotation, translation or scale, or the weights of the shapes of the mesh it draws (each value one
+        number a shape). tangents: (into the key, out of it) for each key, by the second, for a cubic spline. A key
+        repeated at one time is a jump, of which the last one stays."""
         what = f'motion {self.name}, {path} of node {node}'
         if path not in self.PATHS:
             raise GltfError(f'{what}: no such path')
@@ -124,6 +133,11 @@ class Motion:
             raise GltfError(f'{what}: no such node')
         if (node, path) in self.taken:
             raise GltfError(f'{what}: moved twice')
+        if path == 'weights':
+            mesh = self.gltf.nodes[node].get('mesh')
+            shapes = len(self.gltf.meshes[mesh].get('weights', ())) if mesh is not None else 0
+            if not shapes or any(len(row) != shapes for row in [*values, *(side for pair in tangents or () for side in pair)]):
+                raise GltfError(f'{what}: values that are not one for each of its mesh\'s {shapes} shapes')
         if not times or len(times) != len(values) or (tangents is not None and len(tangents) != len(times)):
             raise GltfError(f'{what}: {len(times)} times, {len(values)} values')
         if times[0] < 0 or any(b < a for a, b in zip(times, times[1:])):
@@ -142,6 +156,8 @@ class Motion:
         if tangents is not None and len(times) > 1:
             how = 'CUBICSPLINE'
             values = [row for i, v in zip(keep, values) for row in (tuple(tangents[i][0]), v, tuple(tangents[i][1]))]
+        if path == 'weights':
+            values = [w for row in values for w in row]
         g = self.gltf
         self.samplers.append({'input': g._add(what, times, 'SCALAR', bounds=True), 'interpolation': how,
                               'output': g._add(what, values, self.PATHS[path])})
@@ -228,8 +244,10 @@ class Gltf:
         self.materials.append(m)
         return len(self.materials) - 1
 
-    def mesh(self, name, primitives):
-        out = []
+    def mesh(self, name, primitives, shapes=()):
+        """shapes: the names of its shapes, none of them on at rest. Each primitive lists as many (shapes=[{}, ...] for
+        one that a shape leaves alone)."""
+        out, shapes = [], list(shapes)
         for p in primitives:
             count = len(p.positions)
             flat = [i for t in p.triangles for i in t]
@@ -254,12 +272,29 @@ class Gltf:
             entry = {'attributes': a, 'indices': self._add(f'mesh {name}', flat, 'SCALAR', U32, INDICES)}
             if p.material is not None:
                 entry['material'] = p.material
+            if len(p.shapes or ()) != len(shapes):
+                raise GltfError(f'mesh {name}: {len(p.shapes or ())} shapes in a primitive, {len(shapes)} names')
+            if shapes:
+                entry['targets'] = [self._shape(f'mesh {name}, shape {called}', p, moved) for called, moved in zip(shapes, p.shapes)]
             out.append(entry)
         if not out:
             raise GltfError(f'mesh {name}: empty')
         self.meshes.append({'name': name, 'primitives': out})
+        if shapes:   # the names where Blender and three.js look for them
+            self.meshes[-1].update(weights=[0.0] * len(shapes), extras={'targetNames': shapes})
         self.primitives.append(list(primitives))
         return len(self.meshes) - 1
+
+    def _shape(self, what, primitive, moved):
+        still, count = (0.0, 0.0, 0.0), len(primitive.positions)
+        if any(not 0 <= v < count for v in moved):
+            raise GltfError(f'{what}: moves a vertex outside the {count}')
+        target = {'POSITION': self._add(what, [moved[v][0] if v in moved else still for v in range(count)], 'VEC3',
+                                        target=VERTICES, bounds=True)}
+        if primitive.normals is not None:
+            target['NORMAL'] = self._add(what, [(moved[v][1] or still) if v in moved else still for v in range(count)], 'VEC3',
+                                         target=VERTICES)
+        return target
 
     def skin(self, name, joints, binds):
         """The nodes a mesh's weights count, and for each the matrix from the mesh's space to the node's at rest."""
