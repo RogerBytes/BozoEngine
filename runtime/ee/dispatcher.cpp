@@ -1522,8 +1522,8 @@ namespace bozo::ee
 namespace bozo
 {
     // PS2X_WRITE_WATCH=<address>:<bytes> (hexadecimal; the bench, tools/bench): see ops_mem.h. Read once at start-up.
-    uint32_t g_writeWatchAt = 0, g_writeWatchBytes = 0;
-    uint32_t g_readWatchFn = 0;
+    void readWatchedWork(R5900Context *ctx, uint32_t addr, uint32_t size, const void *value);
+    void writeWatchedWork(R5900Context *ctx, uint32_t addr, uint32_t size, uint64_t value);
     uint64_t g_benchFrame = 1;
     uint64_t g_benchVsync = 0;
     static uint64_t g_readWatchFirst = 0, g_readWatchLast = 0;
@@ -1542,6 +1542,8 @@ namespace bozo
     namespace
     {
         const bool writeWatchRead = [] {
+            g_readWatchedHook = &readWatchedWork;
+            g_writeWatchedHook = &writeWatchedWork;
             if (const char *e = std::getenv("PS2X_WRITE_WATCH"))
             {
                 char *end = nullptr;
@@ -1606,7 +1608,7 @@ namespace bozo
         }
     }
 
-    void readWatched(R5900Context *ctx, uint32_t addr, uint32_t size, const void *value)
+    void readWatchedWork(R5900Context *ctx, uint32_t addr, uint32_t size, const void *value)
     {
         if (g_causeRec)
         {
@@ -1630,7 +1632,7 @@ namespace bozo
                      static_cast<unsigned long long>(g_benchVsync));
     }
 
-    void writeWatched(R5900Context *ctx, uint32_t addr, uint32_t size, uint64_t value)
+    void writeWatchedWork(R5900Context *ctx, uint32_t addr, uint32_t size, uint64_t value)
     {
         if (g_causeRec && g_causeCount)
         {

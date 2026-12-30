@@ -999,3 +999,10 @@ if(BOZO_BENCH)
     endforeach()
   endif()
 endif()
+
+# (bench branch) The FPU's and VU0's results are rounded toward zero by default on this branch, as the console
+# and PCSX2 do; the instruction cases check the engine's nearest rounding, so they run with it.
+set_tests_properties(instructions PROPERTIES ENVIRONMENT "PS2X_FPU_MUL=nearest;PS2X_FPU_DIV=nearest;PS2X_FPU_RSQRT=nearest;PS2X_VU0_MATH=nearest")
+if(TEST instructions_fast)
+  set_tests_properties(instructions_fast PROPERTIES ENVIRONMENT "PS2X_FPU_MUL=nearest;PS2X_FPU_DIV=nearest;PS2X_FPU_RSQRT=nearest;PS2X_VU0_MATH=nearest")
+endif()
