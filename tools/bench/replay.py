@@ -5299,7 +5299,58 @@ def compare_sif_packets(events, port_log, shown=4):
     return out
 
 
-def compare_disc_sectors(events, port_log, upto_vsync, offset, shown=6):
+
+_DISC_NAMES = {}
+
+
+def disc_namer(game):
+    """(30/12, A916, rule 5: a sector's file found by hand in the packs' leaves) a function naming a disc sector: the
+    disc's file holding it (ISO 9660), and inside the game's archive ([disc] archive, e.g. ROOT.OLK) the archive's leaf
+    holding it, from the port's leaves lists ([disc] leaves: files beside the port's program, "name offset size" in
+    hexadecimal, offsets from the archive's start)."""
+    key = game['game']['key']
+    if key in _DISC_NAMES:
+        return _DISC_NAMES[key]
+    import ps2_disc
+    files, leaves, archive = [], [], None
+    try:
+        iso = os.path.expanduser(game.get('pcsx2', {}).get('iso', ''))
+        files = ps2_disc.walk(iso)
+    except Exception:  # noqa: BLE001
+        files = []
+    disc = game.get('disc', {})
+    if disc.get('archive'):
+        archive = next(((l, n) for name, l, n in files if name.upper().endswith(disc['archive'].upper())), None)
+    if archive and disc.get('leaves'):
+        try:
+            import port as port_mod
+            _, _, _, config = port_mod.find_game(game['port'].get('lutris_game') or None, game['port']['program'])
+            folder = port_mod.game_folder(game['port'], config)
+            seen = set()
+            for rel in disc['leaves']:
+                for line in open(os.path.join(folder, rel), errors='replace'):
+                    p_ = line.split()
+                    if len(p_) >= 3 and p_[0] not in seen:
+                        seen.add(p_[0])
+                        leaves.append((int(p_[1], 16), int(p_[2], 16), p_[0]))
+        except Exception:  # noqa: BLE001
+            leaves = []
+    leaves.sort()
+
+    def name(lsn):
+        for fname, l, n in files:
+            if l <= lsn < l + (n + 2047) // 2048:
+                if archive and l == archive[0]:
+                    off = (lsn - l) * 2048
+                    hit = next((lf for o, sz, lf in leaves if o <= off < o + sz), None)
+                    if hit:
+                        return f'{fname}{hit}'
+                return fname
+        return None
+    _DISC_NAMES[key] = name
+    return name
+
+def compare_disc_sectors(events, port_log, upto_vsync, offset, shown=6, namer=None):
     """(30/12, A864, rule 5: a file read at another place found by hand) the disc reads paired by their first sector
     over the whole pass, up to the vsync compared: the reads one side made and the other did not (another file, another
     language), and the paired reads more than two fields apart (PCSX2's vsync against the port's vblank + offset)"""
@@ -5345,10 +5396,13 @@ def compare_disc_sectors(events, port_log, upto_vsync, offset, shown=6):
     out = [f'disc sectors: {len(pr)} reads in PCSX2, {len(po)} in the port from vsync {boot} to {upto_vsync}; '
            f'{len(only_a)} only in PCSX2, {len(only_b)} only in the port (no sector in common), '
            f'{len(apart)} starting at the same sector more than 2 fields apart']
+    def named(l):
+        n_ = namer(l) if namer else None
+        return f'{l} {n_}' if n_ else f'{l}'
     if only_a:
-        out.append('  only in PCSX2: ' + ', '.join(f'{l} ({n}) at {v}' for v, l, n in only_a[:shown]))
+        out.append('  only in PCSX2: ' + ', '.join(f'{named(l)} ({n}) at {v}' for v, l, n in only_a[:shown]))
     if only_b:
-        out.append('  only in the port: ' + ', '.join(f'{l} ({n}) at {v}' for v, l, n in only_b[:shown]))
+        out.append('  only in the port: ' + ', '.join(f'{named(l)} ({n}) at {v}' for v, l, n in only_b[:shown]))
     if apart:
         out.append('  apart: ' + ', '.join(f'{l} at {v} ({d:+d})' for d, v, l in apart[:shown]))
     return out
@@ -5925,7 +5979,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         try:
             k_ = min(p_, len(port_vblanks) - 1)
             lines.extend(compare_disc_sectors(os.path.join(out, 'pcsx2_events.txt'), log, v,
-                                              v - port_vblanks[k_] if port_vblanks else 0))
+                                              v - port_vblanks[k_] if port_vblanks else 0, namer=disc_namer(game)))
         except Exception as e:  # noqa: BLE001
             lines.append(f'disc sectors: not compared ({e})')
     if any(i.startswith('PS2X_BENCH_IOP_SIFLOG=') for i in items):

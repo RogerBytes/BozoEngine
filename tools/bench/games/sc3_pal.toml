@@ -18,6 +18,12 @@ card = "cards/sc3_pal_4x3.ps2"
 [pcsx2]
 iso = "~/Jeux/roms/ps2/SoulCalibur III Arcade Edition PS2 PAL v0.3.iso"
 
+# (30/12, A916) the disc's sectors named in the report: the game's archive on the disc, and the port's lists of its
+# leaves (name, offset, size in hexadecimal, offsets from the archive's start), beside the port's program
+[disc]
+archive = "ROOT.OLK"
+leaves = ["packs/sc3_2d.leaves", "packs/sc3_meshes.leaves"]
+
 # The game's own words in its memory (EE addresses): the anchors runs are matched on.
 [anchors]
 frame = 0x473E08   # the game's frame counter (sc3_addresses.txt: FrameNumber)
