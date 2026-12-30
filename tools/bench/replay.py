@@ -4775,6 +4775,116 @@ def picture_apart(ar, br, width, cols=8, rows_=6):
                 worst = (abs(a - b), c, r, a, b)
     return 100.0 * total / (255.0 * width * height), worst
 
+
+def _sound_slice(path, start, count):
+    """`count` stereo samples (signed 16-bit, left then right) of a bench sound file from sample `start`: a list of
+    (left, right); shorter at the file's end."""
+    import array
+    a = array.array('h')
+    with open(path, 'rb') as f:
+        f.seek(start * 4)
+        data = f.read(count * 4)
+    a.frombytes(data[:len(data) // 4 * 4])
+    if sys.byteorder != 'little':
+        a.byteswap()
+    return list(zip(a[0::2], a[1::2]))
+
+
+def sound_sheet(path, a, b):
+    """(rule 20: a result shown with its picture) the two sides' waveforms of one field, PCSX2 above, the port below,
+    left channel in white, right in grey, 640x256."""
+    import png
+    w, h = 640, 256
+    rows = [bytearray(w * 3) for _ in range(h)]
+    for half, samples in ((0, a), (1, b)):
+        top = half * 128
+        for x in range(w):
+            rows[top + 64][x * 3:x * 3 + 3] = b'\x40\x40\x40'
+        if not samples:
+            continue
+        for x in range(w):
+            i = x * len(samples) // w
+            for ch, colour in ((1, b'\x90\x90\x90'), (0, b'\xff\xff\xff')):
+                y = top + 64 - samples[i][ch] * 63 // 32768
+                rows[max(top, min(top + 127, y))][x * 3:x * 3 + 3] = colour
+    png.write(path, w, h, [bytes(r) for r in rows])
+
+
+def compare_sound(ref_out, folder, port_log, ref, port, port_vblanks, upto_v):
+    """(30/12, the roadmap's sound) the final mix of both sides, field by field, each field taken where the game's
+    counter first shows a value on each side (PCSX2: BENCH_SOUND_FILE, its vsync lines' " snd N"; the port: the bench
+    IOP's PS2X_BENCH_IOP_SOUND, its "[bench-iop] vblank V snd N" lines). No tolerance: a field is the same only when
+    every sample is; the first field apart is drawn (sound_first_apart.png)."""
+    pc_file, port_file = os.path.join(ref_out, 'sound.raw'), os.path.join(folder, 'port_sound.raw')
+    if not (os.path.isfile(pc_file) and os.path.isfile(port_file)):
+        return [f'SOUND: not compared (no {"PCSX2" if not os.path.isfile(pc_file) else "port"} sound file)']
+    pc_snd, port_snd = {}, {}
+    for l in open(os.path.join(ref_out, 'pcsx2_events.txt'), errors='replace'):
+        m = re.match(r'frame (\d+) vsync .* snd (\d+)', l)
+        if m:
+            pc_snd[int(m.group(1))] = int(m.group(2))
+    for l in open(port_log, errors='replace'):
+        m = re.match(r'\[bench-iop\] vblank (\d+) snd (\d+)', l)
+        if m:
+            port_snd[int(m.group(1))] = int(m.group(2))
+    if not pc_snd or not port_snd:
+        return ['SOUND: not compared (no sample counts on ' + ('PCSX2\'s vsyncs)' if not pc_snd else 'the port\'s vblanks)')]
+    first_port = {}
+    for (c_, _), q in zip(port, port_vblanks):
+        if c_:
+            first_port.setdefault(c_, q)
+    fields = same = 0
+    first, worst = None, None
+    seen = set()
+    for w in range(min(upto_v, len(ref) - 1)):
+        c_ = ref[w][0]
+        if not c_ or c_ in seen or c_ not in first_port:
+            continue
+        seen.add(c_)
+        q = first_port[c_]
+        if w not in pc_snd or w + 1 not in pc_snd or q not in port_snd or q + 1 not in port_snd:
+            continue
+        pa, pb = pc_snd[w], pc_snd[w + 1]
+        qa, qb = port_snd[q], port_snd[q + 1]
+        n = min(pb - pa, qb - qa)
+        if n <= 0:
+            continue
+        a, b = _sound_slice(pc_file, pa, n), _sound_slice(port_file, qa, n)
+        n = min(len(a), len(b))
+        if not n:
+            continue
+        fields += 1
+        apart = sum(1 for x, y in zip(a[:n], b[:n]) if x != y)
+        if not apart and (pb - pa) == (qb - qa):
+            same += 1
+            continue
+        peak = max(max(abs(x[0] - y[0]), abs(x[1] - y[1])) for x, y in zip(a[:n], b[:n]))
+        loud_a = (sum(x[0] * x[0] + x[1] * x[1] for x in a[:n]) / (2 * n)) ** 0.5
+        loud_b = (sum(y[0] * y[0] + y[1] * y[1] for y in b[:n]) / (2 * n)) ** 0.5
+        entry = (w, q, c_, apart, n, peak, loud_a, loud_b, pb - pa, qb - qa, a[:n], b[:n])
+        if first is None:
+            first = entry
+        if worst is None or abs(loud_a - loud_b) > abs(worst[6] - worst[7]):
+            worst = entry
+    if not fields:
+        return ['SOUND: no field to compare (no counter value seen on both sides with its sample counts)']
+    out = [f'SOUND: {fields} fields compared by the game\'s counter (to vsync {upto_v}), {same} the same sample for sample']
+    for label, e in (('first apart', first), ('loudness most apart', worst)):
+        if e is None:
+            continue
+        w, q, c_, apart, n, peak, la, lb, na, nb, _, _ = e
+        out.append(f'  SOUND {label}: PCSX2 vsync {w} / the port vblank {q} (counter {c_}): {apart} of {n} samples apart, '
+                   f'largest {peak}; loudness (RMS) PCSX2 {la:.0f}, the port {lb:.0f}; the field\'s samples PCSX2 {na}, '
+                   f'the port {nb}')
+    if first is not None:
+        try:
+            sheet = os.path.join(folder, 'sound_first_apart.png')
+            sound_sheet(sheet, first[10], first[11])
+            out.append(f'  SOUND: the first field apart drawn (PCSX2 above, the port below): {sheet}')
+        except Exception as e:  # noqa: BLE001
+            out.append(f'  SOUND: the first field apart not drawn ({e})')
+    return out
+
 def follow_script(rec, frames_txt, lines, events=None):
     """(29/12, the port follows PCSX2) PCSX2's recording as the port's pad script keyed by the game's frame counter
     (the engine's PS2X_PAD_CLOCK), the pad's 18 bytes exactly as PCSX2 replays them ("RAW=" entries: the buttons, the
@@ -5458,6 +5568,11 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         command += ['--env', 'PS2X_EVENT_LOG=cd']
         command += ['--env', f'PS2X_SAVE_STATE_EVERY_VBLANKS={PORT_FOLLOW_STATE_EVERY}',
                     '--env', f'PS2X_SAVE_STATE_DIR={win_states}']
+        # (30/12) the bench IOP's final mix (compare_sound)
+        sound_ = os.path.join(folder, 'port_sound.raw')
+        if os.path.exists(sound_):
+            os.remove(sound_)
+        command += ['--env', 'PS2X_BENCH_IOP_SOUND=Z:' + os.path.abspath(sound_).replace('/', '\\')]
         # (30/12, the tests' speed: the sheets' second pass) the port's picture at each PCSX2 snapshot's counter taken in
         # this pass (PS2X_CAPTURE_AT_WORD: at the first vblank whose counter is that one, the game held until it is
         # written), follow/NAME/port_shots/counter_<hex>.png; the sheets' pass made only for the pictures missing
@@ -5750,6 +5865,12 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                                          from_vblank=j_q))
         except Exception as e:  # noqa: BLE001
             lines.append(f'JOURNAL: not compared ({e})')
+    # (30/12, the roadmap: sound after pictures) both sides' final mix, field by field
+    if sheets and any(i.startswith('PS2X_BENCH_IOP=') for i in items):
+        try:
+            lines.extend(compare_sound(out, folder, log, ref, port, port_vblanks, v))
+        except Exception as e:  # noqa: BLE001
+            lines.append(f'SOUND: not compared ({e})')
     if sheets and os.path.isdir(os.path.join(folder, 'state_dumps')):
         try:
             frame_of_ = {}
@@ -6858,7 +6979,7 @@ def pcsx2_reference(args, game, lines, window=None):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc'  # (29/12) watched words, PCSX2's states and pictures
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound'  # (29/12) watched words, PCSX2's states and pictures
     # (30/12, A840) the game's other watched words ([anchors] extra: a film player's state...) in the reference too
     extra_words = [int(w) for w in game['anchors'].get('extra', [])]
     if extra_words:
@@ -6931,6 +7052,8 @@ def pcsx2_reference(args, game, lines, window=None):
         end_bench_pcsx2()
     compositor = headless.Compositor()
     environment = compositor.environment(dict(os.environ))
+    if not window:  # (30/12) PCSX2's final mix, compared with the port's (compare_sound)
+        environment['BENCH_SOUND_FILE'] = os.path.join(out, 'sound.raw')
     iso = game.get('pcsx2', {}).get('iso', '')
     pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=open(os.path.join(out, 'pcsx2.log'), 'wb'),
                              stderr=subprocess.STDOUT, env=environment)

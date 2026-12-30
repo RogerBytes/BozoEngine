@@ -370,6 +370,11 @@ namespace bozo::bench_iop
         if (!g_link)
             return;
         g_link->iop_->advanceTo(g_link->d_.kernel().lastCycle());
+        // (30/12) the sound's samples at the vblank's start: where each field starts in PS2X_BENCH_IOP_SOUND's file
+        static const bool sound = [] { const char *e = std::getenv("PS2X_BENCH_IOP_SOUND"); return e && *e; }();
+        if (sound && g_link->log_)
+            std::fprintf(g_link->log_, "[bench-iop] vblank %llu snd %llu\n", static_cast<unsigned long long>(vblank),
+                         static_cast<unsigned long long>(g_link->iop_->spu2().samples()));
         if (DumpAtWord &dw = dumpAtWord(); !dw.pending.empty())
         {
             dumpIopState(*g_link->iop_, dw.dir, dw.pending);

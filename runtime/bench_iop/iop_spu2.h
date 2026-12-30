@@ -144,6 +144,10 @@ namespace bozo::bench_iop
 
         // (bench) the 2 MB of sound memory, as PCSX2's _spu2mem (the tracing's whole state)
         const std::vector<uint16_t> &soundMemory() const { return sound_; }
+        // (30/12, bench: PS2X_BENCH_IOP_SOUND=<path>) the final mix's 48 kHz samples made so far, each written to the
+        // file as signed 16-bit left then right (core 1's output after its master volume), set beside PCSX2's
+        // (BENCH_SOUND_FILE) by the bench
+        uint64_t samples() const { return samples_; }
       private:
         uint16_t &raw(uint32_t offset) { return regs_[(offset & 0x7FEu) >> 1]; }
         int16_t mem(uint32_t a) const { return static_cast<int16_t>(sound_[a & 0xFFFFFu]); }
@@ -192,6 +196,9 @@ namespace bozo::bench_iop
         uint64_t lastClock_ = 0; // the tick clock: the IOP cycle of the last tick
         uint32_t cycles_ = 0;    // ticks run
         uint32_t outPos_ = 0;
+        uint64_t samples_ = 0;
+        std::FILE *soundFile_ = nullptr;
+        bool soundOpened_ = false;
         std::set<unsigned> noted_;
     };
 }

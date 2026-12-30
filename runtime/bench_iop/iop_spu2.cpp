@@ -789,6 +789,20 @@ namespace bozo::bench_iop
         const int32_t extL = scale15(ext[0], cores_[1].extVolL), extR = scale15(ext[1], cores_[1].extVolR);
         int32_t outL = 0, outR = 0;
         mixCore(1, sums[1][0], sums[1][1], sums[1][2], sums[1][3], input[1][0], input[1][1], extL, extR, outL, outR);
+        // the final output: core 1's mix after its master volume, as the console's DAC takes it
+        if (!soundOpened_)
+        {
+            soundOpened_ = true;
+            if (const char *path = std::getenv("PS2X_BENCH_IOP_SOUND"); path && *path)
+                soundFile_ = std::fopen(path, "wb");
+        }
+        if (soundFile_)
+        {
+            const int16_t pair[2] = {static_cast<int16_t>(sat16(scale15(sat16(outL), cores_[1].masterL.value))),
+                                     static_cast<int16_t>(sat16(scale15(sat16(outR), cores_[1].masterR.value)))};
+            std::fwrite(pair, sizeof(pair), 1, soundFile_);
+        }
+        ++samples_;
         if (playMode_ & 8)
             note("the 24-bit PCM input (S/PDIF out bit 2)", 8);
         outPos_ = (outPos_ + 1u) & 0x1FFu;
