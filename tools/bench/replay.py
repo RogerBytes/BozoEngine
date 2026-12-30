@@ -5007,6 +5007,9 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         shutil.rmtree(states, ignore_errors=True)
         os.makedirs(states)
         win_states = 'Z:' + os.path.abspath(states).replace('/', '\\')
+        # (30/12, A877: the timing's pass from a state, its log without the boot's steps) the disc's events in the
+        # follow's own log (from the boot), for the steps (follow_steps)
+        command += ['--env', 'PS2X_EVENT_LOG=cd']
         command += ['--env', f'PS2X_SAVE_STATE_EVERY={PORT_FOLLOW_STATE_EVERY}',
                     '--env', f'PS2X_SAVE_STATE_DIR={win_states}']
         # (30/12, the tests' speed: the sheets' second pass) the port's picture at each PCSX2 snapshot's counter taken in
@@ -5276,7 +5279,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             # (29/12, A756) PCSX2's vsyncs against the port's fields: the port's field F is PCSX2's frame F + d (the
             # entry k: the port's values at its vblank K, once its field K-1 ran; PCSX2's line v, once its frame v ran)
             fieldmap = {'d': v - (port_vblanks[k] - 1), 'frame_hi': port_frames[k] + 1, 'gap_vsync': v,
-                        'boot_vsync': boot_lengths[0] if boot_lengths else 0}
+                        'boot_vsync': boot_lengths[0] if boot_lengths else 0, 'follow_log': log}
             follow_trace(args, game, script_path, folder, v, port_frames[k], lines, first_frame=boot_end,
                          fieldmap=fieldmap)
         follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines,
@@ -5794,8 +5797,10 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         lines.append(f'TIMING: the late vblank\'s code not traced ({e})')
     p_ev = [e for e in p_ev if v_lo <= e[0] <= v_hi]
     q_ev = [e for e in q_ev if v_lo <= e[0] <= v_hi]
+    # (30/12, A877) the steps from the boot: the follow's own log when this pass started from a state
     follow_steps(os.path.join(getattr(args, '_reference_out', ''), 'pcsx2_events.txt'),
-                 os.path.join(port_run, 'port.log'), gap + 2, tdir, lines, port_until_field=gap + 2 - d,
+                 fieldmap['follow_log'] if start_state and fieldmap.get('follow_log') else os.path.join(port_run, 'port.log'),
+                 gap + 2, tdir, lines, port_until_field=gap + 2 - d,
                  phase_file=os.path.join(game['runs'], 'boot_phase.txt'),
                  phase_now=next((int(e.split('=', 1)[1]) for e in (args.port_env or [])
                                  if e.startswith('PS2X_BOOT_VBLANK_PHASE=')), None))
