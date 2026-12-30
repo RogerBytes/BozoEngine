@@ -24,6 +24,20 @@ that place cannot be written, and starts the launcher there. From then on it is 
 
 A release whose kit already has a static FFmpeg (`kit/ffmpeg`) keeps its own; it must link with glibc 2.28.
 
+## RecompLauncher
+
+RecompLauncher (recomplauncher.com) never runs an AppImage: it unpacks it with its own reader into the game's folder and
+follows the `recomplauncher.json` at its top. The release's files are the AppImage's top, so that folder is the one the
+`.tar.gz` gives, plus `kit/toolchain`, `kit/ffmpeg` and `AppRun`, and the port's `recomplauncher.json` works as it is: its
+`prepare` must run `kit/toolchain/bin/python3` when it is there (TMB_Recomp's `kit/python3` script). `APPIMAGE` is not set
+there, and `AppRun` then uses the folder it is in.
+
+**The store's list must name the AppImage.** It has one file pattern per system. While a port's says
+`<NAME>-*-linux.tar.gz`, a Steam Deck gets the archive without a compiler and stops with "the build needs gcc, g++, ...".
+Once a release has an AppImage made by this version of the tool, the Linux pattern must become `<NAME>-*-x86_64.AppImage`.
+AppImages made with the tool of BozoEngine 0.7.123 or older have the release one folder deeper and no `recomplauncher.json` where
+RecompLauncher looks: leave the pattern alone until the port's latest release has a newer one.
+
 The tool can come from a newer BozoEngine than the one the port pins: it only reads the port's release.
 
 The system still gives glibc (2.28 or newer for what is built; the launcher asks for what the release's runner has), the
