@@ -4796,7 +4796,7 @@ def compare_sif_packets(events, port_log, shown=4):
     return out
 
 
-def compare_rpc_calls(events, port_log, upto_vsync, shown=8):
+def compare_rpc_calls(events, port_log, upto_vsync, shown=8, upto_counter=None):
     """(30/12, A842, rule 5: the ADX driver's 0x408/0x409 per film found missing by hand) the EE's RPC calls to the IOP
     (SIF command 0x8000000a) counted by client and function on both sides, PCSX2's up to the vsync the port's pass
     reached; the pairs whose counts differ said (a call the port makes natively, never sent to the IOP)"""
@@ -4815,7 +4815,13 @@ def compare_rpc_calls(events, port_log, upto_vsync, shown=8):
                 k = (int(words[11], 16), int(words[12], 16))
                 pc[k] += 1
                 first.setdefault(k, []).append(f)
+    # (30/12, A863: the port run on to its vblank 20 796, its calls all counted against PCSX2's to 3 700) the port's
+    # calls up to the game's counter PCSX2 had at that vsync
     for line in open(port_log, encoding='utf-8', errors='replace'):
+        if upto_counter is not None and line.startswith('[bench] vblank ') and ' watch ' in line:
+            m_ = re.search(r'watch 0x[0-9a-f]+=0x([0-9a-f]+)', line)
+            if m_ and int(m_.group(1), 16) > upto_counter:
+                break
         if '[bench-iop] sif EE->IOP cid 0x8000000a ' in line:
             words = line.partition(' words ')[2].split('(iop cycle ')[0].split()
             if len(words) >= 5:
@@ -5148,7 +5154,8 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         except Exception as e:  # noqa: BLE001
             lines.append(f'SIF packets: not compared ({e})')
         try:
-            lines.extend(compare_rpc_calls(os.path.join(out, 'pcsx2_events.txt'), log, v))
+            lines.extend(compare_rpc_calls(os.path.join(out, 'pcsx2_events.txt'), log, v,
+                                           upto_counter=ref[min(v, len(ref) - 1)][0] if ref else None))
         except Exception as e:  # noqa: BLE001
             lines.append(f'RPC calls: not compared ({e})')
     if sheets:
