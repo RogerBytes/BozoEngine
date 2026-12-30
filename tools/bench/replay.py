@@ -6197,6 +6197,15 @@ def pcsx2_reference(args, game, lines, window=None):
                     time.sleep(0.001)
             lines.append(f'PCSX2\'s window: vsyncs {window["from"]}-{window["to"]} from its state at '
                          f'{start if start is not None else "the boot"}')
+            # (30/12, A880: the difference's picture never written, PCSX2 closed right after the window) the picture
+            # waited for (PCSX2 writes it at a next present, from its own thread), the window let run on meanwhile
+            if window.get('snap'):
+                wait_ = time.monotonic() + 15
+                pine.lockstep(False)
+                while not os.path.isfile(window['snap']) and time.monotonic() < wait_ and pcsx2.poll() is None:
+                    time.sleep(0.05)
+                if not os.path.isfile(window['snap']):
+                    lines.append(f'PCSX2\'s picture of vsync {window.get("snap_at")} NOT WRITTEN ({window["snap"]})')
             return out
         # (29/12, A739: held at each vsync, 600 vsyncs took 44 s (22,467 about 27 min) and a vsync read twice where
         # "held" was still true just after the step) PCSX2 runs freely, its limiter off; the game frame counter's and
