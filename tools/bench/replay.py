@@ -4832,14 +4832,31 @@ def _best_lag(pc_file, port_file, pa, qa, n, reach=2400):
     return best[0], best[1] / (2 * len(a)), best[1] == 0
 
 
+def _exact_lag(a, b, centre, reach, prefer):
+    """The shift k (|k| <= reach) at which b[centre + k:] starts with all of a, tried from `prefer` outward; None."""
+    order = [prefer] + [prefer + d * s for d in range(1, 2 * reach + 1) for s in (1, -1)]
+    n = len(a)
+    for k in order:
+        if abs(k) > reach:
+            continue
+        i = centre + k
+        if i < 0 or i + n > len(b):
+            continue
+        if b[i] == a[0] and b[i:i + n] == a:
+            return k
+    return None
+
+
 def compare_sound(ref_out, folder, port_log, ref, port, port_vblanks, upto_v):
     """(30/12, the roadmap's sound) the final mix of both sides, field by field, each field taken where the game's
     counter first shows a value on each side (PCSX2: BENCH_SOUND_FILE, its vsync lines' " snd N"; the port: the bench
-    IOP's PS2X_BENCH_IOP_SOUND, its "[bench-iop] vblank V snd N" lines). No tolerance: a field is the same only when
-    every sample is. Fields whose length (samples between two field starts) differs are counted apart from fields
-    whose samples differ; for the first field with different samples, the shift at which the port's stream matches
-    best is searched (a sound started earlier or later on one side), and the field is drawn (sound_first_apart.png).
-    (A913: the first "apart" field had the same samples, one fewer in PCSX2's field: 959 against 960.)"""
+    IOP's PS2X_BENCH_IOP_SOUND, its "[bench-iop] vblank V snd N" lines). No tolerance: a field matches only when every
+    sample is found in the port's stream, at no shift or shifted (A914: the same samples everywhere they were drawn, the
+    port's stream up to 110 samples earlier; the fields' starts fall on other samples on the two sides). The fields
+    with no exact match anywhere near are the sound's real differences: the first one is measured (its best shift, the
+    loudness of each side) and drawn (sound_first_apart.png). Fields of another length (samples from one field's start
+    to the next) are counted apart."""
+    reach = 4800  # 0.1 s each way
     pc_file, port_file = os.path.join(ref_out, 'sound.raw'), os.path.join(folder, 'port_sound.raw')
     if not (os.path.isfile(pc_file) and os.path.isfile(port_file)):
         return [f'SOUND: not compared (no {"PCSX2" if not os.path.isfile(pc_file) else "port"} sound file)']
@@ -4858,9 +4875,12 @@ def compare_sound(ref_out, folder, port_log, ref, port, port_vblanks, upto_v):
     for (c_, _), q in zip(port, port_vblanks):
         if c_:
             first_port.setdefault(c_, q)
-    fields = same = silent_both = 0
+    fields = same = silent = shifted = 0
     lengths = collections.Counter()
-    first_len = first = worst = None
+    shifts = collections.Counter()
+    first_len = first_shift = first = None
+    unmatched = 0
+    lag = 0
     seen = set()
     for w in range(min(upto_v, len(ref) - 1)):
         c_ = ref[w][0]
@@ -4872,63 +4892,73 @@ def compare_sound(ref_out, folder, port_log, ref, port, port_vblanks, upto_v):
             continue
         pa, pb = pc_snd[w], pc_snd[w + 1]
         qa, qb = port_snd[q], port_snd[q + 1]
-        n = min(pb - pa, qb - qa)
-        if n <= 0:
+        if pb <= pa or qb <= qa:
             continue
-        a, b = _sound_slice(pc_file, pa, n), _sound_slice(port_file, qa, n)
-        n = min(len(a), len(b))
-        if not n:
+        a = _sound_slice(pc_file, pa, pb - pa)
+        lo = max(0, qa - reach)
+        b = _sound_slice(port_file, lo, (qa - lo) + (pb - pa) + reach)
+        if not a or len(b) < len(a):
             continue
         fields += 1
         if pb - pa != qb - qa:
             lengths[(pb - pa, qb - qa)] += 1
             if first_len is None:
                 first_len = (w, q, c_, pb - pa, qb - qa)
-        apart = sum(1 for x, y in zip(a[:n], b[:n]) if x != y)
-        if not apart:
+        k = _exact_lag(a, b, qa - lo, reach, lag)
+        if k == 0:
             same += 1
-            if not any(x != (0, 0) for x in a[:n]):
-                silent_both += 1
-            continue
-        peak = max(max(abs(x[0] - y[0]), abs(x[1] - y[1])) for x, y in zip(a[:n], b[:n]))
-        loud_a = (sum(x[0] * x[0] + x[1] * x[1] for x in a[:n]) / (2 * n)) ** 0.5
-        loud_b = (sum(y[0] * y[0] + y[1] * y[1] for y in b[:n]) / (2 * n)) ** 0.5
-        entry = (w, q, c_, apart, n, peak, loud_a, loud_b, pa, qa, a[:n], b[:n])
-        if first is None:
-            first = entry
-        if worst is None or abs(loud_a - loud_b) > abs(worst[6] - worst[7]):
-            worst = entry
+            if not any(x != (0, 0) for x in a):
+                silent += 1
+        elif k is not None:
+            shifted += 1
+            shifts[k] += 1
+            if first_shift is None:
+                first_shift = (w, q, c_, k)
+        else:
+            unmatched += 1
+            if first is None:
+                n = min(len(a), len(b) - (qa - lo))
+                bb = b[qa - lo:qa - lo + n]
+                peak = max(max(abs(x[0] - y[0]), abs(x[1] - y[1])) for x, y in zip(a[:n], bb))
+                la = (sum(x[0] * x[0] + x[1] * x[1] for x in a[:n]) / (2 * n)) ** 0.5
+                lb = (sum(y[0] * y[0] + y[1] * y[1] for y in bb) / (2 * n)) ** 0.5
+                first = (w, q, c_, n, peak, la, lb, pa, qa, a[:n], bb)
+        if k is not None:
+            lag = k
     if not fields:
         return ['SOUND: no field to compare (no counter value seen on both sides with its sample counts)']
-    out = [f'SOUND: {fields} fields compared by the game\'s counter (to vsync {upto_v}): {same} with the same samples '
-           f'({silent_both} of them silent on both sides), {fields - same} with samples apart']
+    out = [f'SOUND: {fields} fields compared by the game\'s counter (to vsync {upto_v}): {same} the same at no shift '
+           f'({silent} silent on both sides), {shifted} the same samples shifted, {unmatched} with no exact match '
+           f'within {reach} samples']
+    if shifts:
+        w, q, c_, k = first_shift
+        out.append(f'  SOUND shifts: the port\'s stream from {min(shifts)} to {max(shifts)} samples (negative: the port '
+                   f'earlier), first shifted at PCSX2 vsync {w} / the port vblank {q} (counter {c_}): {k}; most often '
+                   + ', '.join(f'{x}: {n}' for x, n in shifts.most_common(4)))
     if lengths:
         w, q, c_, na, nb = first_len
         out.append(f'  SOUND lengths: {sum(lengths.values())} fields of another length (samples from one field\'s start '
                    f'to the next), first at PCSX2 vsync {w} / the port vblank {q} (counter {c_}): PCSX2 {na}, the port {nb}; '
-                   + ', '.join(f'PCSX2 {x} the port {y}: {k}' for (x, y), k in lengths.most_common(4)))
-    for label, e in (('first apart', first), ('loudness most apart', worst)):
-        if e is None:
-            continue
-        w, q, c_, apart, n, peak, la, lb, pa, qa, _, _ = e
-        line = (f'  SOUND {label}: PCSX2 vsync {w} / the port vblank {q} (counter {c_}): {apart} of {n} samples apart, '
-                f'largest {peak}; loudness (RMS) PCSX2 {la:.0f}, the port {lb:.0f}')
-        try:
-            lag = _best_lag(pc_file, port_file, pa, qa, n)
-            if lag:
-                line += (f'; best match with the port {abs(lag[0])} samples {"later" if lag[0] > 0 else "earlier"}'
-                         if lag[0] else '; best match at no shift') + \
-                        (' (the same samples there)' if lag[2] else f' (mean difference {lag[1]:.0f} a sample there)')
-        except Exception as e_:  # noqa: BLE001
-            line += f'; shift not searched ({e_})'
-        out.append(line)
+                   + ', '.join(f'PCSX2 {x} the port {y}: {k_}' for (x, y), k_ in lengths.most_common(4)))
     if first is not None:
+        w, q, c_, n, peak, la, lb, pa, qa, a, bb = first
+        line = (f'  SOUND FIRST APART (no exact match): PCSX2 vsync {w} / the port vblank {q} (counter {c_}): largest '
+                f'difference {peak}; loudness (RMS) PCSX2 {la:.0f}, the port {lb:.0f}')
+        try:
+            best = _best_lag(pc_file, port_file, pa, qa, n)
+            if best:
+                line += f'; closest with the port shifted {best[0]} samples (mean difference {best[1]:.0f} a sample)'
+        except Exception as e_:  # noqa: BLE001
+            line += f'; closest shift not searched ({e_})'
+        out.append(line)
         try:
             sheet = os.path.join(folder, 'sound_first_apart.png')
-            sound_sheet(sheet, first[10], first[11])
+            sound_sheet(sheet, a, bb)
             out.append(f'  SOUND: the first field apart drawn (PCSX2 above, the port below): {sheet}')
         except Exception as e:  # noqa: BLE001
             out.append(f'  SOUND: the first field apart not drawn ({e})')
+    else:
+        out.append('  SOUND: every field compared found sample for sample in the port\'s stream')
     # the follow's sound kept apart from later passes' (A913: a later pass from a state wrote port_sound.raw again)
     try:
         os.replace(port_file, os.path.join(folder, 'port_sound_follow.raw'))
