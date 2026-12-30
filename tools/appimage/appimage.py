@@ -103,7 +103,8 @@ tell() { # <kind: note or error> <text>
     fi >/dev/null 2>&1
 }
 fail() { tell error "$1"; exit 1; }
-version() { sed -n 's/^version *= *//p' "$1/source/release.ini" 2>/dev/null; }
+# 1.2.0-test.1 as 1.2.0~test.1, which sort -V puts before 1.2.0.
+version() { sed -n '/^version *=/{s/^version *= *//;s/-/~/;p;}' "$1/source/release.ini" 2>/dev/null; }
 
 base="${BOZO_APPIMAGE_DIR:-}"
 if [ -z "$base" ]; then
@@ -137,6 +138,8 @@ if [ -n "$unpack" ]; then
         cp -a "$from/kit/ffmpeg" "$app/kit/" && cp -a "$from/kit/toolchain" "$app/kit/toolchain.new" &&
             mv "$app/kit/toolchain.new" "$app/kit/toolchain" || fail "Cannot unpack into $app."
     else
+        # The release's own folders go first, so that no file only the older one had stays and is built.
+        rm -rf "$app/source" "$app/kit" "$app/LICENSES"
         # Replaced, not written over: a running program's file cannot be written to.
         cp -a --remove-destination "$from/." "$app/" || fail "Cannot unpack into $app."
         cp "$from/.appimage" "$app/.appimage" || fail "Cannot unpack into $app."

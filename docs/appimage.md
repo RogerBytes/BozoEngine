@@ -18,7 +18,8 @@ The first start unpacks the release's folder (`TMB_Recomp_Bozo/`) beside the App
 that place cannot be written, and starts the launcher there. From then on it is an ordinary release folder:
 
 - the launcher's own Update button works; the `.tar.gz` it installs leaves `kit/toolchain` and `kit/ffmpeg` alone;
-- a newer AppImage updates the folder, an older one leaves it as it is;
+- a newer AppImage updates the folder (`source/`, `kit/` and `LICENSES/` are replaced whole, the built game stays until the
+  launcher rebuilds it), an older one leaves it as it is;
 - `--play` starts the built game directly, for Steam's library (Gaming Mode).
 
 A release whose kit already has a static FFmpeg (`kit/ffmpeg`) keeps its own; it must link with glibc 2.28.
