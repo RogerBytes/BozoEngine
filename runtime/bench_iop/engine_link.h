@@ -38,6 +38,9 @@ namespace bozo::bench_iop
         // the game's libgraph takes for its default mode (sceGsResetGraph's mode 0), as on the console
         bool palConsole() const { return pal_; }
         std::string romVersion() const { return romver_; }
+        // (30/12, A864) the console's OSD settings (GetOsdConfigParam) as PCSX2 reads them from its NVM
+        // (BiosTools.cpp ReadOSDConfigParames: config1 + 0xF, the 1.70+ layout): language, screen type, time zone
+        uint32_t osdConfigFromNvm() const;
         // The IOP in the host's save states (FreeHost::stateSections)
         state::Section stateSection();
 

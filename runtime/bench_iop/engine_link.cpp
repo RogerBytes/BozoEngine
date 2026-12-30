@@ -195,6 +195,18 @@ namespace bozo::bench_iop
         schedule(0);
     }
 
+    uint32_t EngineLink::osdConfigFromNvm() const
+    {
+        const auto &nvm = iop_->cdvd().nvm;
+        const uint8_t *p = nvm.data() + 0x280 + 0xF; // config1 (BIOS 1.70 and up) + 0xF
+        uint32_t c = p[1] & 0x1Fu;                    // SPDIF, screen type, video output, the Japanese switch
+        c |= static_cast<uint32_t>(p[0]) << 5;        // the PS1 driver's settings
+        c |= static_cast<uint32_t>((p[2] & 0xE0u) >> 5) << 13; // the OSD's version
+        c |= static_cast<uint32_t>(p[2] & 0x1Fu) << 16;        // the language
+        c |= (static_cast<uint32_t>(p[4]) | (static_cast<uint32_t>(p[3] & 0x7u) << 8)) << 21; // the time zone offset
+        return c;
+    }
+
     EngineLink::~EngineLink()
     {
         if (log_ && log_ != stderr)

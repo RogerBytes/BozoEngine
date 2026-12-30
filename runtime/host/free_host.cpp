@@ -550,6 +550,11 @@ namespace bozo::host
             // the console's standard from its BIOS: libgraph's default mode (sceGsResetGraph mode 0), PAL on a PAL
             // console (29/12, A826: SC3 PAL asks mode 0; the port took NTSC's 59.94 Hz fields, PCSX2 PAL's 50)
             libs_.palConsole = benchIop_->palConsole();
+            // (30/12, A864: the language PCSX2's console has, read from its NVM; the port's own 1 made the game read its
+            // texts at another place on the disc) the OSD settings from the same NVM, as PCSX2 gives them
+            d.osdConfig = benchIop_->osdConfigFromNvm();
+            std::fprintf(stderr, "[bench] the OSD settings from the console's NVM: 0x%08x (language %u, screen %u)\n",
+                         d.osdConfig, (d.osdConfig >> 16) & 0x1Fu, (d.osdConfig >> 1) & 3u);
             // its whole state in the save states (the bench's port states start a tracing near its difference)
             sections_.add(benchIop_->stateSection());
         }
