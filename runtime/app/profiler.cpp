@@ -669,6 +669,41 @@ namespace bozo::app::profiler
                 std::fprintf(stderr, "[profiler] PS2X_PROFILE=%s: <from>:<to>[:<file>] frames expected\n", e);
             return r;
         }();
+        // (30/12, bench) PS2X_PROFILE_SECONDS=<from>:<to>[:<file>]: the same by the host's seconds since the first
+        // picture (a film held the game's frames still: no frame-keyed range there)
+        static Range bySeconds = [] {
+            Range r;
+            const char *e = std::getenv("PS2X_PROFILE_SECONDS");
+            if (!e || !*e)
+                return r;
+            char *end = nullptr;
+            r.from = std::strtoull(e, &end, 10);
+            if (end && *end == ':')
+                r.to = std::strtoull(end + 1, &end, 10);
+            if (end && *end == ':')
+                r.file = end + 1;
+            r.set = r.to > r.from;
+            return r;
+        }();
+        if (bySeconds.set && !bySeconds.done)
+        {
+            static const auto first = Clock::now();
+            const uint64_t secs = static_cast<uint64_t>(std::chrono::duration<double>(Clock::now() - first).count());
+            if (!bySeconds.started && secs >= bySeconds.from)
+            {
+                bySeconds.started = true;
+                start();
+                std::fprintf(stderr, "[profiler] sampling from second %llu\n", static_cast<unsigned long long>(secs));
+            }
+            if (bySeconds.started && secs >= bySeconds.to)
+            {
+                bySeconds.done = true;
+                stop();
+                const std::string path = bySeconds.file.empty() ? reportPath(folder) : bySeconds.file;
+                std::fprintf(stderr, "[profiler] second %llu: report %s %s\n", static_cast<unsigned long long>(secs),
+                             writeReport(path) ? "written to" : "could not be written to", path.c_str());
+            }
+        }
         if (!range.set || range.done)
             return;
         if (!range.started && ended >= range.from)
