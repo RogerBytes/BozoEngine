@@ -48,4 +48,8 @@ player to take the new AppImage: an install that updated itself keeps its old co
 
 `LICENSES/toolchain/PACKAGES.txt` in the release folder lists every package, its licence and its source's address.
 
+**Publish the sources with the AppImage.** GCC, glibc and others are GPL or LGPL: `appimage.py --sources` also writes
+`<the AppImage>-sources.tar` (about 450 MB), their sources and patches with this tool, to attach to the same release.
+`tools/appimage/sources.lock` pins them; `--sources` adds what it lacks after `packages.lock` or FFmpeg moved.
+
 The idea, the choice of files and the FFmpeg recipe come from SylphiaWindy's AppImage of VP2S_Recomp (MIT).
