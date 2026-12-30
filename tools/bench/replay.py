@@ -4742,6 +4742,39 @@ def console_language_check(port_log):
         return f'LANGUAGE APART: PCSX2\'s console gives the game language {pcsx2} (its NVM), the port\'s {port}'
     return f'console language: {port} on both sides'
 
+
+def picture_apart(ar, br, width, cols=8, rows_=6):
+    """(30/12, A904-A905: the port's sheets without their backgrounds and scaled otherwise, seen by hand) two pictures of
+    the same size compared: the mean of |PCSX2 - the port| over every pixel's luminance (0-100 % of full scale), and
+    the cell of a cols x rows grid most apart, with each side's mean luminance there. No tolerance: any non-zero mean
+    is apart; the number says how much."""
+    height = min(len(ar), len(br))
+    if not height or not width:
+        return None
+    cell = [[[0, 0] for _ in range(cols)] for _ in range(rows_)]
+    counts = [[0] * cols for _ in range(rows_)]
+    total = 0
+    for y in range(height):
+        ra, rb = ar[y], br[y]
+        cy = y * rows_ // height
+        for x in range(width):
+            i = x * 3
+            la = (ra[i] * 299 + ra[i + 1] * 587 + ra[i + 2] * 114) // 1000
+            lb = (rb[i] * 299 + rb[i + 1] * 587 + rb[i + 2] * 114) // 1000
+            total += abs(la - lb)
+            c = cell[cy][x * cols // width]
+            c[0] += la
+            c[1] += lb
+            counts[cy][x * cols // width] += 1
+    worst = None
+    for r in range(rows_):
+        for c in range(cols):
+            n = counts[r][c] or 1
+            a, b = cell[r][c][0] / n, cell[r][c][1] / n
+            if worst is None or abs(a - b) > worst[0]:
+                worst = (abs(a - b), c, r, a, b)
+    return 100.0 * total / (255.0 * width * height), worst
+
 def follow_script(rec, frames_txt, lines, events=None):
     """(29/12, the port follows PCSX2) PCSX2's recording as the port's pad script keyed by the game's frame counter
     (the engine's PS2X_PAD_CLOCK), the pad's 18 bytes exactly as PCSX2 replays them ("RAW=" entries: the buttons, the
@@ -6724,6 +6757,7 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
     shutil.rmtree(sheets, ignore_errors=True)
     os.makedirs(sheets)
     made = 0
+    pictures = []
     for w, f in pairs:
         a_path = os.path.join(snaps, f'vsync_{w}.png')
         a_tag = ''
@@ -6747,8 +6781,16 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
             continue
         rows = [bytes(x) + bytes(y) for x, y in zip(ar, br)]
         tag = 'difference' if gap_vsync is not None and w == gap_vsync else 'screen'
+        apart = picture_apart(ar, br, aw)
+        if apart:
+            pictures.append((w, f, made, apart))
         shot_lib.png.write(os.path.join(sheets, f'{made:03d}_{tag}_vsync_{w}{a_tag}_port_{f}.png'), aw * 2, ah, rows)
         made += 1
+    # (30/12) the pictures compared: each sheet's measure, the most apart first (rule 5: the backgrounds and the scale
+    # seen by hand in A904's and A905's sheets)
+    for w, f, n, (mean, (d, c, r, a, b)) in sorted(pictures, key=lambda t: -t[3][0]):
+        lines.append(f'PICTURES: sheet {n:03d} (vsync {w}, the port frame {f}): {mean:.1f} % apart; the most at cell '
+                     f'({c},{r}) of 8x6: PCSX2 {a:.0f}, the port {b:.0f} (mean luminance 0-255)')
     lines.append(f'sheets: {made} (PCSX2 left, the port right) in {sheets}; {len(pairs) - len(need)} picture(s) from '
                  f'the follow\'s own pass, {len(need)} from a second pass'
                  + (f'; NOT TAKEN: vsync(s) {", ".join(str(w) for w, _ in pairs if w not in first_pass)}'
