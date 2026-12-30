@@ -72,6 +72,11 @@ namespace bozo::libs
         // Both cards in memory from now on (formatted first, from their host folders, if the game has not touched them
         // yet): a netplay session never writes the player's real cards. Cards loaded afterwards (a state) stay in memory.
         void makeVirtual(const McDate &date);
+        // The player's own cards back after makeVirtual, read again from `folder` (empty: nothing to go back to) and
+        // written there from now on. `played`: the game has run on the virtual cards, so to it these are other cards:
+        // its open files are closed (the rest of a save begun on the session's card must not go into the player's), and
+        // the next sceMcGetInfo says the card changed.
+        void makeReal(const std::string &folder, const McDate &date, bool played);
 
         // A card changed since the last sceMcGetInfo on its port (-1 at the first one after sceMcInit).
         std::array<bool, 2> known{};

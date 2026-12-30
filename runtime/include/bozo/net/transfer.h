@@ -37,6 +37,7 @@ namespace bozo::net
         OfferBody offer_;
         bool active_ = false;
         uint32_t base_ = 0; // chunks before it are acknowledged
+        uint8_t attempt_ = 0; // the receiver's
         std::vector<uint8_t> acked_;
         std::vector<uint64_t> sentAt_; // 0: never
         uint64_t lastMs_ = 0;
@@ -54,6 +55,10 @@ namespace bozo::net
         bool complete() const { return active_ && have_ == offer_.chunks; }
         // Whether the bytes, joined, are what the offer's checksum says.
         bool verify() const;
+        // Complete, but not what the checksum says: every chunk is asked for again (the acknowledgements' `attempt` tells
+        // the sender). False after kMaxRestarts of them: it is not the link.
+        static constexpr uint8_t kMaxRestarts = 3;
+        bool restart();
         AckBody ack(bool done = false) const;
         const std::vector<uint8_t> &packed() const { return packed_; }
         const OfferBody &offer() const { return offer_; }
@@ -66,5 +71,6 @@ namespace bozo::net
         bool active_ = false;
         std::vector<uint8_t> packed_, got_;
         uint32_t have_ = 0, base_ = 0;
+        uint8_t attempt_ = 0;
     };
 }

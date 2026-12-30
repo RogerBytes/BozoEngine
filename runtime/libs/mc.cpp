@@ -732,6 +732,21 @@ namespace bozo::libs
         hostDirectory.clear();
     }
 
+    void McState::makeReal(const std::string &folder, const McDate &when, bool played)
+    {
+        if (folder.empty())
+            return;
+        hostDirectory = folder;
+        for (size_t p = 0; p < cards.size(); ++p)
+            cards[p].format(hostDirectory + "/mc" + std::to_string(p), when);
+        formatted = true;
+        if (!played)
+            return;
+        files.clear();
+        known = {};
+        unformatted = {};
+    }
+
     void McCard::changed(const std::string &path)
     {
         if (host_.empty())

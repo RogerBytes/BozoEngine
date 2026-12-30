@@ -21,6 +21,7 @@ namespace bozo::net
         offer_.frame = frame;
         active_ = true;
         base_ = 0;
+        attempt_ = 0;
         acked_.assign(offer_.chunks, 0);
         sentAt_.assign(offer_.chunks, 0);
         lastMs_ = 0;
@@ -35,6 +36,15 @@ namespace bozo::net
         {
             base_ = offer_.chunks;
             return;
+        }
+        if (a.attempt < attempt_)
+            return; // from before the receiver started over
+        if (a.attempt > attempt_)
+        {
+            attempt_ = a.attempt;
+            base_ = 0;
+            std::fill(acked_.begin(), acked_.end(), uint8_t{0});
+            std::fill(sentAt_.begin(), sentAt_.end(), uint64_t{0});
         }
         const uint32_t base = std::min(a.base, offer_.chunks);
         for (uint32_t i = 0; i < base; ++i)
@@ -99,12 +109,25 @@ namespace bozo::net
     {
         if (!sane(o))
             return false;
-        if (active_ && offer_.checksum == o.checksum && offer_.packedBytes == o.packedBytes && offer_.frame == o.frame)
+        if (active_ && offer_.checksum == o.checksum && offer_.packedBytes == o.packedBytes && offer_.frame == o.frame &&
+            (!complete() || verify()))
             return true; // the same one again (the offer is repeated until the first chunk comes)
         offer_ = o;
         active_ = true;
         packed_.assign(o.packedBytes, 0);
         got_.assign(o.chunks, 0);
+        have_ = 0;
+        base_ = 0;
+        attempt_ = 0;
+        return true;
+    }
+
+    bool StateReceiver::restart()
+    {
+        if (!active_ || attempt_ >= kMaxRestarts)
+            return false;
+        ++attempt_;
+        std::fill(got_.begin(), got_.end(), uint8_t{0});
         have_ = 0;
         base_ = 0;
         return true;
@@ -135,6 +158,7 @@ namespace bozo::net
     {
         AckBody a;
         a.done = done;
+        a.attempt = attempt_;
         a.base = base_;
         for (uint32_t i = 0; i < 64; ++i)
         {

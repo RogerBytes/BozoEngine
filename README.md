@@ -31,6 +31,8 @@ without writing them:
   its sections on the left (LB / RB step through them; the D-pad moves through the list, Right into a section, Left
   back from its leftmost setting, the right stick scrolls a long one), each setting a row saying what it does, switches
   and side by side choices instead of drop-down lists; `PS2X_UI_FONT` picks its font (the system's interface font by default).
+  With the mouse it is dragged by any empty part and resized by its edges, and stays so; the Video tab's "This window"
+  sets how dark the game gets behind it (0: not at all) and puts it all back, once or at each opening.
   `bozo-panel-preview` (`tests/app/panel_preview.cpp`) draws it without a game, as a PNG.
 - **Play:** controls and gamepads rebound in the Controls tab, the controller's and the keyboard and mouse's apart
   (gamepad buttons named as the controller labels them),
@@ -39,7 +41,11 @@ without writing them:
   borderless full screen; the controller it reports names the buttons; the log says it started the game
   (`bozo/app/recomp_launcher.h`, which a port's own launcher can read to start the game at once and skip its updates).
 - **[Online co-op](docs/netplay.md):** two players, one game each, over UDP; lockstep, off until a player starts a session.
-- **[Save states](docs/save-states.md):** F5 saves, F7 loads, F6 picks a slot; a state loads in a new process too.
+- **[Save states](docs/save-states.md):** F5 saves, F7 loads, F6 picks a slot, F2's Save states tab deletes one (asked
+  first); a state loads in a new process too.
+- **The player's files in one folder** (`bozo::app::userDirectory`: memory cards, states, settings, logs): the system's
+  for the user, or anywhere: a `portable.txt` beside the game keeps them in `user` next to it, or in the folder it
+  names; `PS2X_USER_DIR` and a port's own option (`setUserDirectory`) too. One that cannot be written in is passed over.
 - **Memory cards:** saves imported from or exported to a PS2 memory card file (`.ps2`, PCSX2's), in F2's Memory
   cards tab (`Game::memoryCards`; [libraries.md section 7.1](docs/specs/libraries.md)).
 - **Tools:** a frame rate counter (F3); a sampling profiler (F2, Profiler tab); ReShade's effects under the HUD
@@ -96,7 +102,7 @@ builds without the package use the built-in CRC-32 implementation.
 | `runtime/native/`, `tools/native_irx/` | Strict offline library translation and native SDK host services |
 | `runtime/render/`, `runtime/audio/` | The native renderer (OpenGL 3.3) and mixer |
 | `runtime/app/`, `runtime/host/`, `runtime/port/` | Window, input and settings (SDL3); the real-time host; the API a port's own code uses |
-| `tools/` | The checkers (`run`, `replay`), the pack writers (`native_pack`), `externals`, `symbolmap` (names a stripped ELF, [spec](docs/specs/symbol-map.md)), `discovery` (scores function discovery, [spec](docs/specs/discovery.md)), capture and IRX readers, `branding` |
+| `tools/` | The checkers (`run`, `replay`), the pack writers and the glTF writer for model exports with shapes and motions, and its small previews (`native_pack`), `externals`, `symbolmap` (names a stripped ELF, [spec](docs/specs/symbol-map.md)), `discovery` (scores function discovery, [spec](docs/specs/discovery.md)), capture and IRX readers, `branding` |
 | `tests/` | Instruction, library, audio and runtime tests |
 | `reference/` | Hashes of the reference runs the checks compare against (no game data) |
 | `docs/` | The plan, the [coverage matrix](docs/coverage.md), the specs the code is written from, the branding |
@@ -118,6 +124,7 @@ builds without the package use the built-in CRC-32 implementation.
 | [docs/netplay.md](docs/netplay.md) | Online co-op: lockstep over UDP, the wire, desync repair, the rules, how a port hooks in |
 | [docs/texture-upscale.md](docs/texture-upscale.md) | Texture upscaling, and which textures a port marks as its art (`Texture::asset`) |
 | [docs/texture-replace.md](docs/texture-replace.md) | Texture packs: the files' names (`textureIdentity`), sizes, DDS, settings, loading |
+| [docs/appimage.md](docs/appimage.md) | A port's Linux release as an AppImage that brings its compiler (Steam Deck) |
 | [docs/perf-notes.md](docs/perf-notes.md), `docs/phase4-*` | Working notes: frame time, the phase 4 milestones |
 
 ## Releases

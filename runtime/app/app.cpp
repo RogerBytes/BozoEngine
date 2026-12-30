@@ -254,35 +254,123 @@ namespace bozo::app
         return g_identity.title.c_str();
     }
 
+    namespace
+    {
+        fs::path g_askedUserDirectory; // setUserDirectory
+        std::string g_userDirectoryProblem;
+
+        fs::path environmentPath(const char *name)
+        {
+#if defined(_WIN32)
+            const wchar_t *value = _wgetenv(std::wstring(name, name + std::strlen(name)).c_str());
+#else
+            const char *value = std::getenv(name);
+#endif
+            return value && *value ? fs::path(value) : fs::path();
+        }
+
+        // The folder a portable.txt asks for ("" without one).
+        fs::path portableDirectory()
+        {
+            for (const std::string &where : g_identity.portableIn)
+            {
+                const fs::path base = executableDirectory() / where;
+                std::ifstream in(base / "portable.txt");
+                if (!in)
+                    continue;
+                std::string folder = "user";
+                for (std::string line; std::getline(in, line);)
+                {
+                    if (line.starts_with("\xEF\xBB\xBF")) // Notepad's mark
+                        line.erase(0, 3);
+                    const size_t first = line.find_first_not_of(" \t\r\"");
+                    if (first == std::string::npos || line[first] == '#')
+                        continue;
+                    folder = line.substr(first, line.find_last_not_of(" \t\r\"") - first + 1);
+                    break;
+                }
+                return base / fs::path(std::u8string(folder.begin(), folder.end()));
+            }
+            return {};
+        }
+
+        // Made if it is not there, and a file can be written in it.
+        bool usable(const fs::path &directory, std::string &why)
+        {
+            std::error_code ec;
+            fs::create_directories(directory, ec);
+            if (!fs::is_directory(directory, ec))
+            {
+                why = "it could not be created";
+                return false;
+            }
+#if defined(_WIN32)
+            const unsigned long id = GetCurrentProcessId();
+#else
+            const long id = static_cast<long>(getpid());
+#endif
+            const fs::path probe = directory / (".write-test-" + std::to_string(id));
+            const bool written = static_cast<bool>(std::ofstream(probe) << "1" << std::flush);
+            fs::remove(probe, ec);
+            if (!written)
+                why = "nothing can be written in it";
+            return written;
+        }
+    }
+
+    void setUserDirectory(const fs::path &directory) { g_askedUserDirectory = directory; }
+
+    fs::path chooseUserDirectory(std::string *problem)
+    {
+        const auto normal = [](const fs::path &path)
+        {
+            std::error_code ec;
+            const fs::path absolute = fs::absolute(path, ec);
+            return (ec ? path : absolute).lexically_normal();
+        };
+        const std::pair<const char *, fs::path> asked[] = {
+            {"asked for on the command line", g_askedUserDirectory},
+            {"PS2X_USER_DIR's", environmentPath("PS2X_USER_DIR")},
+            {"portable.txt's", configured() ? portableDirectory() : fs::path()},
+        };
+        for (const auto &[from, directory] : asked)
+        {
+            std::string why;
+            if (directory.empty())
+                continue;
+            if (usable(directory, why))
+                return normal(directory);
+            if (problem)
+                *problem += "[app] the data folder " + normal(directory).string() + " (" + from + ") is not used: " + why + "\n";
+        }
+        if (!configured())
+            return {};
+        fs::path result;
+#if defined(_WIN32)
+        if (const fs::path appData = environmentPath("APPDATA"); !appData.empty())
+            result = appData / g_identity.folder;
+#else
+        if (const fs::path data = environmentPath("XDG_DATA_HOME"); !data.empty())
+            result = data / xdgFolder();
+        else if (const fs::path home = environmentPath("HOME"); !home.empty())
+            result = home / ".local" / "share" / xdgFolder();
+#endif
+        else
+            result = executableDirectory() / "user";
+        std::error_code ec;
+        fs::create_directories(result, ec);
+        return normal(result);
+    }
+
     const fs::path &userDirectory()
     {
         static const fs::path directory = []
         {
-            fs::path result;
-            if (const char *forced = std::getenv("PS2X_USER_DIR"); forced && *forced)
-                result = fs::path(forced);
-            else if (!configured())
-                return result;
-            else
-            {
-#if defined(_WIN32)
-                if (const wchar_t *appData = _wgetenv(L"APPDATA"); appData && *appData)
-                    result = fs::path(appData) / g_identity.folder;
-                else
-                    result = executableDirectory() / "user";
-#else
-                if (const char *data = std::getenv("XDG_DATA_HOME"); data && *data)
-                    result = fs::path(data) / xdgFolder();
-                else if (const char *home = std::getenv("HOME"); home && *home)
-                    result = fs::path(home) / ".local" / "share" / xdgFolder();
-                else
-                    result = executableDirectory() / "user";
-#endif
-            }
-            std::error_code ec;
-            fs::create_directories(result, ec);
-            const fs::path absolute = fs::absolute(result, ec);
-            const fs::path made = ec ? result.lexically_normal() : absolute.lexically_normal();
+            const fs::path made = chooseUserDirectory(&g_userDirectoryProblem);
+            if (!g_userDirectoryProblem.empty())
+                std::fputs(g_userDirectoryProblem.c_str(), stderr);
+            if (made.empty())
+                return made;
             // PS2X_TEXTURE_DUMP=1 writes into this folder's texture_dump (bozo/render/texture_dump.h).
             render::TextureDump::instance().setDefaultFolder((made / "texture_dump").string());
             return made;
@@ -485,7 +573,9 @@ namespace bozo::app
         if (log.file)
         {
             const std::string header = displayName() + " log, " + timeStamp("%Y-%m-%d %H:%M:%S") + ", " +
-                                       executableDirectory().string() + "\n";
+                                       executableDirectory().string() + "\n" +
+                                       (userDirectory().empty() ? std::string() : "data folder: " + userDirectory().string() + "\n") +
+                                       g_userDirectoryProblem; // (said on stderr before the log was open)
             std::lock_guard<std::timed_mutex> lock(log.mutex);
             rawWrite(fileno(log.file), header.data(), header.size());
         }

@@ -85,6 +85,9 @@ namespace bozo::app
     constexpr int kStateSlots = 10;
     // "Slot 3: saved 2026-11-18 14:02" or "Slot 3: empty".
     std::string stateSlotSummary(int slot);
+    // Deletes a slot's state and its picture from the disk (the Save states tab's Delete, once confirmed), said on the
+    // window; false when there was none or the file could not be removed.
+    bool deleteStateSlot(int slot);
     // A short line shown over the game for a few seconds (any thread): a save state's result.
     void notify(const std::string &text);
     // While the game is held by something outside it (an online session syncing, another player's inputs late): the

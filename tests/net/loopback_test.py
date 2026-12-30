@@ -108,6 +108,62 @@ class Loopback(unittest.TestCase):
         self.assertIn('Desync at frame', text)
         self.assertNotIn(' 0 repairs', self.log('host'))
 
+    def cards(self):
+        """The two players' card folders, each with a save of its own; the options that use them."""
+        options = []
+        for name in ('host', 'guest'):
+            card = self.root / (name + '-cards') / 'mc0'
+            card.mkdir(parents=True)
+            (card / (name.upper() + 'SAVE')).write_text(name)
+            options.append(['--card-dir', str(card.parent), '--save-after', 'AFTER'])
+        return options
+
+    def check_cards(self):
+        for name in ('host', 'guest'):
+            folder = self.root / (name + '-cards')
+            # The session's cards (the host's) were exported; the player's own came back, and take what is saved after.
+            exported = sorted(p.name for p in folder.glob('netplay/*/mc0/*'))
+            self.assertEqual(exported, ['HOSTSAVE'], self.log(name))
+            self.assertEqual(sorted(p.name for p in (folder / 'mc0').iterdir()), sorted(['AFTER', name.upper() + 'SAVE']))
+            self.assertEqual((folder / 'mc0' / (name.upper() + 'SAVE')).read_text(), name)
+            self.assertEqual((folder / 'mc0' / 'AFTER').read_bytes(), bytes([1, 2, 3]))
+
+    def test_the_players_own_cards_come_back(self):
+        host, guest = self.cards()
+        self.session(host_extra=host, guest_extra=guest)
+        self.check_cards()
+
+    def test_the_cards_of_a_session_that_ends_during_a_transfer(self):
+        # The guest never reaches a safe moment for the repair's state: its game ends while the host still offers it.
+        host, guest = self.cards()
+        self.session(host_extra=host + ['--net-hash', '30', '--safe-late'], guest_extra=guest + ['--net-corrupt', '400', '--busy-from', '401'],
+                     expect_equal=False)
+        self.assertIn('Waiting for a safe moment to load', self.log('guest'))
+        self.check_cards()
+
+    def test_a_guest_that_waits_to_join_saves_to_its_own_cards(self):
+        port = free_port()
+        _, extra = self.cards()
+        host = self.start('host', 'p1.txt', ['--net-host', str(port)])
+        guest = self.start('guest', 'p2.txt', ['--net-join', '127.0.0.1:%d' % port, '--busy-from', '0'] + extra)
+        try:
+            guest.wait(timeout=60)
+        finally:
+            for p in (guest, host):
+                p.kill()
+                p.wait()
+        self.assertIn('Waiting for a safe moment to load', self.log('guest'))
+        self.assertNotIn('busy in lockstep', self.log('guest'), 'its game is its own, on its own cards')
+        folder = self.root / 'guest-cards'
+        self.assertFalse((folder / 'netplay').exists(), 'no session began: nothing to export')
+        self.assertEqual(sorted(p.name for p in (folder / 'mc0').iterdir()), ['AFTER', 'GUESTSAVE'])
+
+    def test_a_value_that_is_not_a_number_is_refused(self):
+        for option, value in (('--net-delay', 'abc'), ('--net-host', '70000'), ('--net-corrupt', '12x'), ('--net-slot', '-1')):
+            run = subprocess.run([EXE, '--elf', ELF, '--frames', '1', option, value], capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 2, run.stderr)
+            self.assertIn('%s takes a number' % option, run.stderr)
+
     def test_a_guest_of_another_build_is_refused(self):
         port = free_port()
         host = self.start('host', 'p1.txt', ['--net-host', str(port)])

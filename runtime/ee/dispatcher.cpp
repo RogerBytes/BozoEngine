@@ -357,6 +357,9 @@ namespace bozo::ee
         // ei: the handlers held back by the di before run now (the guest stops at its next checkpoint)
         if (enabled && ctx)
             updateLimit(ctx);
+        heldSince_ = 0;
+        if (enabled && holdInterruptsOff && !pinned && !ownContext(ctx))
+            ctx->cycleLimit = 0; // what waited for ei: the next checkpoint
     }
 
     void Dispatcher::updateLimit(R5900Context *ctx)
@@ -621,6 +624,20 @@ namespace bozo::ee
             // due wait for the thread's own code (its next checkpoint, or the override's end).
             ctx->cycleLimit = ~0ull;
             return;
+        }
+        // Between di and ei (kernel.md section 3): on the EE nothing takes the processor from the thread but its own
+        // kernel calls. Events and switches wait for ei, a time slice at most (a loop that waits for an interrupt with
+        // them off would never end).
+        if (holdInterruptsOff && !pinned && !outcallDepth_ && current_ && current_->depth() == 0 &&
+            !(rt_.cop0Status & kStatusEIE))
+        {
+            if (!heldSince_)
+                heldSince_ = ctx->cycles;
+            if (ctx->cycles < heldSince_ + kTimeSlice)
+            {
+                ctx->cycleLimit = heldSince_ + kTimeSlice;
+                return;
+            }
         }
         if (outcallDepth_)
         {
@@ -1008,6 +1025,7 @@ namespace bozo::ee
         current_ = &t;
         currentFrame_ = &f;
         rt_.cop0Status = f.status;
+        heldSince_ = 0;
         f.ctx.cycles = cycle_;
         f.ctx.checkpoints = checkpoints_;
         inGuest_ = true;

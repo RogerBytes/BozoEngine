@@ -192,7 +192,7 @@ namespace bozo::net
     {
         get(r, b.build);
         b.hostSlot = r.u8(), b.guestSlot = r.u8(), b.delay = r.u8(), b.hashInterval = r.u16(), b.peers = r.u8();
-        return r.ok();
+        return r.ok() && b.hostSlot < 4 && b.guestSlot < 4 && b.hostSlot != b.guestSlot; // (they index the players)
     }
 
     std::vector<uint8_t> encode(const Header &h, const RefuseBody &b)
@@ -359,12 +359,12 @@ namespace bozo::net
     std::vector<uint8_t> encode(const Header &h, const AckBody &b)
     {
         Writer w = start(h);
-        w.u32(b.base), w.u64(b.mask), w.u8(b.done ? 1 : 0);
+        w.u32(b.base), w.u64(b.mask), w.u8(b.done ? 1 : 0), w.u8(b.attempt);
         return std::move(w.buf);
     }
     bool decode(Reader &r, AckBody &b)
     {
-        b.base = r.u32(), b.mask = r.u64(), b.done = r.u8() != 0;
+        b.base = r.u32(), b.mask = r.u64(), b.done = r.u8() != 0, b.attempt = r.u8();
         return r.ok();
     }
 

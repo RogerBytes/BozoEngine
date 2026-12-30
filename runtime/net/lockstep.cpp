@@ -5,13 +5,17 @@
 #include "bozo/hash.h"
 #include "bozo/net/rules.h"
 
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <system_error>
 #include <thread>
+#include <type_traits>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -398,11 +402,13 @@ namespace bozo::net
         if (entered_)
         {
             host_.libraries().pad.input = previousInput_;
-            host_.setLockstep(false);
-            entered_ = false;
+            // The session's cards, before the player's own come back. Not only when live: a session may end while a state is
+            // on its way or waits for a safe moment.
             std::string folder;
-            if (live_.load() && exportCards(folder))
+            if (played_ && exportCards(folder))
                 std::fprintf(stderr, "[netplay] the session's memory cards were written to %s\n", folder.c_str());
+            host_.setLockstep(false, played_);
+            entered_ = played_ = false;
         }
         live_ = false;
         setLive(false);
@@ -442,7 +448,7 @@ namespace bozo::net
         s.beginEpoch(frame);
         nextLocal_ = frame + s.inputs().delay();
         hashDue_ = -1;
-        live_ = true;
+        live_ = played_ = true;
         netInput_->setSlots(s.localSlot(), s.remoteSlot());
         setRemotePlayer(s.remoteSlot());
         setPlayers(s.players(), s.localSlot());
@@ -470,7 +476,6 @@ namespace bozo::net
 
     void Lockstep::hostGiveState(Session &s)
     {
-        enter(s);
         if (const std::string why = host_.whyUnsaveable(); !why.empty())
         {
             // A movie or a native call is running. Asked again at every safe point, not once a frame: a game may have
@@ -482,6 +487,7 @@ namespace bozo::net
             return;
         }
         waitingSafe_ = false;
+        enter(s); // (not while it waited: until the first epoch the game is the player's own, its saves too)
         live_ = false;
         const uint32_t frame = static_cast<uint32_t>(host_.framesEnded());
         state::Archive a;
@@ -536,7 +542,6 @@ namespace bozo::net
 
     void Lockstep::guestTakeState(Session &s)
     {
-        enter(s);
         if (const std::string why = host_.whyUnsaveable(); !why.empty())
         {
             // A movie or a native call is running: the game goes on (not held to the other player) to a safe moment
@@ -549,6 +554,7 @@ namespace bozo::net
             return;
         }
         waitingSafe_ = false;
+        enter(s); // (as in hostGiveState)
         say("Receiving the host's state.");
         const Held held(options_.waiting, "Syncing with the host");
         std::vector<uint8_t> raw;
@@ -682,7 +688,7 @@ namespace bozo::net
         {
             if (waitingSafe_)
                 host_.requestSafePoint();
-            if (options_.hold && !entered_)
+            if (options_.hold && !entered_ && !waitingSafe_)
             {
                 // Held until the session is on: wait for the state to give or take (or the end), a few ms at a time; a host
                 // asked for more players waits until they are all in, so every one starts at the same frame.
@@ -756,12 +762,21 @@ namespace bozo::net
 
     bool CommandLine::consume(const std::string &arg, const std::function<std::string()> &value)
     {
+        const auto number = [&](const std::string &text, auto &out)
+        {
+            std::remove_reference_t<decltype(out)> n{};
+            const char *const end = text.data() + text.size();
+            if (const auto [at, bad] = std::from_chars(text.data(), end, n); bad == std::errc{} && at == end)
+                out = n;
+            else if (problem.empty())
+                problem = arg + " takes a number up to " + std::to_string(std::numeric_limits<decltype(n)>::max()) + ", not \"" + text + "\"";
+        };
         if (arg == "--net-host")
         {
             mode = Host;
             const std::string v = value();
             if (!v.empty())
-                host.port = static_cast<uint16_t>(std::stoul(v));
+                number(v, host.port);
         }
         else if (arg == "--net-join")
         {
@@ -775,19 +790,22 @@ namespace bozo::net
             inviteFile = value();
         }
         else if (arg == "--net-delay")
-            host.delay = static_cast<uint8_t>(std::stoul(value()));
+            number(value(), host.delay);
         else if (arg == "--net-name")
             host.name = join.name = value();
         else if (arg == "--net-slot")
-            host.slot = join.slot = static_cast<uint8_t>(std::stoul(value()));
+        {
+            number(value(), host.slot);
+            join.slot = host.slot;
+        }
         else if (arg == "--net-hash")
-            host.hashInterval = static_cast<uint16_t>(std::stoul(value()));
+            number(value(), host.hashInterval);
         else if (arg == "--net-hold")
             hold = true;
         else if (arg == "--net-players")
-            holdPlayers = static_cast<uint8_t>(std::stoul(value()));
+            number(value(), holdPlayers);
         else if (arg == "--net-corrupt")
-            corruptAt = std::stoull(value());
+            number(value(), corruptAt);
         else if (arg == "--net-loss")
         {
             const std::string v = value();
@@ -800,6 +818,11 @@ namespace bozo::net
 
     bool CommandLine::start(Lockstep &lockstep, std::string &error) const
     {
+        if (!problem.empty())
+        {
+            error = problem;
+            return false;
+        }
         lockstep.setTestLoss(loss, reorder);
         lockstep.setTestCorruption(corruptAt);
         if (mode == Host)
