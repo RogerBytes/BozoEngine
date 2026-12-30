@@ -21,6 +21,10 @@ that place cannot be written, and starts the launcher there. From then on it is 
 - a newer AppImage updates the folder, an older one leaves it as it is;
 - `--play` starts the built game directly, for Steam's library (Gaming Mode).
 
+A release whose kit already has a static FFmpeg (`kit/ffmpeg`) keeps its own; it must link with glibc 2.28.
+
+The tool can come from a newer BozoEngine than the one the port pins: it only reads the port's release.
+
 The system still gives glibc (2.28 or newer for what is built; the launcher asks for what the release's runner has), the
 graphics driver, and the X11, Wayland and audio libraries, which SDL opens at run time.
 

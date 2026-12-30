@@ -392,12 +392,15 @@ def icon_png(ico):
     return best
 
 
-def check_tree(app, forbidden):
-    """No link out of the AppImage, and nothing with a folder of this computer in it."""
+def check_tree(app, release_files, forbidden):
+    """No link out of the AppImage, and nothing this tool added has a folder of this computer in it (the release's own
+    files had their port's audit)."""
     for p in files_of(app):
         if os.path.islink(p):
             if not os.path.exists(p) or not os.path.realpath(p).startswith(app + '/'):
                 fail('%s links outside (%s)' % (p, os.readlink(p)))
+            continue
+        if p in release_files:
             continue
         with open(p, 'rb') as f:
             data = f.read()
@@ -433,20 +436,24 @@ def main():
     for need in (port['launcher'], port['icon'], 'source/release.ini', 'kit'):
         if not os.path.exists(os.path.join(root, need)):
             fail('the release has no %s' % need)
+    release_files = set(files_of(app))
 
     log('[toolchain]')
     tools = os.path.join(root, 'kit', 'toolchain')
     os.makedirs(tools)
     Toolset(env, tools).fill()
     ffmpeg = os.path.join(root, 'kit', 'ffmpeg')
-    os.makedirs(os.path.join(ffmpeg, 'lib'))
-    notices = os.path.join(root, 'LICENSES', 'ffmpeg')
-    os.makedirs(notices)
-    for lib in ('avcodec', 'avutil'):
-        shutil.copytree(os.path.join(toolset, 'ffmpeg/include/lib' + lib), os.path.join(ffmpeg, 'include/lib' + lib))
-        shutil.copy2(os.path.join(toolset, 'ffmpeg/lib/lib%s.a' % lib), os.path.join(ffmpeg, 'lib'))
-    for n in ('COPYING.LGPLv2.1', 'LICENSE.md', 'SOURCE.txt'):
-        shutil.copy2(os.path.join(toolset, 'ffmpeg', n), notices)
+    if os.path.isdir(ffmpeg):
+        log('  the release has its own kit/ffmpeg: kept')
+    else:
+        os.makedirs(os.path.join(ffmpeg, 'lib'))
+        notices = os.path.join(root, 'LICENSES', 'ffmpeg')
+        os.makedirs(notices, exist_ok=True)
+        for lib in ('avcodec', 'avutil'):
+            shutil.copytree(os.path.join(toolset, 'ffmpeg/include/lib' + lib), os.path.join(ffmpeg, 'include/lib' + lib))
+            shutil.copy2(os.path.join(toolset, 'ffmpeg/lib/lib%s.a' % lib), os.path.join(ffmpeg, 'lib'))
+        for n in ('COPYING.LGPLv2.1', 'LICENSE.md', 'SOURCE.txt'):
+            shutil.copy2(os.path.join(toolset, 'ffmpeg', n), notices)
     licences(env, tools, os.path.join(root, 'LICENSES', 'toolchain'))
 
     log('[AppImage]')
@@ -468,7 +475,7 @@ def main():
     with open(os.path.join(tools, '.id')) as f:
         write(top + '/.appimage', '%s\n%s\n%s' % (m.group(1), sha256(release), f.read()))
     home = os.path.expanduser('~')
-    check_tree(app, [p for p in (home, out) if len(p) > 5 and p != '/root'])
+    check_tree(app, release_files, [p for p in (home, out) if len(p) > 5 and p != '/root'])
 
     squash = os.path.join(work, 'app.squashfs')
     subprocess.run(['mksquashfs', app, squash, '-root-owned', '-noappend', '-comp', 'zstd', '-Xcompression-level', '19', '-b',
