@@ -5037,11 +5037,12 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     # (29/12, A755: a port frame of a load spans several fields, the counter 2 -> 12 in one) the port's values at each
     # vblank's start (PS2X_WATCH_AT_VBLANK: once the field before ran), beside PCSX2's at each vsync; the port's frame
     # each vblank came in kept for the tracing's windows
-    pat = re.compile(r'\[bench\] vblank (\d+) frame (\d+) watch((?: 0x[0-9a-f]+=0x[0-9a-f]+)+)')
+    pat = re.compile(r'\[bench\] vblank (\d+) frame (\d+) watch((?: 0x[0-9a-f]+=0x[0-9a-f]+)+)(?: pub (\d+))?')
     pair = re.compile(r'0x([0-9a-f]+)=0x([0-9a-f]+)')
     port_extra = []  # each vblank's extra words
     port, port_frames, done_i, v, p_, difference, pos, rest = [], [], 0, 0, 0, None, 0, ''
     port_vblanks = []
+    port_pubs = []  # (30/12, A873) the renderer's publishes at each vblank (None: a build without them)
     boot_lengths = []
     log = os.path.join(run, 'port.log')
 
@@ -5064,6 +5065,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                 port_extra.append(tuple(vals.get(w, 0) for w in extra_words))
                 port_frames.append(int(m.group(2)))
                 port_vblanks.append(int(m.group(1)))
+                port_pubs.append(int(m.group(4)) if m.group(4) else None)
 
     state = {'i': 0, 'j': 0, 'started': False}
     boot_skipped = []
@@ -5253,7 +5255,8 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                         'boot_vsync': boot_lengths[0] if boot_lengths else 0}
             follow_trace(args, game, script_path, folder, v, port_frames[k], lines, first_frame=boot_end,
                          fieldmap=fieldmap)
-        follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines)
+        follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines,
+                      port_pubs=port_pubs)
     return v if difference else None
 
 
@@ -5843,7 +5846,7 @@ def known_causes(args, game, lines):
             lines.append(f'known cause {name}: {moved}')
 
 
-def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, folder, lines):
+def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, folder, lines, port_pubs=None):
     """(29/12, every verdict shown in pictures) PCSX2's picture at each new screen of the reference (its snapshots)
     beside the port's at the same game moment (the first port frame whose counter, once it ran, is PCSX2's at that
     vsync), up to the first difference, and the difference itself: sheets/NNNNN_vsync_V.png, PCSX2 on the left. The
@@ -5858,13 +5861,19 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
         # (30/12, A872: no difference up to --until 3700, the pictures' pass ran on to PCSX2's snapshot at 18600, 6
         # minutes) the screens of the window compared only
         wanted = [w for w in wanted if w <= int(args.until)]
-    first_at = {}
-    for (c, _), f in zip(port, port_frames):
+    first_at, pub_at = {}, {}
+    for i, ((c, _), f) in enumerate(zip(port, port_frames)):
         first_at.setdefault(c, f)
+        if port_pubs and i < len(port_pubs) and port_pubs[i] is not None:
+            pub_at.setdefault(c, port_pubs[i])
     pairs = []
     for w in wanted:
         if w < len(ref) and ref[w][0] in first_at and ref[w][0] != 0:
             pairs.append((w, first_at[ref[w][0]]))
+    # (30/12, A873: the films' pictures black, the port's frame count still during a film, its captures by frame came
+    # after the film) the picture taken by the renderer's publishes at that vblank (PS2X_CAPTURE_PUBLISHES) when the
+    # port's log gives them; by frame otherwise
+    by_pub = {w: pub_at[ref[w][0]] for w, _ in pairs if ref[w][0] in pub_at}
     if not pairs:
         lines.append('sheets: no picture to pair (no PCSX2 snapshot, or its counter never reached by the port)')
         return
@@ -5873,6 +5882,8 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
     cmd[cmd.index('--frames') + 1] = str(last + 2)
     cmd[cmd.index('--name') + 1] = f'follow-{args.name}-sheets'
     cmd += ['--shots', ','.join(str(f) for _, f in pairs)]
+    if by_pub:
+        cmd += ['--env', 'PS2X_CAPTURE_PUBLISHES=' + ','.join(str(n) for n in sorted(set(by_pub.values())))]
     res = subprocess.run(cmd, capture_output=True, text=True)
     run = next((l.split('the run:', 1)[1].strip() for l in res.stdout.splitlines() if 'the run:' in l), None)
     if res.returncode != 0 or not run:
@@ -5885,6 +5896,8 @@ def follow_sheets(args, game, out, command, ref, port, port_frames, gap_vsync, f
     for w, f in pairs:
         a_path = os.path.join(snaps, f'vsync_{w}.png')
         b_path = os.path.join(run, 'shots', f'frame_{f}.png')
+        if w in by_pub and os.path.isfile(os.path.join(run, 'shots', f'publish_{by_pub[w]:06d}.png')):
+            b_path = os.path.join(run, 'shots', f'publish_{by_pub[w]:06d}.png')
         if not (os.path.isfile(a_path) and os.path.isfile(b_path)):
             continue
         (aw, ah, ar), (_, _, br) = shot_lib.prepare(a_path), shot_lib.prepare(b_path)

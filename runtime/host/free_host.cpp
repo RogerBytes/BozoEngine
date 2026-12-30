@@ -382,6 +382,8 @@ namespace bozo::host
                     std::snprintf(buf, sizeof buf, " 0x%x=0x%x", a, val);
                     line += buf;
                 }
+                // (30/12, A873) the renderer's publishes so far: the sheets' captures by moment (PS2X_CAPTURE_PUBLISHES)
+                line += " pub " + std::to_string(render::Renderer::instance().publishes());
                 std::fprintf(stderr, "%s\n", line.c_str());
                 // (30/12, A858: 98.6% of the game thread in WriteFile, a write per line of the bench's logs under Wine)
                 // stderr buffered once the watch runs, written out at each vblank's end

@@ -468,6 +468,24 @@ namespace bozo::app
         std::vector<uint64_t> captureFrames = options.captureFrames;
         std::sort(captureFrames.begin(), captureFrames.end());
         size_t nextCapture = 0;
+        // (30/12, bench, A873: the films' pictures black in the sheets, the game's frame count still during a film)
+        // PS2X_CAPTURE_PUBLISHES=<n,...>: the first picture presented once the renderer's publishes reach each n
+        // (publish_<n>.png in the capture folder): a moment the game side counts (each vblank's line says its count)
+        std::vector<uint64_t> capturePublishes;
+        if (const char *e = std::getenv("PS2X_CAPTURE_PUBLISHES"))
+            for (const char *p = e; *p;)
+            {
+                char *end = nullptr;
+                const unsigned long long n = std::strtoull(p, &end, 10);
+                if (end == p)
+                    break;
+                capturePublishes.push_back(n);
+                p = *end == ',' ? end + 1 : end;
+            }
+        std::sort(capturePublishes.begin(), capturePublishes.end());
+        if (!capturePublishes.empty())
+            ensureDir(captureDir);
+        size_t nextPublishCapture = 0;
         // The press to picture latency's sums (BOZO_LATENCY, the Debug tab): reported every 20 presses.
         struct
         {
@@ -956,6 +974,18 @@ namespace bozo::app
                                  static_cast<unsigned long long>(captureAt), static_cast<unsigned long long>(framesBefore));
                 if (options.onCaptured)
                     options.onCaptured(captureAt);
+            }
+            while (nextPublishCapture < capturePublishes.size() && seen >= capturePublishes[nextPublishCapture])
+            {
+                char name[64];
+                std::snprintf(name, sizeof(name), "publish_%06llu.png",
+                              static_cast<unsigned long long>(capturePublishes[nextPublishCapture]));
+                writer.capture(captureDir + "/" + name, pw, ph);
+                if (seen != capturePublishes[nextPublishCapture])
+                    std::fprintf(stderr, "[bench] capture: the picture of publish %llu presented with %llu published\n",
+                                 static_cast<unsigned long long>(capturePublishes[nextPublishCapture]),
+                                 static_cast<unsigned long long>(seen));
+                ++nextPublishCapture;
             }
             while (nextScreenshotAt < screenshotAt.size() && elapsed >= screenshotAt[nextScreenshotAt])
             {
