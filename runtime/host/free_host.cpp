@@ -870,6 +870,14 @@ namespace bozo::host
                 libs_.audioProvider(at);
             }
         }
+        // (30/12, bench, A859) PS2X_STALL_FIELDS=<n>: the stall's length (0: never), for the game's own film player,
+        // whose film (2 112 fields, the intro 14 600) ends no frame of the port's
+        static const bool stallSet = [this] {
+            if (const char *e = std::getenv("PS2X_STALL_FIELDS"); e && *e)
+                opt_.stallFields = static_cast<uint32_t>(std::strtoul(e, nullptr, 10));
+            return true;
+        }();
+        (void)stallSet;
         if (!opt_.stallFields)
             return;
         const uint64_t now = d_->now(ctx);
