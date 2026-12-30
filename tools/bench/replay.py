@@ -6271,9 +6271,26 @@ def pcsx2_reference(args, game, lines, window=None):
                 if at == window.get('snap_at'):
                     pine.snapshot(window['snap'])  # the picture of frame `at`, written as the step shows it
                 if at in window.get('iop_at', {}):
-                    # (30/12, the tracing's whole state) the IOP's RAM, as the EE sees it at 0x1c000000
-                    with open(window['iop_at'][at], 'wb') as fh_:
-                        fh_.write(pine.read_block(0x1C000000, 0x200000))
+                    # (30/12, the tracing's whole state) the IOP's RAM as the EE's side reaches it (A887: zeros at
+                    # 0x1c000000 through PINE): the first of its windows that is not all zeros, kept for the rest
+                    data_ = None
+                    for base_ in ([window['iop_base']] if window.get('iop_base') else [0xBC000000, 0x9C000000, 0x1C000000]):
+                        try:
+                            data_ = pine.read_block(base_, 0x200000)
+                        except RuntimeError:
+                            data_ = None
+                        if data_ and any(data_):
+                            if not window.get('iop_base'):
+                                window['iop_base'] = base_
+                                lines.append(f'STATE: PCSX2\'s IOP RAM read at 0x{base_:08x}')
+                            break
+                        data_ = None
+                    if data_ is None:
+                        lines.append('STATE: PCSX2\'s IOP RAM not readable (zeros at 0xbc000000, 0x9c000000, 0x1c000000)')
+                        window['iop_at'] = {}
+                    else:
+                        with open(window['iop_at'][at], 'wb') as fh_:
+                            fh_.write(data_)
                 before = at
                 pine.step(1)
                 wait = time.monotonic() + 30
