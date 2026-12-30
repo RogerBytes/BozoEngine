@@ -5733,6 +5733,9 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                         '--env', 'PS2X_STATE_DUMP_DIR=Z:' + os.path.abspath(dumps_dir).replace('/', '\\')]
             # (30/12, A916) the EE's memory too: the game's random state compared at PCSX2's states
             command += ['--env', 'PS2X_STATE_DUMP_EE=1']
+        # (30/12) the port's seed at its boot (state.txt's seed lines: the seeding function's first argument)
+        for _, _, fn_, _ in load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')):
+            command += ['--env', f'PS2X_SEED_LOG={fn_:x}']
         if at_:
             command += ['--env', f'PS2X_CAPTURE_AT_WORD={frame_word:x}:' + ','.join(f'{c:x}' for c in at_),
                         '--env', 'PS2X_CAPTURE_AT_DIR=Z:' + os.path.abspath(shots_dir).replace('/', '\\')]
@@ -6008,6 +6011,10 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             lines.extend(compare_sound(out, folder, log, ref, port, port_vblanks, v))
         except Exception as e:  # noqa: BLE001
             lines.append(f'SOUND: not compared ({e})')
+        try:
+            lines.extend(compare_seeds(game, out, log))
+        except Exception as e:  # noqa: BLE001
+            lines.append(f'SEED: not compared ({e})')
     if sheets and os.path.isdir(os.path.join(folder, 'state_dumps')):
         try:
             frame_of_ = {}
@@ -6322,6 +6329,43 @@ def follow_state_compare(args, game, out, folder, ref, upto, frame_of=None):
     return out_lines
 
 
+
+
+def compare_seeds(game, out, port_log):
+    """(30/12, A917/A918: the random state apart at PCSX2's first state, not by a number of steps) the game's seed on
+    both sides: PCSX2's from its trace of the seed's instruction (BENCH_TRACE, seed_trace.txt: the register it reads
+    there, and the EE's cycle), the port's from its log ("[bench] seed <function> a0 <value>")."""
+    seeds_ = load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    if not seeds_:
+        return []
+    ins_, reg_, fn_, what_ = seeds_[0]
+    pc_line = None
+    path = os.path.join(out, 'seed_trace.txt')
+    if os.path.isfile(path):
+        for l in open(path, errors='replace'):
+            if f' pc {ins_:08x} ' in l:  # (a call's delay slot: its " ds" line, the registers before the call)
+                pc_line = l
+                break
+    port_v = None
+    for l in open(port_log, errors='replace'):
+        m = re.match(r'\[bench\] seed 0x([0-9a-f]+) a0 0x([0-9a-f]+)', l)
+        if m and int(m.group(1), 16) == fn_:
+            port_v = int(m.group(2), 16)
+            break
+    pc_v = cyc = None
+    if pc_line:
+        m = re.search(r' f (\d+) pc [0-9a-f]+ code ([0-9a-f]{8}) rs ([0-9a-f]{16}) rt ([0-9a-f]{16}).* cyc (\d+)', ' ' + pc_line)
+        if m:
+            code = int(m.group(2), 16)
+            rs = int(m.group(3), 16) & 0xFFFFFFFF
+            # the seed's instruction (andi rt, rs, imm): its result as the next instruction sees it
+            pc_v = rs & (code & 0xFFFF) if (code >> 26) == 0x0C else rs
+            cyc = int(m.group(5))
+    line = (f'SEED ({what_ or "seed"}): PCSX2 ' + (f'0x{pc_v:x} (its EE cycle {cyc})' if pc_v is not None else 'not traced')
+            + ', the port ' + (f'0x{port_v:x}' if port_v is not None else 'not logged'))
+    if pc_v is not None and port_v is not None:
+        line = ('SEED APART: ' if pc_v != port_v else 'SEED the same: ') + line[line.index(': ') + 2:]
+    return [line]
 
 def compare_random_states(game, out, dumps, found):
     """(30/12, A916: Quick Play's opponent another one, its file read at vsync 19186 another; found by hand in the disc
@@ -7168,7 +7212,7 @@ def pcsx2_reference(args, game, lines, window=None):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound'  # (29/12) watched words, PCSX2's states and pictures
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed'  # (29/12) watched words, PCSX2's states and pictures
     # (30/12, A840) the game's other watched words ([anchors] extra: a film player's state...) in the reference too
     extra_words = [int(w) for w in game['anchors'].get('extra', [])]
     if extra_words:
@@ -7243,6 +7287,12 @@ def pcsx2_reference(args, game, lines, window=None):
     environment = compositor.environment(dict(os.environ))
     if not window:  # (30/12) PCSX2's final mix, compared with the port's (compare_sound)
         environment['BENCH_SOUND_FILE'] = os.path.join(out, 'sound.raw')
+        # (30/12, A917: the random state apart from the first state) the instructions making the game's seed traced at
+        # the boot (state.txt's seed lines: their instruction and the 0x28 bytes before it), set beside the port's
+        seeds_ = load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+        if seeds_:
+            ins_ = seeds_[0][0]
+            environment['BENCH_TRACE'] = f'{ins_ - 0x28:x}-{ins_ + 4:x}@0-3000:' + os.path.join(out, 'seed_trace.txt')
     iso = game.get('pcsx2', {}).get('iso', '')
     pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=open(os.path.join(out, 'pcsx2.log'), 'wb'),
                              stderr=subprocess.STDOUT, env=environment)
