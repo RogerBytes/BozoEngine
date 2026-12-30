@@ -30,6 +30,18 @@ jobs:
           cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOZO_PS1=ON
           cmake --build build/ci -j 2
           ctest --test-dir build/ci --output-on-failure
+  # The comparison bench's build (BOZO_BENCH): the engine's whole test suite with the bench's models compiled in and
+  # off (the same results as a normal build), and the models' own tests.
+  bench-models:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Build and test
+        run: |
+          cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOZO_PS1=ON -DBOZO_BENCH=ON -DBOZO_INVITES=OFF
+          cmake --build build/ci -j 4
+          ctest --test-dir build/ci --output-on-failure
   # The window, settings and presentation code (BOZO_APP), which the jobs above leave out.
   app:
     runs-on: ubuntu-24.04

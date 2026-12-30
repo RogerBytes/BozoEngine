@@ -975,3 +975,27 @@ endif()
 add_test(NAME net_loopback COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/net/loopback_test.py
   $<TARGET_FILE:bozo-net-loopback-guest> "${net_gen}/guest.elf")
 set_tests_properties(net_loopback PROPERTIES TIMEOUT 300)
+
+# The comparison bench's models (BOZO_BENCH): their own tests, and a bench build with the models off answering as a
+# normal build does. The tests that boot a BIOS (state_test, iop_sif_test, idle_skip_test) take a BIOS image and are
+# not run here.
+if(BOZO_BENCH)
+  add_executable(bozo-bench-off-tests bench/bench_off_test.cpp)
+  target_link_libraries(bozo-bench-off-tests PRIVATE bozo_libs)
+  add_test(NAME bench_off COMMAND bozo-bench-off-tests)
+  add_executable(bozo-bench-ipu-tests bench_ipu/ipu_test.cpp)
+  target_link_libraries(bozo-bench-ipu-tests PRIVATE bozo_bench_ipu bozo_runtime_headers)
+  add_test(NAME bench_ipu COMMAND bozo-bench-ipu-tests)
+  foreach(t cpu dma irq_delay sio2 spu2)
+    add_executable(bozo-bench-iop-${t}-tests bench_iop/${t}_test.cpp)
+    target_link_libraries(bozo-bench-iop-${t}-tests PRIVATE bozo_bench_iop)
+    target_include_directories(bozo-bench-iop-${t}-tests PRIVATE ${PROJECT_SOURCE_DIR}/runtime/bench_iop)
+    add_test(NAME bench_iop_${t} COMMAND bozo-bench-iop-${t}-tests)
+  endforeach()
+  if(MINGW)
+    foreach(t bozo-bench-off-tests bozo-bench-ipu-tests bozo-bench-iop-cpu-tests bozo-bench-iop-dma-tests
+              bozo-bench-iop-irq_delay-tests bozo-bench-iop-sio2-tests bozo-bench-iop-spu2-tests)
+      target_link_options(${t} PRIVATE -static)
+    endforeach()
+  endif()
+endif()
