@@ -148,7 +148,19 @@ def step_ffmpeg(out, pins, downloads, work, jobs):
                      '    return m.group(1) + "Z:" + m.group(2) if m else a\n'
                      f'sys.exit(subprocess.call(["wine", "{out}/ucrt64/bin/{tool}.exe"] + [fix(a) for a in sys.argv[1:]]))\n')
         os.chmod(os.path.join(wrappers, tool), 0o755)
-    env = dict(os.environ, PATH=wrappers + ':' + os.environ['PATH'], WINEDEBUG='-all')
+    env = dict(os.environ, PATH=wrappers + ':' + os.environ['PATH'], WINEDEBUG='-all', XDG_RUNTIME_DIR='/tmp')
+    # (31/12, A995: configure's compiler test failed with no message) the compiler tried alone first, everything it says
+    # shown: its version, then a small program compiled and linked through the same wrapper configure uses
+    probe = os.path.join(work, 'probe')
+    os.makedirs(probe, exist_ok=True)
+    with open(os.path.join(probe, 't.c'), 'w') as fh:
+        fh.write('int main(void){ return 0; }\n')
+    for cmd in (['gcc', '--version'], ['gcc', '-c', '-o', os.path.join(probe, 't.o'), os.path.join(probe, 't.c')],
+                ['gcc', '-o', os.path.join(probe, 't.exe'), os.path.join(probe, 't.o')]):
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        print(f'  compiler probe: {" ".join(cmd)} -> exit {r.returncode}', flush=True)
+        for line in (r.stdout + r.stderr).splitlines()[:20]:
+            print(f'    {line}', flush=True)
     flags = [x for x in pins['FFMPEG_CONFIGURE']] + ['--enable-cross-compile']
     # (31/12, A986: "gcc is unable to create an executable file") configure on Linux takes the host's system: without the
     # target named it looks for the test program without the .exe the MinGW compiler gives it
@@ -159,7 +171,10 @@ def step_ffmpeg(out, pins, downloads, work, jobs):
     done = subprocess.run(['sh', './configure'] + flags, cwd=src, env=env, capture_output=True, text=True)
     if done.returncode != 0:
         log = os.path.join(src, 'ffbuild', 'config.log')
-        tail = open(log, errors='replace').read()[-4000:] if os.path.isfile(log) else '(no config.log)'
+        text = open(log, errors='replace').read() if os.path.isfile(log) else '(no config.log)'
+        # the test's own lines, before configure's dump of its variables
+        cut = text.find('\nALT_PP=') if '\nALT_PP=' in text else len(text)
+        tail = text[max(0, cut - 4000):cut]
         raise SystemExit('FFmpeg configure failed:\n' + done.stdout[-2000:] + done.stderr[-2000:]
                          + '\nconfig.log, its end:\n' + tail)
     if 'LGPL' not in done.stdout:
