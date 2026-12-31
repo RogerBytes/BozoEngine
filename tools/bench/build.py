@@ -182,6 +182,50 @@ def bench_image_pins(cross):
 
 
 
+def clean_cross(really):
+    """(31/12, Harry: no Wine, the Docker build checked by B018-B023) what the earlier builds on the host left in
+    <bench>/cross and in Docker: the Wine prefix and its kit, their outputs, the Clang build, FFmpeg built on the host
+    (now in the image), and every build image but the one in use. Without --yes, only listed with their sizes."""
+    bench = os.path.dirname(os.path.abspath(__file__))
+    cross = os.path.join(bench, 'cross')
+    gone = ['wine', 'wine-out', 'kit2', 'kit2.part', 'docker-ctx', 'docker-out', 'Dockerfile', 'make_kit.py', 'ffmpeg',
+            'ffmpeg-gcc', 'ffmpeg-host', 'work', os.path.join('build', 'game'), os.path.join('build', 'game-configure.log'),
+            os.path.join('build', 'game-build.log')]
+
+    def size(path):
+        if os.path.isfile(path) or os.path.islink(path):
+            return os.lstat(path).st_size
+        return sum(os.lstat(os.path.join(b, f)).st_size for b, _, fs in os.walk(path) for f in fs)
+    total = 0
+    for rel in gone:
+        path = os.path.join(cross, rel)
+        if not os.path.lexists(path):
+            continue
+        n = size(path)
+        total += n
+        print(f'  cross/{rel}: {n / 1e9:.2f} GB', flush=True)
+        if really:
+            if os.path.isdir(path) and not os.path.islink(path):
+                # the Wine prefix and the kit hold read-only files
+                subprocess.run(['chmod', '-R', 'u+w', path], check=False)
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+    _, image = bench_image_tags(cross)
+    listed = subprocess.run(['docker', 'images', '--format', '{{.Repository}}:{{.Tag}} {{.ID}} {{.Size}}'],
+                            capture_output=True, text=True).stdout.splitlines()
+    old = [l for l in listed if 'sc3-bench-build' in l.split()[0] and l.split()[0] != image]
+    for l in old:
+        print(f'  Docker image {l}', flush=True)
+        if really:
+            subprocess.run(['docker', 'rmi', l.split()[0]], check=False, capture_output=True)
+    print(f'{"deleted" if really else "to delete (build.py --clean-cross --yes)"}: {total / 1e9:.1f} GB in cross/, '
+          f'{len(old)} Docker image(s); kept: cross/src, cross/build/game-gcc, cross/build/tools, cross/out, {image}', flush=True)
+    if really:
+        subprocess.run(['docker', 'image', 'prune', '-f'], check=False, capture_output=True)
+
+
+
 def pack_sums():
     """(31/12, B019: the Docker build's 7 pack files installed as changed over the Wine build's) each pack file's SHA-256
     in the bench's pack folders (the Docker build, the Wine build with the VM's kit, the Clang build, the installed
@@ -361,135 +405,6 @@ def install_output(game, build, output):
             print(f'  installed {rel}', flush=True)
     print(f'installed into {target}: {changed} file(s) changed', flush=True)
 
-def fetch_kit(host, msys2, system, kit_dir):
-    """(31/12, A942: the Docker build's Clang gives other cycles than the VM's GCC 16.2) the VM's build kit
-    (C:/sc3/kit2: its compiler, Python, CMake, Ninja, FFmpeg and deps/) copied to <bench>/cross/kit2, for the build
-    on the host under Wine with the very same programs."""
-    import re as _re
-    if not _re.fullmatch(r'[A-Za-z0-9._/-]+', kit_dir):
-        raise SystemExit('--fetch-kit: letters, digits, . _ / - only')
-    cross = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cross')
-    dest = os.path.join(cross, 'kit2')
-    part = dest + '.part'
-    shutil.rmtree(part, ignore_errors=True)
-    os.makedirs(part)
-    parent, name = os.path.dirname(kit_dir.rstrip('/')), os.path.basename(kit_dir.rstrip('/'))
-    started = time.monotonic()
-    print(f'copying the VM\'s kit {kit_dir} to {dest} ...', flush=True)
-    remote = subprocess.Popen(['ssh', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=30', host,
-                               f'set MSYSTEM={system}&& "{msys2}\\usr\\bin\\bash.exe" -lc "tar -C {parent} -cf - {name}"'],
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    local = subprocess.run(['tar', '-x', '-C', part, '--strip-components=1'], stdin=remote.stdout)
-    remote.stdout.close()
-    code = remote.wait()
-    if code != 0 or local.returncode != 0 or not os.path.isfile(os.path.join(part, 'kit_manifest.json')):
-        raise SystemExit(f'the kit not copied (ssh {code}, tar {local.returncode})')
-    shutil.rmtree(dest, ignore_errors=True)
-    os.replace(part, dest)
-    size = sum(os.path.getsize(os.path.join(b_, f)) for b_, _, fs in os.walk(dest) for f in fs)
-    print(f'kit copied: {size / 1e9:.2f} GB in {(time.monotonic() - started) / 60:.1f} min', flush=True)
-
-
-def docker_wine_image(cross):
-    """(31/12) the bench's build image (cross/Dockerfile: Wine and the kit made from the port's pins by
-    cross/make_kit.py), made once per set of pins: its tag a hash of the Dockerfile, make_kit.py and the pins."""
-    import hashlib
-    here = os.path.dirname(os.path.abspath(__file__))
-    files = {'Dockerfile': os.path.join(here, 'cross', 'Dockerfile'),
-             'make_kit.py': os.path.join(here, 'cross', 'make_kit.py'),
-             'pins/build_kit_packages.json': os.path.join(cross, 'src', 'game', 'scripts', 'build_kit_packages.json'),
-             'pins/make_build_kit.py': os.path.join(cross, 'src', 'game', 'scripts', 'make_build_kit.py')}
-    h = hashlib.sha256()
-    for k in sorted(files):
-        h.update(k.encode())
-        h.update(open(files[k], 'rb').read())
-    tag = 'sc3-bench-build:' + h.hexdigest()[:12]
-    if subprocess.run(['docker', 'image', 'inspect', tag], capture_output=True).returncode == 0:
-        return tag
-    ctx = os.path.join(cross, 'docker-ctx')
-    shutil.rmtree(ctx, ignore_errors=True)
-    os.makedirs(os.path.join(ctx, 'pins'))
-    for k, v in files.items():
-        shutil.copy2(v, os.path.join(ctx, k))
-    print(f'making the build image {tag} (Wine and the kit from its pins: once, about 20 min)', flush=True)
-    subprocess.run(['docker', 'build', '-t', tag, ctx], check=True)
-    return tag
-
-
-def wine_build(game, build, install_only=False, no_install=False, docker=False):
-    """(31/12, the build without the VM; A942: Docker's Clang gives other cycles than the VM's GCC) the VM's own
-    build (scripts/sc3_build.py --bench with the VM's kit: GCC 16.2, CMake, Ninja, Python, all Windows programs) run on
-    the host under Wine, every processor used (Ninja's own count), from the trees of [build] sources. Its own Wine
-    prefix in <bench>/cross/wine; nothing installed on the system. The kit: build.py --fetch-kit, once."""
-    bench = os.path.dirname(os.path.abspath(__file__))
-    cross = os.path.join(bench, 'cross')
-    kit = os.path.join(cross, 'kit2')
-    out = os.path.join(cross, 'wine-out')
-    if not install_only:
-        if not docker and not os.path.isfile(os.path.join(kit, 'kit_manifest.json')):
-            raise SystemExit(f'no kit in {kit}: build.py --fetch-kit first (the VM\'s C:/sc3/kit2)')
-        os.makedirs(os.path.join(cross, 'src'), exist_ok=True)
-        update_trees(build, cross)
-        iso = os.path.expanduser(game.get('pcsx2', {}).get('iso', ''))
-        if not os.path.isfile(iso):
-            raise SystemExit(f'the disc image is not there: {iso}')
-        env = dict(os.environ, WINEPREFIX=os.path.join(cross, 'wine'), WINEDEBUG='-all', WINEDLLOVERRIDES='mscoree,mshtml=')
-        env.pop('DISPLAY', None)
-        env.pop('WAYLAND_DISPLAY', None)
-        if not docker and not os.path.isdir(os.path.join(cross, 'wine', 'drive_c')):
-            subprocess.run(['wineboot', '-i'], env=env, capture_output=True, timeout=600)
-        stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
-        run = os.path.join(game['runs'], f'{stamp}-build')
-        os.makedirs(run)
-        log = os.path.join(run, 'build.log')
-        z = lambda p: 'Z:' + os.path.abspath(p)  # noqa: E731  (a host path as Wine's Windows programs see it)
-        command = ['wine', z(os.path.join(kit, 'python', 'python.exe')), '-I',
-                   z(os.path.join(cross, 'src', 'game', 'scripts', 'sc3_build.py')), '--kit', z(kit), '--disc', z(iso),
-                   '--out', z(out), '--engine', z(os.path.join(cross, 'src', 'engine')), '--bench']
-        if docker:
-            # (31/12, with Harry: the build reproducible anywhere Docker is) the same build in the bench's image: its
-            # own Wine and kit, the sources, the disc and the output mounted; the output given back to the user
-            tag = docker_wine_image(cross)
-            out = os.path.join(cross, 'docker-out')
-            os.makedirs(out, exist_ok=True)
-            command = ['docker', 'run', '--rm', '-v', f'{os.path.join(cross, "src")}:/src',
-                       '-v', f'{os.path.dirname(os.path.abspath(iso))}:/disc:ro', '-v', f'{out}:/out', tag, 'sh', '-c',
-                       'wine /kit/python/python.exe -I Z:/src/game/scripts/sc3_build.py --kit Z:/kit '
-                       f'--disc "Z:/disc/{os.path.basename(iso)}" --out Z:/out --engine Z:/src/engine --bench; '
-                       f'code=$?; chown -R {os.getuid()}:{os.getgid()} /out; exit $code']
-        print(f'building on the host under Wine ({os.cpu_count()} processors, '
-              f'{"the Docker image" if docker else "the VM\'s kit"}); the log: {log}', flush=True)
-        started = time.monotonic()
-        with open(log, 'w', encoding='utf-8', errors='replace') as fh:
-            fh.write(' '.join(command) + '\n')
-            fh.flush()
-            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                       errors='replace', env=env, cwd=cross)
-            last = time.monotonic()
-            for line in process.stdout:
-                fh.write(line)
-                fh.flush()
-                if not QUIET or time.monotonic() - last > 30 or 'error' in line.lower():
-                    print(line, end='', flush=True)
-                    last = time.monotonic()
-            code = process.wait()
-        minutes = (time.monotonic() - started) / 60
-        if code != 0:
-            raise SystemExit(f'the build failed after {minutes:.1f} min (code {code}): see {log}')
-        print(f'built in {minutes:.1f} min', flush=True)
-        # the stamps: git is not under Wine, the commits written here (the bench checks them)
-        game_dir = os.path.join(out, 'SC3')
-        commits = {k: subprocess.run(['git', '-C', os.path.join(cross, 'src', d), 'rev-parse', 'HEAD'], capture_output=True,
-                                     text=True, check=True).stdout.strip() for k, d in (('commit', 'game'), ('engine_commit', 'engine'))}
-        for f in ('built_from.ini', 'built_dev.ini'):
-            with open(os.path.join(game_dir, f), 'w', encoding='utf-8', newline='\n') as fh:
-                fh.write("# The SoulCaliburIII_Recomp code this game folder was built from (the bench's Wine build).\n"
-                         f"version = dev\ncommit = {commits['commit']}\nengine_commit = {commits['engine_commit']}\n")
-        if no_install:
-            return
-    install_output(game, build, os.path.join(out, 'SC3'))
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--no-install', action='store_true', help='build only')
@@ -508,23 +423,21 @@ def main():
     parser.add_argument('--compare-gen', metavar='DIR', help="(31/12, rule 5) the VM's build folder (MSYS2's form, /c/...) "
                         "compared with the Docker build's: every generated source (sc3_gen, line ends aside) and the "
                         'compile flags of both caches, nothing built')
-    parser.add_argument('--fetch-kit', metavar='DIR', help="(31/12) the VM's build kit (MSYS2's form, /c/sc3/kit2) copied "
-                        'to <bench>/cross/kit2 for the Wine build, nothing built')
-    parser.add_argument('--wine', action='store_true', help="(31/12) the build on the host under Wine with the VM's kit "
-                        'even when [build] wine is not set')
+    parser.add_argument('--clean-cross', action='store_true', help='(31/12) what the Wine and Clang builds left: listed, deleted with --yes')
+    parser.add_argument('--yes', action='store_true', help='with --clean-cross: delete')
     parser.add_argument('--pack-sums', action='store_true', help='(31/12) the pack files of the Docker, Wine and Clang builds compared')
     parser.add_argument('--pack-check', type=int, default=0, metavar='EVERY',
                         help='(31/12) the texture pack with Python and with PyPy in the build image, on one leaf in EVERY: times, the same bytes')
     parser.add_argument('--docker', action='store_true', help='(31/12) the Docker build even when [build] docker is not set')
-    parser.add_argument('--docker-wine', action='store_true',
-                        help='(31/12) the build in the bench\'s Docker image (cross/Dockerfile: Wine and the kit made from '
-                             'the port\'s pins), even when [build] docker_wine is not set')
     parser.add_argument('--vm', action='store_true', help='(31/12) the VM\'s build even when [build] docker is set')
     parser.add_argument('--host-check', action='store_true',
                         help='(31/12) what the host offers a build without the VM (its tools, Docker and a cross '
                              'compiler image): nothing built')
     bench_game.add_argument(parser)
     args = parser.parse_args()
+    if args.clean_cross:
+        clean_cross(args.yes)
+        return
     if args.pack_sums:
         pack_sums()
         return
@@ -539,17 +452,7 @@ def main():
     build = game.get('build')
     if not build:
         raise SystemExit(f'{game["path"]}: no [build] section')
-    # (31/12, with Harry) the build in the bench's Docker image ([build] docker_wine = true, --docker-wine)
-    # (31/12, B007: --docker built under Wine, the game's [build] wine = true went first) --docker before the game's settings
-    if (build.get('docker_wine') or args.docker_wine) and not args.docker and not args.vm and not args.branch and not args.get \
-            and not args.check and not args.fetch_kit and not args.compare_gen:
-        wine_build(game, build, install_only=args.install, no_install=args.no_install, docker=True)
-        return
-    # (31/12) the build on the host under Wine with the VM's kit ([build] wine = true): no VM, the VM's programs
-    if (build.get('wine') or args.wine) and not args.docker and not args.vm and not args.branch and not args.get and not args.check \
-            and not args.fetch_kit and not args.compare_gen:
-        wine_build(game, build, install_only=args.install, no_install=args.no_install)
-        return
+    # (31/12, Harry: no Wine) the build under Wine and its kit taken out once the Docker build was checked (B018-B023)
     # (31/12) the build on the host, in the cross compiler's container ([build] docker = true): no VM
     if (build.get('docker') or args.docker) and not args.vm and not args.branch and not args.get and not args.check:
         docker_build(game, build, install_only=args.install, no_install=args.no_install)
@@ -579,9 +482,6 @@ def main():
     system = msys_system(host, msys2)
     print(f'VM: {out.strip().splitlines()[-1] if out.strip() else host}, MSYS2 {system}', flush=True)
     if args.check:
-        return
-    if args.fetch_kit:
-        fetch_kit(host, msys2, system, args.fetch_kit)
         return
     if args.compare_gen:
         compare_gen(host, msys2, system, args.compare_gen)
