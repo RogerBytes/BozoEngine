@@ -350,6 +350,11 @@ namespace bozo::libs
             if ((ch == kFromScratchpad || ch == kToScratchpad) && (Mode & 0xcu) == 0)
             {
                 scratchpadCopy(l, g, ch);
+                // (31/12, A998: DMAC 8 raised 1 410 times in 30 fields on the console, never here) the copy is the whole
+                // transfer: its channel's end raises its DMAC cause, as the register path's (complete) and the native
+                // VIF/GIF transfers' do; a masked cause is only pending
+                if (l.dispatcher())
+                    l.dispatcher()->kernel().irq(true, ch);
                 g.ret(0);
                 return;
             }
