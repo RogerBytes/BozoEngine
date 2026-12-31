@@ -82,7 +82,10 @@ skip = ["disc.iso", "SCES_533.12", "Play SC3.cmd"]
 stop_vm_after = true
 # (31/12) the build on the host, in the cross compiler's Docker container (build.py docker_build, cross_build.sh): no
 # VM; build.py --vm for the VM's
-docker = false   # (31/12) true once its program gives the VM's results exactly (A932, A934: not yet)
+docker = false   # (31/12) its Clang gives other cycles than the VM's GCC 16.2 (A934, A940; A942: same generated code)
+# (31/12) the build on the host under Wine with the VM's own kit (build.py wine_build; the kit: build.py --fetch-kit):
+# the VM's very programs, every processor; A946 the same as the VM's A928 line for line. build.py --vm for the VM's
+wine = true
 sources = ["https://github.com/RogerBytes/soulcaliburiii_recomp bench commit",
            "https://github.com/RogerBytes/BozoEngine bench engine_commit"]   # never copied (the disc and ELF are there already)
 
