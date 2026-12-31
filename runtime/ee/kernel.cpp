@@ -51,21 +51,6 @@ namespace bozo::ee
         benchBootClocks(); // (kernel_bench.cpp)
     }
 
-    uint64_t Kernel::hblanksAt(uint64_t at) { return hsync_.hblanks(at + bootClock_); }
-    uint64_t Kernel::nextHblankAt(uint64_t at) { return hsync_.nextHblank(at + bootClock_) - bootClock_; }
-
-    bool Kernel::holdVblank() const
-    {
-        if (!fieldPerFrame_ || !frameThread_ || vblanksThisFrame_ == 0)
-            return false;
-        const auto it = threads_.find(frameThread_);
-        if (it == threads_.end())
-            return false;
-        const Thread &t = *it->second;
-        const bool waitsForVblank = (t.state == ThreadState::Waiting || t.state == ThreadState::WaitSuspended) &&
-                                    t.waitReason == kWaitVblank;
-        return !waitsForVblank;
-    }
 
     void Kernel::emit(uint32_t op, std::initializer_list<uint32_t> args, uint64_t wide)
     {
@@ -829,28 +814,14 @@ namespace bozo::ee
             // The next vblank a field of the new length after the last one: counted from the start (vblanks x the
             // field), a change after many fields of another length moved it far off (Shinobido at 60: NTSC's fields
             // for minutes, then PAL's for a movie put the next vblank 16 s away, the movie's sound waiting for it).
-            // (29/12, bench: PS2X_FIELD_RATE_KEEP=1, A825) the vblank already on its way keeps its time: PCSX2 changes the
-            // field's length from the next segment on (Counters.cpp UpdateVSyncRate: the running segment's end kept,
-            // startCycle += old delta - new delta). Before the vblank (the field drawn), its start stays; in the vblank,
-            // its end stays and the next start comes the new field after this vblank's start (as below). SC3 sets PAL
-            // in the field of vsync 148: PCSX2's next vblank 2.06 M cycles on, the port's 5.06 M (the field stretched),
-            // its vblank handler once less in that field (the game's counter 1, not 2)
-            static const bool keep = [] {
-                const char *e = bench::env("PS2X_FIELD_RATE_KEEP");
-                return e && *e == '1';
-            }();
+            const bool keep = benchFieldRateKeep(); // PS2X_FIELD_RATE_KEEP (kernel_bench.cpp)
             const bool drawing = nextStart_ <= nextEnd_;
             const uint64_t before = nextStart_;
             if (c != fieldCycles_ && nextStart_ >= fieldCycles_ && !(keep && drawing))
                 nextStart_ = nextStart_ - fieldCycles_ + c;
             const bool keepDrawing = keep && drawing;
-            // (bench, rule 5) each change of the field's length, where it fell and what it did to the next vblank
             if (keep)
-                std::fprintf(stderr, "[bench] field rate %u/%u at cycle %llu (%s): field %llu -> %llu, next vblank %llu -> %llu\n",
-                             numerator, denominator, static_cast<unsigned long long>(lastCycle_),
-                             drawing ? "drawing" : "in the vblank", static_cast<unsigned long long>(fieldCycles_),
-                             static_cast<unsigned long long>(c), static_cast<unsigned long long>(before),
-                             static_cast<unsigned long long>(nextStart_));
+                benchLogFieldRate(numerator, denominator, drawing, c, before);
             fieldCycles_ = c;
             lines_ = numerator / denominator < 55 ? 625 : 525;
             if (hsyncOn_) // (30/12) the lines' new length from the mode's change (interlaced: the bench's games)

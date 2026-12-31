@@ -360,8 +360,13 @@ namespace bozo::ee
         // power-on (the BIOS's time before the game, PS2X_BOOT_CLOCK, included), and the cycle the next one starts at;
         // false when the reference's line count is off (the lines then a plain division of the clock)
         bool hsyncTimeline() const { return hsyncOn_; }
+#if BOZO_BENCH
         uint64_t hblanksAt(uint64_t at);
         uint64_t nextHblankAt(uint64_t at);
+#else
+        uint64_t hblanksAt(uint64_t) { return 0; }
+        uint64_t nextHblankAt(uint64_t at) { return at; }
+#endif
         uint64_t bootClock() const { return bootClock_; }
         // the line count at which the BIOS started timer 3 (PS2X_BOOT_T3_LINES, measured by the bench): its count as the
         // game finds it is the lines since
@@ -507,7 +512,15 @@ namespace bozo::ee
         HsyncTimeline hsync_;
         bool hsyncOn_ = false;
         uint64_t bootClock_ = 0, bootT3Lines_ = 0;
-        bool holdVblank() const;
+#if BOZO_BENCH
+        bool holdVblank() const; // PS2X_FIELD_PER_FRAME (kernel_bench.cpp)
+        bool benchFieldRateKeep();
+        void benchLogFieldRate(uint32_t numerator, uint32_t denominator, bool drawing, uint64_t c, uint64_t before);
+#else
+        bool holdVblank() const { return false; }
+        bool benchFieldRateKeep() { return false; }
+        void benchLogFieldRate(uint32_t, uint32_t, bool, uint64_t, uint64_t) {}
+#endif
         struct Deadline
         {
             uint64_t cycle = 0;

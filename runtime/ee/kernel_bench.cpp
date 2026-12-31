@@ -135,4 +135,45 @@ namespace bozo::ee
         return pcsx2 ? pcsx2Vblank(fieldCycles_, lines_) : kVblankLength;
     }
 
+
+    uint64_t Kernel::hblanksAt(uint64_t at) { return hsync_.hblanks(at + bootClock_); }
+    uint64_t Kernel::nextHblankAt(uint64_t at) { return hsync_.nextHblank(at + bootClock_) - bootClock_; }
+
+    bool Kernel::holdVblank() const
+    {
+        if (!fieldPerFrame_ || !frameThread_ || vblanksThisFrame_ == 0)
+            return false;
+        const auto it = threads_.find(frameThread_);
+        if (it == threads_.end())
+            return false;
+        const Thread &t = *it->second;
+        const bool waitsForVblank = (t.state == ThreadState::Waiting || t.state == ThreadState::WaitSuspended) &&
+                                    t.waitReason == kWaitVblank;
+        return !waitsForVblank;
+    }
+
+    bool Kernel::benchFieldRateKeep()
+    {
+        // (29/12, bench: PS2X_FIELD_RATE_KEEP=1, A825) the vblank already on its way keeps its time: PCSX2 changes the
+        // field's length from the next segment on (Counters.cpp UpdateVSyncRate: the running segment's end kept,
+        // startCycle += old delta - new delta). Before the vblank (the field drawn), its start stays; in the vblank,
+        // its end stays and the next start comes the new field after this vblank's start (as below). SC3 sets PAL
+        // in the field of vsync 148: PCSX2's next vblank 2.06 M cycles on, the port's 5.06 M (the field stretched),
+        // its vblank handler once less in that field (the game's counter 1, not 2)
+        static const bool keep = [] {
+            const char *e = bench::env("PS2X_FIELD_RATE_KEEP");
+            return e && *e == '1';
+        }();
+        return keep;
+    }
+
+    void Kernel::benchLogFieldRate(uint32_t numerator, uint32_t denominator, bool drawing, uint64_t c, uint64_t before)
+    {
+        // (bench, rule 5) each change of the field's length, where it fell and what it did to the next vblank
+        std::fprintf(stderr, "[bench] field rate %u/%u at cycle %llu (%s): field %llu -> %llu, next vblank %llu -> %llu\n",
+                     numerator, denominator, static_cast<unsigned long long>(lastCycle_),
+                     drawing ? "drawing" : "in the vblank", static_cast<unsigned long long>(fieldCycles_),
+                     static_cast<unsigned long long>(c), static_cast<unsigned long long>(before),
+                     static_cast<unsigned long long>(nextStart_));
+    }
 }
