@@ -29,6 +29,12 @@ if [ -n "${BENCH_IMAGE_DEPS:-}" ]; then
     FETCH=(-DFETCHCONTENT_SOURCE_DIR_SDL3=/opt/src/sdl3 -DFETCHCONTENT_SOURCE_DIR_IMGUI=/opt/src/imgui
            -DFETCHCONTENT_SOURCE_DIR_WYRMYON=/opt/src/wyrmyon -DFETCHCONTENT_FULLY_DISCONNECTED=ON)
     echo "FFmpeg, SDL3, ImGui and wyrmyon: the image's"
+    # (31/12, Harry; B017: the texture pack 13 times quicker, the same bytes) PyPy for the port's build scripts (the
+    # packs, the engine overlay), checked below: each pack compared with the one before when it was made again
+    if command -v pypy3 > /dev/null; then
+        FETCH+=(-DPython3_EXECUTABLE="$(command -v pypy3)" "-DPython3_FIND_IMPLEMENTATIONS=PyPy;CPython")
+        echo "the build scripts: $(pypy3 --version 2>&1 | tail -1)"
+    fi
 fi
 if [ -z "${BENCH_IMAGE_DEPS:-}" ] && [ ! -f /cross/ffmpeg-gcc/lib/libavcodec.a ]; then
     echo "FFmpeg $FF_VERSION for Windows: built once ($JOBS jobs)"
@@ -127,12 +133,26 @@ cmake -S "$GAME" -B /cross/build/game-gcc -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DBOZO_BUILD_TOOLS=OFF -DBUILD_TESTING=OFF -DSC3_GUI_SUBSYSTEM=ON -DBOZO_BENCH=ON \
     -DPython3_EXECUTABLE="$(command -v python3)" -DBOZO_FFMPEG_ROOT="$FFW" "${FETCH[@]}" > /cross/build/game-gcc-configure.log 2>&1 ||
     { tail -40 /cross/build/game-gcc-configure.log; exit 1; }
+# the packs' digests before the build, compared after it (a pack made again by another interpreter must be the same)
+PACKS=/cross/build/game-gcc/packs
+before=$( (cd "$PACKS" 2>/dev/null && sha256sum *.pack *.keys *.leaves 2>/dev/null) || true)
+started=$(date +%s)
 # (31/12, B016: the queue stopped the build as stalled, the texture pack 24 minutes without a line) a line every 4 minutes
 ( while sleep 240; do echo "  still building ($(date +%H:%M); the packs take the longest)"; done ) &
 keepalive=$!
 trap 'kill $keepalive 2>/dev/null' EXIT
 cmake --build /cross/build/game-gcc --target sc3 sc3_packs -j"$JOBS" > /cross/build/game-gcc-build.log 2>&1 ||
     { grep -m20 -E "error|Error" /cross/build/game-gcc-build.log; tail -20 /cross/build/game-gcc-build.log; exit 1; }
+
+echo "the game and its packs built in $(( ($(date +%s) - started) / 60 )) min $(( ($(date +%s) - started) % 60 )) s"
+after=$(cd "$PACKS" && sha256sum *.pack *.keys *.leaves 2>/dev/null)
+while read -r sum name; do
+    old=$(printf '%s\n' "$before" | awk -v n="$name" '$2 == n {print $1}')
+    if [ "$(stat -c %Y "$PACKS/$name")" -lt "$started" ]; then echo "  pack $name: not made again"; continue; fi
+    if [ -z "$old" ]; then echo "  pack $name: new"
+    elif [ "$old" = "$sum" ]; then echo "  pack $name: the same bytes as before"
+    else echo "  pack $name: APART from the one before"; fi
+done <<< "$after"
 
 # ---- the game folder: sc3.exe (debug information left out, as the VM's), the packs, the build's stamps
 OUT=/cross/out/SC3
