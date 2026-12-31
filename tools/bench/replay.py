@@ -3848,6 +3848,10 @@ def _act_counts(text):
     return out
 
 
+# the devices a port's native renderer retires (its draws go to the host's GPU, not through these transfers)
+ACTIVITY_BY_DESIGN = {('dmac', 0), ('dmac', 1), ('dmac', 2)}
+
+
 def compare_activity(events, port_log, upto_vsync, offset, window=10, start=200, shown=4):
     """(31/12, rule 13, Harry: "remonter automatiquement jusqu'à l'origine") the follow-up to the origin of any
     difference: the console's devices' activity, every INTC and DMAC cause raised, field by field on both sides
@@ -3884,6 +3888,15 @@ def compare_activity(events, port_log, upto_vsync, offset, window=10, start=200,
     out, absent, apart = [], None, None
     ws = sorted(set(pc) | set(po))
     keys = sorted({k for w in ws for k in list(pc.get(w, {})) + list(po.get(w, {}))})
+    # (31/12, A981: DMAC 1 raised 90 times in 30 fields by PCSX2, never by the port) a device the engine retires by
+    # design is counted apart and said (rule 6), not taken for an origin: a port's native renderer draws without the
+    # VIF0, VIF1 and GIF transfers (io.cpp: "do not manufacture CHCR, D_STAT, or CPCOND0 state for a retired device")
+    design = [k for k in keys if k in ACTIVITY_BY_DESIGN]
+    if design:
+        tot = lambda side, k: sum(side[w].get(k, 0) for w in side)
+        out.append('ACTIVITY by design (the native renderer, not compared): ' + ', '.join(
+            f'{name(k)[0]} PCSX2 {tot(pc, k)}, the port {tot(po, k)}' for k in design))
+        keys = [k for k in keys if k not in ACTIVITY_BY_DESIGN]
     persist = 3  # a device raised on one side only for 3 windows in a row (a field's jitter moves single events)
     for i, w in enumerate(ws):
         a, b = pc.get(w, collections.Counter()), po.get(w, collections.Counter())
