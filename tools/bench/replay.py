@@ -1,23 +1,15 @@
 #!/usr/bin/env python3
-"""A play recorded in the port (port.py --record NAME) played again: twice in the port (both runs must be the same:
-determinism) and once in PCSX2, each press at its exact frame, then their screenshots side by side.
+"""The bench's comparison of the port with PCSX2 on the same recorded play (31/12: the frame-by-frame replay, PCSX2
+stepped and given the port's state at each press, removed; the follow replaced it).
 
-  python3 replay.py partie1          the record games/<game>/records/partie1 (about 10 minutes; nothing to watch)
-  python3 replay.py partie1 --visible   the windows shown
+  python3 replay.py partie20 --port-follow --until 22400      the follow: PCSX2's reference run on its own, the port
+                                                              run on the same inputs, compared counter value by
+                                                              counter value (screens, sound, disc, RPC calls...)
+  python3 replay.py partie20 --pcsx2-reference                 PCSX2's reference alone
+  python3 replay.py partie20 --pcsx2-record                    a recording made in PCSX2
+  ... --autostate [--state-file F]                             state.txt found by the bench (autostate.py)
 
-Lined up on the game's logic: each press goes on the same frame counted from the start of its screen as in the port
-(the screens read through PINE). A press on a screen standing still also waits, from
-that frame on, for PCSX2's picture to be the port's just before it (the port loads faster: a press made as soon as its
-menu was there would fall in PCSX2's load and be lost); the presses after it on that screen keep their spacing from it.
-A screen the port reached by a press that does not come in PCSX2 gets the press again (RETRIES); one that never comes
-stops the replay at once (STOPPED in replay.txt), the screenshots taken so far still put side by side. PCSX2 runs at
-full speed between presses and is held on the exact frame for each (paused, frame by frame up to it: probe.py's way,
-its hotkeys on a second virtual pad). Screenshots: SHOT_AFTER frames into each screen, and
-every SHOT_EVERY frames in the long ones (a match), the same moments on all three runs.
-
-Written to results/<game>/replay_<NAME>/: replay.txt (each press's frame on both sides, the screens, the verdicts),
-determinism.txt (the port's two runs compared: pictures and screens), and for each screenshot <n>_<name>.png: PCSX2's
-picture beside the port's.
+The follow's results: the first difference and its causes, the sheets (PCSX2 left, the port right), RULES.txt first.
 """
 import datetime
 import glob
@@ -184,15 +176,6 @@ def screen_triggers(anchors, presses):
     return out
 
 
-def fixed_parts(before, at):
-    """The fixed parts of the port's picture just before a press (a menu, its text; not a moving background: that one
-    follows time, not the game's logic, and differs in PCSX2 at the same frame): a mask (255 fixed), its share."""
-    from PIL import ImageChops
-    still = ImageChops.difference(before, at).point(lambda v: 255 if v < FIXED_DIFF else 0)
-    lit = before.point(lambda v: 255 if v > FIXED_DARK else 0)
-    mask = ImageChops.multiply(still, lit)
-    share = sum(1 for v in mask.getdata() if v) / (mask.width * mask.height)
-    return mask, share
 
 
 def masked_difference(reference, picture, mask, offset):
@@ -347,56 +330,12 @@ def skip_pnach(skips):
     return '\n'.join(lines) + '\n'
 
 
-def load_resync(path):
-    """[(address, size)] of the memory --resync lays the port's floats over (games/<game>/state.txt: "resync <address>
-    <size> [what]", the match's own objects), or [] (all the memory)."""
-    if not os.path.isfile(path):
-        return []
-    out = []
-    for line in open(path, encoding='utf-8'):
-        m = re.match(r'resync\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', line)
-        if m:
-            out.append((int(m.group(1), 16), int(m.group(2), 16)))
-    return out
 
 
-def load_pad(path):
-    """The address of the game's copy of the pad's buttons (games/<game>/state.txt: "pad <address> [what]"), or None:
-    read at every frame on both sides (the port's run 2, PCSX2 when stepped frame by frame) to see whether each press
-    reaches the game at the same frame."""
-    if not os.path.isfile(path):
-        return None
-    for line in open(path, encoding='utf-8'):
-        m = re.match(r'pad\s+0x([0-9a-fA-F]+)', line)
-        if m:
-            return int(m.group(1), 16) & ~3
-    return None
 
 
-def load_clock(path):
-    """(address, size) of a match's own clock (games/<game>/state.txt: "clock <address> <size> [what]"), or None: a
-    count the game's logic adds 1 to at each of its frames in a match. Each press of a match is made when PCSX2's
-    clock is the port's at the frame before it."""
-    if not os.path.isfile(path):
-        return None
-    for line in open(path, encoding='utf-8'):
-        m = re.match(r'clock\s+0x([0-9a-fA-F]+)\s+(\d+)', line)
-        if m:
-            return int(m.group(1), 16), int(m.group(2))
-    return None
 
 
-def load_checks(path):
-    """[(address, bytes)] of the blocks compared at every frame of a match (games/<game>/state.txt: "check <address>
-    <bytes> [what]"): the run stopped at the first frame where PCSX2's differ from the port's (--stop-on-divergence)."""
-    out = []
-    if os.path.isfile(path):
-        for line in open(path, encoding='utf-8'):
-            m = re.match(r'check\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', line)
-            if m:
-                a, n = int(m.group(1), 16), int(m.group(2), 16)
-                out.append((a & ~7, ((a & 7) + n + 7) // 8 * 8))
-    return out
 
 
 OBSERVE_LAG = 12  # frames each way an observed block apart is looked for in the port's
@@ -404,18 +343,6 @@ OBSERVE_BLOCKS = []  # (address, bytes, name): compared at every frame, never gi
 OBSERVED = {}        # address -> {'first': (frame, offset, PCSX2's word, the port's), 'frames': n}
 
 
-def load_observes(path):
-    """[(address, bytes, name)] of blocks compared at every frame of a match but never given to PCSX2 (games/<game>/
-    state.txt: "observe <address> <bytes> [what]", 18/12: the camera, whose values given broke PCSX2's match in test
-    660): the first frame each differs (floats as in the checks) and how many frames, in the report."""
-    out = []
-    if os.path.isfile(path):
-        for line in open(path, encoding='utf-8'):
-            m = re.match(r'observe\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s*(\S*)', line)
-            if m:
-                a, n = int(m.group(1), 16), int(m.group(2), 16)
-                out.append((a & ~7, ((a & 7) + n + 7) // 8 * 8, m.group(3) or ''))
-    return out
 
 
 def load_timers(path):
@@ -538,33 +465,8 @@ def prune_runs(runs):
         print(f'disk: {gone} old folder(s) deleted (older than {PRUNE_HOURS} h), {freed:.1f} GB freed', flush=True)
 
 
-def load_padread(path):
-    """(call, buffer, bytes) of the game's read of the pad (games/<game>/state.txt: "padread <call's address> <buffer>
-    <bytes> [what]"), or None: in PCSX2 once a match is lined up, the call made to return at once (1) and the buffer
-    written by the bench before each frame with the port's bytes of that frame (15/12: PCSX2's pad, a virtual one,
-    read by its game 0 or 1 frame after the bench set it: a one-frame press lost at 1770)."""
-    if os.path.isfile(path):
-        for line in open(path, encoding='utf-8'):
-            m = re.match(r'#?\s*padread\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s+(\d+)', line)
-            if m and line.lstrip().startswith('#') and not PADREAD_FORCE[0]:
-                continue
-            if m:
-                return int(m.group(1), 16), int(m.group(2), 16), int(m.group(3))
-    return None
 
 
-def load_padtable(path):
-    """games/<game>/state.txt "padtable <call> <buffer> <bytes> <clock> <table> <stub> [what]": the game's read of the
-    pad (call) made to go to a stub the bench writes at <stub>, which copies the table's entry for the match's clock
-    (its halfword at <clock>) into the buffer. The table, at <table>, holds the port's pad bytes by the clock's value
-    for the phase PCSX2 is in (rewritten at each phase). The pad then by the game's own clock, wherever PCSX2 was
-    paused (15/12-16/12: the virtual pad 0 or 1 frame off; padread, written by the bench between frames, too)."""
-    if os.path.isfile(path):
-        for line in open(path, encoding='utf-8'):
-            m = re.match(r'padtable' + r'\s+0x([0-9a-fA-F]+)' * 2 + r'\s+(\d+)' + r'\s+0x([0-9a-fA-F]+)' * 3, line)
-            if m:
-                return tuple(int(m.group(i), 16) if i != 3 else int(m.group(i)) for i in range(1, 7))
-    return None
 
 
 def padtable_tick_stub(tick, table):
@@ -662,27 +564,8 @@ def padhold_index(values, g):
     return (c * 8 + d) & PADTABLE_MASK
 
 
-def load_padhold(path):
-    """games/<game>/state.txt "padhold <frame counter> [what]": the padtable by the match's clock, a held clock told apart
-    by the frame counter (padtable_hold_stub)."""
-    if os.path.isfile(path):
-        for line in open(path, encoding='utf-8'):
-            m = re.match(r'padhold\s+0x([0-9a-fA-F]+)', line)
-            if m:
-                return int(m.group(1), 16)
-    return None
 
 
-def load_padtick(path):
-    """games/<game>/state.txt "padtick <address> [what]": the padtable keyed by the game's frame counter there (a word
-    counting every frame) instead of the match's clock (16/12, test 580: the clock held at 0 for 6 frames at 1509, one
-    entry for six frames' pads)."""
-    if os.path.isfile(path):
-        for line in open(path, encoding='utf-8'):
-            m = re.match(r'padtick\s+0x([0-9a-fA-F]+)', line)
-            if m:
-                return int(m.group(1), 16)
-    return None
 
 
 def padtable_stub(clock, table, shift=0):
@@ -716,29 +599,8 @@ def load_phases(path):
     return out
 
 
-def load_phase_state(path):
-    """[(address, bytes)] of the game's state given from the port when PCSX2 reaches a phase later than the port
-    (games/<game>/state.txt: "phasestate <address> <bytes> [what]"; 16/12, tests 575-577: the match's intro 6 or 7
-    frames longer in PCSX2, its loads, the fighters then otherwise at the fight's start)."""
-    out = []
-    if os.path.isfile(path):
-        for line in open(path, encoding='utf-8'):
-            m = re.match(r'phasestate\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', line)
-            if m:
-                out.append((int(m.group(1), 16), int(m.group(2), 16)))
-    return out
 
 
-def load_vblank(path):
-    """[address] of the game's count of vertical blanks (games/<game>/state.txt: "vblank <address> [<address>...]
-    [what]"): +1 a field in both, but now and then +2 in a frame of the port (its accounting of a frame's cycles, 14/12:
-    0x473e10 at the port's 1074, the match's start, +1 in PCSX2), every count of time in the game then a field apart.
-    Before PCSX2 plays such a frame, the fields more the port counted are added to PCSX2's."""
-    if os.path.isfile(path):
-        for line in open(path, encoding='utf-8'):
-            if re.match(r'vblank\s', line):
-                return [int(w, 16) for w in re.findall(r'0x([0-9a-fA-F]+)', line)]
-    return []
 
 
 ANALYSIS_REGION = (0x100000, 0x2000000)  # the game's memory compared at a stop (its program, data and heap)
@@ -746,241 +608,10 @@ ANALYSIS_SHOWN = 40  # suspect words listed
 DATA_REGION = (0x100000, 0x2000000)  # without the disc's layout: the whole memory (the game's data: .data to the ELF's end)
 
 
-def analyse_stop(args, game, script_path, lines, timers):
-    """At a stop (--stop-on-divergence): the whole of the game's memory compared, both sides, at the stop and where the
-    match was lined up. Words apart at the stop and not at the lining up (nor pointers, a float's last bits or the
-    timers) are the suspects, listed by block, with both values then and at the start. The port's memory from a run
-    of its own (port.py --ram, the same options)."""
-    run, at = args._diverged
-    lined = args._lined
-    print('analysis of the stop: the port\'s memory at the same frames ...', flush=True)
-    port_run, _ = port_replay(args, game, script_path, at + 2, [], f'replay-{args.name}-analysis', ram=[lined - 1, at - 1])
-    try:
-        x1 = open(os.path.join(run, 'ram', f'pcsx2_diverged_{at}.bin'), 'rb').read()
-        p1 = open(os.path.join(port_run, 'ram', f'ram_{at - 1}.bin'), 'rb').read()
-    except OSError as e:
-        lines.append(f'analysis of the stop: a memory missing ({e})')
-        return
-    # the lining up's memories: none in a run resumed from a checkpoint (16/12, test 612: the analysis and the "why"
-    # skipped for it); then the words apart at the stop all listed
-    try:
-        x0 = open(os.path.join(run, 'ram', f'pcsx2_lined_{lined}.bin'), 'rb').read()
-        p0 = open(os.path.join(port_run, 'ram', f'ram_{lined - 1}.bin'), 'rb').read()
-    except OSError:
-        x0, p0 = bytes(len(x1)), bytes(len(p1))
-        lines.append('analysis of the stop: no memory of the lining up (a resumed run): the words apart at the stop '
-                     'all listed, their values then shown as 0')
-    # The words that stopped the run, both sides' values (16/12: read by hand from the memories until then)
-    words = getattr(args, '_diverged_words', [])
-    if words:
-        lines.append('the words that stopped the run (PCSX2 / the port, at the stop; both at the lining up):')
-        for a in words:
-            v = lambda m: int.from_bytes(m[a:a + 4], 'little')
-            lines.append(f'  0x{a:x}: {v(x1):08x} / {v(p1):08x}   (lined up: {v(x0):08x} / {v(p0):08x})')
-        # Who wrote them in the port (the record-and-replay debuggers' question, 16/12): a pass of the port up to the
-        # stop with a write watch on the first of them, its last writes (the function and its caller)
-        if not getattr(args, 'no_why', False):
-            # --why-word A[:N]: another word watched (16/12: the CPU fighter's input object, its decision's writer)
-            a, n = words[0], 4
-            if getattr(args, 'why_word', None):
-                a, _, n = args.why_word.partition(':')
-                a, n = int(a, 16), int(n or '4', 0)
-            saved = list(getattr(args, 'port_env', None) or [])
-            args.port_env = saved + [f'PS2X_WRITE_WATCH={a:x}:{n}']
-            try:
-                why_run, _ = port_replay_run(args, game, script_path, at, [], f'replay-{args.name}-why')
-                log = open(os.path.join(why_run, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
-                writes = [l for l in log if l.startswith('[bench] write') or l.startswith('[bench] native write')]
-                lines.append(f'the port\'s last writes to 0x{a:x} before its frame {at} ({len(writes)} in all):')
-                for l in writes[-(12 if getattr(args, 'why_word', None) else 4):]:
-                    lines.append('  ' + l)
-            except (SystemExit, OSError) as e:
-                lines.append(f'the port\'s writes to 0x{a:x}: not found ({str(e)[:120]})')
-            finally:
-                args.port_env = saved
-    lo, hi = ANALYSIS_REGION
-    then = set(apart_words(x0[lo:hi], p0[lo:hi]))
-    now = apart_words(x1[lo:hi], p1[lo:hi])
-    timer_words = {t + i for t, n in timers for i in range(0, n, 4)}
-    suspects = [lo + i for i in now if i not in then and lo + i not in timer_words]
-    # The game's own state first (14/12: 300,000 words apart, the GS's and the sound's buffers mostly): its data
-    # (DATA_REGION) and small values on both sides (counters, flags, a pad's buttons), listed before the rest
-    d_lo, d_hi = getattr(args, '_data_region', None) or DATA_REGION
-
-    def small(b, a):
-        v = int.from_bytes(b[a:a + 4], 'little')
-        return v < 100000 or v > 0xFFFF0000
-
-    state = [a for a in suspects if d_lo <= a < d_hi and small(x1, a) and small(p1, a)]
-    lines.append(f'the game\'s state apart (0x{d_lo:x}-0x{d_hi:x}, small values): {len(state)} word(s)')
-    for a in state[:ANALYSIS_SHOWN]:
-        lines.append(f'  0x{a:x}: PCSX2 {int.from_bytes(x1[a:a + 4], "little")}, the port '
-                     f'{int.from_bytes(p1[a:a + 4], "little")} (both {int.from_bytes(x0[a:a + 4], "little")} at the '
-                     f'lining up)')
-    blocks = []
-    for a in suspects:
-        if blocks and a - blocks[-1][-1] <= 16:
-            blocks[-1].append(a)
-        else:
-            blocks.append([a])
-    lines.append(f'analysis of the stop (the game\'s memory 0x{lo:x}-0x{hi:x}): {len(now)} words apart at the port\'s '
-                 f'frame {at - 1}, {len(then)} at the lining up ({lined - 1}); {len(suspects)} new, in {len(blocks)} '
-                 f'block(s) (the port\'s run: {port_run}):')
-    shown = 0
-    for block in blocks:
-        if shown >= ANALYSIS_SHOWN:
-            lines.append(f'  ... {len(suspects) - shown} more')
-            break
-        words = ', '.join(f'0x{a:x} PCSX2 {x1[a:a + 4].hex()} port {p1[a:a + 4].hex()} (then {x0[a:a + 4].hex()})'
-                          for a in block[:4])
-        lines.append(f'  0x{block[0]:x}-0x{block[-1] + 3:x} ({len(block)} words): {words}'
-                     f'{" ..." if len(block) > 4 else ""}')
-        shown += len(block)
-    print('\n'.join(lines[-min(len(blocks), 12) - 1:]), flush=True)
 
 
-def trace_difference(args, game, script_path, lines, pcsx2_run, port_run):
-    """--trace ADDR@FRAME (16/12, the trace of a difference): the port's function that wrote ADDR during its frame FRAME
-    (a pass with PS2X_WRITE_WATCH), then the words that function read during that frame (a pass with
-    PS2X_READ_WATCH_FN), each set beside PCSX2's memory and the port's at the end of the frame before (--dumps FRAME):
-    the inputs already apart before the frame are where the difference came from. A word read after the function
-    called another one is not seen (the function is told by its entry, ctx->pc)."""
-    a_s, _, f_s = args.trace.partition('@')
-    addr, frame = int(a_s, 16), int(f_s)
-    try:
-        pcsx2_mem = open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{frame}.bin'), 'rb').read()
-        port_mem = open(os.path.join(port_run, 'ram', f'ram_{frame - 1}.bin'), 'rb').read()
-    except OSError as e:
-        lines.append(f'TRACE: a memory missing ({e}); run with --dumps {frame}')
-        return
-    word = lambda m, a: int.from_bytes(m[a:a + 4], 'little')
-    saved = list(getattr(args, 'port_env', None) or [])
-    try:
-        args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4']
-        run_w, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-trace-w')
-        log = open(os.path.join(run_w, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
-        writes = [m for m in (re.search(r'write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function 0x([0-9a-f]+) '
-                                        r'from 0x([0-9a-f]+) frame (\d+)', l) for l in log) if m and int(m.group(6)) == frame]
-        if not writes:
-            lines.append(f'TRACE: no write to 0x{addr:x} during the port\'s frame {frame} (written before: the difference '
-                         f'came in earlier; trace it at the frame it first differs)')
-            return
-        fn = int(writes[-1].group(4), 16)
-        lines.append(f'TRACE: 0x{addr:x} written during the port\'s frame {frame} by function 0x{fn:x} (called from '
-                     f'0x{writes[-1].group(5)}), {len(writes)} write(s) that frame, the last 0x{writes[-1].group(3)}; '
-                     f'before the frame: PCSX2 {word(pcsx2_mem, addr):08x}, the port {word(port_mem, addr):08x}')
-        args.port_env = saved + [f'PS2X_READ_WATCH_FN={fn:x}:{frame}-{frame}']
-        run_r, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-trace-r')
-        log = open(os.path.join(run_r, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
-        reads = {}
-        for l in log:
-            m = re.search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) frame', l)
-            if m:
-                a0, size = int(m.group(1), 16), int(m.group(2))
-                for k in range(0, max(size, 4), 4):
-                    reads.setdefault(a0 + k, int(m.group(3 + k // 4), 16) if k < 16 else 0)
-        apart = [(a, word(pcsx2_mem, a), word(port_mem, a), v) for a, v in sorted(reads.items())
-                 if a + 4 <= len(pcsx2_mem) and word(pcsx2_mem, a) != word(port_mem, a)]
-        lines.append(f'TRACE: function 0x{fn:x} read {len(reads)} word(s) during that frame; {len(apart)} of them already '
-                     f'apart before the frame (PCSX2 / the port at the end of the frame before / the port\'s value read):')
-        for a, x, y, v in apart[:30]:
-            lines.append(f'  0x{a:x}: {x:08x} / {y:08x} / {v:08x}')
-        if not apart:
-            lines.append('  none: the difference was made during the frame (a word written earlier in it, or read by a '
-                         'function this one called)')
-    except (SystemExit, OSError) as e:
-        lines.append(f'TRACE: stopped ({str(e)[:160]})')
-    finally:
-        args.port_env = saved
 
 
-def trace_reads(args, game, script_path, lines, pcsx2_run, port_run):
-    """--trace-fn FN@FRAME (17/12, trace 2): every word the port's function FN (hex, or 'all': every function) read
-    during its frame FRAME (PS2X_READ_WATCH_FN), those already apart before the frame (PCSX2's memory at FRAME, the
-    port's at the end of FRAME - 1: --dumps FRAME) listed by function. A word the frame wrote before reading it is left
-    out (the value read is not the port's before the frame); so are the stack's (above STACK_FROM)."""
-    f_s, _, fr_s = args.trace_fn.partition('@')
-    frame = int(fr_s)
-    # FN: a function's entry (hex), 'all', or LO-HI (hex): every read made under a label in [LO, HI], a function's body
-    # after its calls returned too (17/12: 0x1fb540 reads nothing before its first call, the rest under its labels)
-    spec = 'all' if f_s == 'all' else ('-'.join(f'{int(x, 16):x}' for x in f_s.split('-')) if '-' in f_s
-                                       else f'{int(f_s, 16):x}')
-    try:
-        pcsx2_mem = open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{frame}.bin'), 'rb').read()
-        port_mem = open(os.path.join(port_run, 'ram', f'ram_{frame - 1}.bin'), 'rb').read()
-    except OSError as e:
-        lines.append(f'TRACE-FN: a memory missing ({e}); run with --dumps {frame}')
-        return
-    word = lambda m, a: int.from_bytes(m[a:a + 4], 'little')
-    saved = list(getattr(args, 'port_env', None) or [])
-    try:
-        args.port_env = saved + [f'PS2X_READ_WATCH_FN={spec}:{frame}-{frame}']
-        run_r, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-trace-fn')
-        args._trace_fn_log = os.path.join(run_r, 'port.log')
-        by_fn, seen = {}, set()
-        for l in open(os.path.join(run_r, 'port.log'), encoding='utf-8', errors='replace'):
-            m = re.search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
-                          r'frame \d+ by function 0x([0-9a-f]+)', l)
-            if not m:
-                continue
-            a0, size, fn = int(m.group(1), 16), int(m.group(2)), int(m.group(7), 16)
-            if a0 >= 0x2000000 and a0 & 0x1FFFFFFF >= 0x2000000:
-                # (22/12, 0-cause-writer-1c56ac-1389: 0x70000330 masked to 0x330, compared with the main memory and
-                # "followed") the scratchpad and the hardware: not in the dumps; the scratchpad set side by side apart
-                continue
-            for k in range(0, max(size, 4), 4):
-                a = (a0 + k) & 0x1FFFFFF
-                if k >= 16 or (a, fn) in seen or a + 4 > len(port_mem) or a >= STACK_FROM:
-                    continue
-                seen.add((a, fn))
-                v = int(m.group(3 + k // 4), 16)
-                x, y = word(pcsx2_mem, a), word(port_mem, a)
-                if v == y and x != y:
-                    by_fn.setdefault(fn, []).append((a, x, y))
-        # (17/12, test 703: a word the frame wrote before reading it is left out above, the fighters' positions among
-        # them) with --dumps FRAME+1 too: the words whose value read is the port's at the end of the frame (not changed
-        # after the read) and not PCSX2's then: apart when read, whoever wrote them in the frame
-        after = None
-        try:
-            after = (open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{frame + 1}.bin'), 'rb').read(),
-                     open(os.path.join(port_run, 'ram', f'ram_{frame}.bin'), 'rb').read())
-        except OSError:
-            pass
-        when_read = {}
-        if after:
-            for l in open(os.path.join(run_r, 'port.log'), encoding='utf-8', errors='replace'):
-                m = re.search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
-                              r'frame \d+ by function 0x([0-9a-f]+)', l)
-                if not m:
-                    continue
-                a0, size, fn = int(m.group(1), 16), int(m.group(2)), int(m.group(7), 16)
-                if a0 >= 0x2000000 and a0 & 0x1FFFFFFF >= 0x2000000:
-                    continue
-                for k in range(0, min(max(size, 4), 16), 4):
-                    a = (a0 + k) & 0x1FFFFFF
-                    if a >= STACK_FROM or a + 4 > len(after[1]) or (a, fn) in when_read:
-                        continue
-                    v = int(m.group(3 + k // 4), 16)
-                    x, y = word(after[0], a), word(after[1], a)
-                    if v == y and x != y:
-                        when_read[(a, fn)] = (x, v)
-        total = sum(len(v) for v in by_fn.values())
-        args._trace_fn_apart = sorted({a for items in by_fn.values() for a, _, _ in items}
-                                      | {a for (a, _) in when_read})
-        lines.append(f'TRACE-FN {spec} at the port\'s frame {frame}: {len(seen)} (word, function) read(s), {total} of the '
-                     f'words already apart before the frame (PCSX2 / the port), by function:')
-        for fn, items in sorted(by_fn.items(), key=lambda kv: -len(kv[1]))[:40]:
-            lines.append(f'  function 0x{fn:x}: {len(items)} word(s): ' +
-                         ' '.join(f'0x{a:x} {x:08x}/{y:08x}' for a, x, y in items[:8]))
-        if after:
-            lines.append(f'TRACE-FN {spec}: {len(when_read)} word(s) read in the frame, unchanged after in the port and '
-                         f'not PCSX2\'s at the frame\'s end (PCSX2 / the port\'s value read):')
-            for (a, fn), (x, v) in sorted(when_read.items())[:40]:
-                lines.append(f'  0x{a:x} by 0x{fn:x}: {x:08x} / {v:08x}')
-    except (SystemExit, OSError) as e:
-        lines.append(f'TRACE-FN: stopped ({str(e)[:160]})')
-    finally:
-        args.port_env = saved
 
 
 HEAP_OBJECT = 0x4000  # --cause: a heap object's size at most, for an address's twin in PCSX2 (19/12)
@@ -989,36 +620,6 @@ CAUSE_READS = 1500  # --cause: the loads before the write taken as its inputs (1
 STACK_FROM = 0x1F00000  # the game's stacks (SC3: sp near 0x1ff....), left out of the traces
 
 
-def cards_beside(pcsx2_run, port_run, lines):
-    """(20/12, E13) the memory card at the run's end on both sides (PCSX2's .ps2 card, the port's card folder): each
-    save's files, the same bytes or not (what the game wrote: its saves, its options)."""
-    try:
-        p_card = os.path.join(pcsx2_run, 'memcards', 'Mcd001.ps2')
-        q_card = os.path.join(port_run, 'cards')
-        if not os.path.isfile(p_card) or not os.path.isdir(q_card):
-            return
-        memcard = bench_game.memcard()
-        def files(saves):
-            out = {}
-            def walk(prefix, e):
-                if getattr(e, 'children', None):
-                    for c in e.children:
-                        walk(prefix + e.name + '/', c)
-                elif getattr(e, 'data', None) is not None:
-                    out[prefix + e.name] = bytes(e.data)
-            for sv in saves:
-                walk('', sv)
-            return out
-        pf = files(bench_game.card_saves(p_card, memcard))
-        qf = files(bench_game.card_saves(q_card, memcard))
-        apart = [n for n in sorted(set(pf) | set(qf)) if pf.get(n) != qf.get(n)]
-        lines.append(f'MEMORY CARD at the run\'s end: {len(pf)} file(s) in PCSX2\'s, {len(qf)} in the port\'s; '
-                     + ('the same bytes' if not apart else f'{len(apart)} apart: ' + ', '.join(
-                         f'{n} ({len(pf.get(n, b""))}/{len(qf.get(n, b""))} bytes'
-                         + (f', first byte apart at {next((i for i in range(min(len(pf[n]), len(qf[n]))) if pf[n][i] != qf[n][i]), "the end")}'
-                            if n in pf and n in qf else '') + ')' for n in apart[:6])))
-    except Exception as e:  # noqa: BLE001 (a card not readable: told, the report goes on)
-        lines.append(f'MEMORY CARD: not compared ({e})')
 
 
 def measure_iop(path):
@@ -1505,220 +1106,6 @@ def measure_kernel_times(events_path, limit=4000000):
     return out or None
 
 
-def events_beside(args, game, script_path, lines):
-    """(20/12) --events: the disc's reads in order on both sides (PCSX2's fork's event log, the port's PS2X_EVENT_LOG
-    pass), paired by their sector: the frame each came at; the first read whose distance from PCSX2's (vsyncs less the
-    port's frames) is not the one before it: a load that came at another time on one side."""
-    path = getattr(args, '_pcsx2_events', None)
-    if not path or not os.path.isfile(path):
-        lines.append('EVENTS: no PCSX2 event log (a build of the fork without it?)')
-        return
-    p_reads = [(int(m.group(1)), int(m.group(2)), int(m.group(3))) for m in
-               (re.match(r'frame (\d+) cdread lsn (\d+) sectors (\d+)', l) for l in open(path, errors='replace')) if m]
-    saved = list(getattr(args, 'port_env', None) or [])
-    # (28/12, A684: PS2X_EVENT_LOG=1's texture and kernel events, 240,000 lines by the THX film's frame 1271, held the
-    # port to a frame a second) only the disc's reads and the IOP's requests this comparison reads: PS2X_EVENT_LOG=cd
-    args.port_env = saved + ['PS2X_EVENT_LOG=cd']
-    try:
-        # (29/12, A726: --full with no --until ran the events' pass 50 frames, 8 reads compared) the record's end then
-        until = int(getattr(args, 'until', 0) or 0)
-        end = until + 50 if until else int(getattr(args, '_record_end', 0) or 0) + 50
-        run_e, _ = port_replay_run(args, game, script_path, end, [], f'replay-{args.name}-events')
-    finally:
-        args.port_env = saved
-    q_reads = [(int(m.group(3)), int(m.group(1)), int(m.group(2))) for m in
-               (re.search(r'event cdread lsn (\d+) sectors (\d+) frame (\d+)', l)
-                for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
-    lines.append(f'EVENTS: disc reads: PCSX2 {len(p_reads)}, the port {len(q_reads)} (in the port\'s pass)')
-    # (27/12) both lists kept beside the run, small (PCSX2's whole event log can pass 400 MB): frame, sector, count;
-    # and PCSX2's events of the boot (its first 400 vsyncs: the IOP's reboot, the modules) in pcsx2_events_boot.txt
-    try:
-        with open(path, errors='replace') as src, \
-                open(os.path.join(os.path.dirname(path), 'pcsx2_events_boot.txt'), 'w', encoding='utf-8') as fh:
-            for line in src:
-                m = re.match(r'frame (\d+) ', line)
-                if m and int(m.group(1)) > 400:
-                    break
-                fh.write(line)
-    except OSError:
-        pass
-    try:
-        with open(os.path.join(os.path.dirname(path), 'pcsx2_cdreads.txt'), 'w', encoding='utf-8') as fh:
-            fh.writelines(f'{f} {lsn} {n}\n' for f, lsn, n in p_reads)
-        with open(os.path.join(run_e, 'port_cdreads.txt'), 'w', encoding='utf-8') as fh:
-            fh.writelines(f'{f} {lsn} {n}\n' for f, lsn, n in q_reads)
-        lines.append(f'EVENTS: the reads listed in {os.path.join(os.path.dirname(path), "pcsx2_cdreads.txt")} and '
-                     f'{os.path.join(run_e, "port_cdreads.txt")} (frame, sector, count)')
-    except OSError:
-        pass
-    # the port's reads matched to PCSX2's in order, by sector
-    j, gap, shown = 0, None, 0
-    for qf, lsn, n in q_reads:
-        k = next((i for i in range(j, len(p_reads)) if p_reads[i][1] == lsn), None)
-        if k is None:
-            continue
-        j = k + 1
-        d = p_reads[k][0] - qf
-        if gap is not None and d != gap and shown < 8:
-            lines.append(f'    disc read of sector {lsn} ({n}): the port\'s frame {qf}, PCSX2\'s vsync {p_reads[k][0]}: '
-                         f'{d - gap:+d} frame(s) from the reads before it on one side (a load later or sooner there)')
-            shown += 1
-        gap = d
-    if shown == 0:
-        lines.append('    every paired disc read at the same distance: no load came at another time')
-    # (29/12) the moment's cause, by itself: each read's drive start in IOP cycles after the vblank start before it,
-    # both sides (PCSX2: "cdread ... iop C" less its last "vsync iop V"; the port: "cdreadat ... after-vblank A"),
-    # paired in order by sector; the reads whose drive started at another moment than PCSX2's (any difference: no
-    # threshold, 29/12), first ones
-    try:
-        p_at, last_v = [], None
-        for l in open(path, errors='replace'):
-            m = re.match(r'frame (\d+) vsync iop (\d+)', l)
-            if m:
-                last_v = int(m.group(2))
-                continue
-            m = re.match(r'frame (\d+) cdread lsn (\d+) sectors \d+ iop (\d+)', l)
-            if m and last_v is not None:
-                p_at.append((int(m.group(2)), int(m.group(1)), (int(m.group(3)) - last_v) & 0xffffffff))
-        q_at = [(int(m.group(1)), int(m.group(2))) for m in
-                (re.search(r'event cdreadat lsn (\d+) after-vblank (\d+) iop', l)
-                 for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
-        j, apart, rows = 0, 0, []
-        for lsn, qa in q_at:
-            k = next((i for i in range(j, len(p_at)) if p_at[i][0] == lsn), None)  # (29/12, A730: the boot's 4,000 reads before the first paired one)
-            if k is None:
-                continue
-            j = k + 1
-            pa = p_at[k][2]
-            rows.append(f'{lsn} {p_at[k][1]} {pa} {qa}')
-            if pa != qa:  # (29/12, Harry: no tolerance) every read whose drive started at another moment
-                apart += 1
-                if apart <= 8:
-                    lines.append(f'    MOMENT: disc read of sector {lsn} (PCSX2\'s vsync {p_at[k][1]}): the drive started '
-                                 f'{pa} IOP cycles after the vblank in PCSX2, {qa} in the port ({qa - pa:+d})')
-        with open(os.path.join(run_e, 'cdread_moments.txt'), 'w', encoding='utf-8') as fh:
-            fh.write('sector pcsx2_vsync pcsx2_after_vblank port_after_vblank (IOP cycles)\n')
-            fh.writelines(r + '\n' for r in rows)
-        lines.append(f'EVENTS: the drive\'s start after the vblank: {len(rows)} reads paired, {apart} apart '
-                     f'(all in {os.path.join(run_e, "cdread_moments.txt")})' if q_at else
-                     'EVENTS: the port\'s drive starts not logged (an engine without "cdreadat")')
-    except OSError as e:
-        lines.append(f'EVENTS: the drive starts not compared ({e})')
-    # (20/12, A1e) the requests to the IOP (RPC calls: sounds, files, the pad, the card) the same way, by function
-    # number and send size: PCSX2's SIF1 transfers whose command is an RPC call (0x8000000a), the port's calls
-    p_rpc = []
-    for l in open(path, errors='replace'):
-        m = re.match(r'frame (\d+) dma-out sif1 addr 0x[0-9a-f]+ size \d+ words((?: [0-9a-f]{8})+)', l)
-        if m:
-            w = [int(x, 16) for x in m.group(2).split()]
-            # (20/12, A042: the transfer starts with the DMA's 4-word tag, then the command's header: its id word 6)
-            if len(w) >= 14 and w[6] == 0x8000000A:
-                p_rpc.append((int(m.group(1)), w[12], w[13]))
-    q_rpc = [(int(m.group(4)), int(m.group(2)), int(m.group(3))) for m in
-             (re.search(r'event rpc sid 0x([0-9a-f]+) fno (\d+) ssize (\d+) frame (\d+)', l)
-              for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
-    lines.append(f'EVENTS: requests to the IOP: PCSX2 {len(p_rpc)}, the port {len(q_rpc)}')
-    j, gap, shown = 0, None, 0
-    for qf, fno, size in q_rpc:
-        k = next((i for i in range(j, min(len(p_rpc), j + 64)) if p_rpc[i][1:] == (fno, size)), None)
-        if k is None:
-            continue
-        j = k + 1
-        d = p_rpc[k][0] - qf
-        if gap is not None and d != gap and shown < 8:
-            lines.append(f'    request fno {fno} ({size} bytes): the port\'s frame {qf}, PCSX2\'s vsync {p_rpc[k][0]}: '
-                         f'{d - gap:+d} frame(s) from the requests before it on one side')
-            shown += 1
-        gap = d
-    if shown == 0 and q_rpc and p_rpc:
-        lines.append('    every paired request at the same distance')
-    # (20/12, E13) the console's clock as the game read it, both sides (the port's is fixed: 2001-06-18 12:00:00)
-    p_clock = [l.split(' clock ', 1)[1].strip() for l in open(path, errors='replace') if ' clock ' in l and l.startswith('frame')]
-    q_clock = [m.group(1) for m in (re.search(r'event clock (\S+ \S+) frame', l)
-                                    for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
-    if p_clock or q_clock:
-        lines.append(f'EVENTS: the console\'s clock read: PCSX2 {len(p_clock)} time(s) (first {p_clock[0] if p_clock else "-"}), '
-                     f'the port {len(q_clock)} (first {q_clock[0] if q_clock else "-"})'
-                     + ('' if not p_clock or not q_clock or p_clock[0][:14] == q_clock[0][:14] else
-                        ': not the same date (PCSX2\'s clock to set as the port\'s: EmuCore/ManuallySetRealTimeClock)')
-                     + (': the same to the minute (the seconds tick in PCSX2)' if p_clock and q_clock
-                        and p_clock[0][:14] == q_clock[0][:14] else ''))
-    # (20/12, E13) the sound: each voice started (core, voice, pitch; its sound's start told), both sides in order
-    p_kon = [(int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(5), 16), int(m.group(4), 16)) for m in
-             (re.match(r'frame (\d+) keyon core (\d+) voice (\d+) start 0x([0-9a-f]+) pitch 0x([0-9a-f]+)', l)
-              for l in open(path, errors='replace')) if m]
-    q_kon = [(int(m.group(5)), int(m.group(1)), int(m.group(2)), int(m.group(4), 16), int(m.group(3), 16)) for m in
-             (re.search(r'event keyon core (\d+) voice (\d+) start 0x([0-9a-f]+) pitch 0x([0-9a-f]+) frame (\d+)', l)
-              for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
-    lines.append(f'EVENTS: voices started (the sound): PCSX2 {len(p_kon)}, the port {len(q_kon)}')
-    if p_kon and q_kon:
-        # (20/12, A056) the voice's number is the sound driver's choice (the IOP's in PCSX2, the engine's in the port):
-        # a sound by its start in the sound memory and its pitch; PCSX2's IOP keying every voice at its start (silence
-        # at 0x5000, pitch 0x3fff) left out
-        p_kon = [x for x in p_kon if not (x[4] == 0x5000 and x[3] == 0x3fff)]
-        if getattr(args, 'resume_at', None) and not any(x[4] == 0x5000 for x in p_kon[:1]) and p_kon and p_kon[0][0] > 1000:
-            # (20/12, A058) PCSX2's log from a checkpoint (the boot's sounds not in it): the port's from that frame on
-            q_kon = [x for x in q_kon if x[0] >= args.resume_at]
-        keyed = lambda x: (x[4], x[3])  # start, pitch
-        qi = {}
-        for i, x in enumerate(q_kon):
-            qi.setdefault(keyed(x), i)
-        # (20/12, A059: PCSX2's log from a checkpoint, the port's from the boot, the first shared sound a menu one
-        # played on both sides at other moments) the pairing with the longest run of the same sounds in order
-        start, best = None, -1
-        for i0 in range(min(len(p_kon), 40)):
-            for j0 in [j for j, x in enumerate(q_kon) if keyed(x) == keyed(p_kon[i0])][:200]:
-                n = 0
-                while i0 + n < len(p_kon) and j0 + n < len(q_kon) and keyed(p_kon[i0 + n]) == keyed(q_kon[j0 + n]):
-                    n += 1
-                if n > best:
-                    start, best = (i0, j0), n
-        if start:
-            i, j = start
-            same = 0
-            while i < len(p_kon) and j < len(q_kon) and keyed(p_kon[i]) == keyed(q_kon[j]):
-                i, j, same = i + 1, j + 1, same + 1
-            show = lambda xs: ', '.join(f'0x{x[4]:x}/0x{x[3]:x}@{x[0]}' for x in xs)
-            lines.append(f'    {same} the same in order (start, pitch)' + (
-                f'; then apart: PCSX2 {show(p_kon[i:i + 4])} (its vsyncs), the port {show(q_kon[j:j + 4])} (its frames)'
-                if i < len(p_kon) and j < len(q_kon) else ', to the end of one side'))
-            p_set, q_set = {keyed(x) for x in p_kon}, {keyed(x) for x in q_kon}
-            if p_set - q_set or q_set - p_set:
-                lines.append('    sounds on one side only (start/pitch): PCSX2 ' + (' '.join(
-                    f'0x{a:x}/0x{b:x}' for a, b in sorted(p_set - q_set)[:8]) or 'none') + ', the port ' + (' '.join(
-                    f'0x{a:x}/0x{b:x}' for a, b in sorted(q_set - p_set)[:8]) or 'none'))
-        else:
-            lines.append('    none the same on both sides')
-    # (20/12, E13) what the game sends to draw: each GIF (drawings, textures) and VIF1 (models) transfer's digest, in
-    # order on both sides from the first one they share; the first that differs, with its frames
-    for kind in ('draw', 'texture'):
-        p_x = [(int(m.group(1)), m.group(2), int(m.group(3)), m.group(4)) for m in
-               (re.match(r'frame (\d+) %s (\w+) qwords (\d+)(?: tags \d+)? hash ([0-9a-f]+)' % kind, l)
-                for l in open(path, errors='replace')) if m]
-        q_x = [(int(m.group(4)), m.group(1), int(m.group(2)), m.group(3)) for m in
-               (re.search(r'event %s (\w+) qwords (\d+)(?: tags \d+)? hash ([0-9a-f]+) frame (\d+)' % kind, l)
-                for l in open(os.path.join(run_e, 'port.log'), errors='replace')) if m]
-        name = 'drawings and models sent (GIF, VIF1)' if kind == 'draw' else 'textures sent (GIF image transfers)'
-        lines.append(f'EVENTS: {name}: PCSX2 {len(p_x)}, the port {len(q_x)}')
-        if not p_x or not q_x:
-            continue
-        q_index = {}
-        for i, x in enumerate(q_x):
-            q_index.setdefault((x[1], x[3]), i)
-        start = next(((i, q_index[(x[1], x[3])]) for i, x in enumerate(p_x) if (x[1], x[3]) in q_index), None)
-        if start is None:
-            lines.append('    none the same on both sides (another game state, or the digests not comparable)')
-            continue
-        i, j = start
-        same = 0
-        while i < len(p_x) and j < len(q_x) and (p_x[i][1], p_x[i][3]) == (q_x[j][1], q_x[j][3]):
-            i, j, same = i + 1, j + 1, same + 1
-        if i < len(p_x) and j < len(q_x):
-            lines.append(f'    {same} the same in order from PCSX2\'s vsync {p_x[start[0]][0]} / the port\'s frame '
-                         f'{q_x[start[1]][0]}; then apart: PCSX2 {p_x[i][1]} {p_x[i][2]} qwords at its vsync {p_x[i][0]}, '
-                         f'the port {q_x[j][1]} {q_x[j][2]} qwords at its frame {q_x[j][0]}')
-        else:
-            lines.append(f'    {same} the same in order, to the end of one side')
 
 
 def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap_same=None):
@@ -1972,17 +1359,6 @@ def _watch_lines(path):
             yield ln
 
 
-def _one_per_block(words, gap=0x40):
-    """(23/12) [(first word, words in its block)]: the words apart grouped by neighbourhood (no more than GAP bytes
-    between two of a block), one followed for each block."""
-    out = []
-    for a in sorted(set(words)):
-        if out and a - out[-1][2] <= gap:
-            out[-1][1] += 1
-            out[-1][2] = a
-        else:
-            out.append([a, 1, a])
-    return [(a, n) for a, n, _ in out]
 
 
 def _auto_queue(name, argv, lines, said):
@@ -2034,264 +1410,6 @@ def _auto_base(drop=()):
     return base
 
 
-def auto_after_cause(args, game, lines):
-    """(21/12, Harry: the bench to find by itself what took a night by hand: the camera's floats left out as a drift
-    drove the fighters' inputs, and a counter cycling 0, 1, 2 a step ahead in PCSX2 drove the camera) after a cause:
-    1. a time root found (a count or a sequence a few frames shifted): the word given as a timer in a short run; the
-       difference gone, it is kept as a timer (auto_timers.txt);
-    2. otherwise, the chain ended (the start found, or no step further) with float words left out as a drift before the
-       frame: those given in a short run; the difference gone, halved run after run down to the word, then that word's
-       own cause traced without the drift tolerance."""
-    if getattr(args, 'cause_no_auto', False) or '--bench-pcsx2' not in sys.argv:
-        return
-    a_s, _, f_s = args.cause.partition('@')
-    addr, frame = int(a_s, 16), int(f_s)
-    base = _auto_base()
-    root = getattr(args, '_cause_time_root', None)
-    if root is not None and (root & ~0xF) == (addr & ~0xF):
-        # (21/12, 0-auto-timer-4b88d0-1290: the root itself checked once given: the same by construction) the check on
-        # the word the chain started from
-        o_a, _, o_f = (getattr(args, 'chain_origin', None) or '').partition('@')
-        if o_a and o_f and int(o_a, 16) != root:
-            addr, frame = int(o_a, 16), int(o_f)
-        else:
-            lines.append(f'AUTO: 0x{root:x} a time root, but no other word to check it on: not tried')
-            root = None
-    if root is not None:
-        # (22/12, 0x4c0b90 at 1398: 0x46ee90, 0x5bc7b8, 0x473380, 0x473dbc, 0x4d5a60 kept one after the other, each
-        # "the same once given", the camera at 1405 still apart: the chain looping, one more word given each time) a
-        # word already made the same at that frame by a kept timer: no other timer for it; the phase itself followed,
-        # those timers not given, from where it first went apart
-        path_t = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'auto_timers.txt')
-        try:
-            kept = [ln.split()[1] for ln in open(path_t, encoding='utf-8')
-                    if f'(0x{addr:x} at {frame} the same' in ln] if os.path.isfile(path_t) else []
-        except OSError:
-            kept = []
-        if kept:
-            without = ','.join(k.replace('0x', '') for k in kept + [f'0x{root:x}'])
-            lines.append(f'AUTO: 0x{addr:x} at {frame} already the same once {", ".join(kept)} given, and still the '
-                         f'chain came back to it: no other timer kept; the phase word 0x{root:x} followed itself, '
-                         f'those not given (when it first went apart, and why)')
-            _auto_queue(f'0-cause-phase-{root:x}-{frame}.cmd',
-                        base + ['--cause', f'{root:x}@{frame}', '--without-timer', without, '--cause-no-auto'], lines,
-                        f'the phase word 0x{root:x}: where it first went apart, timers {without} not given')
-            return
-        # (23/12, Harry: choice B, nothing given) a time root is never kept as a timer: when each side set it, and
-        # what made the port's writer run then, followed (--cause-when)
-        _auto_queue(f'0-cause-when-{root:x}-{frame}.cmd',
-                    _auto_base(drop=('--cause-when', '--dumps', '--resume-at')) +
-                    ['--cause-when', f'{root:x}@{frame}', '--resume-at', str(max(0, frame - 300))], lines,
-                    f'0x{root:x} a time root: when each side set it, and why (never given as a timer)')
-        return
-        before = sorted({a for f, a in DIFF_SEEN if f <= frame + 1})
-        _auto_queue(f'0-auto-timer-{root:x}-{frame}.cmd',
-                    base + ['--until', str(frame + 1), '--give-words', f'{root:x}', '--auto-check', f'{addr:x}@{frame}',
-                            '--auto-timer', '--auto-base-diffs', ','.join(f'{a:x}' for a in before) or 'none'], lines,
-                    f'0x{root:x} a time root: given as a timer in a short run, kept if 0x{addr:x} then stays the same')
-        return
-    ended = any('the start found' in l or 'from inputs the same before the frame' in l or 'steps back already waiting' in l or 'start not reached' in l
-                for l in lines)
-    # (21/12, 0-auto-give-4d9944-1386: the word asked was among the words given, so given it was "the same": a result
-    # that says nothing) the word asked and its 16 bytes left out of the words to give
-    floats = sorted(a for a, (f, _) in TOLERATED_WORDS.items() if f is not None and f <= frame
-                    and (a & ~0xF) != (addr & ~0xF))
-    if not ended or not floats:
-        return
-    # (21/12, Harry: the fewest runs, nothing left out) the likeliest first, none taken away: a word read by the
-    # functions of the chain (named in its lines), a sign apart or a zero on one side, apart the earliest. The
-    # suspects given alone first; if they are not enough, the halving goes on with the others, and the last check
-    # falls back to the whole set: the order saves runs, the search stays whole.
-    named = {int(x, 16) for l in lines if l.startswith('CAUSE') or l.startswith('    ')
-             for x in re.findall(r'0x([0-9a-f]{5,8})', l)}
-    def score(a):
-        f, sign = TOLERATED_WORDS[a]
-        return (-(3 * (a in named) + 4 * sign), f, a)
-    floats = sorted(floats, key=score)[:96]
-    suspects = [a for a in floats[:3] if score(a)[0] < 0]
-    words = ','.join(f'{a:x}' for a in floats)
-    if suspects:
-        _auto_queue(f'0-auto-give-{addr:x}-{frame}-suspects.cmd',
-                    base + ['--until', str(frame + 1), '--give-words', ','.join(f'{a:x}' for a in suspects),
-                            '--auto-check', f'{addr:x}@{frame}', '--auto-bisect', '--auto-fast', words,
-                            '--auto-whole', words], lines,
-                    f'{len(floats)} float word(s) left out as a drift before {frame}: the {len(suspects)} likeliest '
-                    f'given first (' + ' '.join(f'0x{a:x}' for a in suspects) + ')')
-        return
-    _auto_queue(f'0-auto-give-{addr:x}-{frame}.cmd',
-                base + ['--until', str(frame + 1), '--give-words', words,
-                        '--auto-check', f'{addr:x}@{frame}', '--auto-bisect'], lines,
-                f'{len(floats)} float word(s) left out as a drift before {frame}: given in a short run, to see if '
-                f'0x{addr:x} then stays the same')
-
-
-def auto_check(args, game, lines):
-    """(21/12) --auto-check ADDR@FRAME: was ADDR found apart up to FRAME in this run (given words: --give-words)?
-    With --auto-timer, kept as a timer when not; with --auto-bisect, the given words halved run after run."""
-    a_s, _, f_s = args.auto_check.partition('@')
-    addr, frame = int(a_s, 16), int(f_s)
-    seen = {(f, a) for f, a in DIFF_SEEN} | {(f, a) for f, a, _, _ in NOTED_WORDS}
-    dv = getattr(args, '_diverged', None)
-    if dv:
-        seen |= {(dv[1] - 1, a) for a in (getattr(args, '_diverged_words', None) or [])}
-    apart = any(a == addr and f <= frame + 1 for f, a in seen)
-    reached = dv is None or dv[1] > frame
-    given = [w for w in (args.give_words or '').split(',') if w]
-    lines.append(f'AUTO-CHECK: 0x{addr:x} up to {frame} with {len(given)} word(s) given: '
-                 + ('still apart' if apart else ('the same' if reached else 'not reached (the run stopped before)')))
-    if not reached and not apart:
-        lines.append('AUTO-CHECK: CHECK: the run stopped before the frame: not a result')
-        return
-    base = _auto_base()
-    if getattr(args, 'auto_timer', False):
-        if apart:
-            lines.append(f'AUTO: 0x{given[0]} given as a timer: 0x{addr:x} still apart: not the cause, not kept')
-            return
-        base_s = getattr(args, 'auto_base_diffs', None)
-        if base_s is None:
-            lines.append(f'AUTO: CHECK: 0x{given[0]} not kept as a timer: the words apart without it not known (a step '
-                         f'queued by an older bench): to make again')
-            return
-        known = {int(x, 16) for x in base_s.split(',') if x and x != 'none'}
-        g0 = int(given[0], 16)
-        now = {a for f, a in seen if f <= frame + 1}
-        new_apart = sorted(a for a in now - known if not (g0 <= a < g0 + 4))
-        if new_apart:
-            # (22/12, A168/A169: 0x5bc7b8 kept, PCSX2's camera computed otherwise since) a time counter changes
-            # nothing else when given: this one does, a value of the game's logic, followed as a difference instead
-            lines.append(f'AUTO: RESULT: 0x{given[0]} NOT a time counter: given, {len(new_apart)} other word(s) went '
-                         f'apart that were not without it (' + ' '.join(f'0x{a:x}' for a in new_apart[:8])
-                         + '): a value of the game, not kept; its own cause followed')
-            _auto_queue(f'0-cause-auto-{g0:x}-{frame}.cmd',
-                        _auto_base(drop=('--auto-base-diffs',)) + ['--cause', f'{g0:x}@{frame}', '--until',
-                                                                    str(frame + 1)], lines,
-                        f'0x{g0:x} apart: its cause followed (not a timer)')
-            return
-        path = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'auto_timers.txt')
-        try:
-            have = open(path, encoding='utf-8').read() if os.path.isfile(path) else ''
-            if False and f'timer 0x{int(given[0], 16):x} ' not in have:  # (23/12, Harry: choice B) never written
-                with open(path, 'a', encoding='utf-8') as fh:
-                    fh.write(f'timer 0x{int(given[0], 16):x} 0x4 found-by-the-bench {datetime.date.today()} '
-                             f'(0x{addr:x} at {frame} the same once given)\n')
-            lines.append(f'AUTO: RESULT: 0x{given[0]} a time counter (given, 0x{addr:x} at {frame} the same): not kept '
-                         f'(nothing given), when each side set it followed')
-            _auto_queue(f'0-cause-when-{int(given[0], 16):x}-{frame}.cmd',
-                        _auto_base(drop=('--cause-when', '--dumps', '--resume-at', '--give-words', '--auto-base-diffs')) +
-                        ['--cause-when', f'{int(given[0], 16):x}@{frame}', '--resume-at', str(max(0, frame - 300))],
-                        lines, f'0x{given[0]}: when each side set it, and why')
-        except OSError as e:
-            lines.append(f'AUTO: auto_timers.txt not written ({e})')
-        return
-    if not getattr(args, 'auto_bisect', False):
-        return
-    # (21/12, Harry: two words that matter only together must be found too) the words that matter found by taking
-    # pieces away from a set that keeps ADDR the same: a piece taken away and ADDR still the same, the piece is not
-    # needed; ADDR apart again, it holds a needed word and is kept; no piece left to take away, the pieces cut finer
-    # until single words. The end: the smallest set that keeps ADDR the same, one word or several together.
-    full = [w for w in (getattr(args, 'auto_set', None) or '').split(',') if w]
-    n = int(getattr(args, 'auto_n', None) or 2) if getattr(args, 'auto_n', None) != '0' else 0
-    k = int(getattr(args, 'auto_i', None) or 0)
-    # (21/12, Harry: the cheapest way first) a single word assumed: one half given, kept if it is enough, else the
-    # other half taken without a run; at one word, a run with it alone checks it. Only if that check fails (words
-    # together) the pieces way below, from the whole set again.
-    fast = [w for w in (getattr(args, 'auto_fast', None) or '').split(',') if w]
-    fresh = False
-    if not full and not fast:  # the first run: every float word left out, given
-        if apart:
-            lines.append(f'AUTO: CHECK: giving the {len(given)} float word(s) left out does not keep 0x{addr:x} the '
-                         'same: none of them is the cause, the tracing goes on elsewhere')
-            return
-        cand = given
-        whole = given
-    elif fast:
-        whole = [w for w in (getattr(args, 'auto_whole', None) or '').split(',') if w]
-        if len(given) == 1 and len(fast) == 1:  # the check of the single word
-            if not apart:
-                return auto_found(args, base, addr, frame, given, lines)
-            lines.append(f'AUTO: 0x{given[0]} alone not enough: words together, the pieces way from the whole set '
-                         '(the whole set checked first)')
-            _auto_queue(f'0-auto-give-{addr:x}-{frame}-whole-{len(whole)}.cmd',
-                        base + ['--until', str(frame + 1), '--give-words', ','.join(whole), '--auto-check',
-                                f'{addr:x}@{frame}', '--auto-bisect', '--auto-set', ','.join(whole), '--auto-n', '0'],
-                        lines, f'the {len(whole)} word(s) given together')
-            return
-        else:
-            cand = given if not apart else [w for w in fast if w not in given]
-    else:
-        cand = None
-    if cand is not None:
-        if len(cand) == 1:
-            _auto_queue(f'0-auto-give-{addr:x}-{frame}-one-{cand[0]}.cmd',
-                        base + ['--until', str(frame + 1), '--give-words', cand[0], '--auto-check', f'{addr:x}@{frame}',
-                                '--auto-bisect', '--auto-fast', cand[0], '--auto-whole', ','.join(whole)], lines,
-                        f'0x{cand[0]} the one word left: a run with it alone, to check')
-            return
-        half = cand[:len(cand) // 2]
-        _auto_queue(f'0-auto-give-{addr:x}-{frame}-half-{half[0]}-{len(half)}.cmd',
-                    base + ['--until', str(frame + 1), '--give-words', ','.join(half), '--auto-check',
-                            f'{addr:x}@{frame}', '--auto-bisect', '--auto-fast', ','.join(cand), '--auto-whole',
-                            ','.join(whole)], lines,
-                    f'{len(cand)} word(s) left: {len(half)} of them given')
-        return
-    if not full:
-        return
-    elif n == 0:  # the whole set's check before the search of the words together
-        if apart:
-            lines.append(f'AUTO: CHECK: giving the {len(given)} float word(s) left out does not keep 0x{addr:x} the '
-                         'same: none of them is the cause, the tracing goes on elsewhere')
-            return
-        return auto_prefix(args, base, addr, frame, [], full, 1, len(full), lines)
-    # (21/12, Harry: fewer than 47 runs for two words together) the smallest start of the list that keeps ADDR the
-    # same, found by halving: its last word is needed; kept, the same again among the words before it, until the
-    # needed words alone keep ADDR the same (about log2(n) runs a word: 15 for two words among 96)
-    need = [w for w in (getattr(args, 'auto_need', None) or '').split(',') if w]
-    lo, hi = int(args.auto_lo), int(args.auto_hi)
-    mid = int(args.auto_mid)
-    if apart:
-        lo = mid + 1
-    else:
-        hi = mid
-    return auto_prefix(args, base, addr, frame, need, full, lo, hi, lines)
-
-
-def auto_prefix(args, base, addr, frame, need, pool, lo, hi, lines):
-    """(21/12) one step of the search of the words together: pool[:hi] with the needed words keeps ADDR the same,
-    pool[:lo - 1] does not; the next run gives pool[:mid]."""
-    while lo >= hi:
-        if hi == 0:  # the needed words alone are enough
-            return auto_found(args, base, addr, frame, need, lines)
-        need = need + [pool[hi - 1]]
-        lines.append(f'AUTO: 0x{pool[hi - 1]} needed ({len(need)} so far)')
-        pool = pool[:hi - 1]
-        lo, hi = 0, len(pool)
-        if hi == 0:
-            return auto_found(args, base, addr, frame, need, lines)
-    mid = (lo + hi) // 2
-    test = need + pool[:mid]
-    _auto_queue(f'0-auto-give-{addr:x}-{frame}-together-{len(need)}-{len(pool)}-{mid}.cmd',
-                base + ['--until', str(frame + 1), '--give-words', ','.join(test) or 'ffffffff', '--auto-check',
-                        f'{addr:x}@{frame}', '--auto-bisect', '--auto-set', ','.join(pool), '--auto-need',
-                        ','.join(need), '--auto-lo', str(lo), '--auto-hi', str(hi), '--auto-mid', str(mid),
-                        '--auto-n', '1'], lines,
-                f'words together: {len(need)} found, {mid} of the {len(pool)} others given with them')
-
-
-def auto_found(args, base, addr, frame, words, lines):
-    """(21/12) the smallest set of float words left out that keeps ADDR the same: said, each one's cause traced
-    without the drift tolerance."""
-    lines.append(f'AUTO: RESULT: the float word(s) left out as a drift that make 0x{addr:x} at {frame} go apart: '
-                 + ' '.join(f'0x{w}' for w in words) + (' (together)' if len(words) > 1 else '')
-                 + ': their cause traced, without the drift tolerance')
-    nb = list(base)
-    while '--float-drift' in nb:
-        j = nb.index('--float-drift')
-        del nb[j:j + 2]
-    for w in words[:4]:
-        w = int(w, 16)
-        _auto_queue(f'0-cause-auto-{w:x}-{frame}.cmd',
-                    nb + ['--cause', f'{w:x}@{frame}', '--cause-window', '14', '--cause-depth', '3', '--until',
-                          str(frame + 1), '--port-full'], lines, f'the cause of 0x{w:x}, the drift not tolerated')
 
 
 def cause_history(args, lines, pcsx2_run, port_run):
@@ -2849,156 +1967,11 @@ def writer_inputs(codes, lo, hi):
     return {'f': reads - writes, 'acc': acc_read}
 
 
-def spr_loads_beside(args, fn, frame, lines):
-    """(22/12, 0x1c56ac at 1389: its inputs in the scratchpad) the scratchpad loads of FN during the port's frame FRAME,
-    PCSX2's (its read watch of 0x70000000, the frame by the vsync taken when the watch was set; the neighbour vsyncs
-    tried for the one with as many loads) beside the port's (its read watch, port.log), in order: the first load whose
-    value differs named, and that scratchpad word's stores in the frame queued (--spr-writes)."""
-    wlog, plog = getattr(args, '_pcsx2_watch_log', None), getattr(args, '_trace_fn_log', None)
-    v0 = getattr(args, '_read_vsync0', None)
-    if not (wlog and os.path.isfile(wlog) and plog and os.path.isfile(plog) and v0):
-        lines.append('CAUSE: CHECK: the scratchpad loads not set side by side (a watch log missing)')
-        return
-    mine = collections.defaultdict(list)
-    for ln in _watch_lines(wlog):
-        m = re.match(r'frame (\d+) load 0x([0-9a-f]+) ra 0x[0-9a-f]+ watch 0x[0-9a-f]+ addr 0x(70[0-9a-f]{6}) size (\d+) '
-                     r'value 0x([0-9a-f]+)((?: [0-9a-f]{8})*)', ln)
-        if m and fn <= int(m.group(2), 16) < fn + 0x400:
-            mine[int(m.group(1))].append((int(m.group(3), 16), int(m.group(4)),
-                                          tuple([int(m.group(5), 16)] + [int(x, 16) for x in m.group(6).split()])))
-    port = []
-    for ln in open(plog, errors='replace'):
-        m = re.search(r'read 0x(70[0-9a-f]{6}) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
-                      r'frame (\d+) by function 0x([0-9a-f]+)', ln)
-        if m and int(m.group(8), 16) == fn:
-            port.append((int(m.group(1), 16), int(m.group(2)), tuple(int(m.group(k), 16) for k in (3, 4, 5, 6))))
-    want = v0[1] + (frame - v0[0])
-    cands = [want + d for d in (0, -1, 1, -2, 2) if mine.get(want + d)]
-    if not port or not cands:
-        lines.append(f'CAUSE: CHECK: scratchpad loads of 0x{fn:x}: PCSX2 {sum(len(v) for v in mine.values())} '
-                     f'(vsyncs {sorted(mine)[:6]}), the port {len(port)}: nothing set side by side')
-        return
-    vs = next((c for c in cands if len(mine[c]) == len(port)), cands[0])
-    pl = mine[vs]
-    lines.append(f'CAUSE: scratchpad loads of 0x{fn:x} at {frame}: PCSX2 {len(pl)} (its vsync {vs}), the port '
-                 f'{len(port)}')
-    for i, (a, b) in enumerate(zip(pl, port)):
-        if a[0] != b[0]:
-            lines.append(f'CAUSE: the loads part at {i + 1}: PCSX2 0x{a[0]:x}, the port 0x{b[0]:x} (another path)')
-            return
-        n = max(1, min(4, a[1] // 4))
-        if a[2][:n] != b[2][:n]:
-            lines.append(f'CAUSE: the scratchpad word 0x{a[0]:x} read apart by 0x{fn:x} (load {i + 1}): PCSX2 '
-                         + ' '.join(f'{x:08x}' for x in a[2][:n]) + ' / the port ' + ' '.join(f'{x:08x}' for x in b[2][:n])
-                         + ': its stores in the frame followed')
-            k = next(j for j in range(n) if a[2][j] != b[2][j])
-            base = _auto_base(drop=('--cause-writer', '--trace-fn', '--dumps', '--spr-writes'))
-            base = [x for i_, x in enumerate(base) if x != '--spr-value' and (i_ == 0 or base[i_ - 1] != '--spr-value')]
-            _auto_queue(f'0-cause-spr-{a[0] + 4 * k:x}-{frame}.cmd',
-                        base + ['--spr-writes', f'{a[0] + 4 * k:x}@{frame}', '--spr-value', f'{a[2][k]:08x}:{b[2][k]:08x}',
-                                '--resume-at', str(max(0, frame - 90))],
-                        lines, f'the scratchpad word 0x{a[0] + 4 * k:x}\'s stores at {frame}')
-            return
-    lines.append(f'CAUSE: the scratchpad loads of 0x{fn:x} the same on both sides ({min(len(pl), len(port))} compared): '
-                 f'its registers then (VU0 ones not compared yet); the place to look')
 
 
 CALLER_SPAN = 0x400  # --cause-reg: the caller's code before the call traced (its computation of the register)
 
 
-def follow_register(args, lines):
-    """(22/12, A165: 0x102fd0 wrote another value from the same memory, its t passed in f12; Harry: the chain follows
-    it by itself) a value apart passed in a register: with the port's arithmetic the same as PCSX2's on the traced
-    operations (ARITH), the register's value comes from the caller. Step 1 (a trace step's REGS): the caller's code
-    before the call queued: PCSX2's trace of it (its operations checked the same way) and the words it read in the
-    frame already apart (--trace-fn). Step 2 (that step, --cause-reg): each word apart it read followed as any word
-    (--cause); none: said, the place to look (the caller's own register inputs, its caller)."""
-    arith = getattr(args, '_arith_apart', None)
-    if arith:
-        lines.append(f'CAUSE: the start found: the port\'s arithmetic differs from PCSX2\'s on {arith} traced '
-                     f'result(s) (ARITH above): the engine\'s operation to fix')
-        return
-    wr = getattr(args, 'cause_writer', None)
-    if wr:
-        fn_s, _, f_s = wr.partition('@')
-        frame, fn = int(f_s), int(fn_s, 16)
-        words = getattr(args, '_trace_fn_apart', None)
-        if words is None:
-            lines.append('CAUSE: CHECK: the writer\'s reads not known (--trace-fn not run): not concluded')
-            return
-        if not words:
-            lines.append(f'CAUSE: the scratchpad\'s writer 0x{fn:x} read no word of the main memory apart at {frame} and '
-                         f'computes as PCSX2 (ARITH): its scratchpad loads set side by side')
-            spr_loads_beside(args, fn, frame, lines)
-            return
-        base = _auto_base(drop=('--cause-writer', '--trace-fn', '--dumps', '--cause-word'))
-        # (28/12, A637: 0x150610 read 0x47689c, the counter it was asked about (read, then written one more): followed
-        # again, the chain going round) the word the writer was followed for left out: its own store, not its cause
-        own = getattr(args, 'cause_word', None)
-        if own is not None:
-            own_a = int(own, 16) & ~3
-            if own_a in words:
-                lines.append(f'CAUSE: 0x{own_a:x}, the word 0x{fn:x} writes (followed for it), read too: not followed again')
-                words = [w for w in words if w != own_a]
-            if not words:
-                lines.append(f'CAUSE: the writer 0x{fn:x} read no other word apart: its timing (its caller) to look at')
-                return
-        lines.append(f'CAUSE: the scratchpad\'s writer 0x{fn:x} read {len(words)} word(s) apart at {frame}: '
-                     + ' '.join(f'0x{a:x}' for a in words[:8]) + ': each followed')
-        # (23/12, Harry: the same paths made again and again; 0x4750e0, 0x4750e4, 0x4750e8... each followed to the same
-        # writer at the same frame) one word followed for each block of neighbouring words (an object's fields are
-        # written by the same code at the same moment); every block followed, no cap
-        for a, n_ in _one_per_block(words):
-            _auto_queue(f'0-cause-auto-{a:x}-{frame}.cmd', base + ['--cause', f'{a:x}@{frame}', '--until',
-                                                                  str(frame + 1)], lines,
-                        f'0x{a:x} (for {n_} neighbouring word(s)), read apart by 0x{fn:x}, followed')
-        return
-    reg = getattr(args, 'cause_reg', None)
-    if reg:
-        _, _, rest = reg.partition('@')
-        f_s, _, ra_s = rest.partition(':')
-        frame, ra = int(f_s), int(ra_s, 16)
-        words = getattr(args, '_trace_fn_apart', None)
-        if words is None:
-            lines.append('CAUSE: CHECK: the caller\'s reads not known (--trace-fn not run): not concluded')
-            return
-        if not words:
-            lines.append(f'CAUSE: the caller before 0x{ra:x} read no word apart in the frame {frame} and computes as '
-                         f'PCSX2 (ARITH): the register comes from its own register inputs (its caller); the place to '
-                         f'look')
-            return
-        base = _auto_base(drop=('--cause-reg', '--trace-fn', '--dumps'))
-        lines.append(f'CAUSE: the caller before 0x{ra:x} read {len(words)} word(s) apart in the frame {frame}: '
-                     + ' '.join(f'0x{a:x}' for a in words[:8]) + ': each followed')
-        # (23/12, Harry: the same paths made again and again; 0x4750e0, 0x4750e4, 0x4750e8... each followed to the same
-        # writer at the same frame) one word followed for each block of neighbouring words (an object's fields are
-        # written by the same code at the same moment); every block followed, no cap
-        for a, n_ in _one_per_block(words):
-            _auto_queue(f'0-cause-auto-{a:x}-{frame}.cmd', base + ['--cause', f'{a:x}@{frame}', '--until',
-                                                                  str(frame + 1)], lines,
-                        f'0x{a:x} (for {n_} neighbouring word(s)), read apart by the caller, followed')
-        return
-    found = getattr(args, '_regs_apart', None)
-    if not found or arith is None:
-        return
-    if getattr(args, '_cause_inputs_apart', 0):
-        # (22/12) words the writer read were already apart: those are followed by the chain, not the registers
-        lines.append(f'CAUSE: registers apart ({", ".join(found[0])}) but {args._cause_inputs_apart} word(s) the '
-                     f'writer read were already apart: those followed first, not the registers')
-        return
-    regs, ra, frame, fn = found
-    if not ra:
-        lines.append('CAUSE: CHECK: registers apart, the caller not known (the port\'s write line): not followed')
-        return
-    lo = max(0, ra - CALLER_SPAN)
-    base = _auto_base(drop=('--cause-reg', '--trace-fn', '--dumps', '--spr-writes'))
-    lines.append(f'CAUSE: 0x{fn:x} computes as PCSX2 (ARITH) but its register input(s) {", ".join(regs)} are apart: '
-                 f'passed by its caller (the call returns to 0x{ra:x}); the caller\'s code before the call followed')
-    _auto_queue(f'0-cause-reg-{ra:x}-{frame}.cmd',
-                base + ['--cause-reg', f'{",".join(regs)}@{frame}:{ra:x}', '--cause-no-auto',
-                        '--pcsx2-trace', f'{lo:x}-{ra:x}@{frame}', '--trace-fn', f'{lo:x}-{ra:x}@{frame}',
-                        '--dumps', f'{frame - 1},{frame},{frame + 1}', '--until', str(frame + 1)], lines,
-                f'the caller of 0x{fn:x} before 0x{ra:x}: its trace and its reads apart at {frame}')
 
 
 def _settings_sig(argv):
@@ -4092,212 +3065,25 @@ def float_bits_apart(a, b):
     return out
 
 
-def transitions(trace):
-    """[(frame, value)] where the value changes, from [(frame, value)] in order."""
-    out = []
-    for f, v in trace:
-        if not out or out[-1][1] != v:
-            out.append((f, v))
-    return out
 
 
-def load_draws(path):
-    """[(address, size)] of the words a draw writes (games/<game>/state.txt: "draw <address> <size> [what]"): the
-    random state is held at the port's value from just before the draw until PCSX2 has drawn too."""
-    if not os.path.isfile(path):
-        return []
-    out = []
-    for line in open(path, encoding='utf-8'):
-        m = re.match(r'draw\s+0x([0-9a-fA-F]+)\s+(\d+)', line)
-        if m:
-            out.append((int(m.group(1), 16), int(m.group(2))))
-    return out
 
 
-def describe_part(part):
-    if part['pointer'] is not None:
-        return f"*0x{part['pointer']:08x}+0x{part['address']:x} ({part['size']} bytes)"
-    return f"0x{part['address']:08x} ({part['size']} bytes)"
 
 
-def cursor_samples(directions):
-    """The port's frames whose memory tells a menu's cursor apart: 4 frames and 1 frame before each direction, and
-    CURSOR_SETTLE frames after the last one let go."""
-    out = set()
-    for f, _, _ in directions:
-        out |= {f - 4, f - 1}
-    f, _, h = directions[-1]
-    out.add(f + h + CURSOR_SETTLE)
-    return out
 
 
-def find_clocks(paths):
-    """[(address, value at the last)] of the 32-bit words that grow by exactly 1 from each of these memories to the
-    next (the port's memory at 3 frames in a row): the game's own counters (a round's time, a screen's frames)."""
-    import array
-    data = []
-    for path in paths:
-        a = array.array('I')
-        with open(path, 'rb') as fh:
-            a.frombytes(fh.read())
-        data.append(a)
-    page = 1024  # words
-    out = []
-    for start in range(0, len(data[0]), page):
-        chunks = [d[start:start + page] for d in data]
-        if chunks[0] == chunks[1] or chunks[1] == chunks[2]:
-            continue
-        for i, (a, b, c) in enumerate(zip(*chunks)):
-            if b == (a + 1) & 0xFFFFFFFF and c == (b + 1) & 0xFFFFFFFF:
-                out.append(((start + i) * 4, c))
-    return out
 
 
-def find_cursors(run, by_screen, lines, static_end=None, data_start=0x100000):
-    """{direction's frame: {'words', 'before', 'after' (their values in the port), 'button', 'held', 'at' (the port's
-    frame of the check)}} for the menus whose cursor is told apart: the words that stand still just before each
-    direction (4 frames before and 1 frame before: the same) and are different before each next one (the cursor moved:
-    a word that only animates also changes in the 3 frames before a press, so it is left out)."""
-    import array
-
-    def memory(f):
-        path = os.path.join(run, 'ram', f'ram_{f}.bin')
-        if not os.path.isfile(path):
-            return None
-        data = array.array('I')
-        with open(path, 'rb') as fh:
-            data.frombytes(fh.read())
-        return data
-
-    def differing(a, b):
-        diff = int.from_bytes(a.tobytes(), 'little') ^ int.from_bytes(b.tobytes(), 'little')
-        d = array.array('I')
-        d.frombytes(diff.to_bytes(len(a) * 4, 'little'))
-        return {i for i, v in enumerate(d) if v}
-
-    out = {}
-    for k, directions in sorted(by_screen.items()):
-        if len(directions) > CURSOR_PRESSES or len(directions) < 2:
-            continue
-        before = [memory(f - 1) for f, _, _ in directions]
-        early = [memory(f - 4) for f, _, _ in directions]
-        f, _, h = directions[-1]
-        last = memory(f + h + CURSOR_SETTLE)
-        if any(m is None for m in before + early) or last is None:
-            continue
-        settled = before + [last]
-        # The same small step at each direction (a menu's cursor, or its count of moves), small values, standing still
-        # just before each direction. Not the values themselves: only the step is compared in PCSX2 (where such a count
-        # may have started elsewhere).
-        moving = None
-        for a, b in zip(settled, settled[1:]):
-            moved = differing(a, b)
-            moving = moved if moving is None else moving & moved
-            if not moving:
-                break
-        for a, b in zip(early, before):
-            if not moving:
-                break
-            moving -= differing(a, b)
-        keep = set()
-        for i in moving or ():
-            values = [m[i] for m in settled]
-            if max(values) >= CURSOR_LARGEST:
-                continue
-            d = [(y - x) for x, y in zip(values, values[1:])]
-            by_button = {}
-            for (_, button, _), x in zip(directions, d):
-                by_button.setdefault(button, set()).add(x)
-            # each direction always the same step (a word that only flips back and forth is left out)
-            if all(0 < abs(x) <= CURSOR_STEP for x in d) and all(len(v) == 1 for v in by_button.values()):
-                keep.add(i)
-        # A word in the memory the game allocates is elsewhere in PCSX2 (14/12, partie2: the character select's
-        # cursor taken at 0x88e6a0 and 0x8b0040, never moving in PCSX2: RIGHT pressed again 60 times, another
-        # character, then the demo). Such a word is found again through a pointer of the game's own variables (below
-        # static_end) that points a little before it in all these memories: read in PCSX2, plus the same offset.
-        located = {}
-        if static_end and any(i * 4 >= static_end for i in keep):
-            pointers = {}
-            first = settled[0]
-            for j in range(data_start // 4, min(static_end // 4, len(first))):  # its data, not its code
-                v = first[j]
-                if static_end <= v < 0x2000000 and all(m[j] == v for m in settled[1:]):
-                    pointers.setdefault(v, j * 4)
-            targets = sorted(pointers)
-            import bisect
-            for i in keep:
-                if i * 4 < static_end:
-                    located[i] = i * 4
-                    continue
-                at = bisect.bisect_right(targets, i * 4) - 1
-                if at >= 0 and i * 4 - targets[at] < 0x10000:
-                    located[i] = (pointers[targets[at]], i * 4 - targets[at])
-            keep = {i for i in keep if i in located}
-        else:
-            located = {i: i * 4 for i in keep}
-        moving = keep
-        if not moving or len(moving) > CURSOR_WORDS:
-            lines.append(f'screen {k}: no cursor told apart ({len(moving or ())} words moving with its directions)')
-            print(lines[-1], flush=True)
-            continue
-        words = sorted(moving)
-        lines.append(f'screen {k}: cursor ' + ' '.join(f'0x{located[i]:x}' if isinstance(located[i], int) else
-                                                      f'*0x{located[i][0]:x}+0x{located[i][1]:x}' for i in words) +
-                     f' ({len(directions)} directions checked)')
-        print(lines[-1], flush=True)
-        for n, (f, button, h) in enumerate(directions):
-            at = directions[n + 1][0] - 2 if n + 1 < len(directions) else f + h + CURSOR_SETTLE
-            out[f] = {'words': [located[i] for i in words], 'delta': [settled[n + 1][i] - settled[n][i] for i in words],
-                      'button': button, 'held': h, 'at': at, 'first': n == 0}
-    return out
 
 
 NATIVE_RAND = {}
 
 
-def native_rand(run):
-    """{frame: the port's native rand state at its end} from a port run's log (port.py --native-rand)."""
-    if run not in NATIVE_RAND:
-        found = {}
-        log = os.path.join(run, 'port.log')
-        if os.path.isfile(log):
-            for line in open(log, encoding='utf-8', errors='replace'):
-                m = re.search(r'\[bench\] frame (\d+) rand 0x([0-9a-f]+)', line)
-                if m:
-                    found[int(m.group(1))] = int(m.group(2), 16)
-        NATIVE_RAND[run] = found
-    return NATIVE_RAND[run]
 
 
-def random_words(random_state):
-    """[(address, bytes)] of the random state's blocks at fixed addresses (watched in the port at every frame's end)."""
-    return [(part['address'], part['size']) for part in random_state
-            if part['pointer'] is None and not part.get('native')]
 
 
-def random_by_frame(run, random_state, wanted):
-    """{frame: [(part, its bytes)]} of the random state at the end of the frames wanted in a port run (its log:
-    "[bench] frame N range 0xADDRESS <hex>" for the blocks, "[bench] frame N rand" for a native rand): what PCSX2 is
-    given frame by frame (wanted None: every frame)."""
-    log = os.path.join(run, 'port.log')
-    blocks, native = {}, native_rand(run)
-    if os.path.isfile(log):
-        for line in open(log, encoding='utf-8', errors='replace'):
-            m = re.match(r'\[bench\] frame (\d+) range 0x([0-9a-f]+) ([0-9a-f]*)', line)
-            if m and (wanted is None or int(m.group(1)) in wanted):
-                blocks.setdefault(int(m.group(1)), {})[int(m.group(2), 16)] = bytes.fromhex(m.group(3))
-    out = {}
-    for f, found in blocks.items():
-        parts = []
-        for part in random_state:
-            if part.get('native'):
-                if f in native:
-                    parts.append((part, native[f].to_bytes(8, 'little')[:part['size']]))
-                continue
-            if part['pointer'] is None and (part['address'] & 0x1FFFFFF) in found:
-                parts.append((part, found[part['address'] & 0x1FFFFFF][:part['size']]))
-        out[f] = parts
-    return out
 
 
 def ranges_by_frame(run):
@@ -4312,39 +3098,8 @@ def ranges_by_frame(run):
     return out
 
 
-def word_blocks(words, gap=64):
-    """[(address, bytes)] covering these word addresses, neighbours within `gap` bytes in one block."""
-    out = []
-    for a in sorted(words):
-        if out and a - (out[-1][0] + out[-1][1]) <= gap:
-            out[-1] = (out[-1][0], a + 4 - out[-1][0])
-        else:
-            out.append((a, 4))
-    return out
 
 
-def state_parts(path, random_state):
-    """[(part, its bytes)] of the random state in a memory written by the port (ram/ram_<frame>.bin): a "native-rand"
-    part from the run's log at that frame (the port's rand is the engine's: its copy in the game's memory stays at 1)."""
-    with open(path, 'rb') as fh:
-        memory = fh.read()
-    out = []
-    for part in random_state:
-        if part.get('native') and not GAME_RAND:
-            m = re.search(r'ram_(\d+)\.bin$', path)
-            states = native_rand(os.path.dirname(os.path.dirname(path)))
-            if m and int(m.group(1)) in states:
-                out.append((part, states[int(m.group(1))].to_bytes(8, 'little')[:part['size']]))
-                continue
-            print(f"note: no native rand state in the port's log for {path} (a build with patches/bozoengine-native-rand); "
-                  f"its memory's copy is given instead", flush=True)
-        address = part['address']
-        if part['pointer'] is not None:
-            p = part['pointer'] & 0x1FFFFFF
-            address += int.from_bytes(memory[p:p + 4], 'little')
-        address &= 0x1FFFFFF
-        out.append((part, memory[address:address + part['size']]))
-    return out
 
 
 def load_record(folder):
@@ -4384,34 +3139,8 @@ def locate(anchors, frame, strict=False):
     return k, frame - anchors[k][0]
 
 
-def shot_moments(anchors, end):
-    """The port's frames of the screenshots: SHOT_AFTER into each screen (from the title on), every SHOT_EVERY in long
-    ones."""
-    out = []
-    for n, (frame, scene) in enumerate(anchors):
-        stop = anchors[n + 1][0] if n + 1 < len(anchors) else end
-        f = frame + SHOT_AFTER
-        while f < stop - 10:
-            out.append(f)
-            f += SHOT_EVERY
-    return out
 
 
-def dynamic_words(paths):
-    """The words (byte offsets) that are not the same in all these memories (the port's ram dumps of nearby frames):
-    the game's state as it moves. Pages the same in all are skipped at once."""
-    datas = [open(p, 'rb').read() for p in paths]
-    size = min(len(d) for d in datas)
-    out = []
-    for off in range(0, size, 4096):
-        pages = [d[off:off + 4096] for d in datas]
-        if all(pg == pages[0] for pg in pages[1:]):
-            continue
-        for i in range(0, len(pages[0]), 4):
-            first = pages[0][i:i + 4]
-            if any(pg[i:i + 4] != first for pg in pages[1:]):
-                out.append(off + i)
-    return out, datas
 
 
 def port_build_stamp(game):
@@ -6841,13 +5570,6 @@ def auto_state(game, port_log):
     # (31/12, rule 26) the kinds found in the executable alone: random (by the generators' constants), skip (the
     # stirring while waiting); each line the same as one of the file's, inside one (part of it), or apart
     found_ = autostate.find_random(elf) + autostate.find_skip(elf)
-    # (31/12, rule 26) the pad from the engine's log of scePadRead; padtable only with a clock the bench found
-    clock_ = next((int(l.split()[1], 16) for l in text_.splitlines() if l.startswith('clock ') and ' auto' in l), None)
-    pad_ = autostate.find_pad(elf, autostate.pad_reads(port_log), [l for l, _ in found_], clock_)
-    out_.extend(f'AUTO STATE pad: not found ({why})' for l, why in pad_ if not l)
-    found_ += [(l, why) for l, why in pad_ if l and not l.startswith('#')]
-    if clock_ is None:
-        out_.append('AUTO STATE padtable: not built (no clock line found by the bench yet: the fighters\' clock needs a fight)')
     out_.extend(check_auto_lines(state_path, text_, found_))
     return out_
 
@@ -6955,19 +5677,6 @@ def auto_time_words(args, game, folder, port_log, window=8):
         extra_lines_ += [f'    not found: {l}' for l, r in theirs_ if l not in hit_]
         extra_lines_ += [f'    AUTO new: random 0x{a:x} {n} by-two-seeds auto' for a, n in rnd_
                          if not any(r and a < r[0] + r[1] and r[0] < a + n for _, r in theirs_)][:8]
-        # padtable's place when the game has no stirring function: the longest run of zeros in every memory taken
-        free_ = autostate.find_free_area([(os.path.join(run, 'ram'), frames), (os.path.join(run2, 'ram'), groups[-1])])
-        extra_lines_.append(f'AUTO STATE free area (padtable without a skip line): '
-                            + (f'0x{free_:x}' if free_ is not None else 'none found'))
-        text0_ = open(state_path_, encoding='utf-8').read() if os.path.isfile(state_path_) else ''
-        pad0_ = next((l.split() for l in text0_.splitlines() if l.startswith('pad ')), None)
-        rd0_ = next((l.split() for l in text0_.splitlines() if l.lstrip('# ').startswith('padread ')), None)
-        clk_ = next((x for x in found if x[0] == 'clock'), None)
-        if free_ is not None and clk_ and rd0_ and not any(l.startswith('skip ') for l in text0_.splitlines()):
-            # (the game without a stirring function: the stub and its table in the free area)
-            rd0_ = rd0_[1:] if rd0_[0] == '#' else rd0_
-            extra_lines_.append(f'AUTO STATE padtable (free area): padtable {rd0_[1]} {rd0_[2]} {rd0_[3]} 0x{clk_[1]:x} '
-                                f'0x{free_ + 0x100:x} 0x{free_:x} pad-by-clock auto')
         for f in sorted(set(groups[-1] + early)):
             try:
                 os.remove(os.path.join(run2, 'ram', f'ram_{f}.bin'))
@@ -6981,11 +5690,10 @@ def auto_time_words(args, game, folder, port_log, window=8):
             pass
     state_path = state_file(game)
     # the file's kinds each finder answers
-    family = {'timer': 'time', 'vblank': 'time', 'clock': 'time', 'padhold': 'time', 'padlogic': 'time',
-              'phase': 'phase', 'check': 'object', 'observe': 'object', 'phasestate': 'object', 'resync': 'object',
-              'loaded': 'loaded', 'decided': 'decided'}
-    fam_found = {'vblank': 'time', 'timer': 'time', 'clock': 'time', 'phase': 'phase', 'check': 'object',
-                 'decided': 'decided', 'loaded': 'loaded'}
+    # (31/12: the frame-by-frame replay removed) the kinds the follow reads: timer, loaded, decided
+    family = {'timer': 'time', 'loaded': 'loaded', 'decided': 'decided'}
+    fam_found = {'timer': 'time', 'loaded': 'loaded', 'decided': 'decided'}
+    found = [x for x in found if x[0] in fam_found]
     lines = []
     for l in open(state_path, encoding='utf-8') if os.path.isfile(state_path) else []:
         p_ = l.split()
@@ -7002,7 +5710,7 @@ def auto_time_words(args, game, folder, port_log, window=8):
         lines.append((p_[0], int(p_[1], 16), size))
     out_ = [f'AUTO STATE memory words: windows at frames ' + ', '.join(f'{g[0]}-{g[-1]}' for g in groups)
             + f': {len(found)} found']
-    for fam in ('time', 'phase', 'object', 'loaded', 'decided'):
+    for fam in ('time', 'loaded', 'decided'):
         mine = [x for x in found if fam_found[x[0]] == fam]
         theirs = [x for x in lines if family[x[0]] == fam]
         hit = [x for x in theirs if any(a < x[1] + x[2] and x[1] < a + n for _, a, n, _ in mine)]
@@ -7016,7 +5724,7 @@ def auto_time_words(args, game, folder, port_log, window=8):
     # loaders' formats: state.auto.txt beside state.txt (the whole file the bench would use on its own), and each kind
     # the file has no line of written into it
     try:
-        gen = generated_state_lines(game, port_log, found, rnd_ if 'rnd_' in locals() else [], free_ if 'free_' in locals() else None)
+        gen = generated_state_lines(game, port_log, found, rnd_ if 'rnd_' in locals() else [])
         auto_path = os.path.join(os.path.dirname(state_path), 'state.auto.txt')
         with open(auto_path, 'w', encoding='utf-8') as fh:
             fh.write('# Made by the bench (autostate.py, replay.py --autostate): every line found, nothing written by hand\n')
@@ -7032,23 +5740,13 @@ def auto_time_words(args, game, folder, port_log, window=8):
                     f'(kinds it had none of: {", ".join(sorted({l.split()[0] for l in added})) or "none"})')
     except Exception as e:  # noqa: BLE001
         out_.append(f'AUTO STATE file: not made ({e})')
-    # (31/12) padtick (off by default, the commented line): the game's frame counter, a vblank word found above
-    tick_ = next((l.split()[2] for l in (open(state_path, encoding='utf-8') if os.path.isfile(state_path) else [])
-                  if l.startswith('# padtick ')), None)
-    vbw_ = [x[1] for x in found if x[0] == 'vblank']
-    if tick_:
-        out_.append(f'AUTO STATE padtick (off by default): the file\'s {tick_} '
-                    + ('found among the vblank words' if int(tick_, 16) in vbw_ else 'NOT found among the vblank words')
-                    + f' ({len(vbw_)} found)')
     return out_
 
 
-def generated_state_lines(game, port_log, found, rnd_by_seeds=(), free=None):
-    """(31/12) the state.txt lines the bench finds, every kind, in the formats the loaders read: from the executable and
-    the port's log (seed, trace, random, skip, pad, padread, padkey) and from the memory windows (`found`: vblank,
-    timer, clock, phase, check, loaded, decided), the objects' ranges as check lines, their span as resync and
-    phasestate, the vblank words as vblank, padhold (the first) and padlogic (the second), padtable from the pad read,
-    the clock and the stirring function's body or the free area."""
+def generated_state_lines(game, port_log, found, rnd_by_seeds=()):
+    """(31/12) the state.txt lines the bench finds, every kind the follow reads, in the formats the loaders read: from
+    the executable and the port's log (seed, trace, random, skip) and from the memory windows (`found`: timer, loaded,
+    decided)."""
     import autostate
     import ps2_disc
     lines = []
@@ -7066,48 +5764,14 @@ def generated_state_lines(game, port_log, found, rnd_by_seeds=(), free=None):
         if not rnd:
             lines += [f'random 0x{a:x} {n} by-two-seeds auto' for a, n in rnd_by_seeds]
         lines += [l for l, _ in autostate.find_skip(elf)]
-    vbw = [a for k, a, n, w in found if k == 'vblank']
-    vbw = list(dict.fromkeys(vbw))
-    if vbw:
-        lines.append('vblank ' + ' '.join(f'0x{a:x}' for a in vbw[:4]) + ' vertical-blanks auto')
-        lines.append(f'padhold 0x{vbw[0]:x} frame-number auto')
-        if len(vbw) > 1:
-            lines.append(f'padlogic 0x{vbw[1]:x} auto')
     seen = set()
     for k, a, n, w in found:
         if k == 'timer' and (a, n) not in seen:
             seen.add((a, n))
             lines.append(f'timer 0x{a:x} 0x{n:x} auto')
-    clocks = [(a, n) for k, a, n, w in found if k == 'clock']
-    if clocks:
-        lines.append(f'clock 0x{clocks[0][0]:x} {clocks[0][1]} fighters-frame-count auto')
-    lines += [f'phase 0x{a:x} 0x{n:x} auto' for k, a, n, w in found if k == 'phase']
     lines += [f'loaded 0x{a:x} 0x{n:x} auto' for k, a, n, w in found if k == 'loaded']
     lines += [f'decided 0x{a:x} {n} auto' for k, a, n, w in found if k == 'decided']
-    last_w = max((w for k, a, n, w in found if k == 'check'), default=None)
-    objs = sorted((a, n) for k, a, n, w in found if k == 'check' and w == last_w)
-    lines += [f'check 0x{a:x} 0x{n:x} auto' for a, n in objs]
-    if objs:
-        lo, hi = objs[0][0], max(a + n for a, n in objs)
-        lines.append(f'resync 0x{lo:x} 0x{hi - lo:x} objects auto')
-        lines.append(f'phasestate 0x{lo:x} 0x{hi - lo:x} objects auto')
-    if elf:
-        pad = autostate.find_pad(elf, autostate.pad_reads(port_log), [l for l in lines if l.startswith('skip ')],
-                                 clocks[0][0] if clocks else None)
-        lines += [l for l, _ in pad if l]
-        if clocks and not any(l.startswith('padtable ') for l in lines) and free is not None:
-            rd = autostate.pad_reads(port_log)
-            if rd:
-                c, b, n_, _ = rd[-1]
-                lines.append(f'padtable 0x{c:x} 0x{b:x} {n_} 0x{clocks[0][0]:x} 0x{free + 0x100:x} 0x{free:x} '
-                             f'pad-by-clock auto')
     return lines
-
-
-def load_seeds_text(text):
-    """load_seeds' reading of one line."""
-    m = re.match(r'seed\s+0x([0-9a-fA-F]+)\s+\$?([a-z0-9]+)\s+0x([0-9a-fA-F]+)\s*([^#]*)', text)
-    return [(int(m.group(1), 16), m.group(2), int(m.group(3), 16), m.group(4).strip())] if m else []
 
 
 def pcsx2_seed(game, out):
@@ -12704,835 +11368,10 @@ def main():
         pcsx2_replay(args, game, [], [], [], rec_lines, {}, '')
         print('\n'.join(rec_lines), flush=True)
         return
-    _iop_lines = []
-    iop_timing_env(args, game, _iop_lines)  # (29/12) the IOP rules' measured values (never set by hand)
-    args._iop_lines = _iop_lines
-    prune_runs(game['runs'])
-    args.resync_ranges = load_resync(state_file(game))
-    folder = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.name)
-    if not os.path.isdir(folder):
-        raise SystemExit(f'no record: {folder} (port.py --record {args.name})')
-    presses, screens = load_record(folder)
-    anchors = anchors_of(screens)
-    end = max([f + h for f, _, h in presses] + [screens[-1][0]]) + 120
-    shots = shot_moments(anchors, end)
-    downs = sorted({f for f, _, _ in presses})
-    candidates = {f for i, f in enumerate(downs) if i == 0 or f - downs[i - 1] >= GATE_GAP}
-    firsts = {next(f for f in downs if locate(anchors, f, strict=True)[0] == k) for k in
-              {locate(anchors, f, strict=True)[0] for f in downs}}
-    candidates |= firsts  # the first press on each screen: tested too (a still screen waits for its picture)
-    # One rule for the menus (15/12, 0.5.0: the Solo book and the character select ready sooner in the port; each of
-    # the three ways of placing a press (picture when still, the game's counters, the cursor's words) let some fall
-    # before PCSX2 showed it): every press on a menu (a screen of few presses, not a match) waits until PCSX2 shows
-    # what the port showed just before it; the counters and the cursor then only put it on its frame.
-    menu_presses = {}
-    for f in downs:
-        menu_presses.setdefault(locate(anchors, f, strict=True)[0], []).append(f)
-    menu_downs = {f for fs in menu_presses.values() if len(fs) <= MATCH_PRESSES for f in fs}
-    candidates |= menu_downs
-    out_dir = os.path.join(game['results'], f'replay_{args.name}')
-    if os.path.isdir(out_dir):
-        # (17/12) the previous results kept beside, not deleted: replay_<record>.<date of their run>, the newest
-        # KEEP_RESULTS - 1 of them
-        stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(os.path.getmtime(out_dir)))
-        shutil.move(out_dir, f'{out_dir}.{stamp}')
-        old = sorted(d for d in os.listdir(game['results']) if d.startswith(f'replay_{args.name}.'))
-        for d in old[:-(KEEP_RESULTS - 1)] if KEEP_RESULTS > 1 else old:
-            shutil.rmtree(os.path.join(game['results'], d), ignore_errors=True)
-    os.makedirs(out_dir)
-    args._record_end = end  # (29/12) the events' pass of a whole run (--full) goes as far
-    lines = [f'record {args.name}: {len(presses)} presses, {len(anchors)} screens, {len(shots)} screenshots, up to the '
-             f'port\'s frame {end}']
-    print(lines[0], flush=True)
-
-    args.skips = load_skips(state_file(game))
-    args.seeds = load_seeds(state_file(game))
-    args._record_folder = folder
-    for extra in getattr(args, 'extra_skip', None) or []:
-        # --extra-skip ADDR (19/12, 897-902: the random library's 0x154208, called at 0x12d600 with a count from the
-        # performance counters and a timer, advances every generator by a number of steps PCSX2 and the port take
-        # otherwise): a skip tried without changing state.txt (its own checkpoints, the option in their key)
-        args.skips.append((int(extra, 16), 'extra'))
-    if args.skips:
-        lines.append('skipped on both sides (state.txt): ' + ', '.join(f'0x{a:x}' for a, _ in args.skips))
-    # The port, twice (the same script both times: the runs must be the same).
-    script_path = os.path.join(game['runs'], f'replay-{args.name}.txt')
-    shutil.copy(os.path.join(folder, 'pad_script.txt'), script_path)
-    print('the port, run 1 ...', flush=True)
-    # The port's pictures at the presses that may wait, and STILL_BEFORE frames before them (a press on a screen standing
-    # still, waiting for it, waits in PCSX2 too; one in a moving match keeps its frame).
-    # and the frames beside each screenshot's, to tell which of the port's pictures PCSX2's shows (15/12)
-    port_frames = sorted(set(shots) | {f + d for f in shots for d in SHOT_SPAN if d} | candidates
-                         | {f - STILL_BEFORE for f in candidates if f > STILL_BEFORE}
-                         | {f - 1 for f in args._user_dumps})  # --dumps: the port's picture there too
-    run1, screens1 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-1')
-    import shots as pictures
-    gates = {}  # press frame -> (the port's picture just before it, its fixed parts)
-    for f in sorted(candidates):
-        a, b = (os.path.join(run1, 'shots', f'frame_{g}.png') for g in (f - STILL_BEFORE, f))
-        if os.path.isfile(a) and os.path.isfile(b):
-            before = pictures.frame_picture(a)
-            at_press = pictures.frame_picture(b)
-            mask, share = fixed_parts(before, at_press)
-            if share >= (MENU_SHARE if f in menu_downs else FIXED_SHARE):
-                gates[f] = (before, mask)
-            elif f in menu_downs:  # a menu still fading in in the port too (15/12, the character select's first
-                # direction): PCSX2 waits until its picture is as bright as the port's at the press (its fade done)
-                from PIL import ImageStat
-                gates[f] = ('light', ImageStat.Stat(at_press).mean[0])
-    lines.append(f'presses that wait for PCSX2 to be there: {len(gates)} (' + ', '.join(str(f) for f in sorted(gates)) + ')')
-    print(lines[-1], flush=True)
-    # The game's random state (discover.py): the port's value just before each press on a menu (the first on each
-    # screen, those that wait), given to PCSX2 at that press: the same draws (an opponent, a stage).
-    random_state = load_state(state_file(game))
-    pad_word = load_pad(state_file(game))
-    padread = load_padread(state_file(game))
-    padtable = load_padtable(state_file(game))
-    args._padtick = load_padtick(state_file(game))
-    args._padhold = load_padhold(state_file(game))
-    args._padlogic = None
-    _state = state_file(game)
-    if os.path.isfile(_state):
-        for _line in open(_state, encoding='utf-8'):
-            _m = re.match(r'padlogic\s+0x([0-9a-fA-F]+)', _line)
-            if _m:
-                args._padlogic = int(_m.group(1), 16)
-    if args.pad_key is None:  # the game's own (state.txt "padkey clock|read"), else by the clock
-        args.pad_key = 'clock'
-        path = state_file(game)
-        if os.path.isfile(path):
-            for line in open(path, encoding='utf-8'):
-                m = re.match(r'padkey\s+(clock|read|logic)\b', line)
-                if m:
-                    args.pad_key = m.group(1)
-    if padtable and not padread:
-        padread = padtable[:3]  # the buffer watched in the port the same way
-    decided = load_decided(state_file(game))
-    if random_state and decided:
-        random_state = random_state + [{'pointer': None, 'address': a, 'size': n} for a, n in decided]
-    sync = sorted(set(firsts) | set(gates)) if random_state else []
-    # A menu's cursor: the words that move with every direction on a screen and stay put between them (the port's
-    # memory just before and CURSOR_AFTER frames after each), on screens with few directions (a menu, not a match).
-    by_screen = {}
-    for f, button, hold in presses:
-        if button in DIRECTIONS:
-            by_screen.setdefault(locate(anchors, f, strict=True)[0], []).append((f, button, hold))
-    cursor_frames = set()
-    for k, ds in by_screen.items():
-        if 2 <= len(ds) <= CURSOR_PRESSES:
-            cursor_frames |= cursor_samples(ds)
-    if args.resync:  # from the last screen (a match) on, every RESYNC frames
-        args.resync_frames = list(range(anchors[-1][0] + args.resync, end - 1, args.resync))
-    print('the port, run 2 ...', flush=True)
-    # the screens that come soon after a press (a menu's choice, a match after the character select): the random
-    # state given at their first frame
-    draws = load_draws(state_file(game))
-    # The drawn words are given with the random state too (13/12: in an arena fight the computer's cursor walks at
-    # random over the characters during the whole character select and its pick is drawn from where it stands: the
-    # same random state with its cursor elsewhere still gave another opponent).
-    if random_state and draws:
-        random_state = random_state + [{'pointer': None, 'address': a, 'size': n} for a, n in draws]
-    anchor_random = sorted(k for k in range(1, len(anchors)) if any(
-        0 <= anchors[k][0] - f <= ANCHOR_AFTER_PRESS for f, _, _ in presses)) if random_state else []
-    # the port's memory on every frame from the last press before such a screen to a little after its first frame:
-    # when its draw happens (the drawn words change), and its random state just before
-    draw_frames = {}
-    if draws:
-        for k in anchor_random:
-            last = max(f for f, _, _ in presses if f <= anchors[k][0])
-            draw_frames[k] = list(range(last, anchors[k][0] + DRAW_WINDOW + 1))
-    follow_wanted = {g for f in sync for g in range(f - 1, f + FOLLOW_AFTER)}
-    # --match: PCSX2's memory compared with the port's at moments from the last screen on (its presses given the random
-    # state, the moments before its screenshots): which of the port's frames it is closest to (the port's memory at the
-    # end of the frame before the moment, MATCH_SPAN frames either side), on the words the game changes there.
-    match_moments = []
-    if args.match is not None:
-        start = args.match if args.match > 0 else anchors[-1][0]
-        match_moments = sorted({f for f in sync if f >= start} | {f - 1 for f in shots if f - 1 >= start})
-    match_ram = {g for m in match_moments for g in range(m - 1 - MATCH_SPAN, m + MATCH_SPAN)}
-    # (18/12, C5: run 2 made again at every replay, ~37 s, its memories removed to spare the disk) what the replay
-    # draws from run 2's memories (the draws, the menus' cursors, the counters, the random state at the presses, the
-    # menus' data) kept beside it (derived.pkl.gz): the next replay with the same pass, the same replay.py and the same
-    # options takes them from there, the port not run again. The same values to the byte: computed from the same
-    # memories by the same code. Not with the options that read run 2's memories themselves.
-    import gzip
-    import hashlib
-    import pickle
-    derived_key = hashlib.sha1(open(os.path.abspath(__file__), 'rb').read() + repr((
-        bool(getattr(args, 'no_menu_check', False)), bool(args.follow_all), getattr(args, '_data_region', None),
-        state_lines(game))).encode()).hexdigest()
-    derived_ok = not (args._user_dumps or args.resync_frames or args.match is not None or args.state_dumps
-                      or getattr(args, 'no_cache', False))
-
-    def derived_load(run):
-        try:
-            with gzip.open(os.path.join(run, 'derived.pkl.gz'), 'rb') as fh:
-                data = pickle.load(fh)
-            return data if data.get('key') == derived_key else None
-        except (OSError, EOFError, pickle.UnpicklingError, AttributeError):
-            return None
-    run2, screens2 = port_replay(args, game, script_path, end, port_frames, f'replay-{args.name}-2',
-                                 accept=(lambda run: derived_load(run) is not None) if derived_ok else None,
-                                 ram=sorted({g for f in sync for g in (f - 3, f - 2, f - 1)} | cursor_frames
-                                            | {anchors[k][0] for k in anchor_random}
-                                            | {f for fs in draw_frames.values() for f in fs} | match_ram
-                                            | {f - 1 for f in args._user_dumps}
-                                            | {f - 1 for f in args.resync_frames}),
-                                 watch=(random_words(random_state) if random_state else []) + (
-                                     [(pad_word, 4)] if pad_word is not None else []) + (
-                                     [(padread[1], padread[2])] if padread else []),
-                                 watch_frames=[] if args.follow_all else [(f - 1, f + FOLLOW_AFTER) for f in sync])
-    derived = derived_load(run2) if derived_ok else None
-    derived_new = {'key': derived_key}
-    if derived is not None:
-        print('  (what the replay drew from run 2\'s memories kept: derived.pkl.gz)', flush=True)
-    match_words = {}  # moment -> (offsets, {port frame: its values})
-    base_ram = ({g for f in sync for g in (f - 3, f - 2, f - 1)} | cursor_frames
-                | {anchors[k][0] for k in anchor_random} | {f for fs in draw_frames.values() for f in fs})
-    for m in match_moments:
-        frames = list(range(m - 1 - MATCH_SPAN, m + MATCH_SPAN))
-        paths = [os.path.join(run2, 'ram', f'ram_{g}.bin') for g in frames]
-        if not all(os.path.isfile(p) for p in paths):
-            lines.append(f'match at the port\'s frame {m}: its memories missing')
-            continue
-        offsets, datas = dynamic_words(paths)
-        match_words[m] = (offsets, {g: [d[o:o + 4] for o in offsets] for g, d in zip(frames, datas)})
-        del datas
-    for g in match_ram - base_ram:
-        try:
-            if g not in KEEP_RAM:
-                os.remove(os.path.join(run2, 'ram', f'ram_{g}.bin'))
-        except OSError:
-            pass
-    if match_moments:
-        lines.append(f'memory matched at {len(match_words)} moments: '
-                     + ', '.join(f'{m} ({len(match_words[m][0])} words)' for m in sorted(match_words)))
-    args.resync_dir = os.path.join(run2, 'ram')
-    args._port_pad = {f: int.from_bytes(blocks[pad_word][:4], 'little') for f, blocks in ranges_by_frame(run2).items()
-                      if pad_word is not None and pad_word in blocks}
-    args._padread = None
-    if padread:
-        call, buf, size = padread
-        pad_bytes = {f: blocks[buf][:size] for f, blocks in ranges_by_frame(run2).items()
-                     if buf in blocks and len(blocks[buf]) >= size}
-        args._padread = (call, buf, size, pad_bytes, {'on': False, 'written': 0})
-        args._padtable = None if getattr(args, 'no_padtable', False) else padtable
-        args._padtable_bytes = pad_bytes
-        if args._padtable or getattr(args, 'no_padtable', False):
-            args._padread = None  # the table instead of the bench's writes between frames (or the virtual pad alone)
-        lines.append(f'padread: the game\'s pad buffer 0x{buf:x} watched in the port at {len(pad_bytes)} frames')
-    random_frames = random_by_frame(run2, random_state, None if args.follow_all else follow_wanted) \
-        if random_state else {}
-    lines.append(f'random state at every frame\'s end in the port\'s run 2: {len(random_frames)} frames')
-    random_draw = {}
-    mark = len(lines)
-    for k, frames in ({} if derived is not None else draw_frames).items():
-        previous = None
-        for f in frames:
-            path = os.path.join(run2, 'ram', f'ram_{f}.bin')
-            if not os.path.isfile(path):
-                continue
-            with open(path, 'rb') as fh:
-                memory = fh.read()
-            values = [memory[a & 0x1FFFFFF:(a & 0x1FFFFFF) + n] for a, n in draws]
-            if previous is not None and values != previous[1] and k not in random_draw:
-                random_draw[k] = (draws, state_parts(previous[0], random_state), values, previous[1], f)
-                lines.append(f'screen 0x{anchors[k][1]:x}: the port drew at its frame {f} ('
-                             + ' '.join(v.hex() for v in previous[1]) + ' -> ' + ' '.join(v.hex() for v in values) + ')')
-            if previous is not None and previous[0] != path and not previous[0].endswith(f'ram_{anchors[k][0]}.bin') \
-                    and not any(previous[0].endswith(f'ram_{g}.bin') for g in KEEP_RAM):
-                try:
-                    os.remove(previous[0])
-                except OSError:
-                    pass
-            previous = (path, values)
-    if derived is not None:
-        random_draw = derived['random_draw']
-        lines.extend(derived['lines_draw'])
-    derived_new['random_draw'], derived_new['lines_draw'] = random_draw, lines[mark:]
-    try:
-        layout = ps2_disc.game_memory(game.get('pcsx2', {}).get('iso', ''))
-        static_end = layout['end']
-        data_start = min((a for n, a, _ in layout['sections'] if n == '.data'), default=layout['start'])
-    except (OSError, ValueError):
-        static_end, data_start = None, 0x100000
-    mark = len(lines)
-    if derived is not None:
-        cursors = derived['cursors']
-        lines.extend(derived['lines_cursors'])
-    else:
-        cursors = find_cursors(run2, by_screen, lines, static_end, data_start)
-    derived_new['cursors'], derived_new['lines_cursors'] = cursors, lines[mark:]
-    if static_end:
-        args._data_region = (data_start, static_end)  # the analysis at a stop: the game's data
-    # The memory kept where no cursor was told apart (looked at by hand), removed elsewhere.
-    found_frames = set()
-    for k, ds in by_screen.items():
-        if any(f in cursors for f, _, _ in ds):
-            found_frames |= cursor_samples(ds)
-    for f in found_frames - {f - 1 for f in sync}:
-        try:
-            if f not in KEEP_RAM:
-                os.remove(os.path.join(run2, 'ram', f'ram_{f}.bin'))
-        except OSError:
-            pass
-    # The game's counters just before each press given the random state (3 frames in a row in the port): PCSX2 put
-    # on the frame whose counters are the port's, not on a picture close enough (13/12: in a match, a picture "close
-    # and no longer getting closer" was 1 or 2 frames off, the poses already apart).
-    clocks = dict(derived['clocks']) if derived is not None else {}
-    derived_new['clocks'] = clocks
-    for f in ([] if derived is not None else sync):
-        paths = [os.path.join(run2, 'ram', f'ram_{g}.bin') for g in (f - 3, f - 2, f - 1)]
-        if all(os.path.isfile(p) for p in paths):
-            found = find_clocks(paths)
-            if found:
-                clocks[f] = found[:CLOCK_WORDS] if len(found) <= CLOCK_WORDS else found[::len(found) // CLOCK_WORDS + 1]
-        for g in (f - 3, f - 2):
-            try:
-                if g not in KEEP_RAM:
-                    os.remove(os.path.join(run2, 'ram', f'ram_{g}.bin'))
-            except OSError:
-                pass
-    lines.append(f'the game\'s counters found before {len(clocks)} of {len(sync)} presses')
-    # A match (a screen with more than MATCH_PRESSES presses): each of its presses put on the game's own counters, not
-    # on the count of PCSX2's frames (13/12: PCSX2's match ran 2 frames behind the port's by its memory, the computer
-    # then played otherwise). The counters found before its presses watched at every frame in a third run of the port.
-    press_screens = {}
-    for f, _, _ in presses:
-        press_screens.setdefault(locate(anchors, f, strict=True)[0], []).append(f)
-    match_screens = {k for k, fs in press_screens.items() if len(fs) > MATCH_PRESSES}
-    match_clock = load_clock(state_file(game))
-    check_blocks = load_checks(state_file(game))
-    OBSERVE_BLOCKS[:] = load_observes(state_file(game))
-    observe_watch = [(a, n) for a, n, _ in OBSERVE_BLOCKS]
-    check_values = {}
-    timer_blocks = load_timers(state_file(game))
-    # (21/12) the game's load flags (state.txt "loaded"): a difference made only of them and of pointers set on one side
-    # is a load's timing, not traced first
-    LOADED_WORDS.clear()
-    global TIMING_FILE
-    TIMING_FILE = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'timing_words.txt')
-    TIMING_WORDS.clear()
-    if os.path.isfile(TIMING_FILE):
-        for _l in open(TIMING_FILE, encoding='utf-8'):
-            _m = re.match(r'0x([0-9a-fA-F]+)', _l.strip())
-            if _m:
-                TIMING_WORDS.add(int(_m.group(1), 16))
-    _st = state_file(game)
-    if os.path.isfile(_st):
-        for _l in open(_st, encoding='utf-8'):
-            _m = re.match(r'loaded\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', _l)
-            if _m:
-                LOADED_WORDS.update(range(int(_m.group(1), 16), int(_m.group(1), 16) + int(_m.group(2), 16), 4))
-    # (21/12, A118: without them, the fighters' time counters apart from 1382, after the 8 frames PCSX2 played on to
-    # the phase of 1377, the camera then) the game's time counters given by default, like the random state: a sync of
-    # the time the loads took, not a tolerance; --no-sync-timers to see them apart
-    if False and NO_TOLERANCE and not getattr(args, 'no_sync_timers', False):
-        # (23/12, Harry: the time counters of state.txt treated as the bench's own, choice B) never given: each one apart
-        # is followed (--cause-when: when each side set it, where the shift began)
-        # (21/12, 0-cause-then-4c0b90-1290: a float of the intro's animation apart by many last bits, its changes at
-        # other frames: the game's time (its count of vertical blanks, PCSX2's loads longer) rather than a computation?)
-        # the time counters given like the random state, every float compared exactly
-        lines.append(f'--sync-timers: {len(timer_blocks)} time counter(s) of state.txt given (the game\'s time made the '
-                     f'same), nothing else left out')
-    else:
-        # (21/12) no timer, no load flag given: each one's difference seen and traced like any other
-        lines.append(f'--no-tolerance: {len(timer_blocks)} timer(s) of state.txt and the bench\'s own not given, no '
-                     f'float left out, nothing noted, nothing left out')
-        timer_blocks = []
-    # (21/12) the time counters the bench found by itself (auto_timers, written by --auto-timer when giving the word
-    # made the difference go): kept apart from state.txt, which the bench's updates replace
-    if not NO_TOLERANCE or not getattr(args, 'no_sync_timers', False):
-        # (21/12, A125: the timers found by the bench left out of the runs without tolerance, the chain finding them
-        # again and again) given with the others
-        # (23/12, Harry: choice B) the bench's own timers no longer given (auto_timers.txt emptied, never written)
-        pass
-    if getattr(args, 'without_timer', None):
-        # (22/12) --without-timer ADDR,...: timers not given in this run (a test of whether a timer the bench kept
-        # changes PCSX2's game: a word of its logic, not a time counter)
-        drop = {int(x, 16) for x in args.without_timer.split(',') if x.strip()}
-        timer_blocks = [t for t in timer_blocks if t[0] not in drop]
-        lines.append(f'--without-timer: ' + ', '.join(f'0x{a:x}' for a in sorted(drop)) + ' not given in this run')
-    for w in (getattr(args, 'give_words', None) or '').split(','):
-        # (21/12) --give-words ADDR[:BYTES],...: words given from the port at each compared frame, as the timers, for one
-        # run (a test of whether a word apart is the cause of a later difference)
-        if w.strip():
-            a_s, _, n_s = w.strip().partition(':')
-            timer_blocks.append((int(a_s, 16), int(n_s, 16) if n_s else 4))
-    vblank_words = load_vblank(state_file(game))
-    global PHASES
-    PHASES = load_phases(state_file(game))
-    # the timers outside the check blocks: watched on their own (8-byte aligned)
-    outside_timers = [(t & ~7, ((t & 7) + n + 7) // 8 * 8) for t, n in timer_blocks
-                      if not any(b <= t < b + size for b, size in check_blocks)]
-    vblank_values = {}
-    clock_values = {}
-    # (28/12, A688: a trace of PCSX2 up to the port's 18272 ran the port four times, 6 minutes each) a test that only
-    # traces or watches PCSX2 (--pcsx2-trace, --pcsx2-watch-read) up to --until: no match clock, sync test or menus pass
-    trace_only = bool((getattr(args, 'pcsx2_trace', None) or getattr(args, 'pcsx2_watch_read', None))
-                      and getattr(args, 'until', None))
-    if trace_only:
-        args.no_menu_check = True
-        args.no_sync_test = True
-        print('a trace of PCSX2 alone (--until): the port\'s match clock, sync test and menus passes left out', flush=True)
-    if match_clock and match_screens and not trace_only:
-        # from the match screen's first frame (14/12: from its first press only, PCSX2 11 frames behind by its loads at
-        # that press had no earlier frame of the port to be caught up to)
-        first = min(anchors[k][0] for k in match_screens)
-        a, size = match_clock
-        print('the port, run 3 (the match\'s clock) ...', flush=True)
-        watch3 = [(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words] + outside_timers + observe_watch
-        # (20/12, Harry: the tests faster) the sync test's pass made at the same time as run 3, side by side
-        sync_job = None
-        if not getattr(args, 'no_sync_test', False) and check_blocks and not getattr(args, 'serial_port', False):
-            import concurrent.futures
-            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-            sync_job = pool.submit(port_replay, args, game, script_path, end, shots, f'replay-{args.name}-3b',
-                                   watch=watch3, watch_frames=[(first - 4, end)])
-            pool.shutdown(wait=False)
-        run3, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3',
-                              watch=watch3, watch_frames=[(first - 4, end)])
-        for f, found in ranges_by_frame(run3).items():
-            if check_blocks:
-                check_values[f] = {b: found[b] for b, _ in check_blocks + outside_timers + observe_watch if b in found}
-            if vblank_words and all((w & ~7) in found for w in vblank_words):
-                vblank_values[f] = [int.from_bytes(found[w & ~7][w & 7:(w & 7) + 4], 'little') for w in vblank_words]
-            if (a & ~3) in found:
-                data = found[a & ~3]
-                clock_values[f] = int.from_bytes(data[a & 3:(a & 3) + size], 'little')
-        lines.append('match screens ' + ', '.join(f'0x{anchors[k][1]:x}' for k in sorted(match_screens))
-                     + f': the clock 0x{a:x} watched at {len(clock_values)} frames')
-        # Sync test (GGPO's, 16/12): the port's match twice, the same blocks frame by frame, before PCSX2 is blamed
-        if not getattr(args, 'no_sync_test', False) and check_blocks:
-            print('the port, run 3 again (sync test) ...', flush=True)
-            if sync_job is not None:
-                run3b, _ = sync_job.result()
-            else:
-                run3b, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3b',
-                                       watch=watch3, watch_frames=[(first - 4, end)])
-            again = ranges_by_frame(run3b)
-            first_apart = None
-            for f in sorted(check_values):
-                found = again.get(f, {})
-                if any(found.get(b) is not None and found.get(b) != data for b, data in check_values[f].items()):
-                    first_apart = f
-                    break
-            lines.append('sync test: the port\'s two passes of the match '
-                         + (f'apart from its frame {first_apart}: the port itself not deterministic there'
-                            if first_apart is not None else f'the same at all {len(check_values)} frames'))
-        # Clock check (18/12, A1: the victory camera one frame apart, the game's wait for its frame timed on the
-        # console's clock, T3): the port's match once more, its clock read running ahead (PS2X_CLOCK_DRIFT), the same
-        # blocks watched; the words the port changes under that alone are the clock's. A difference with PCSX2 made of
-        # such words only is told as the clock's, for any game: the port's time is the PC's, PCSX2's the console's
-        # counted cycle by cycle, never the same numbers.
-        args._clock_words = {}
-        if getattr(args, 'clock_check', False) and check_blocks:
-            print('the port, run 3c (its clock drifting: the clock check) ...', flush=True)
-            saved_env = list(getattr(args, 'port_env', None) or [])
-            try:
-                args.port_env = saved_env + [f'PS2X_CLOCK_DRIFT={first - 4}:{args.clock_drift}']
-                run3c, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-3c',
-                                       watch=[(a & ~3, 4)] + check_blocks + [(w & ~7, 8) for w in vblank_words]
-                                       + outside_timers + observe_watch,
-                                       watch_frames=[(first - 4, end)])
-            finally:
-                args.port_env = saved_env
-            drifted = ranges_by_frame(run3c)
-            first_moved = None
-            for f in sorted(check_values):
-                moved = {}
-                for b, data in check_values[f].items():
-                    other = drifted.get(f, {}).get(b)
-                    if other is None or other == data:
-                        continue
-                    words = {i for i in range(0, min(len(data), len(other)) - 3, 4) if data[i:i + 4] != other[i:i + 4]}
-                    if words:
-                        moved[b] = words
-                if moved:
-                    args._clock_words[f] = moved
-                    first_moved = f if first_moved is None else first_moved
-            lines.append(f'clock check (the port\'s clock {args.clock_drift} cycles ahead more at each frame from '
-                         f'{first - 4}): '
-                         + (f'its values moved at {len(args._clock_words)} frame(s), the first {first_moved}'
-                            if args._clock_words else 'its values the same at every frame: nothing of the match on '
-                                                      'the clock'))
-        # The port's whole memory at each frame a phase word changes in the match (state.txt "phasestate"): what
-        # PCSX2 is given when it reaches that phase later (check_state)
-        # (23/12, Harry's choice B: nothing of the port's given to PCSX2) state.txt's phasestate given only on
-        # --phasestate (a test); by default PCSX2 keeps its own state at the fight's start
-        args._phase_state = ([] if getattr(args, 'no_phasestate', False) or not getattr(args, 'phasestate', False) else
-                             load_phase_state(state_file(game)))
-        args._phase_ram = {}
-        phase_frames = set()
-        for p_address, p_size in PHASES:
-            before = None
-            for f in sorted(check_values):
-                value = None
-                for b, data in check_values[f].items():
-                    if b <= p_address < b + len(data):
-                        value = data[p_address - b:p_address - b + p_size]
-                if value is not None and before is not None and value != before:
-                    phase_frames.add(f)
-                before = value if value is not None else before
-        if args._phase_state and phase_frames:
-            print('the port, run 5 (its memory at the match\'s phase changes) ...', flush=True)
-            run5, _ = port_replay(args, game, script_path, end, shots, f'replay-{args.name}-5', ram=sorted(phase_frames))
-            args._phase_ram = {f: os.path.join(run5, 'ram', f'ram_{f}.bin') for f in phase_frames
-                               if os.path.isfile(os.path.join(run5, 'ram', f'ram_{f}.bin'))}
-            lines.append('the match\'s phase changes in the port: ' + ', '.join(str(f) for f in sorted(phase_frames))
-                         + f' ({len(args._phase_ram)} memories kept)')
-    random_at, random_anchor = {}, {}
-    # A0 (14/12): the menus checked too, press by press: the game's data as the port had it before each press of the
-    # screens before the match, compared with PCSX2's at the same press (menu_check)
-    menu_refs = {}
-    first_match = min((anchors[k][0] for k in match_screens), default=10 ** 9)
-    # A0 frame by frame (15/12): the menus' own counters (MENU_COUNTERS) and their cursors' words at their address,
-    # watched at every frame of the screens before the match in a port pass of their own; PCSX2 compared with them at
-    # each frame it plays there (menu_frame_check), lined up on the screen's counter.
-    menu_words = sorted(set(MENU_COUNTERS) | {a for c in (cursors or {}).values() for a in c['words'] if isinstance(a, int)})
-    args._menu_frames = {}
-    if menu_words and first_match < 10 ** 9 and not getattr(args, 'no_menu_check', False):
-        print('the port, run 4 (the menus frame by frame) ...', flush=True)
-        menu_start = min(anchors[k][0] for k in range(len(anchors)))
-        run4, _ = port_replay(args, game, script_path, first_match, [], f'replay-{args.name}-4',
-                              watch=[(a & ~3, 4) for a in menu_words], watch_frames=[(menu_start, first_match)])
-        by_frame = ranges_by_frame(run4)
-        args._menu_frames = {f: {a: int.from_bytes(v[a & 3:(a & 3) + 4] if len(v) >= 4 else v, 'little')
-                                 for a in menu_words for b, v in [(a & ~3, blocks.get(a & ~3, b''))] if v}
-                             for f, blocks in by_frame.items() if f < first_match}
-        lines.append(f'A0, the menus frame by frame: {len(menu_words)} word(s) watched in the port at '
-                     f'{len(args._menu_frames)} frames')
-    d_lo, d_hi = getattr(args, '_data_region', None) or DATA_REGION
-    if random_state and derived is not None:
-        random_at, menu_refs, random_anchor = derived['random_at'], derived['menu_refs'], derived['random_anchor']
-    if random_state:
-        for f in ([] if derived is not None else sync):
-            path = os.path.join(run2, 'ram', f'ram_{f - 1}.bin')
-            if os.path.isfile(path) and f < first_match and not getattr(args, 'no_menu_check', False):
-                with open(path, 'rb') as fh:
-                    fh.seek(d_lo)
-                    menu_refs[f] = fh.read(d_hi - d_lo)
-            if os.path.isfile(path):
-                random_at[f] = state_parts(path, random_state)
-                # (26/12, A533: --cause-when at a press's frame found the port's memory before it removed here)
-                if not args.state_dumps and f - 1 not in KEEP_RAM:
-                    os.remove(path)
-        for k in ([] if derived is not None else anchor_random):  # at the first frame of the screens reached by a press
-            path = os.path.join(run2, 'ram', f'ram_{anchors[k][0]}.bin')
-            if os.path.isfile(path):
-                random_anchor[k] = state_parts(path, random_state)
-                if k in random_draw:  # its draw is held and checked, never written over (a wrong draw stays visible)
-                    random_anchor[k] = [(part, data) for part, data in random_anchor[k]
-                                        if (part['address'], part['size']) not in draws]
-                if not args.state_dumps and anchors[k][0] not in KEEP_RAM:
-                    os.remove(path)
-        lines.append('random state ' + ', '.join(describe_part(p) for p in random_state) +
-                     f': given to PCSX2 at {len(random_at)} presses')
-    derived_new.update(random_at=random_at, menu_refs=menu_refs, random_anchor=random_anchor)
-    if derived_ok and derived is None:
-        try:
-            with gzip.open(os.path.join(run2, 'derived.pkl.gz'), 'wb', compresslevel=3) as fh:
-                pickle.dump(derived_new, fh)
-        except OSError as e:
-            lines.append(f'(run 2\'s derived data not kept: {e})')
-    elif not random_state:
-        lines.append('random state not known (discover.py): PCSX2 draws its own')
-    else:
-        # (22/12: said "not known" when run 2's derived data was reused, the state given all the same)
-        lines.append(f'random state given to PCSX2 at {len(random_at)} presses (run 2\'s derived data reused)')
-    print(lines[-1], flush=True)
-    same_screens = screens1 == screens2
-    differ, absent = [], []
-    for f in shots:
-        a, b = (os.path.join(r, 'shots', f'frame_{f}.png') for r in (run1, run2))
-        if not (os.path.isfile(a) or os.path.isfile(b)):
-            absent.append(f)  # (20/12) outside the passes (resumed from a state, stopped at --until): not compared
-        elif not (os.path.isfile(a) and os.path.isfile(b)) or open(a, 'rb').read() != open(b, 'rb').read():
-            differ.append(f)
-    n_shots = len(shots) - len(absent)
-    determinism = ('the port\'s two runs: ' + ('the same screens' if same_screens else 'NOT the same screens') + '; '
-                   + (f'{n_shots} of {n_shots} pictures the same to the bit' if not differ else
-                      f'pictures differing at frames {differ}')
-                   + (f' ({len(absent)} outside the passes)' if absent else ''))
-    lines.append(determinism)
-    print(determinism, flush=True)
-    # A third run (the match's clock) told apart too: the port is not always the same (14/12: one run in four or five
-    # went otherwise in the match, at another frame each time: a defect of the port, told here). The pictures compared
-    # with PCSX2's are those two runs agree on.
-    reference = run1
-    if match_clock and match_screens and not trace_only:
-        in_passes = [f for f in shots if f not in absent]
-
-        def same(r1, r2):
-            return all(os.path.isfile(os.path.join(r, 'shots', f'frame_{f}.png')) for r in (r1, r2) for f in in_passes) \
-                and all(open(os.path.join(r1, 'shots', f'frame_{f}.png'), 'rb').read()
-                        == open(os.path.join(r2, 'shots', f'frame_{f}.png'), 'rb').read() for f in in_passes)
-        agree = {(1, 2): not differ, (1, 3): same(run1, run3), (2, 3): same(run2, run3)}
-        if not all(agree.values()):
-            odd = next((n for n in (1, 2, 3) if all(not v for k, v in agree.items() if n in k)
-                        and any(v for k, v in agree.items() if n not in k)), None)
-            lines.append('the port\'s pictures differ between runs ' + ', '.join(
-                f'{a} and {b} {"agree" if v else "differ"}' for (a, b), v in agree.items())
-                + (f' (run {odd}\'s: the other two are the reference)' if odd else '')
-                + ': NOT DETERMINISTIC, to trace (29/12: two runs of the same build must give the same pictures; the '
-                'captures are named by the picture\'s own frame since then, so a difference is the port\'s, not the capture\'s)')
-            if odd == 1:
-                reference = run2
-            print(lines[-1], flush=True)
-            # (19/12, E16, 961: run 1's 4042 and 4043 run 2's 4043 and 4044, 4044 the same: a picture now and then
-            # captured a frame off, never the same frames twice) each picture taken from the two runs that agree on
-            # it, into the reference's folder; told whether the odd one is a neighbouring frame's picture
-            def pic(r, f):
-                path = os.path.join(r, 'shots', f'frame_{f}.png')
-                return open(path, 'rb').read() if os.path.isfile(path) else None
-            fixed, off = [], []
-            for f in shots:
-                v = [pic(r, f) for r in (run1, run2, run3)]
-                if None in v or v[0] == v[1] == v[2]:
-                    continue
-                maj = next((x for x in v if v.count(x) >= 2), None)
-                if maj is None:
-                    continue
-                odd_i = next(i for i, x in enumerate(v) if x != maj)
-                odd_r = (run1, run2, run3)[odd_i]
-                if any(pic(odd_r, g) == maj for g in (f - 1, f + 1)) or any(
-                        v[odd_i] == pic(r, g) for r in (run1, run2, run3) if r != odd_r for g in (f - 1, f + 1)):
-                    off.append(f)
-                if pic(reference, f) != maj:
-                    with open(os.path.join(reference, 'shots', f'frame_{f}.png'), 'wb') as fh:
-                        fh.write(maj)
-                    fixed.append(f)
-            if fixed or off:
-                lines.append(f'the port\'s pictures: {len(fixed)} taken from the two runs agreeing on them '
-                             f'({fixed[:12]}); a run\'s picture a neighbouring frame\'s at {off[:12]}: NOT DETERMINISTIC '
-                             f'(a run a frame ahead or behind there), to trace')
-                print(lines[-1], flush=True)
-    rec_anchors = anchors_of(screens1)
-    if [s for _, s in rec_anchors] != [s for _, s in anchors]:
-        lines.append('the replay did not go through the recording\'s screens: ' +
-                     ' '.join(f'0x{s:x}' for _, s in rec_anchors) + ' (recorded: ' +
-                     ' '.join(f'0x{s:x}' for _, s in anchors) + ')')
-
-    pad_trace = []
-    print('PCSX2 ...', flush=True)
-    args._press_frames = sorted({f for f, _, _ in presses})  # (21/12) loads happen after presses: the load check
-    run_p, taken, seen = pcsx2_replay(args, game, presses, anchors, shots, lines, gates, os.path.join(reference, 'shots'),
-                                      random_at, cursors, random_anchor, random_draw, random_frames, clocks,
-                                      match_words, (match_clock, clock_values, match_screens), pad_word,
-                                      pad_trace, (check_blocks, check_values, timer_blocks, vblank_words, vblank_values),
-                                      (menu_refs, (d_lo, d_hi)) if menu_refs else None)
-    if getattr(args, '_diverged', None) and getattr(args, '_lined', None):
-        analyse_stop(args, game, script_path, lines, timer_blocks)
-    if getattr(args, 'trace', None):
-        trace_difference(args, game, script_path, lines, run_p, run2)
-    if getattr(args, 'trace_fn', None):
-        trace_reads(args, game, script_path, lines, run_p, run2)
-    if getattr(args, 'spr_writes', None):
-        spr_writes(args, game, script_path, lines, run_p, run2)
-    if getattr(args, 'cause_when', None):
-        cause_when(args, game, script_path, lines, run_p, run2)
-    if getattr(args, 'cause_history', None):
-        cause_history(args, lines, run_p, run2)
-    if getattr(args, 'store_regs', None):
-        store_regs(args, game, script_path, lines, run_p, run2)
-    tpath_ = (getattr(args, '_trace_state', None) or {}).get('path')
-    if tpath_ and os.path.isfile(tpath_):
-        # (22/12, Harry: done by the bench, not by hand) the port's own arithmetic on PCSX2's traced operands
-        import arith_check
-        got = arith_check.check(tpath_, getattr(args, 'game', None))
-        lines.extend(got)
-        m_ = re.search(r'(\d+) apart', got[0]) if got and got[0].startswith('ARITH: the port') else None
-        args._arith_apart = int(m_.group(1)) if m_ else None
-    if getattr(args, 'cause', None):
-        trace_cause(args, game, script_path, lines, run_p, run2, timer_blocks)
-        auto_after_cause(args, game, lines)
-    follow_register(args, lines)
-    if getattr(args, 'auto_check', None):
-        auto_check(args, game, lines)
-    if getattr(args, 'events', False):
-        events_beside(args, game, script_path, lines)
-    cards_beside(run_p, run2, lines)
-    if pad_word is not None and pad_trace:
-        # The pad as the game saw it, both sides: its changes in order, and the frames between them (the same gaps:
-        # each press reached the game at the same spacing; another gap: where the presses' timing went apart).
-        port_pad = sorted((f, int.from_bytes(found[pad_word][:4], 'little'))
-                          for f, found in ranges_by_frame(run2).items() if pad_word in found)
-        first = pad_trace[0][0]
-        pcsx2_changes = transitions(sorted(set(pad_trace)))
-        port_changes = [c for c in transitions(port_pad)]
-        if getattr(args, '_padreads', None):
-            # (21/12) also in PCSX2's run folder: each run's own, a bad run's kept beside a good one's
-            for d_ in (out_dir, run_p):
-                with open(os.path.join(d_, 'padreads.txt'), 'w', encoding='utf-8') as fh:
-                    fh.write('PCSX2 frame, pad seen by the game, the stub\'s read count, the game\'s logic count '
-                             '(padlogic)\n')
-                    fh.write('\n'.join(f'{f} {v:08x} {c} {r}' for f, v, c, r in args._padreads) + '\n')
-                    rc_ = getattr(args, '_readcheck', [])
-                    if rc_:
-                        fh.write('reads checked (PCSX2 frame, read, the port\'s frame, right):\n'
-                                 + '\n'.join(f'{f} {i} {g} {ok}' for f, i, g, ok in rc_) + '\n')
-            rc = getattr(args, '_readcheck', [])
-            if rc:
-                wrong = [x for x in rc if x[3] is False]
-                lines.append(f'pad reads checked: {len(rc)}, the port\'s bytes of the right frame at '
-                             f'{sum(1 for x in rc if x[3])}, wrong at {len(wrong)}, unknown at '
-                             f'{sum(1 for x in rc if x[3] is None)}' + (': ' + ', '.join(
-                                 f'PCSX2 {f} read {i} (the port\'s {g})' for f, i, g, _ in wrong[:20]) if wrong else ''))
-        with open(os.path.join(out_dir, 'pad.txt'), 'w', encoding='utf-8') as fh:
-            fh.write('PCSX2 (its frame, pad):\n' + '\n'.join(f'{f} {v:08x}' for f, v in pcsx2_changes)
-                     + '\nport (its frame, pad):\n' + '\n'.join(f'{f} {v:08x}' for f, v in port_changes) + '\n')
-        # paired by value in order, from the port's change that has PCSX2's first value
-        # From the match's lining up when there is one (15/12, test 536: paired from the menus, the first pair
-        # already other buttons, the match's gaps never compared): each side's changes from there
-        lined_port = getattr(args, '_lined', None)
-        lined_pcsx2 = getattr(args, '_lined_pcsx2', None)
-        if lined_port and lined_pcsx2:
-            pcsx2_changes = [c for c in pcsx2_changes if c[0] >= lined_pcsx2] or pcsx2_changes
-            port_changes = [c for c in port_changes if c[0] >= lined_port] or port_changes
-        # Resumed from a checkpoint (16/12, test 605): PCSX2's trace starts there, so the port's too (paired from the
-        # port's first change of the same value in the menus otherwise: 'not the same buttons' at once)
-        resumed_at = getattr(args, '_resumed_at', None)
-        if resumed_at:
-            port_changes = [c for c in port_changes if c[0] >= resumed_at - 2] or port_changes
-        start = next((i for i, (_, v) in enumerate(port_changes) if v == pcsx2_changes[0][1]), None)
-        report = []
-        if start is not None:
-            for n, ((pf, pv), (qf, qv)) in enumerate(zip(pcsx2_changes, port_changes[start:])):
-                if pv != qv:
-                    report.append(f'pad change {n}: PCSX2 {pv:08x} at {pf}, the port {qv:08x} at {qf}: not the same '
-                                  'buttons any more')
-                    break
-                if n:
-                    gap_p, gap_q = pf - pcsx2_changes[n - 1][0], qf - port_changes[start + n - 1][0]
-                    if gap_p != gap_q:
-                        report.append(f'pad change {n} ({pv:08x}): {gap_p} frames after the one before in PCSX2, '
-                                      f'{gap_q} in the port (the port\'s frame {qf})')
-        # The divergence told apart (15/12): a press the game saw at another spacing than the port's game, before the
-        # divergence, is the bench's (a press placed wrong), not the port's
-        diverged = getattr(args, '_diverged', None)
-        if diverged and report:
-            lined_at = getattr(args, '_lined', None) or 0
-            # both changes of the gap in the lined-up match (15/12, test 522: the match's first press, its gap from the
-            # last menu press told as the bench's)
-            before = [r for r in report if (m := re.search(r"(\d+) in the port \(the port's frame (\d+)\)", r))
-                      and lined_at <= int(m.group(2)) - int(m.group(1)) and int(m.group(2)) <= diverged[1]]
-            # (from the match's lining up only: in the menus a press waits for PCSX2's picture, its spacing another)
-            if before:
-                lines.append(f'THE BENCH, likely: a press reached PCSX2\'s game at another spacing than the port\'s '
-                             f'before the divergence at {diverged[1]} ({before[-1]})')
-        # (17/12, tests 727-733: PCSX2's frame advance makes the game read its pad twice in a frame then not at all,
-        # its logic count still one a frame, 937 from the port's at 1600-1603; the pad above is seen once a frame, the
-        # second read's: gaps 0/1 frame off and a press of one frame "lost" that the game did read) the reads' own
-        # check is the one to trust; these gaps are the pad seen at PCSX2's frames
-        lines.append(f'pad seen by the game at PCSX2\'s frames (not each read) from its frame {first}: '
-                     f'{len(pcsx2_changes)} changes; '
-                     + (f'{len(report)} gap(s) not the same (pad.txt)' if report else 'the same gaps as the port\'s'))
-        lines += report[:40]
-    pcsx2_scenes = ' '.join(f'0x{s:x}@{f}' for f, s in seen)
-    lines.append(f'PCSX2\'s screens: {pcsx2_scenes}')
-
-    # Side by side: PCSX2 and the port's run 1, at each moment.
-    from PIL import Image, ImageDraw
-    w, h = 640, 480
-    for n, f in enumerate(shots, 1):
-        port_path = os.path.join(reference, 'shots', f'frame_{f}.png')
-        if f not in taken or not os.path.isfile(port_path):
-            lines.append(f'screenshot {n} (port frame {f}): missing on a side')
-            continue
-        k, delta = locate(anchors, f)
-        sheet = Image.new('RGB', (2 * w, h + 24), (25, 25, 25))
-        d = ImageDraw.Draw(sheet)
-        with Image.open(taken[f][1]) as im:
-            sheet.paste(im.convert('RGB').resize((w, h)), (0, 24))
-        # Which of the port's pictures at f - 4..f + 1 (SHOT_SPAN) PCSX2's is closest to (15/12: the poses a frame apart at 1547
-        # with the port's captures right: PCSX2's screenshot may show another frame than the one its memory is at)
-        closest, best = f, None
-        try:
-            from PIL import ImageChops, ImageStat
-            with Image.open(taken[f][1]) as theirs:
-                theirs = theirs.convert('L').resize((160, 120))
-                scores = {}
-                for g in [f + d for d in SHOT_SPAN]:
-                    path_g = os.path.join(reference, 'shots', f'frame_{g}.png')
-                    if not os.path.isfile(path_g):
-                        continue
-                    with Image.open(path_g) as mine:
-                        scores[g] = ImageStat.Stat(ImageChops.difference(
-                            theirs, mine.convert('L').resize((160, 120)))).mean[0]
-                if scores:
-                    g = min(scores, key=scores.get)  # the closest; f kept unless another is clearly closer
-                    closest = g if f not in scores or scores[g] < scores[f] - 0.5 else f
-                    best = scores[closest]
-        except (OSError, ValueError):
-            pass
-        if closest != f:
-            lines.append(f'screenshot at the port\'s frame {f}: PCSX2\'s picture closest to the port\'s frame {closest} '
-                         f'(its picture {abs(closest - f)} frame(s) {"before" if closest < f else "after"} its memory\'s)')
-        # (16/12, test 645 at 3647: the water and the camera a frame apart on the sheet) the port's picture set beside
-        # PCSX2's is the one PCSX2's shows (its screenshot is taken while a frame is played: the picture of the frame
-        # before or after its memory's); the memory is still compared at f, the sheet's title says both
-        shown_path = os.path.join(reference, 'shots', f'frame_{closest}.png') if closest != f else port_path
-        with Image.open(shown_path if os.path.isfile(shown_path) else port_path) as im:
-            sheet.paste(im.convert('RGB').resize((w, h)), (w, 24))
-        # In a match: which of the port's frames PCSX2's game was at when its screenshot was taken (the match's
-        # clock, read then), beside the port's own frame: the same state, or so many frames apart (14/12: a pose
-        # "a frame or two off" could not be told apart from the captures' own timing by eye)
-        state = ''
-        clock = taken[f][2] if len(taken[f]) > 2 else None
-        memory = taken[f][3] if len(taken[f]) > 3 else None
-        if memory is not None:
-            # By the fighters' memory, not the clock (14/12: the clock the same, the poses not: the match had gone
-            # otherwise already)
-            n_differ, g = memory
-            if n_differ == 0:
-                state = ' - fighters\' memory the SAME as the port\'s'
-            elif g is not None:
-                state = f' - fighters\' memory the port\'s of frame {g} ({g - f:+d})'
-            else:
-                state = f' - fighters\' memory DIFFERENT ({n_differ} words; no port frame near it)'
-            lines.append(f'screenshot at the port\'s frame {f}:{state[2:]}')
-        elif clock is not None and f in clock_values and anchors[k][0] <= f:
-            near = [g for g in range(f - 6, f + 7) if clock_values.get(g) == clock]
-            if near:
-                g = min(near, key=lambda x: abs(x - f))
-                state = (' - same game state' if g == f else f' - game state of the port\'s frame {g} ({g - f:+d})')
-                lines.append(f'screenshot at the port\'s frame {f}: PCSX2\'s clock {clock}, the port\'s {clock_values[f]}'
-                             f'{state}')
-            else:
-                state = f' - clock {clock}, the port\'s {clock_values[f]}: NOT the same state'
-                lines.append(f'screenshot at the port\'s frame {f}: PCSX2\'s clock {clock}, the port\'s '
-                             f'{clock_values[f]}, none of its frames near it: the match went otherwise')
-        if closest != f:
-            state += f' - picture closest to the port\'s {closest}'
-        d.text((6, 5), f'PCSX2 frame {taken[f][0]}{state}', fill=(255, 255, 0) if closest == f else (255, 160, 60))
-        # The frame the port's picture really shows (port.py's shots/frames.json, lockstep: its own frame): another
-        # one than asked said on the plate in red, so a pose a frame off is not taken for the game's (15/12)
-        shown_frame = f
-        try:
-            with open(os.path.join(reference, 'shots', 'frames.json'), encoding='utf-8') as fh:
-                shown_frame = json.load(fh).get(f'frame_{f}', f)
-        except (OSError, ValueError):
-            pass
-        if shown_frame != f:
-            d.text((w + 6, 5), f'port frame {shown_frame}, NOT {f} (screen 0x{anchors[k][1]:x} + {delta})',
-                   fill=(255, 80, 80))
-            lines.append(f'screenshot at the port\'s frame {f}: the port\'s picture is its frame {shown_frame}')
-        elif closest != f:
-            d.text((w + 6, 5), f'port frame {closest}: the picture PCSX2\'s shows (memories compared at {f})',
-                   fill=(255, 160, 60))
-        else:
-            d.text((w + 6, 5), f'port frame {f} (screen 0x{anchors[k][1]:x} + {delta})', fill=(255, 255, 0))
-        name = f'{n:02d}_screen{anchors[k][1]:x}_{delta}.png'
-        sheet.save(os.path.join(out_dir, name))
-        lines.append(f'screenshot {n}: {name}')
-    lines.append(f'PCSX2 run: {run_p}\nport runs: {run1}, {run2}')
-    with open(os.path.join(out_dir, 'replay.txt'), 'w', encoding='utf-8') as f:
-        f.write('\n'.join(lines) + '\n')
-    with open(os.path.join(out_dir, 'determinism.txt'), 'w', encoding='utf-8') as f:
-        f.write(determinism + '\n')
-    print('\n'.join(lines[1:]))
-    print(f'written: {out_dir}')
-
+    # (31/12, with Harry) the frame-by-frame replay (PCSX2 stepped and given the port's state at each press: state.txt's
+    # check, padtable, resync, phasestate, observe... lines) removed: the follow (--port-follow) replaced it
+    raise SystemExit('the frame-by-frame replay was removed (31/12): use --port-follow, --pcsx2-reference or '
+                     '--pcsx2-record')
 
 if __name__ == '__main__':
     # --profile (17/12: a whole fight about 50 min, 1 to 2 PCSX2 frames a second): where the time goes, the 30 most

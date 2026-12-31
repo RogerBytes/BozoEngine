@@ -662,29 +662,6 @@ namespace bozo::libs
             }
             g.write(g.arg(2), d, bytes);
             {
-                // (31/12, rule 26: the pad's buffer and the read's call found by hand, 15/12) the game's call site and
-                // buffer of each new (caller, buffer) pair of scePadRead, for autostate.py's pad and padread lines
-                static const bool padLog = [] { const char *v = std::getenv("PS2X_KERNEL_LOG"); return v && *v; }();
-                static uint64_t seen[8] = {};
-                const uint64_t key = (static_cast<uint64_t>(g.context()->r[31].uw[0]) << 32) | g.arg(2);
-                if (padLog && g.arg(0) == 0u && g.arg(1) == 0u)
-                {
-                    bool found = false;
-                    for (uint64_t &k : seen)
-                        if (k == key || k == 0)
-                        {
-                            found = k == key;
-                            if (!found)
-                                k = key;
-                            break;
-                        }
-                    if (!found)
-                        std::fprintf(stderr, "[bench] padread call %#x buffer %#x bytes %u frame %llu\n",
-                                     g.context()->r[31].uw[0] - 8u, g.arg(2), bytes,
-                                     static_cast<unsigned long long>(bozo::g_benchFrame));
-                }
-            }
-            {
                 static uint8_t lastMode[8] = {};
                 const uint32_t k = (g.arg(0) & 3) * 2 + (g.arg(1) & 1);
                 if (lastMode[k] != d[1])

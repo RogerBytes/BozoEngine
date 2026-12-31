@@ -174,36 +174,6 @@ def frame_vblanks(port_log):
     return {f: bisect.bisect_right(vsyncs, c) for f, c in ends.items()}
 
 
-def find_time_words(ram_dir, groups, vblanks, limit=64):
-    """The words that count time rather than the game's logic, from the game's memory on consecutive frames
-    (ram_dir/ram_N.bin, groups: [[frames]] of consecutive frames in a few screens) and each frame's vblank:
-    - vblank: a word that grows by the vblanks between two frames, in every group (the game's count of fields);
-    - timer: a word that grows by the same step at every frame in every group, that step under 0x10000 (a frame
-      counter, a clock's copy).
-    [(kind, address, line)]: the first `limit` of each kind, by address."""
-    import numpy as np
-    vb_ok = None
-    tm_ok = None
-    for frames in groups:
-        mats = []
-        for f in frames:
-            path = os.path.join(ram_dir, f'ram_{f}.bin')
-            if not os.path.isfile(path) or vblanks.get(f) is None:
-                return []
-            mats.append(np.fromfile(path, dtype='<u4'))
-        m = np.stack(mats)                                 # frames x words
-        d = (m[1:].astype(np.int64) - m[:-1].astype(np.int64)) & 0xFFFFFFFF
-        dvb = np.array([vblanks[b] - vblanks[a] for a, b in zip(frames, frames[1:])], dtype=np.int64)[:, None]
-        moved = (d != 0).all(axis=0)
-        vb = moved & (d == dvb).all(axis=0)
-        tm = moved & (d == d[0]).all(axis=0) & (d[0] < 0x10000) & ~vb
-        vb_ok = vb if vb_ok is None else vb_ok & vb
-        tm_ok = tm if tm_ok is None else tm_ok & tm
-    out = []
-    for kind, mask in (('vblank', vb_ok), ('timer', tm_ok)):
-        for i in np.nonzero(mask)[0][:limit]:
-            out.append((kind, int(i) * 4, f'{kind} 0x{int(i) * 4:x} 0x4 auto'))
-    return out
 
 
 # (31/12, rule 26) the random generators by their constants: C's rand() (newlib's 64-bit multiplier 0x5851f42d4c957f2d),
@@ -446,103 +416,20 @@ def find_skip(elf):
     return out
 
 
-def pad_reads(port_log):
-    """[(call, buffer, bytes, frame)] of the game's scePadRead calls (port 0, slot 0) in a port log, each pair once."""
-    out = []
-    for l in open(port_log, errors='replace'):
-        m = re.match(r'\[bench\] padread call 0x([0-9a-f]+) buffer 0x([0-9a-f]+) bytes (\d+) frame (\d+)', l)
-        if m:
-            out.append((int(m.group(1), 16), int(m.group(2), 16), int(m.group(3)), int(m.group(4))))
-    return out
 
 
-def find_pad(elf, reads, skip_lines=(), clock=None):
-    """(31/12, rule 26) the pad lines from the engine's log of scePadRead (PS2X_KERNEL_LOG): the call the game reads
-    player 1's pad with most (its last pair seen) and its buffer: "pad <buffer> player-1-buttons", the commented
-    "padread <call> <buffer> <bytes>", and padtable built from them, the fighters' clock (`clock`) and the stirring
-    function the skip line makes return at once (its body free from its 8th byte: the stub there, the table at +0xf0).
-    [(line, reason)]."""
-    if not reads:
-        return [('', 'pad: no padread lines (PS2X_KERNEL_LOG off, or an older engine)')]
-    by = {(c, b, n) for c, b, n, _ in reads}
-    # the pair seen last when several: the game's own loop (the first ones: its boot's checks)
-    call, buf, n = reads[-1][:3]
-    out = [(f'pad 0x{buf:x} player-1-buttons auto', f'scePadRead called at 0x{call:x} into 0x{buf:x} ({len(by)} pair(s))'),
-           (f'# padread 0x{call:x} 0x{buf:x} {n} scePadRead-player-1 auto', 'off by default (--padread)'),
-           # (31/12, rule 26, Harry: padkey global too) the key the presses are lined up by: the game's own reads of
-           # its pad, which every game makes (found above), rather than a clock or a count only some games keep
-           ('padkey read auto', f'the game reads its pad at 0x{call:x}: the presses keyed by its reads')]
-    skip = next((int(l.split()[1], 16) for l in skip_lines if l.startswith('skip ')), None)
-    if skip is not None and clock is not None:
-        out.append((f'padtable 0x{call:x} 0x{buf:x} {n} 0x{clock:x} 0x{skip + 0xf0:x} 0x{skip + 8:x} pad-by-clock auto',
-                    'built from the pad read, the fighters\' clock and the stirring function\'s free body'))
-    return out
-
-
-def library_addresses(port_log):
-    """{library function's name: its address} from the engine's start lines (with PS2X_NO_NATIVE)."""
-    out = {}
-    for l in open(port_log, errors='replace'):
-        m = re.match(r"\[bench\] (\w+) (?:left to the game's own code \(PS2X_NO_NATIVE\)|answered natively \(library \w+\)) at 0x([0-9a-f]+)", l)
-        if m:
-            out[m.group(1)] = int(m.group(2), 16)
-    return out
-
-
-def constant_args(words, call, back=24):
-    """{register: value} of the argument registers a0-a3 set to constants (li, lui/addiu, lui/ori, move zero) in the
-    straight code before a call and in its delay slot."""
-    vals, hi = {}, {}
-    for a in list(range(call - 4 * back, call, 4)) + [call + 4]:
-        w = words.get(a, 0)
-        op, rs, rt, rd, imm = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31, w & 0xffff
-        if op == 0x0f:
-            hi[rt] = imm << 16
-            vals[rt] = imm << 16
-        elif op in (0x09, 0x0d):
-            base = 0 if rs == 0 else hi.get(rs, vals.get(rs))
-            vals[rt] = None if base is None else (base + (_s16(imm) if op == 0x09 else imm)) & 0xffffffff
-        elif op == 0 and (w & 63) in (0x21, 0x25, 0x2d) and rt == 0:
-            vals[rd] = 0 if rs == 0 else vals.get(rs)
-        elif op == 0 and (w & 63) not in (0x08, 0x09):
-            vals[rd] = None
-        elif op in (0x20, 0x21, 0x23, 0x24, 0x25, 0x27, 0x37):
-            vals[rt] = None
-        elif op in (0x02, 0x03) or (op == 0 and (w & 63) in (0x08, 0x09)):
-            vals, hi = {}, {}
-    return {r: v for r, v in vals.items() if 4 <= r <= 7 and v is not None}
-
-
-def find_pad_static(elf, libs):
-    """(31/12, rule 26) the pad lines from the executable when the game reads its own pad (PS2X_NO_NATIVE=pad): the
-    calls to scePadRead (its address from the engine's start lines) with port 0, slot 0 and a fixed buffer.
-    [(call, buffer)]."""
-    target = libs.get('scePadRead')
-    if target is None:
-        return []
-    words = elf_text(elf)
-    out = []
-    for call in sorted(calls_to(words).get(target, [])):
-        v = constant_args(words, call)
-        if v.get(4, 0) == 0 and v.get(5, 0) == 0 and 6 in v:
-            out.append((call, v[6]))
-    return out
 
 
 def find_words_by_window(ram_dir, groups, vblanks, limit=64):
     """(31/12, rule 26) each window of consecutive frames alone (the intro's, the menus', a fight's), from the game's
     memory: [(kind, address, size, window)]:
-    - vblank: a word growing by the vblanks between two frames (the game's count of fields);
-    - timer: a word or a halfword growing by the same step (under 0x1000) at every frame (a frame counter, a clock's
-      copy), those less than 16 bytes apart joined into one range;
-    - clock: a halfword growing by 1 at every frame whose value stays under 0x4000 (a count from a phase's start: the
-      fighters' own frame count);
-    - phase: a word holding the same small value (1-0xff) through a window and another in a later window (a screen's,
-      an intro's step);
-    - check: the ranges (over 0x80 bytes, joined when under 0x40 apart) changed at every frame of a window but by
-      none of the counters above (the objects the game moves: fighters, camera)."""
+    - timer: a word or a halfword moved at every frame by time rather than by the game's logic: by the vblanks between
+      two frames (the game's count of fields and its copies), or by the same step (under 0x1000) at every frame (a
+      frame counter, a clock's copy, the fighters' counters); those less than 16 bytes apart joined into one range;
+    - loaded: a word held at 0 in every window but the last and held at a small value (1-0xff) through the last (a
+      fight's characters loaded)."""
     import numpy as np
-    out, held = [], []
+    out = []
     loaded_masks, zero_masks = [], []
     for gi, frames in enumerate(groups):
         mats = []
@@ -558,64 +445,27 @@ def find_words_by_window(ram_dir, groups, vblanks, limit=64):
         dvb = np.array([vblanks[b] - vblanks[a] for a, b in zip(frames, frames[1:len(mats)])], dtype=np.int64)[:, None]
         moved = (d != 0).all(axis=0)
         vb = moved & (d == dvb).all(axis=0)
-        tm = moved & (d == d[0]).all(axis=0) & (d[0] < 0x1000) & ~vb
+        tm = moved & (d == d[0]).all(axis=0) & (d[0] < 0x1000)
         h = np.stack([x.view('<u2') for x in mats])
         dh = (h[1:].astype(np.int32) - h[:-1].astype(np.int32)) & 0xFFFF
-        hmoved = (dh != 0).all(axis=0)
-        htm = hmoved & (dh == dh[0]).all(axis=0) & (dh[0] < 0x1000)
-        hclock = htm & (dh[0] == 1) & (h[-1] < 0x4000)
-        counters = set()
-        for i in np.nonzero(vb)[0][:limit]:
-            out.append(('vblank', int(i) * 4, 4, gi))
-            counters.add(int(i) * 4)
+        htm = (dh != 0).all(axis=0) & (dh == dh[0]).all(axis=0) & (dh[0] < 0x1000)
         spans = []
-        for a in sorted({int(i) * 4 for i in np.nonzero(tm)[0]} | {int(i) * 2 for i in np.nonzero(htm)[0]}):
-            if a in counters:
-                continue
-            counters.add(a & ~3)
+        for a in sorted({int(i) * 4 for i in np.nonzero(tm | vb)[0]} | {int(i) * 2 for i in np.nonzero(htm)[0]}):
             if spans and a - spans[-1][1] < 16:
-                spans[-1][1] = a + 4
+                spans[-1][1] = max(spans[-1][1], a + 4)
             else:
                 spans.append([a, a + 4])
         for lo, hi in spans[:limit]:
             out.append(('timer', lo, hi - lo, gi))
-        for i in np.nonzero(hclock)[0][:limit]:
-            out.append(('clock', int(i) * 2, 2, gi))
-        const = (d == 0).all(axis=0) & (m[0] >= 1) & (m[0] <= 0xff)
         loaded_masks.append(((d == 0).all(axis=0), m[0]))
         zero_masks.append((m == 0).all(axis=0))
-        held.append({int(i) * 4: int(m[0][i]) for i in np.nonzero(const)[0]})
-        ch = moved.copy()
-        for a in counters:
-            ch[a // 4] = False
-        idx = np.nonzero(ch)[0] * 4
-        blocks = []
-        for a in idx:
-            if blocks and a - blocks[-1][1] < 0x40:
-                blocks[-1][1] = int(a) + 4
-            else:
-                blocks.append([int(a), int(a) + 4])
-        for lo, hi in blocks:
-            if hi - lo > 0x80:
-                out.append(('check', lo, hi - lo, gi))
-    # (31/12) the loaded flags: held at 0 in every window but the last, held at a small non-zero value through the last
-    # (a fight's characters loaded: state.txt's loaded lines)
-    if loaded_masks:
+    if loaded_masks and len(loaded_masks) >= 2:
         last_held, last_vals = loaded_masks[-1]
         ok = last_held & (last_vals >= 1) & (last_vals <= 0xff)
-        for hz, _ in [(z, None) for z in zero_masks[:-1]]:
-            ok &= hz
+        for z in zero_masks[:-1]:
+            ok &= z
         for i in np.nonzero(ok)[0][:limit]:
             out.append(('loaded', int(i) * 4, 4, len(groups) - 1))
-    # the phase words: held through each window, another value in each later window
-    if len(held) >= 2:
-        common = set(held[0])
-        for x in held[1:]:
-            common &= set(x)
-        for a in sorted(common):
-            vals = [x[a] for x in held]
-            if len(set(vals)) == len(vals):
-                out.append(('phase', a, 4, -1))
     return out
 
 
@@ -702,31 +552,6 @@ def resolve(line, ram_file):
     return a, n
 
 
-def find_free_area(ram_dirs_frames, size=0x400):
-    """(31/12, padtable for every port) a place for the bench's pad stub and table when the game has no stirring
-    function to make room in: the longest run of zero words in every memory dump of the passes (the intro, the menus,
-    a fight, both seeds), its middle; None if no run of `size` bytes."""
-    import numpy as np
-    zero = None
-    for d, frames in ram_dirs_frames:
-        for f in frames:
-            path = os.path.join(d, f'ram_{f}.bin')
-            if os.path.isfile(path):
-                z = np.fromfile(path, dtype='<u4') == 0
-                zero = z if zero is None else zero & z
-    if zero is None:
-        return None
-    zero[: 0x100000 // 4] = False  # the kernel's and the boot's memory left out
-    z = np.concatenate(([0], zero.astype(np.int8), [0]))
-    edges = np.diff(z)
-    starts, ends = np.nonzero(edges == 1)[0], np.nonzero(edges == -1)[0]
-    if not len(starts):
-        return None
-    k = int(np.argmax(ends - starts))
-    best, best_len = int(starts[k]), int(ends[k] - starts[k])
-    if best_len * 4 < size:
-        return None
-    return ((best + best_len // 2) * 4) & ~0xff
 
 
 def main():

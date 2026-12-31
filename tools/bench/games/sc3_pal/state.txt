@@ -32,62 +32,6 @@ skip 0x153ef0 random-stirring-while-waiting
 # game) cannot share with PCSX2. The port logs it (PS2X_SEED_LOG), kept as the recording's seed (seed.txt); PCSX2 gets
 # it at 0x12d604 (addiu a0, zero, seed). Nothing else of the random state is given.
 seed 0x12d604 a0 0x154208 boot-seed-counters-and-timer3
-# The game's copy of player 1's buttons (14/12, found in the port's memory around presses: 0x4733a2, 16 bits, a bit
-# at 0 for a button held: ffdf RIGHT, 7fdf RIGHT+SQUARE, ef9f RIGHT+TRIANGLE+DOWN). In the port, a press made for the
-# frame f shows there at the end of f+1. Read at every frame on both sides to see each press reach the game.
-pad 0x4733a0 player-1-buttons
-# The game's read of the pad (15/12, write watch 551): scePadRead (0x427700) called at 0x130934 into 0x4733a0 (8 bytes:
-# 0, 0x73, the buttons, the sticks). PCSX2's virtual pad reached its game 0 or 1 frame after the bench set it (550: a
-# one-frame RIGHT lost at 1609, fighter 1 apart at 1770): once a match is lined up, the call returns 1 at once in
-# PCSX2 and the bench writes the port's 8 bytes of each frame there before PCSX2 plays it.
-# padread 0x130934 0x4733a0 8 scePadRead-player-1   (off by default: tests 552-556; on with --padread)
-# The pad by the game's own clock (16/12): the call at 0x130934 goes to a stub at 0x1d7fe00 that copies the table's
-# entry for the fighters' clock (0x4ba6d0, given from the port at each compared frame) into 0x4733a0; the table at
-# 0x1d80000 (zero in both at 1550, a free area) holds the port's pad bytes by clock value for the phase PCSX2 is in.
-# (16/12, test 601: 0x1d7fe00 and 0x1d80000, free at 1550, written by the game at the fight's first hit: PCSX2 hung;
-# now in the dead body of 0x153ef0, made to return at once by the skip line above: stub 0x153ef8, table 0x153fe0, its
-# counters the 32 bytes before it, 64 entries)
-padtable 0x130934 0x4733a0 8 0x4ba6d0 0x153fe0 0x153ef8 pad-by-clock
-# Keyed by PCSX2's pad reads (16/12, test 609): the clock key gave the game its pads a frame early or late now and then
-# (608: gaps 5/6, 20/21, 52/53, then a three-button press missed at 3505, the first difference at 3563); by read, 385
-# differences instead of 666 and the fighters the same to 3647. --pad-key clock for the other.
-# Keyed by the game's count of its logic frames (16/12, tests 628-631): by read, a frame PCSX2's logic did not run (a
-# catch-up) took a read anyway in some runs and not in others, the pads a frame off after it and two runs of the same
-# code apart. 0x473e10 counts the logic frames (PCSX2 4426 where its frame number 0x473e08, counting vertical blanks,
-# was 4443 at 3487; the port 3488 / 3486).
-padlogic 0x473e10
-# Tried as the key (16/12, test 635): the key moved at 1294, 1340, 1355, 1522 (the count not one a logic frame there),
-# 1025 differences instead of ~900 by read: kept as --pad-key logic, not the default.
-padkey read
-# The fighters' own frame count (14/12): a halfword at 0x4ba6d0 in fighter 1 (ShadowFighter1 0x4ba07c + 0x654, the
-# same at 0x4d7e50 in fighter 2), +1 at each frame of the match's logic, back to 0 at a new phase (the round's start).
-# PCSX2 was 10 frames behind the port by it in the intro and 2 at the round's start, while the presses kept the
-# port's spacing in PCSX2's frames (pad.txt: the same spacing): the computer then played otherwise. Each press of a
-# match is made when PCSX2's count is the port's at the frame before it.
-clock 0x4ba6d0 2 fighter-1-frame-count
-# The two fighters' objects (14/12: ShadowFighter1 0x4ba07c, ShadowFighter2 0x4d77fc, 0x1d780 bytes apart): what
-# --resync lays the port's floats over (PCSX2's float arithmetic differs from the console's in its last bits).
-resync 0x4ba000 0x3b000 fighters
-# The blocks compared at every frame of a match (14/12): the start of each fighter's object (its frame count at
-# +0x654, its pose and position), and for fighter 2 (the computer) the words just before it and its queue of actions
-# (0x4d8050: a slot apart in PCSX2 5 frames after its first lost frame). replay.py --stop-on-divergence stops at the
-# first frame where they differ but for a float's last bits; a memory the port's of a frame or two before is a frame
-# PCSX2's logic did not run, caught up at once.
-# 0x4b9f80-0x4b9fc7 left out like fighter 2's 0x4d7700-0x4d7747 (14/12): the same 18 fade factors, set in the port at
-# its frame 1165, still 0 in PCSX2 (both fighters otherwise the same). To look into: written by the port only, or
-# later in PCSX2?
-check 0x4b9fc8 0xfb8 fighter-1
-# 0x4d7700-0x4d7747 left out (14/12): 18 floats 0.9, 0.81, 0.73... (a fade's factors) set in the port at its frame
-# 1162 and still 0 in PCSX2 then, every word of both fighters the same: not part of the fighters' logic.
-check 0x4d7748 0xfb8 fighter-2-and-its-actions
-# The computer fighter's input object (16/12, tests 617-619: 0x523658 + 0x1aac per player, the CPU's at 0x525104;
-# its +0x15e8 decided the press that differed at 3487, the random state given at every frame changed nothing)
-check 0x525104 0x1aac cpu-input-object
-# The fighters' positions as the computer's AI reads them (17/12, tests 680-684: 0x242b28 reads fighter + 0x4190..0x421c,
-# the fighters at 0x4b7f40 and 0x4d5730; outside the checked blocks, a few last bits apart from 1300 on (0x4bc150: 2
-# steps at 1350, 20 at 1500, 90 at 1600, 15 at 1623), the AI's 0x5267d8 apart at 1624 from them)
-check 0x4bc0d0 0x90 fighter-1-position
-check 0x4d98c0 0x90 fighter-2-position
 # The camera (17/12, test 654: at 3647 PCSX2's memory is the port's 3647 for 3499 of 4131 moving floats, the fighters'
 # blocks the same, its picture still another camera: 0x46ea50 -505.41/-579.95, 0x46ea54 162.49/93.35..., two copies
 # at 0x46ea50 and 0x46ec10, more at 0x46eed0-0x46f828; never checked, never given, apart since a frame not known).
@@ -101,9 +45,6 @@ check 0x4d98c0 0x90 fighter-2-position
 # the fast mode (1824); a matrix only, no pointer) given from the port at each compared frame, like the counters
 timer 0x46ea50 0x40 camera
 timer 0x46ec10 0x40 camera-copy
-# (18/12, test 779: the two copies above swapped between the sides; the object *(0x51c330) points to, 0x46eec0, its
-# +0x10/+0x18 read by 0x23f590: 0.408/0.866 in PCSX2, 0.374/0.918 in the port at 3921)
-observe 0x46eec0 0x60 camera-object
 # The fighters' counters (14/12): 62 words from each fighter's frame count (0x4ba6d0, 0x4d7e50), +2 in one frame of the
 # port at the match's start (its 1074) and +1 in PCSX2, every other word of both fighters the same: counters moved by
 # the time a frame took, not by its logic. Given from the port to PCSX2 at each compared frame, not compared.
@@ -121,10 +62,6 @@ timer 0x4d7e50 0xf8 fighter-2-counters
 # frame toggle here, not FIELD; PCSX2's camera holds the port's copy and its copy the port's camera, the two buffers
 # filled the other way round from the resume on) the toggle given like the fighters' counters
 timer 0x46e984 0x4 field-parity
-# (19/12, 0-cause-auto-46ea54-3600: the camera's inputs all the same but its buffer pointer, 0x46ee98, PCSX2 0x46ea50 /
-# the port 0x46ec10 at 3580; test 940: the port's FIELD inverted from the start, the camera apart from the match's
-# start: the two sides in phase at first, apart from a frame to find) the buffers' pointers
-observe 0x46ee90 0x18 camera-buffers
 # The game's frame counters (FrameNumber 0x473e08 and the ones after it, halves, quarters...): PCSX2's ~957 ahead of
 # the port's in the match, its loads longer (16/12, test 613: the first difference left at 3487, the CPU fighter's
 # input, the pad the same on both sides). Tried as timers (tests 615, 616): the bench lost its place (0x473e08 is its
@@ -135,20 +72,6 @@ observe 0x46ee90 0x18 camera-buffers
 # into the match in PCSX2, 1 in the port (0x10001). The port loads faster than the console, nothing seen on screen
 # apart: given from the port to PCSX2 at each compared frame of the match, not compared.
 loaded 0x4d7828 0x4 character-loaded-flags
-# The game's count of vertical blanks (14/12): 0x473e10 and its copy 0x4763a8, +1 a field; in the port +2 in its frame
-# 1074 (the match's start: the engine's accounting of that frame's cycles), +1 in PCSX2. The game's counts of time
-# (0x473dbc, 0x4f3814, 0x5facc0, the fighters' counters...) then a field apart, the intro's START taken a frame later
-# in PCSX2. Before PCSX2 plays such a frame, the fields more are added to its count.
-# 0x473dbc (14/12, the port's 1259 against PCSX2's: 69 and 68): the blanks counted since the screen began, one more
-# in the port, the intro's START then taken in the port and not in PCSX2: given the same fields.
-# 0x4763a8 is the count at the last frame (the same as 0x473e10 at each frame's end): the game's time step (the
-# floats 0x46f80c and 0x46f850: 1/59.94, 2/59.94 at the port's 1074) is the count less it, so only the count itself
-# is given the fields more (14/12: both given, the step stayed 1/59.94 in PCSX2).
-# (20/12, the cause tracing's first chain end to end: 0x4d9910 apart at 1366, written by 0x1e4ef0 from the count of
-# vertical blanks since the boot, 0x473e10 and its copies 0x4f7e0c..0x4f7e24: PCSX2 2278, the port 1353, PCSX2's loads
-# and menus longer) the count and its copies given from the port as timers (the frame word 0x473e08 left alone: the
-# bench's place, why 615/616 failed); the field rule below kept
-vblank 0x473e10 0x473dbc vertical-blanks
 timer 0x473e10 0x4 vblank-count
 timer 0x4763a8 0x4 vblank-count-last
 timer 0x4f7e0c 0x1c vblank-count-copies
@@ -157,32 +80,6 @@ timer 0x4f7e0c 0x1c vblank-count-copies
 # (the cause traced: 0-cause-first-4d9910-1366) given too
 timer 0x4d9910 0x4 vblank-derived
 timer 0x4d9920 0x4 vblank-derived-2
-# 0x4d5ce4, 0x64234c, 0x6423b8 (14/12): tried as timers, no effect: 0x6423b8 and 0x64234c are 1 at each frame of
-# PCSX2 and 0 in the port (a count of fields over a frame's budget?), not counts to give. Left out.
-# 0x642300-0x6423ff (14/12): looked like an object of the intro, more likely the GS's draw packets (0x81000201...,
-# set at once by the port): not compared. The analysis at a stop compares the whole memory instead.
-# The match's intro steps (14/12, the analysis at the stop at 1262): 0x4f2ee8 (the step: 7 in the port, 6 in PCSX2),
-# 0x4f2eec (its count: -1 in the port, 720 in PCSX2), 0x4f30b4, 0x50e93c: compared, to see the first frame apart.
-check 0x4f2ee0 0x20 intro-step
-# The intro's step (15/12): taken at another frame on each side (its reads and sounds), the fighters' clocks started
-# again then: while it differs, the timers left out of the search for PCSX2's frame of the port.
-phase 0x4f2ee8 0x4 intro-step
-check 0x4f30b0 0x10 intro-step-2
-check 0x50e938 0x10 intro-step-3
-# The fighters' state given from the port when PCSX2 reaches a phase of the match later (16/12, tests 575-577: the
-# intro's step 6 to 7, the fight's start, 6 or 7 frames later in PCSX2 by its loads; the fighters' counters then that
-# many frames apart): from fighter 1's block to fighter 2's end (0x4b7a64 .. 0x4d926c seen apart), not the pad's
-# struct (0x473310) nor the phase words (0x4f2ee8).
-phasestate 0x4b5000 0x3d000 fighters
-# (19/12, test 951: the camera's intro 3 frames ahead in PCSX2, its phase changed there first, 1292 for 1294; the
-# CPU's AI reads the camera, partie4's fast mode apart at 1824 from it) the camera's blocks too
-phasestate 0x46e980 0xf80 camera
-# The padtable keyed by the game's frame counter (FrameNumber, every frame) instead of the match's clock (16/12, test
-# 580: the clock held at 0 from 1509 to 1514, six frames' pads on one entry, the fighters' inputs apart at 1515).
-# padtick 0x473e08 frame-number   (tests 581-583: 1337 at best, behind the clock's 1515)
-# The padtable by the match's clock, a held clock told apart by the frame counter (16/12, test 580: the clock at 0
-# from 1509 to 1514).
-padhold 0x473e08 frame-number
 # (30/12, A924) the routines that set the performance counters (0x42c910: PCCR, PCR0 and PCR1 written, from kernel mode
 # by an eret) and stop them (0x42c988: PCCR's CTE cleared): PCR0 in the seed is the time between the game's last set and
 # its stop at the boot; traced in PCSX2's reference beside the seed (BENCH_TRACE's second range), the port's in its log
