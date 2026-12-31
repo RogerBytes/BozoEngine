@@ -5799,6 +5799,9 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         for _, _, fn_, _ in load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')):
             command += ['--env', f'PS2X_SEED_LOG={fn_:x}']
             command += ['--env', 'PS2X_CLOCK_READ_LOG=64']  # (30/12) the clocks the seed reads (compare_seeds)
+            # (31/12, rule 5: the kernel calls compared by hand, A950-A951) the port's kernel calls of its first
+            # fields (the seed's window, PCSX2's kernel lines of vsyncs 100-199), compared by trace_seed_time
+            command += ['--env', 'PS2X_KERNEL_LOG=0-900000000']
         if at_:
             command += ['--env', f'PS2X_CAPTURE_AT_WORD={frame_word:x}:' + ','.join(f'{c:x}' for c in at_),
                         '--env', 'PS2X_CAPTURE_AT_DIR=Z:' + os.path.abspath(shots_dir).replace('/', '\\')]
@@ -6078,6 +6081,12 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             lines.extend(compare_seeds(game, out, log))
         except Exception as e:  # noqa: BLE001
             lines.append(f'SEED: not compared ({e})')
+        # (31/12, rule 5: A946-A962 traced by hand) the seed's time followed down on its own: the IOP's answers
+        # command by command, the kernel calls, the drive's seeks and sectors
+        try:
+            lines.extend(trace_seed_time(out, log))
+        except Exception as e:  # noqa: BLE001
+            lines.append(f'SEED TIME: not followed ({e})')
     if sheets and os.path.isdir(os.path.join(folder, 'state_dumps')):
         try:
             frame_of_ = {}
@@ -6392,6 +6401,154 @@ def follow_state_compare(args, game, out, folder, ref, upto, frame_of=None):
     return out_lines
 
 
+
+
+def trace_seed_time(out, port_log, limit=40):
+    """(31/12, rule 5: what A946-A962 followed by hand, now the bench's own) the seed's clocks apart, its causes
+    followed on both sides, from the reference's event log (out/pcsx2_events.txt) and the port's log:
+    - RPC TIMES: each SIF command (its sequence word) from its sending to the IOP's answer, in the IOP's cycles
+      (PCSX2's "dma-out sif1 ... iop N" / "dma sif0 ... iop M", the bench IOP's "sif EE->IOP" / "sif0 to"), the
+      commands apart sorted by size;
+    - KERNEL CALLS: the kernel calls by number in the same span on both sides (PCSX2's BENCH_KERNEL_TIMES lines of
+      vsyncs 100-199, the port's PS2X_KERNEL_LOG), counted, from the first command paired to the last;
+    - DRIVE: the drive's seeks paired by sector in order (PCSX2's "cdseek", the bench IOP's), the first whose state
+      (where from, sectors read ahead, seeking or not) differs; the sectors handed over ("cdsector"): their gaps and
+      read-ahead on each side over the same sectors, the first sector whose read-ahead differs."""
+    ev_path = os.path.join(out, 'pcsx2_events.txt')
+    if not os.path.isfile(ev_path) or not os.path.isfile(port_log):
+        return ['SEED TIME: no event log']
+    lines = []
+    # ---- the commands: sending -> answer, IOP cycles
+    pc, cur = {}, None
+    pc_kernel, pc_seek, pc_sector = [], [], []
+    rx_seek = re.compile(r'cdseek lsn (\d+) from (\d+) delta (\d+) seeking (\d) spinning (\d) buffered (\d+) readtime (\d+) '
+                         r'rot (\d+).*?action (-?\d+) iop (\d+)( served)?')
+    with open(ev_path, errors='replace') as fh:
+        for l in fh:
+            if 'dma-out sif1 ' in l:
+                m = re.search(r' 00000005 2064b240 ([0-9a-f]{8}) .*cyc \d+ iop (\d+)', l)
+                if m:
+                    cur = int(m.group(1), 16)
+                    pc.setdefault(cur, [int(m.group(2)), None])
+            elif ' dma sif0 addr 0x0064af40 size 64 ' in l:
+                m = re.search(r' iop (\d+)', l)
+                if m and cur is not None and pc[cur][1] is None:
+                    pc[cur][1] = int(m.group(1))
+            elif ' ksys ' in l:
+                m = re.match(r'frame (\d+) ksys 0x([0-9a-f]+) ra 0x([0-9a-f]+) ee (\d+)', l)
+                if m:
+                    pc_kernel.append((int(m.group(1)), int(m.group(2), 16)))
+            elif 'cdseek ' in l:
+                m = rx_seek.search(l)
+                if m:
+                    pc_seek.append(m.groups())
+            elif l.startswith('cdsector '):
+                m = re.match(r'cdsector lsn (\d+) iop (\d+) buffered (\d+)', l)
+                if m:
+                    pc_sector.append(tuple(int(x) for x in m.groups()))
+    po, cur = {}, None
+    po_kernel, po_seek, po_sector = [], [], []
+    with open(port_log, errors='replace') as fh:
+        for l in fh:
+            if 'sif EE->IOP ' in l:
+                m = re.search(r' words 00000005 2064b240 ([0-9a-f]{8}) .*iop cycle (\d+)', l)
+                if m:
+                    cur = int(m.group(1), 16)
+                    po.setdefault(cur, [int(m.group(2)), None])
+            elif 'sif0 to 0x0064af40 size 64 ' in l:
+                m = re.search(r'iop cycle (\d+)', l)
+                if m and cur is not None and po[cur][1] is None:
+                    po[cur][1] = int(m.group(1))
+            elif l.startswith('[bench] ksys '):
+                m = re.match(r'\[bench\] ksys 0x([0-9a-f]+) ra 0x([0-9a-f]+) cycle (\d+)', l)
+                if m:
+                    po_kernel.append(int(m.group(1), 16))
+            elif 'cdseek ' in l:
+                m = rx_seek.search(l)
+                if m:
+                    po_seek.append(m.groups())
+            elif l.startswith('[bench-iop] cdsector '):
+                m = re.search(r'cdsector lsn (\d+) iop (\d+) buffered (\d+)', l)
+                if m:
+                    po_sector.append(tuple(int(x) for x in m.groups()))
+    both = [k for k in sorted(set(pc) & set(po)) if pc[k][1] is not None and po[k][1] is not None]
+    if both:
+        d = [(k, pc[k][1] - pc[k][0], po[k][1] - po[k][0]) for k in both]
+        apart = [x for x in d if x[1] != x[2]]
+        lines.append(f'RPC TIMES: {len(d)} commands answered on both sides (sending to answer, IOP cycles), '
+                     f'{len(apart)} apart, the port {sum(x[2] - x[1] for x in d):+d} over them')
+        for k, a_, b_ in sorted(apart, key=lambda x: -abs(x[2] - x[1]))[:8]:
+            lines.append(f'  RPC 0x{k:x}: PCSX2 {a_}, the port {b_} ({b_ - a_:+d})')
+    else:
+        lines.append('RPC TIMES: not compared (no IOP cycles on one side: a reference older than 31/12?)')
+    # ---- the kernel calls
+    if pc_kernel and po_kernel:
+        import collections
+        cp = collections.Counter(c for _, c in pc_kernel)
+        cq = collections.Counter(po_kernel)
+        diff = sorted(((k, cp[k], cq[k]) for k in set(cp) | set(cq) if cp[k] != cq[k]), key=lambda x: -abs(x[1] - x[2]))
+        lines.append(f'KERNEL CALLS: PCSX2 {len(pc_kernel)} (its vsyncs {pc_kernel[0][0]}-{pc_kernel[-1][0]}), the port '
+                     f'{len(po_kernel)} logged; by number apart: '
+                     + (', '.join(f'0x{k:x} {a}/{b}' for k, a, b in diff[:10]) or 'none'))
+    else:
+        lines.append('KERNEL CALLS: not compared (' + ('no PCSX2 kernel lines' if not pc_kernel else 'no port kernel log') + ')')
+    # ---- the drive: the seeks paired by sector, in order
+    if pc_seek and po_seek:
+        j, first = 0, None
+        keys = ('lsn', 'from', 'delta', 'seeking', 'spinning', 'buffered')
+        paired = 0
+        for a_ in pc_seek:
+            k = j
+            while k < len(po_seek) and po_seek[k][0] != a_[0]:
+                k += 1
+            if k >= len(po_seek):
+                continue
+            j = k + 1
+            paired += 1
+            b_ = po_seek[k]
+            apart = [n for n, x, y in zip(keys, a_[:6], b_[:6]) if x != y]
+            if (a_[10] or '') != (b_[10] or ''):
+                apart.append('served')
+            if apart and first is None:
+                first = (a_, b_, apart)
+        import collections
+        ra_, rb_ = collections.Counter(x[6] for x in pc_seek), collections.Counter(x[6] for x in po_seek)
+        lines.append(f'DRIVE seeks: {len(pc_seek)} in PCSX2, {len(po_seek)} in the port, {paired} paired by sector; their '
+                     f'sector times (readtime: count) PCSX2 ' + ', '.join(f'{k}: {v}' for k, v in ra_.most_common(5))
+                     + '; the port ' + ', '.join(f'{k}: {v}' for k, v in rb_.most_common(5)))
+        if first:
+            a_, b_, apart = first
+            lines.append(f'  DRIVE first seek apart: sector {a_[0]} ({", ".join(apart)}): PCSX2 from {a_[1]} buffered {a_[5]}'
+                         f'{" served" if a_[10] else ""}, the port from {b_[1]} buffered {b_[5]}{" served" if b_[10] else ""}')
+    if pc_sector and po_sector:
+        pmap = {}
+        for lsn, iop, buf in pc_sector:
+            pmap.setdefault(lsn, []).append((iop, buf))
+        rows, first = [], None
+        prev_a = prev_b = prev_lsn = None
+        for lsn, iop, buf in po_sector:
+            if lsn not in pmap or not pmap[lsn]:
+                prev_a = prev_b = None
+                continue
+            a_iop, a_buf = pmap[lsn].pop(0)
+            if prev_a is not None and lsn == prev_lsn + 1:  # within one read: the next sector
+                rows.append((lsn, a_iop - prev_a, iop - prev_b, a_buf, buf))
+                if first is None and a_buf != buf:
+                    first = rows[-1]
+            prev_a, prev_b, prev_lsn = a_iop, iop, lsn
+        if rows:
+            import statistics
+            lines.append(f'DRIVE sectors: {len(rows)} paired; the gap between two sectors (IOP cycles) PCSX2 median '
+                         f'{int(statistics.median(r[1] for r in rows))} (min {min(r[1] for r in rows)}, max '
+                         f'{max(r[1] for r in rows)}), the port median {int(statistics.median(r[2] for r in rows))} (min '
+                         f'{min(r[2] for r in rows)}, max {max(r[2] for r in rows)}); read ahead on average PCSX2 '
+                         f'{sum(r[3] for r in rows) / len(rows):.2f}, the port {sum(r[4] for r in rows) / len(rows):.2f}')
+            if first:
+                lines.append(f'  DRIVE first sector apart: {first[0]}: read ahead PCSX2 {first[3]}, the port {first[4]}; '
+                             f'gap PCSX2 {first[1]}, the port {first[2]}')
+    elif not pc_sector:
+        lines.append('DRIVE sectors: not compared (no PCSX2 cdsector lines: a reference older than 31/12?)')
+    return lines[:limit]
 
 
 def compare_seeds(game, out, port_log):
