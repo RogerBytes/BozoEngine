@@ -15,6 +15,7 @@
 #include "iop_dma.h"
 
 #include <array>
+#include <cstdlib>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -112,7 +113,20 @@ namespace bozo::bench_iop
             kStop,
             kError
         };
-        void schedule(Event e, uint64_t cycles) { due_[e] = now_ + (cycles ? cycles : 1); }
+        void schedule(Event e, uint64_t cycles)
+        {
+            due_[e] = now_ + (cycles ? cycles : 1);
+            setAt_[e] = now_;
+            interval_[e] = cycles ? cycles : 1;
+        }
+        // (31/12, bench: PS2X_CD_WAIT_PCSX2, A965) the wait for the drive's next sector as PCSX2 reckons it when it
+        // times a sector's hand-over (its documentation: the cycles since that event was set, plus its interval, the
+        // values kept once it has fired), not the cycles truly left: a hand-over then comes up to a sector later
+        uint64_t sectorWait() const
+        {
+            static const bool pcsx2 = [] { const char *e = std::getenv("PS2X_CD_WAIT_PCSX2"); return e && *e == '1'; }();
+            return pcsx2 ? (now_ - setAt_[kSectorReady]) + interval_[kSectorReady] : remaining(kSectorReady);
+        }
         void cancel(Event e) { due_[e] = 0; }
         uint64_t remaining(Event e) const { return due_[e] > now_ ? due_[e] - now_ : 0; }
         void setIrq(uint8_t reason = 1u << 1);
@@ -149,6 +163,7 @@ namespace bozo::bench_iop
 
         uint64_t now_ = 0;
         std::array<uint64_t, kEvents> due_{};
+        std::array<uint64_t, kEvents> setAt_{}, interval_{}; // (31/12) each event's last setting: when, for how long
 
         // the registers
         uint8_t nCommand_ = 0, ready_ = 0, error_ = 0, intrStat_ = 0, status_ = 0x01, sticky_ = 0, sCommand_ = 0;

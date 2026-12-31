@@ -1341,7 +1341,7 @@ def measure_module_start(path, piece=0, files=None):
 
 TRIAL = False  # (31/12) --trial: the measured files not written
 # (31/12) the engine's rules still on trial (off by default, outside PS2X_PCSX2_LIKE): any of them given makes a trial
-TRIAL_RULES = {'PS2X_KERNEL_TIMED', 'PS2X_IOP_MULDIV_CYCLES', 'PS2X_IOP_BLOCK_INTERRUPTS', 'PS2X_CD_SECTOR_RESTART'}
+TRIAL_RULES = {'PS2X_CD_WAIT_PCSX2', 'PS2X_KERNEL_TIMED', 'PS2X_IOP_MULDIV_CYCLES', 'PS2X_IOP_BLOCK_INTERRUPTS', 'PS2X_CD_SECTOR_RESTART'}
 
 
 def iop_timing_env(args, game, lines):

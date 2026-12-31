@@ -204,7 +204,7 @@ namespace bozo::bench_iop
                     if (!buffered_)
                     {
                         if (due_[kSectorReady])
-                            seekTime = static_cast<uint32_t>(remaining(kSectorReady)) + handOver;
+                            seekTime = static_cast<uint32_t>(sectorWait()) + handOver;
                         else
                             delta = 1; // nothing buffered nor buffering: a rotation's wait below
                     }
@@ -456,12 +456,12 @@ namespace bozo::bench_iop
                 setStatus(kPause);
                 return;
             }
-            schedule(kRead, buffered_ ? handOver : remaining(kSectorReady) + handOver);
+            schedule(kRead, buffered_ ? handOver : sectorWait() + handOver);
             return;
         }
         reading_ = true;
         sectorRead_ = disc_.read && disc_.read(current_, sector_.data());
-        schedule(kRead, buffered_ ? handOver : remaining(kSectorReady) + handOver);
+        schedule(kRead, buffered_ ? handOver : sectorWait() + handOver);
     }
 
     void Cdvd::dmaStarted()
