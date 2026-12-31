@@ -4694,6 +4694,8 @@ def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=
         command.append('--field-per-frame')
     for item in list(getattr(args, 'port_env', None) or []) + bench_iop_env(game, getattr(args, 'port_env', None) or []):
         command += ['--env', item]
+    if getattr(args, '_vblank_limit', None):  # (31/12) a pass of a follow stops at the follow's last vblank too
+        command += ['--env', f'PS2X_QUIT_AFTER_VBLANKS={args._vblank_limit}']
     if watch:
         command += ['--watch-ranges', ','.join(f'{a:x}:{n:x}' for a, n in watch)]
         if watch_frames:
@@ -6086,6 +6088,14 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             lines.extend(compare_sound(out, folder, log, ref, port, port_vblanks, v))
         except Exception as e:  # noqa: BLE001
             lines.append(f'SOUND: not compared ({e})')
+        # (31/12, A969-A972: the later passes of this follow waited for a frame the game never ended in a film, until
+        # their timeout) those passes also stop at the vblank this follow reached, plus a few
+        try:
+            last_v_ = max((int(m_.group(1)) for m_ in (re.match(r'\[bench\] vsync (\d+) cycle', l_)
+                                                         for l_ in open(log, errors='replace')) if m_), default=0)
+            args._vblank_limit = last_v_ + 10 if last_v_ else None
+        except OSError:
+            args._vblank_limit = None
         # (31/12, with Harry: state.txt's lines found by the bench, for every port) the seed line found on its own and
         # set beside state.txt's; written there (marked auto) when state.txt has none
         try:

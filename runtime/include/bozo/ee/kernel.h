@@ -15,6 +15,7 @@
 #include "bozo/context_words.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <deque>
@@ -25,6 +26,9 @@
 
 namespace bozo::ee
 {
+    // (31/12, bench) the vblanks begun so far, for the window's stop at a vblank count (PS2X_QUIT_AFTER_VBLANKS)
+    extern std::atomic<uint64_t> benchVblanksBegun;
+
     // The operations on the kernel's state (calllog.md 4.8).
     enum Op : uint16_t
     {

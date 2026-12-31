@@ -4,6 +4,7 @@
 // The real-time window (bozo/app/window.h). Written for BozoEngine on SDL3 (the fork's window and present loop lived in
 // a file that cannot move: phase4-inventory.md section 2.2).
 #include "bozo/app/window.h"
+#include "bozo/ee/kernel.h"
 
 #include "bozo/app/app.h"
 #include "bozo/app/device_pad.h"
@@ -1298,6 +1299,14 @@ namespace bozo::app
                 shownSum = shownMax = 0.0;
             }
             if (options.quitAfterFrames && frames >= options.quitAfterFrames)
+                quit = true;
+            // (31/12, bench: PS2X_QUIT_AFTER_VBLANKS, A969-A972: a pass waiting for a frame the game never ends during a
+            // film, stopped only by its timeout) closed once this many vblanks have begun, frames or not
+            static const uint64_t quitAfterVblanks = [] {
+                const char *e = std::getenv("PS2X_QUIT_AFTER_VBLANKS");
+                return e ? std::strtoull(e, nullptr, 10) : 0ull;
+            }();
+            if (quitAfterVblanks && ee::benchVblanksBegun.load(std::memory_order_relaxed) >= quitAfterVblanks)
                 quit = true;
         }
         if (runFirst != Clock::time_point{})

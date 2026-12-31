@@ -1090,8 +1090,11 @@ namespace bozo::ee
 
     void Kernel::raise(bool dmac, uint32_t cause) { irq(dmac, cause); }
 
+    std::atomic<uint64_t> benchVblanksBegun{0};
+
     void Kernel::vblankStart()
     {
+        benchVblanksBegun.store(vblankCount_ + 1, std::memory_order_relaxed);
         // (24/12, bench: PS2X_CYCLE_LOG=1) each vblank's cycle and the cycles the dispatcher idled since the one before
         // (every thread waiting: Dispatcher::idleUntilEvent), to set beside PCSX2's (its BENCH_CYCLE_LOG)
         static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
