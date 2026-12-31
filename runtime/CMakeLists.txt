@@ -81,7 +81,8 @@ target_link_libraries(bozo_libs PUBLIC bozo_runtime_core bozo_audio)
 if(BOZO_BENCH)
 # (31/12) The bench's seam (bozo/bench_seam.h): the registry of the devices the bench's models answer for.
 add_library(bozo_bench_seam STATIC
-  bench_seam.cpp)
+  bench_seam.cpp
+  ee/watch_bench.cpp) # the bench's memory watches (ops_mem.h)
 target_compile_features(bozo_bench_seam PRIVATE cxx_std_20)
 target_link_libraries(bozo_bench_seam PUBLIC bozo_runtime_headers)
 target_link_libraries(bozo_libs PUBLIC bozo_bench_seam)
