@@ -426,8 +426,9 @@ def find_words_by_window(ram_dir, groups, vblanks, limit=None):
     - timer: a word or a halfword moved at every frame by time rather than by the game's logic: by the vblanks between
       two frames (the game's count of fields and its copies), or by the same step (under 0x1000) at every frame (a
       frame counter, a clock's copy, the fighters' counters); those less than 16 bytes apart joined into one range;
-    - loaded: a word held at 0 in every window but the last and held at a small value (1-0xff) through the last (a
-      fight's characters loaded)."""
+    - loaded: a word held at 0 in every window but the last and held through the last at small halfwords (1-0xff, or
+      0xffff: a fight's characters loaded).
+    - (timer, too) a word that alternates between two values at every frame (a field's parity)."""
     import numpy as np
     out = []
     loaded_masks, zero_masks = [], []
@@ -449,8 +450,13 @@ def find_words_by_window(ram_dir, groups, vblanks, limit=None):
         h = np.stack([x.view('<u2') for x in mats])
         dh = (h[1:].astype(np.int32) - h[:-1].astype(np.int32)) & 0xFFFF
         htm = (dh != 0).all(axis=0) & (dh == dh[0]).all(axis=0) & (dh[0] < 0x1000)
+        # (31/12, A996: the field parity 0x46e984, 0 and 0x01010000 frame after frame, never found) a word that goes back
+        # and forth between two values at every frame: a field's or a frame's parity, time's doing too
+        alt = np.zeros(m.shape[1], dtype=bool)
+        if len(mats) >= 4:
+            alt = (m[0] != m[1]) & (m[0::2] == m[0]).all(axis=0) & (m[1::2] == m[1]).all(axis=0)
         spans = []
-        for a in sorted({int(i) * 4 for i in np.nonzero(tm | vb)[0]} | {int(i) * 2 for i in np.nonzero(htm)[0]}):
+        for a in sorted({int(i) * 4 for i in np.nonzero(tm | vb | alt)[0]} | {int(i) * 2 for i in np.nonzero(htm)[0]}):
             if spans and a - spans[-1][1] < 16:
                 spans[-1][1] = max(spans[-1][1], a + 4)
             else:
@@ -461,7 +467,11 @@ def find_words_by_window(ram_dir, groups, vblanks, limit=None):
         zero_masks.append((m == 0).all(axis=0))
     if loaded_masks and len(loaded_masks) >= 2:
         last_held, last_vals = loaded_masks[-1]
-        ok = last_held & (last_vals >= 1) & (last_vals <= 0xff)
+        # (31/12, A996: the characters' loaded flags 0x4d7828, two halfwords, 0x0000ffff once loaded) a small value in
+        # either halfword: a flag, a count or a halfword's -1
+        lo, hi = last_vals & 0xFFFF, last_vals >> 16
+        small = lambda h: (h >= 1) & ((h <= 0xff) | (h == 0xFFFF))
+        ok = last_held & (last_vals != 0) & (small(lo) | (lo == 0)) & (small(hi) | (hi == 0))
         for z in zero_masks[:-1]:
             ok &= z
         for i in np.nonzero(ok)[0][:limit]:
