@@ -1,16 +1,6 @@
 // The free host. See bozo/host/free_host.h.
 #include "bozo/host/free_host.h"
 #include "bozo/bench_seam.h"
-#if BOZO_BENCH
-#include "../bench_iop/engine_link.h"
-#else
-namespace bozo::bench_iop
-{
-    class EngineLink // the bench's IOP is not in this build (BOZO_BENCH off)
-    {
-    };
-}
-#endif
 
 #include "bozo/app/determinism.h"
 #include "bozo/app/frame_pacer.h"
@@ -589,79 +579,77 @@ namespace bozo::host
         d.boot(entry, 0x1FFFFF0u);
         d.kernel().useOwnedHandlerStacks();
         d.safePoint = [this] { atSafePoint(); };
-#if BOZO_BENCH
-        // PS2X_BENCH_IOP=<BIOS image> (the bench only): the game's SIF talks to an IOP booted from that BIOS
-        benchIop_ = bench_iop::EngineLink::fromEnvironment(
-            d, [this](uint32_t channel) { libs_.io.stat |= 1u << channel; },
-            [this] {
-                bench_iop::Disc disc;
-                std::string error;
-                if (!libs_.cd.disc.isOpen() && !libs_.cd.imagePath.empty())
-                    libs_.cd.disc.open(libs_.cd.imagePath, error);
-                if (!libs_.cd.disc.isOpen())
-                    return disc;
-                disc.sectors = libs_.cd.disc.sectors();
-                uint32_t layer1 = 0;
-                if (libs_.cd.disc.layer1Start(layer1))
-                {
-                    disc.dualType = 1;
-                    disc.layer1Start = layer1;
-                }
-                disc.read = [this](uint32_t lsn, uint8_t *out) { return libs_.cd.disc.read(lsn, 1, out); };
-                // where the BIOS left the drive: the sector after the boot ELF named by SYSTEM.CNF's BOOT2
-                uint32_t lbn = 0, bytes = 0;
-                if (libs_.cd.disc.findFile("SYSTEM.CNF", lbn, bytes) && bytes && bytes < 4096)
-                {
-                    std::vector<uint8_t> cnf((bytes + 2047u) / 2048u * 2048u, 0);
-                    libs_.cd.disc.read(lbn, static_cast<uint32_t>(cnf.size() / 2048u), cnf.data());
-                    const std::string text(cnf.begin(), cnf.begin() + bytes);
-                    const size_t boot = text.find("BOOT2");
-                    const size_t colon = boot == std::string::npos ? boot : text.find(':', boot);
-                    if (colon != std::string::npos)
-                    {
-                        size_t end = text.find_first_of("\r\n", colon);
-                        std::string path = text.substr(colon + 1, end == std::string::npos ? end : end - colon - 1);
-                        while (!path.empty() && (path.front() == '\\' || path.front() == '/' || path.front() == ' '))
-                            path.erase(path.begin());
-                        uint32_t elfLbn = 0, elfBytes = 0;
-                        if (libs_.cd.disc.findFile(path, elfLbn, elfBytes))
-                            disc.bootEnd = elfLbn + (elfBytes + 2047u) / 2048u;
-                        std::fprintf(stderr, "[bench-iop] boot ELF %s: sectors %u to %u (the drive starts after it)\n",
-                                     path.c_str(), elfLbn, disc.bootEnd);
-                    }
-                }
+        // PS2X_BENCH_IOP=<BIOS image> (the bench only, through its seam: bozo/bench_seam.h; nothing in a player's build):
+        // the game's SIF talks to an IOP booted from that BIOS
+        bench::IopHost iopHost;
+        iopHost.dmacStatus = [this](uint32_t channel) { libs_.io.stat |= 1u << channel; };
+        iopHost.disc = [this] {
+            bench::IopDisc disc;
+            std::string error;
+            if (!libs_.cd.disc.isOpen() && !libs_.cd.imagePath.empty())
+                libs_.cd.disc.open(libs_.cd.imagePath, error);
+            if (!libs_.cd.disc.isOpen())
                 return disc;
-            },
-            [this] {
-                // the pad in port 1 from the bench's input (the pad script), at the game frames ended
-                bench_iop::EngineLink::PadSample p;
-                if (libs_.pad.input)
+            disc.sectors = libs_.cd.disc.sectors();
+            uint32_t layer1 = 0;
+            if (libs_.cd.disc.layer1Start(layer1))
+            {
+                disc.dualType = 1;
+                disc.layer1Start = layer1;
+            }
+            disc.read = [this](uint32_t lsn, uint8_t *out) { return libs_.cd.disc.read(lsn, 1, out); };
+            // where the BIOS left the drive: the sector after the boot ELF named by SYSTEM.CNF's BOOT2
+            uint32_t lbn = 0, bytes = 0;
+            if (libs_.cd.disc.findFile("SYSTEM.CNF", lbn, bytes) && bytes && bytes < 4096)
+            {
+                std::vector<uint8_t> cnf((bytes + 2047u) / 2048u * 2048u, 0);
+                libs_.cd.disc.read(lbn, static_cast<uint32_t>(cnf.size() / 2048u), cnf.data());
+                const std::string text(cnf.begin(), cnf.begin() + bytes);
+                const size_t boot = text.find("BOOT2");
+                const size_t colon = boot == std::string::npos ? boot : text.find(':', boot);
+                if (colon != std::string::npos)
                 {
-                    libs::PadInputState st;
-                    libs_.pad.input->read(libs_.pad.scriptKey(libs_.framesEnded), 0, st);
-                    p.buttons = st.buttons;
-                    p.rx = st.rx;
-                    p.ry = st.ry;
-                    p.lx = st.lx;
-                    p.ly = st.ly;
-                    p.pressure = st.pressure;
+                    size_t end = text.find_first_of("\r\n", colon);
+                    std::string path = text.substr(colon + 1, end == std::string::npos ? end : end - colon - 1);
+                    while (!path.empty() && (path.front() == '\\' || path.front() == '/' || path.front() == ' '))
+                        path.erase(path.begin());
+                    uint32_t elfLbn = 0, elfBytes = 0;
+                    if (libs_.cd.disc.findFile(path, elfLbn, elfBytes))
+                        disc.bootEnd = elfLbn + (elfBytes + 2047u) / 2048u;
+                    std::fprintf(stderr, "[bench-iop] boot ELF %s: sectors %u to %u (the drive starts after it)\n",
+                                 path.c_str(), elfLbn, disc.bootEnd);
                 }
-                return p;
-            });
-        if (benchIop_)
+            }
+            return disc;
+        };
+        iopHost.pad = [this] {
+            // the pad in port 1 from the bench's input (the pad script), at the game frames ended
+            bench::IopPad p;
+            if (libs_.pad.input)
+            {
+                libs::PadInputState st;
+                libs_.pad.input->read(libs_.pad.scriptKey(libs_.framesEnded), 0, st);
+                p.buttons = st.buttons;
+                p.rx = st.rx;
+                p.ry = st.ry;
+                p.lx = st.lx;
+                p.ly = st.ly;
+                p.pressure = st.pressure;
+            }
+            return p;
+        };
+        if (std::optional<bench::IopAttached> iop = bench::attachIop(d, std::move(iopHost)))
         {
-            d.benchSyscallHandles = [this](int32_t n) { return benchIop_->handles(n); };
-            d.benchSyscall = [this](int32_t n, R5900Context *ctx) { benchIop_->syscall(n, ctx); };
             // the console's standard from its BIOS: libgraph's default mode (sceGsResetGraph mode 0), PAL on a PAL
             // console (29/12, A826: SC3 PAL asks mode 0; the port took NTSC's 59.94 Hz fields, PCSX2 PAL's 50)
-            libs_.palConsole = benchIop_->palConsole();
+            libs_.palConsole = iop->palConsole;
             // (30/12, A864: the language PCSX2's console has, read from its NVM; the port's own 1 made the game read its
             // texts at another place on the disc) the OSD settings from the same NVM, as PCSX2 gives them
-            d.osdConfig = benchIop_->osdConfigFromNvm();
+            d.osdConfig = iop->osdConfig;
             std::fprintf(stderr, "[bench] the OSD settings from the console's NVM: 0x%08x (language %u, screen %u)\n",
                          d.osdConfig, (d.osdConfig >> 16) & 0x1Fu, (d.osdConfig >> 1) & 3u);
             // its whole state in the save states (the bench's port states start a tracing near its difference)
-            sections_.add(benchIop_->stateSection());
+            sections_.add(std::move(iop->section));
             // (30/12, bench: PS2X_BOOT_CLOCK=<cycles>; A919-A922) the console's clocks as they stand when the game
             // starts: its BIOS ran before it (T3 counting lines, COP0 Count), the port's EE starts at the game. The
             // cycles before the game, measured on PCSX2 by the bench (boot_clock.txt), added to what the game reads of
@@ -674,7 +662,6 @@ namespace bozo::host
                              static_cast<unsigned long long>(d.kernel().hblank()));
             }
         }
-#endif
         if (!opt_.out.empty())
         {
             reference::Header h;

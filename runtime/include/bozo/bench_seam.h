@@ -10,8 +10,18 @@
 // clock and set on the kernel's: each came 406 M cycles late, the intro film stalled.)
 #pragma once
 
+#include "bozo/state.h"
+
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
+
+struct R5900Context;
+namespace bozo::ee
+{
+    class Dispatcher;
+}
 
 namespace bozo::bench
 {
@@ -39,7 +49,37 @@ namespace bozo::bench
         virtual bool needsLink() const { return true; }            // answers only once the host link is given
     };
 
+    // (31/12) the bench's IOP (PS2X_BENCH_IOP=<BIOS image>): what the engine gives it, what it gives back
+    struct IopDisc
+    {
+        std::function<bool(uint32_t lsn, uint8_t *out)> read; // a 2048-byte sector (false: none there)
+        uint32_t sectors = 0;
+        int dualType = 0;         // 0: one layer, 1: parallel tracks, 2: opposite tracks
+        uint32_t layer1Start = 0;
+        uint32_t bootEnd = 0;     // the sector after the boot ELF (SYSTEM.CNF's BOOT2), where the BIOS left the drive
+    };
+    struct IopPad // the pad in port 1 at a vblank, from the bench's input
+    {
+        uint16_t buttons = 0;
+        uint8_t rx = 0x7f, ry = 0x7f, lx = 0x7f, ly = 0x7f;
+        std::array<uint8_t, 12> pressure{};
+    };
+    struct IopHost
+    {
+        std::function<void(uint32_t channel)> dmacStatus; // D_STAT's bit set for a SIF channel
+        std::function<IopDisc()> disc;
+        std::function<IopPad()> pad;
+    };
+    struct IopAttached
+    {
+        bool palConsole = false;   // the console's video standard from its BIOS
+        uint32_t osdConfig = 0;    // the OSD settings from its NVM
+        state::Section section;    // the IOP in the host's save states
+    };
+
 #if BOZO_BENCH
+    // The bench's IOP booted (PS2X_BENCH_IOP names a BIOS image): the dispatcher's SIF system calls given to it
+    std::optional<IopAttached> attachIop(ee::Dispatcher &d, IopHost host);
     // A device the bench asked for (its PS2X_BENCH_* variable) exists: the engine gives it a host link (once)
     bool wanted();
     void attach(HostLink link);
@@ -55,6 +95,7 @@ namespace bozo::bench
     void countInterrupt(bool dmac, uint32_t cause);
     void fieldStart(uint64_t vblank);
 #else
+    inline std::optional<IopAttached> attachIop(ee::Dispatcher &, IopHost) { return std::nullopt; }
     inline void countKernelCall(uint32_t) {}
     inline void countInterrupt(bool, uint32_t) {}
     inline void fieldStart(uint64_t) {}

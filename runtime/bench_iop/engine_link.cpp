@@ -621,3 +621,49 @@ namespace bozo::bench_iop
         return true;
     }
 }
+
+namespace bozo::bench
+{
+    // (31/12, the bench's seam) the bench's IOP behind the seam: made from the environment, kept here for the run
+    std::optional<IopAttached> attachIop(ee::Dispatcher &d, IopHost host)
+    {
+        static std::unique_ptr<bench_iop::EngineLink> link;
+        auto discFn = [h = host.disc]() {
+            bench_iop::Disc disc;
+            if (!h)
+                return disc;
+            const IopDisc i = h();
+            disc.read = i.read;
+            disc.sectors = i.sectors;
+            disc.dualType = i.dualType;
+            disc.layer1Start = i.layer1Start;
+            disc.bootEnd = i.bootEnd;
+            return disc;
+        };
+        auto padFn = [h = host.pad]() {
+            bench_iop::EngineLink::PadSample p;
+            if (h)
+            {
+                const IopPad i = h();
+                p.buttons = i.buttons;
+                p.rx = i.rx;
+                p.ry = i.ry;
+                p.lx = i.lx;
+                p.ly = i.ly;
+                p.pressure = i.pressure;
+            }
+            return p;
+        };
+        link = bench_iop::EngineLink::fromEnvironment(d, host.dmacStatus, discFn, padFn);
+        if (!link)
+            return std::nullopt;
+        bench_iop::EngineLink *l = link.get();
+        d.benchSyscallHandles = [l](int32_t n) { return l->handles(n); };
+        d.benchSyscall = [l](int32_t n, R5900Context *ctx) { l->syscall(n, ctx); };
+        IopAttached a;
+        a.palConsole = l->palConsole();
+        a.osdConfig = l->osdConfigFromNvm();
+        a.section = l->stateSection();
+        return a;
+    }
+}
