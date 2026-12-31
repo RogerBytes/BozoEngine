@@ -1417,9 +1417,16 @@ def iop_timing_env(args, game, lines):
     # (31/12, the EE time brick: PCR0 7,821 cycles more in the port between the seed's counters' set and stop, the
     # port's native kernel charging nothing for a call) each kernel call's time in the console's kernel, measured on
     # the newest reference (PCSX2's BENCH_KERNEL_TIMES lines), again at each run (rule 1)
-    kernel_ = measure_kernel_times(refs_[0]) if refs_ else None
-    if kernel_:
-        values['PS2X_KERNEL_CYCLES'] = ','.join(f'{k}:{v}' for k, v in sorted(kernel_.items()))
+    kernel_path_ = os.path.join(os.path.dirname(refs_[0]), 'kernel_times.txt') if refs_ else ''
+    if os.path.isfile(kernel_path_):
+        for line in open(kernel_path_, encoding='utf-8'):
+            k, _, v = line.strip().partition('=')
+            if k == 'PS2X_KERNEL_CYCLES' and re.fullmatch(r'\d+:\d+(,\d+:\d+)*', v):
+                values[k] = v
+    elif refs_:
+        kernel_ = measure_kernel_times(refs_[0])
+        if kernel_:
+            values['PS2X_KERNEL_CYCLES'] = ','.join(f'{k}:{v}' for k, v in sorted(kernel_.items()))
     refs = sorted(glob.glob(os.path.join(game['runs'], 'reference', '*', '*', 'pcsx2_events.txt')),
                   key=os.path.getmtime, reverse=True)
     table = measure_module_start(refs[0], int(values.get('PS2X_CD_MODULE_PIECE', 0) or 0),
@@ -1459,7 +1466,7 @@ def measure_kernel_times(events_path, limit=4000000):
     seen = False
     with open(events_path, errors='replace') as fh:
         for i, line in enumerate(fh):
-            if i > limit:
+            if limit is not None and i > limit:
                 break
             if ' ksys ' in line:
                 m = re.match(r'frame \d+ ksys 0x([0-9a-f]+) ra 0x[0-9a-f]+ ee (\d+)', line)
@@ -7375,6 +7382,16 @@ def reduce_events(ev_path, lines):
         return
     keep = re.compile(r'frame \d+ (vsync |cdread|cdseek |adma |intc |syscall 0x1[0-9a-b] |padcmd |keyo)')
     before = os.path.getsize(ev_path)
+    # (31/12, A948: the kernel's lines dropped here before measured) the kernel calls' times measured on the whole
+    # log first, kept beside it (kernel_times.txt, read by iop_timing_env)
+    try:
+        kernel_ = measure_kernel_times(ev_path, limit=None)
+        if kernel_:
+            with open(os.path.join(os.path.dirname(ev_path), 'kernel_times.txt'), 'w', encoding='utf-8') as fh:
+                fh.write('# measured by replay.py (measure_kernel_times) on this reference\'s whole event log\n')
+                fh.write('PS2X_KERNEL_CYCLES=' + ','.join(f'{k}:{v}' for k, v in sorted(kernel_.items())) + '\n')
+    except OSError as e:
+        lines.append(f'the kernel calls\' times not measured ({e})')
     try:
         with open(ev_path, errors='replace') as src, open(ev_path + '.part', 'w', encoding='utf-8') as dst:
             for l in src:
@@ -7404,7 +7421,7 @@ def pcsx2_reference(args, game, lines, window=None):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2 kernel'  # (29/12) watched words, PCSX2's states and pictures
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2 kernel2'  # (29/12) watched words, PCSX2's states and pictures
     # (30/12, A840) the game's other watched words ([anchors] extra: a film player's state...) in the reference too
     extra_words = [int(w) for w in game['anchors'].get('extra', [])]
     if extra_words:
