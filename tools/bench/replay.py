@@ -6431,6 +6431,7 @@ def compare_seeds(game, out, port_log):
                     po_vs_.append(int(m.group(2)))
             pc_before = max((c for c in pc_vs_.values() if c <= cyc), default=None) if cyc is not None else None
             po_before = max((c for c in po_vs_ if c <= seed_cycle), default=None) if seed_cycle is not None else None
+            clock_refused = False
             if pc_before is not None and po_before is not None:
                 new_['PS2X_BOOT_CLOCK'] = pc_before - po_before
                 # (31/12, A932: a run whose game went another way wrote a boot clock 68.8 M cycles off) a change of more
@@ -6439,8 +6440,11 @@ def compare_seeds(game, out, port_log):
                     out_extra.append(f'  SEED boot clock: not kept ({new_["PS2X_BOOT_CLOCK"]} against {old_["PS2X_BOOT_CLOCK"]}: '
                                      f'more than a field apart, the vsyncs paired are not the same)')
                     new_ = dict(old_)
+                    clock_refused = True
             # timer 3 there: the lines before the BIOS started it, so that the port's count is PCSX2's
-            if new_.get('PS2X_BOOT_CLOCK') == old_.get('PS2X_BOOT_CLOCK') or 'PS2X_BOOT_CLOCK' not in old_:  # (with PS2X_HSYNC_PCSX2)
+            # (31/12, A940: the boot clock refused, its T3 lines were still written, 6432 -> 10233) a run whose boot clock is
+            # refused measures nothing
+            if not clock_refused and (new_.get('PS2X_BOOT_CLOCK') == old_.get('PS2X_BOOT_CLOCK') or 'PS2X_BOOT_CLOCK' not in old_):
                 new_['PS2X_BOOT_T3_LINES'] = max(0, old_.get('PS2X_BOOT_T3_LINES', 0) + ((port_t3 - pc_t3 + 0x8000) & 0xFFFF) - 0x8000)
             if new_ != old_:
                 with open(boot_path, 'w') as fh:

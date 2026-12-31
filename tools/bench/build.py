@@ -50,6 +50,58 @@ def ssh(host, command, timeout=60, log=None):
         return process.wait(), ''
 
 
+def compare_gen(host, msys2, system, vm_dir):
+    """(31/12, A934: compared by hand one file at a time) the VM's generated sources and compile flags against the
+    Docker build's (<bench>/cross/build/game): hashes with line ends removed, the files apart named."""
+    import hashlib
+    import re as _re
+    if not _re.fullmatch(r'[A-Za-z0-9._/-]+', vm_dir):
+        raise SystemExit('--compare-gen: letters, digits, . _ / - only')
+    local = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cross', 'build', 'game')
+    script = (f"cd {vm_dir}/sc3_gen && for f in $(find . -type f | sort); do printf '%s ' $f; tr -d '\\r' < $f | sha256sum; done; "
+              f"echo CACHE; grep -E '^CMAKE_(C|CXX)_(COMPILER|FLAGS)[A-Z_]*:|^CMAKE_BUILD_TYPE:' {vm_dir}/CMakeCache.txt; "
+              f"echo VERSION; g++ --version | head -1")
+    code, out = ssh(host, f'set MSYSTEM={system}&& set CHERE_INVOKING=1&& "{msys2}\\usr\\bin\\bash.exe" -lc "{script}"', timeout=600)
+    part, vm, vm_cache = 'files', {}, []
+    for line in out.splitlines():
+        line = line.strip()
+        if line in ('CACHE', 'VERSION'):
+            part = line
+            continue
+        if part == 'files':
+            m = _re.match(r'(\S+) ([0-9a-f]{64})', line)
+            if m:
+                vm[os.path.normpath(m.group(1))] = m.group(2)
+        elif line:
+            vm_cache.append(line)
+    gen = os.path.join(local, 'sc3_gen')
+    mine = {}
+    for root, _dirs, files in os.walk(gen):
+        for f in files:
+            path = os.path.join(root, f)
+            with open(path, 'rb') as fh:
+                mine[os.path.normpath(os.path.relpath(path, gen))] = hashlib.sha256(fh.read().replace(b'\r', b'')).hexdigest()
+    same = sorted(k for k in vm if mine.get(k) == vm[k])
+    apart = sorted(k for k in vm if k in mine and mine[k] != vm[k])
+    print(f'generated sources: {len(vm)} in the VM, {len(mine)} in Docker; {len(same)} the same, {len(apart)} apart'
+          + (f': {", ".join(apart[:40])}' if apart else ''), flush=True)
+    for k in sorted(set(vm) - set(mine))[:20]:
+        print(f'  only in the VM: {k}', flush=True)
+    for k in sorted(set(mine) - set(vm))[:20]:
+        print(f'  only in Docker: {k}', flush=True)
+    print('the VM\'s cache:', flush=True)
+    for line in vm_cache:
+        print(f'  {line}', flush=True)
+    cache = os.path.join(local, 'CMakeCache.txt')
+    if os.path.isfile(cache):
+        print("Docker's cache:", flush=True)
+        for line in open(cache, errors='replace'):
+            if _re.match(r'CMAKE_(C|CXX)_(COMPILER|FLAGS)[A-Z_]*:|CMAKE_BUILD_TYPE:', line):
+                print(f'  {line.strip()}', flush=True)
+    if code != 0:
+        print(f'(the VM\'s command ended with {code}: {out.strip().splitlines()[-1] if out.strip() else ""})', flush=True)
+
+
 def msys_system(host, msys2):
     """The MSYS2 environment the toolchain is in (UCRT64, else MINGW64)."""
     for system, folder in (('UCRT64', 'ucrt64'), ('MINGW64', 'mingw64')):
@@ -188,6 +240,9 @@ def main():
     parser.add_argument('--quiet', action='store_true', help='a build line now and then, not all of them')
     parser.add_argument('--get', metavar='PATH', help="a file of the VM (path in MSYS2's form, /c/...) copied to "
                                                     'runs/<game>/<date>-get/, nothing built (to read the VM\'s sources)')
+    parser.add_argument('--compare-gen', metavar='DIR', help="(31/12, rule 5) the VM's build folder (MSYS2's form, /c/...) "
+                        "compared with the Docker build's: every generated source (sc3_gen, line ends aside) and the "
+                        'compile flags of both caches, nothing built')
     parser.add_argument('--docker', action='store_true', help='(31/12) the Docker build even when [build] docker is not set')
     parser.add_argument('--vm', action='store_true', help='(31/12) the VM\'s build even when [build] docker is set')
     parser.add_argument('--host-check', action='store_true',
@@ -233,6 +288,9 @@ def main():
     system = msys_system(host, msys2)
     print(f'VM: {out.strip().splitlines()[-1] if out.strip() else host}, MSYS2 {system}', flush=True)
     if args.check:
+        return
+    if args.compare_gen:
+        compare_gen(host, msys2, system, args.compare_gen)
         return
     if args.get:
         stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
