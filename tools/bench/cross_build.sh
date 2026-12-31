@@ -48,10 +48,32 @@ if [ ! -f /cross/ffmpeg/lib/libavcodec.a ]; then
         { tail -30 /cross/work/ffmpeg-*.log; exit 1; }
 fi
 
+# ---- the same FFmpeg for this machine (A932: the externals writer built without FFmpeg leaves libmpeg's functions out
+# of the externals, the generated code then calls the game's own sceMpeg* where the VM's build calls the engine's: the
+# boot's first vsync 2 cycles later, a disc read 4.2 M IOP cycles later)
+if [ ! -f /cross/ffmpeg-host/lib/libavcodec.a ]; then
+    echo "FFmpeg $FF_VERSION for this machine: built once ($JOBS jobs)"
+    rm -rf /cross/work/ffmpeg-host-$FF_VERSION && mkdir -p /cross/work/ffmpeg-host-$FF_VERSION
+    tar -xf /cross/work/ffmpeg-$FF_VERSION.tar.xz -C /cross/work/ffmpeg-host-$FF_VERSION --strip-components=1
+    (cd /cross/work/ffmpeg-host-$FF_VERSION &&
+        ./configure --prefix=/cross/ffmpeg-host --cc=gcc --cxx=g++ --pkg-config=false \
+            --enable-static --disable-shared --disable-programs --disable-doc --disable-debug \
+            --disable-everything --disable-autodetect --disable-network --disable-avdevice --disable-avfilter \
+            --enable-avcodec --enable-avutil --enable-avformat --enable-swresample --enable-swscale \
+            --enable-decoder=mpeg1video --enable-decoder=mpeg2video --enable-decoder=adpcm_adx \
+            --enable-parser=mpegvideo --enable-parser=adx --enable-parser=ac3 \
+            --enable-demuxer=mpegps --enable-demuxer=mpegvideo --enable-demuxer=adx --enable-demuxer=ac3 \
+            --enable-decoder=h264 --enable-parser=h264 --enable-demuxer=mov \
+            --enable-pthreads --disable-x86asm > /cross/work/ffmpeg-host-configure.log 2>&1 &&
+        make -j"$JOBS" > /cross/work/ffmpeg-host-make.log 2>&1 && make install > /cross/work/ffmpeg-host-install.log 2>&1) ||
+        { tail -30 /cross/work/ffmpeg-host-*.log; exit 1; }
+fi
+
 # ---- the recompiler and the externals writer, for this machine (the cross build's SC3_HOST_TOOLS)
 echo "tools: bozo-recomp, bozo-externals ($JOBS jobs)"
 cmake -S "$ENGINE" -B /cross/build/tools -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOZO_BUILD_TOOLS=OFF -DBUILD_TESTING=OFF \
-    -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ > /cross/build/tools-configure.log 2>&1
+    -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DBOZO_FFMPEG_ROOT=/cross/ffmpeg-host > /cross/build/tools-configure.log 2>&1
+grep -q "FFmpeg found" /cross/build/tools-configure.log || { echo "the tools' FFmpeg not found"; tail -20 /cross/build/tools-configure.log; exit 1; }
 cmake --build /cross/build/tools --target bozo-recomp bozo-externals -j"$JOBS" > /cross/build/tools-build.log 2>&1
 mkdir -p /cross/build/host-tools
 cp -p /cross/build/tools/recompiler/bozo-recomp /cross/build/tools/tools/externals/bozo-externals /cross/build/host-tools/
