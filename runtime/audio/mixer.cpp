@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include "bozo/bench_env.h"
 
 namespace bozo::audio
 {
@@ -273,7 +274,7 @@ namespace bozo::audio
             Voice &voice = g.voices[index];
             // PS2X_EVENT_LOG=1 (the bench, 20/12, E13): each voice started (core, voice, its sound's start, its
             // pitch), set beside PCSX2's SPU2 (its fork's event log)
-            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            static const bool eventLog = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && *v == '1'; }();
             if (eventLog)
                 std::fprintf(stderr, "[bench] event keyon core %d voice %d start 0x%x pitch 0x%x frame %llu\n", group, index,
                              voice.start, voice.pitch, static_cast<unsigned long long>(bozo::g_benchFrame));

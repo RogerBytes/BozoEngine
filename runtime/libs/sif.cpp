@@ -14,6 +14,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "bozo/bench_env.h"
 
 namespace bozo::libs
 {
@@ -147,7 +148,7 @@ namespace bozo::libs
             const uint32_t ssize = g.arg(4), recv = g.arg(5), rsize = g.arg(6);
             // PS2X_EVENT_LOG=1 (the bench, 20/12, A1e): each request to the IOP logged with its frame, set beside the
             // RPC calls PCSX2's SIF1 carried (its fork's event log)
-            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+            static const bool eventLog = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
             if (eventLog)
             {
                 const auto b = l.sif.bound.find(client);
@@ -174,7 +175,7 @@ namespace bozo::libs
                     // its boot) answers 46,700 IOP cycles after the call (its key-offs, its waits), the port's compiled
                     // module at once: a waiting call (mode without SIF_RPC_M_NOWAIT) blocks its thread for the IOP
                     // cycles the compiled handler took by its own clock
-                    static const bool timed = [] { const char *e = std::getenv("PS2X_IOP_RPC_TIMED"); return e && *e == '1'; }();
+                    static const bool timed = [] { const char *e = bench::env("PS2X_IOP_RPC_TIMED"); return e && *e == '1'; }();
                     if (eventLog)
                         std::fprintf(stderr, "[bench] event rpcserved sid 0x%x fno %u iop %llu mode %u\n", binding->second, fno,
                                      static_cast<unsigned long long>(l.sif.lastServeIop), mode);

@@ -41,6 +41,7 @@
 #include <sched.h>
 #include <ucontext.h>
 #include <unistd.h>
+#include "bozo/bench_env.h"
 #define BOZO_PROFILER_LINUX 1
 #endif
 
@@ -673,7 +674,7 @@ namespace bozo::app::profiler
         // picture (a film held the game's frames still: no frame-keyed range there)
         static Range bySeconds = [] {
             Range r;
-            const char *e = std::getenv("PS2X_PROFILE_SECONDS");
+            const char *e = bench::env("PS2X_PROFILE_SECONDS");
             if (!e || !*e)
                 return r;
             char *end = nullptr;

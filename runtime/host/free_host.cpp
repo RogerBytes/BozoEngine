@@ -26,6 +26,7 @@
 #include <set>
 #include <thread>
 #include <utility>
+#include "bozo/bench_env.h"
 
 
 
@@ -210,7 +211,7 @@ namespace bozo::host
         {
             static const uint32_t mask = [] {
                 uint32_t m = 0;
-                if (const char *e = std::getenv("PS2X_NO_NATIVE"))
+                if (const char *e = bench::env("PS2X_NO_NATIVE"))
                     if (!libs::parseLibraries(e, m))
                         m = 0;
                 return m;
@@ -226,7 +227,7 @@ namespace bozo::host
         // (loads at the PC's pace, native libraries): nothing here runs. A new rule is added to this list when made.
         void applyPcsx2Like()
         {
-            const char *on = std::getenv("PS2X_PCSX2_LIKE");
+            const char *on = bench::env("PS2X_PCSX2_LIKE");
             if (!on || *on != '1')
                 return;
             static const char *const kRules[] = {
@@ -316,7 +317,7 @@ namespace bozo::host
         // does on the console: SC3 calls it 3 times at its start, PCSX2's game waited ~2.5 fields there (1.8 M IOP
         // cycles before its bind to 0x80000001); answered at once (and the frames no longer filled to a field) the
         // port ran 2.4 fields ahead, its DI section over vsync 158's vblank
-        if (const char *e = std::getenv("PS2X_SYNCV_WAIT"); e && *e == '1')
+        if (const char *e = bench::env("PS2X_SYNCV_WAIT"); e && *e == '1')
             libs_.syncVWaitsForVblank = true;
         libs_.mc.hostDirectory = opt_.cardDir;
         for (int player = 0; player < 4; ++player)
@@ -336,7 +337,7 @@ namespace bozo::host
         // (29/12, bench: PS2X_WATCH_AT_VBLANK=1 with PS2X_WATCH) the watched words at each vblank's start, before its
         // handlers ("[bench] vblank N frame F watch 0xA=0xV ..."): the port's fields beside PCSX2's vsyncs, a port frame
         // of a load spanning several (A755: the game's counter 2 -> 12 in the port's frame 3)
-        if (const char *e = std::getenv("PS2X_WATCH_AT_VBLANK"); e && *e == '1')
+        if (const char *e = bench::env("PS2X_WATCH_AT_VBLANK"); e && *e == '1')
         {
             static FreeHost *self = nullptr;
             self = this;
@@ -352,7 +353,7 @@ namespace bozo::host
                 const uint64_t vblank = self && self->d_ ? self->d_->kernel().vblankCount() : 0;
                 static const std::vector<uint32_t> at = [] {
                     std::vector<uint32_t> v;
-                    if (const char *w = std::getenv("PS2X_WATCH"))
+                    if (const char *w = bench::env("PS2X_WATCH"))
                         for (const char *p = w; *p;)
                         {
                             char *end = nullptr;
@@ -387,7 +388,7 @@ namespace bozo::host
                             uint64_t at = 0;
                             bool on = false;
                         } r;
-                        if (const char *e = std::getenv("PS2X_POKE"); e && *e)
+                        if (const char *e = bench::env("PS2X_POKE"); e && *e)
                         {
                             char *end = nullptr;
                             r.addr = static_cast<uint32_t>(std::strtoul(e, &end, 16)) & 0x1FFFFFCu;
@@ -410,11 +411,11 @@ namespace bozo::host
                 // state asked every N vblanks, as <dir>/frame_F_v_V.bin (taken at the next safe point)
                 {
                     static const uint64_t everyV = [] {
-                        const char *e = std::getenv("PS2X_SAVE_STATE_EVERY_VBLANKS");
+                        const char *e = bench::env("PS2X_SAVE_STATE_EVERY_VBLANKS");
                         return e && *e ? std::strtoull(e, nullptr, 10) : 0ull;
                     }();
                     static const std::string stateDir = [] {
-                        const char *e = std::getenv("PS2X_SAVE_STATE_DIR");
+                        const char *e = bench::env("PS2X_SAVE_STATE_DIR");
                         return std::string(e ? e : "");
                     }();
                     if (everyV && !stateDir.empty() && vblank && vblank % everyV == 0)
@@ -430,7 +431,7 @@ namespace bozo::host
                 // of the console's time moves meanwhile.
                 static const auto asked = [] {
                     std::pair<uint32_t, std::set<uint32_t>> r{0, {}};
-                    const char *e = std::getenv("PS2X_CAPTURE_AT_WORD");
+                    const char *e = bench::env("PS2X_CAPTURE_AT_WORD");
                     if (!e || !*e)
                         return r;
                     char *end = nullptr;
@@ -472,7 +473,7 @@ namespace bozo::host
                 std::fflush(stderr);
             };
         }
-        if (const char *clock = std::getenv("PS2X_PAD_CLOCK"); clock && *clock)
+        if (const char *clock = bench::env("PS2X_PAD_CLOCK"); clock && *clock)
         {
             libs_.pad.clockOn = true;
             libs_.pad.clockAddress = static_cast<uint32_t>(std::strtoul(clock, nullptr, 16)) & 0x1FFFFFCu;
@@ -525,7 +526,7 @@ namespace bozo::host
             // own code: libkernel's _InitSys (crt0) calls InitThread, which makes and starts the library's topThread
             // (thread 2 on the PS2: PCSX2's syscall 0x20 from 0x43d2b8) and sets the main thread's priority to 1;
             // answered natively, the game's own threads were numbered from 2, not 3 (0x558538, 0x55fdd4)
-            static const std::string gameKernel = [] { const char *e = std::getenv("PS2X_GAME_KERNEL"); return std::string(e ? e : ""); }();
+            static const std::string gameKernel = [] { const char *e = bench::env("PS2X_GAME_KERNEL"); return std::string(e ? e : ""); }();
             auto bare = [](std::string n) { // the names as kernelCallByName reads them ("ps2__InitSys" = "InitSys")
                 if (n.rfind("ps2_", 0) == 0)
                     n.erase(0, 4);
@@ -547,7 +548,7 @@ namespace bozo::host
             }
             if (const ee::KernelCall k = ee::kernelCallByName(name); k != ee::KernelCall::None)
             {
-                if (std::getenv("PS2X_EVENT_LOG"))
+                if (bench::env("PS2X_EVENT_LOG"))
                     std::fprintf(stderr, "[bench] kernel call %s at 0x%x answered natively\n", name.c_str(), a);
                 d.bindKernelCall(a, k);
                 if (name.find("FlushCache") != std::string::npos)
@@ -569,7 +570,7 @@ namespace bozo::host
                 }
                 d.bindLibrary(a);
                 nativeAt_[a] = f;
-                if (std::getenv("PS2X_NO_NATIVE"))
+                if (bench::env("PS2X_NO_NATIVE"))
                     std::fprintf(stderr, "[bench] %s answered natively (library %s) at %#x\n", name.c_str(),
                                  libs::libraryName(f->library), a);
             }
@@ -654,7 +655,7 @@ namespace bozo::host
             // starts: its BIOS ran before it (T3 counting lines, COP0 Count), the port's EE starts at the game. The
             // cycles before the game, measured on PCSX2 by the bench (boot_clock.txt), added to what the game reads of
             // the clocks (the same offset PS2X_CLOCK_DRIFT moves)
-            if (const char *e = std::getenv("PS2X_BOOT_CLOCK"); e && *e)
+            if (const char *e = bench::env("PS2X_BOOT_CLOCK"); e && *e)
             {
                 const int64_t boot = std::strtoll(e, nullptr, 10);
                 d.addClockOffset(boot);
@@ -790,7 +791,7 @@ namespace bozo::host
         {
             // (29/12, the bench's steps, A786: PCSX2's ten padman requests between two of the game's steps, 2.7 M EE
             // cycles; none here, libpad native) each native libpad call but the per-frame reads, with its EE cycle
-            static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+            static const bool ev = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
             const std::string_view nm(f.name);
             if (ev && (static_cast<uint32_t>(f.library) & static_cast<uint32_t>(libs::kPad)) && nm != "scePadRead" &&
                 nm != "scePadGetState" && nm != "scePadGetReqState" && nm != "scePadGetFrameCount")
@@ -977,7 +978,7 @@ namespace bozo::host
         // (30/12, bench, A859) PS2X_STALL_FIELDS=<n>: the stall's length (0: never), for the game's own film player,
         // whose film (2 112 fields, the intro 14 600) ends no frame of the port's
         static const bool stallSet = [this] {
-            if (const char *e = std::getenv("PS2X_STALL_FIELDS"); e && *e)
+            if (const char *e = bench::env("PS2X_STALL_FIELDS"); e && *e)
                 opt_.stallFields = static_cast<uint32_t>(std::strtoul(e, nullptr, 10));
             return true;
         }();
@@ -1270,7 +1271,7 @@ namespace bozo::host
         const uint64_t frame = stats_.frames;
         {
             // (24/12, bench: PS2X_CYCLE_LOG) the EE cycles the frame took before its end (the period's hold aside)
-            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+            static const bool cycleLog = bench::env("PS2X_CYCLE_LOG") != nullptr;
             if (cycleLog && ctx && d_->currentDepth() == 0)
                 std::fprintf(stderr, "[bench] frame %llu cycles %llu\n", static_cast<unsigned long long>(frame + 1),
                              static_cast<unsigned long long>(d_->now(ctx) - lastFrameCycle_));
@@ -1280,7 +1281,7 @@ namespace bozo::host
         // 91 cycles filled to 4.92 M), taken at the leap's end, 2.8 M cycles late: the game's vblank handler once less
         // in vsync 148 (its counter 1, PCSX2's 2)
         static const bool noPad = [] {
-            const char *e = std::getenv("PS2X_NO_FRAME_PAD");
+            const char *e = bench::env("PS2X_NO_FRAME_PAD");
             return e && *e == '1';
         }();
         if (!noPad && ctx && d_->currentDepth() == 0 && opt_.framePeriodCycles && d_->now(ctx)-lastFrameCycle_ < opt_.framePeriodCycles)
@@ -1356,8 +1357,8 @@ namespace bozo::host
         // (29/12, the bench: a tracing starts near its difference) PS2X_SAVE_STATE_EVERY=N with PS2X_SAVE_STATE_DIR: the
         // state every N frames ended, as <dir>/frame_F.bin
         {
-            static const uint64_t every = [] { const char *e = std::getenv("PS2X_SAVE_STATE_EVERY"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
-            static const std::string dir = [] { const char *e = std::getenv("PS2X_SAVE_STATE_DIR"); return std::string(e ? e : ""); }();
+            static const uint64_t every = [] { const char *e = bench::env("PS2X_SAVE_STATE_EVERY"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+            static const std::string dir = [] { const char *e = bench::env("PS2X_SAVE_STATE_DIR"); return std::string(e ? e : ""); }();
             if (every && !dir.empty() && stats_.frames % every == 0)
                 requestSave(dir + "/frame_" + std::to_string(stats_.frames) + ".bin");
         }
@@ -1378,7 +1379,7 @@ namespace bozo::host
         // PS2X_VBLANK_LOG=1 (the bench, tools/bench): each frame's end with the vblanks the kernel counted by then (the
         // console's time, what the game's animations follow), read only: the bench lines the port's frames up on
         // PCSX2's by that time. Off by default.
-        static const bool vblankLog = [] { const char *v = std::getenv("PS2X_VBLANK_LOG"); return v && *v == '1'; }();
+        static const bool vblankLog = [] { const char *v = bench::env("PS2X_VBLANK_LOG"); return v && *v == '1'; }();
         if (vblankLog)
             std::fprintf(stderr, "[bench] frame %llu vblanks %llu\n", static_cast<unsigned long long>(stats_.frames),
                          static_cast<unsigned long long>(d_->kernel().vblankCount()));
@@ -1389,7 +1390,7 @@ namespace bozo::host
         // given as PCSX2 had it, a play recorded there replayed here). Nothing without them.
         static const std::vector<uint32_t> watchAt = [] {
             std::vector<uint32_t> at;
-            if (const char *e = std::getenv("PS2X_WATCH"))
+            if (const char *e = bench::env("PS2X_WATCH"))
                 for (const char *p = e; *p;)
                 {
                     char *end = nullptr;
@@ -1404,7 +1405,7 @@ namespace bozo::host
         struct Poke { uint64_t frame; uint32_t address, value; };
         static const std::vector<Poke> pokes = [] {
             std::vector<Poke> out;
-            if (const char *e = std::getenv("PS2X_POKE"))
+            if (const char *e = bench::env("PS2X_POKE"))
                 for (const char *p = e; *p;)
                 {
                     char *end = nullptr;
@@ -1439,7 +1440,7 @@ namespace bozo::host
             // line of hundreds of words at every frame slowed the port down to a few frames a second).
             static const std::vector<std::pair<uint64_t, uint64_t>> watchFrames = [] {
                 std::vector<std::pair<uint64_t, uint64_t>> out;
-                if (const char *e = std::getenv("PS2X_WATCH_FRAMES"))
+                if (const char *e = bench::env("PS2X_WATCH_FRAMES"))
                     for (const char *p = e; *p;)
                     {
                         char *end = nullptr;
@@ -1473,7 +1474,7 @@ namespace bozo::host
         // PS2X_RAND_STATE=1 (the bench, tools/bench): the native rand's state (libs::Rand, the port's answer to the
         // game's rand: kept here, not in the game's memory, whose copy stays at 1) at each frame's end, read only
         // ("[bench] frame N rand 0x<state>"): given to PCSX2 in the game's memory as the port has it. Nothing without it.
-        static const bool randStateLog = [] { const char *v = std::getenv("PS2X_RAND_STATE"); return v && *v == '1'; }();
+        static const bool randStateLog = [] { const char *v = bench::env("PS2X_RAND_STATE"); return v && *v == '1'; }();
         if (randStateLog)
             std::fprintf(stderr, "[bench] frame %llu rand 0x%016llx\n", static_cast<unsigned long long>(stats_.frames),
                          static_cast<unsigned long long>(libraries().rand.state));
@@ -1482,7 +1483,7 @@ namespace bozo::host
         struct RandPoke { uint64_t frame, state; };
         static const std::vector<RandPoke> randPokes = [] {
             std::vector<RandPoke> out;
-            if (const char *e = std::getenv("PS2X_RAND_POKE"))
+            if (const char *e = bench::env("PS2X_RAND_POKE"))
                 for (const char *p = e; *p;)
                 {
                     char *end = nullptr;
@@ -1514,7 +1515,7 @@ namespace bozo::host
         // (cycles signed: a negative drift, the clock read running behind; still growing, a frame being ~5.9 M cycles)
         static const std::pair<uint64_t, int64_t> clockDrift = [] {
             std::pair<uint64_t, int64_t> out{0, 0};
-            if (const char *e = std::getenv("PS2X_CLOCK_DRIFT"))
+            if (const char *e = bench::env("PS2X_CLOCK_DRIFT"))
             {
                 char *end = nullptr;
                 out.first = std::strtoull(e, &end, 10);
@@ -1530,7 +1531,7 @@ namespace bozo::host
         struct WatchRange { uint32_t address, bytes; };
         static const std::vector<WatchRange> watchRanges = [] {
             std::vector<WatchRange> out;
-            if (const char *e = std::getenv("PS2X_WATCH_RANGES"))
+            if (const char *e = bench::env("PS2X_WATCH_RANGES"))
                 for (const char *p = e; *p;)
                 {
                     char *end = nullptr;
@@ -1550,7 +1551,7 @@ namespace bozo::host
         {
             static const std::vector<std::pair<uint64_t, uint64_t>> rangeFrames = [] {
                 std::vector<std::pair<uint64_t, uint64_t>> out;
-                if (const char *e = std::getenv("PS2X_WATCH_FRAMES"))
+                if (const char *e = bench::env("PS2X_WATCH_FRAMES"))
                     for (const char *p = e; *p;)
                     {
                         char *end = nullptr;
@@ -1594,7 +1595,7 @@ namespace bozo::host
         // to PS2X_RAM_DUMP_DIR/ram_<frame>.bin (the current folder without it).
         static const std::vector<uint64_t> ramDumpAt = [] {
             std::vector<uint64_t> at;
-            if (const char *e = std::getenv("PS2X_RAM_DUMP"))
+            if (const char *e = bench::env("PS2X_RAM_DUMP"))
                 for (const char *p = e; *p;)
                 {
                     char *end = nullptr;
@@ -1612,7 +1613,7 @@ namespace bozo::host
         while (ramDumpNext < ramDumpAt.size() && stats_.frames >= ramDumpAt[ramDumpNext])
         {
             const uint64_t asked = ramDumpAt[ramDumpNext++];
-            const char *dir = std::getenv("PS2X_RAM_DUMP_DIR");
+            const char *dir = bench::env("PS2X_RAM_DUMP_DIR");
             const std::string name = std::format("{}ram_{}.bin", dir && *dir ? std::string(dir) + "/" : std::string(), asked);
             bool written = false;
             if (std::FILE *f = std::fopen(name.c_str(), "wb"))

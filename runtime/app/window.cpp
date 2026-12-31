@@ -41,6 +41,7 @@
 #include <sstream>
 #include <thread>
 #include <vector>
+#include "bozo/bench_env.h"
 
 namespace bozo::app
 {
@@ -266,7 +267,7 @@ namespace bozo::app
     {
         // PS2X_LOCKSTEP=1 (the bench, 15/12): lockstep without a host asking for it, so each --capture-frames picture is
         // named by its own frame (unpaced, a frame's picture published before it ended came out under the frame before).
-        const bool lockstep = options.lockstep || [] { const char *v = std::getenv("PS2X_LOCKSTEP"); return v && *v == '1'; }();
+        const bool lockstep = options.lockstep || [] { const char *v = bench::env("PS2X_LOCKSTEP"); return v && *v == '1'; }();
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
         {
             std::fprintf(stderr, "[window] SDL_Init: %s\n", SDL_GetError());
@@ -325,7 +326,7 @@ namespace bozo::app
         render::Renderer &renderer = render::Renderer::instance();
         // PS2X_LOCKSTEP_HOLD=1 (the bench, E16): in lockstep, the game's next frame waits for the window's present of the
         // one before (Renderer::setPresentHold): a capture of a frame is that frame's own picture, never the next one's.
-        const bool presentHold = lockstep && [] { const char *v = std::getenv("PS2X_LOCKSTEP_HOLD"); return v && *v == '1'; }();
+        const bool presentHold = lockstep && [] { const char *v = bench::env("PS2X_LOCKSTEP_HOLD"); return v && *v == '1'; }();
         renderer.setPresentHold(presentHold);
         if (videoSettings)
             video::applyAtStartup(window);
@@ -473,7 +474,7 @@ namespace bozo::app
         // PS2X_CAPTURE_PUBLISHES=<n,...>: the first picture presented once the renderer's publishes reach each n
         // (publish_<n>.png in the capture folder): a moment the game side counts (each vblank's line says its count)
         std::vector<uint64_t> capturePublishes;
-        if (const char *e = std::getenv("PS2X_CAPTURE_PUBLISHES"))
+        if (const char *e = bench::env("PS2X_CAPTURE_PUBLISHES"))
             for (const char *p = e; *p;)
             {
                 char *end = nullptr;
@@ -985,7 +986,7 @@ namespace bozo::app
             if (captureAsked)
             {
                 static const std::string askDir = [] {
-                    const char *e = std::getenv("PS2X_CAPTURE_AT_DIR");
+                    const char *e = bench::env("PS2X_CAPTURE_AT_DIR");
                     return std::string(e ? e : ".");
                 }();
                 ensureDir(askDir);
@@ -1303,7 +1304,7 @@ namespace bozo::app
             // (31/12, bench: PS2X_QUIT_AFTER_VBLANKS, A969-A972: a pass waiting for a frame the game never ends during a
             // film, stopped only by its timeout) closed once this many vblanks have begun, frames or not
             static const uint64_t quitAfterVblanks = [] {
-                const char *e = std::getenv("PS2X_QUIT_AFTER_VBLANKS");
+                const char *e = bench::env("PS2X_QUIT_AFTER_VBLANKS");
                 return e ? std::strtoull(e, nullptr, 10) : 0ull;
             }();
             if (quitAfterVblanks && ee::benchVblanksBegun.load(std::memory_order_relaxed) >= quitAfterVblanks)

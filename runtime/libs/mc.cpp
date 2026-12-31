@@ -12,6 +12,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "bozo/bench_env.h"
 #endif
 
 namespace bozo::libs
@@ -275,7 +276,7 @@ namespace bozo::libs
         uint64_t mcCycles()
         {
             static const uint64_t n = [] {
-                const char *e = std::getenv("PS2X_MC_CYCLES");
+                const char *e = bench::env("PS2X_MC_CYCLES");
                 return e ? std::strtoull(e, nullptr, 10) : 0ull;
             }();
             return n;

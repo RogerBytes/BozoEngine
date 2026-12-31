@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <vector>
+#include "bozo/bench_env.h"
 
 namespace bozo::audio
 {
@@ -345,7 +346,7 @@ namespace bozo::audio
         // further delay: kTransferDelay is not PCSX2's).
         bool dmaTimed()
         {
-            static const bool on = [] { const char *e = std::getenv("PS2X_LIBSD_DMA_TIMED"); return e && *e == '1'; }();
+            static const bool on = [] { const char *e = bench::env("PS2X_LIBSD_DMA_TIMED"); return e && *e == '1'; }();
             return on;
         }
         constexpr uint32_t kPcsx2CyclesPerHalfword = 24u;

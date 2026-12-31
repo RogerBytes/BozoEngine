@@ -13,6 +13,7 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include "bozo/bench_env.h"
 
 // Short names for the generated code (prefixed BZ_ so they do not collide with a port's own).
 #define BZ_D(n) ctx->r[n].ud[0]  /* a GPR's low 64 bits, unsigned */
@@ -34,14 +35,14 @@ namespace bozo
     // A frame then takes as many fields as it does in PCSX2 (its slow frames: a field more when the game's work
     // overruns one). Off, the reference's model (calllog.md section 2) as before.
     inline const bool kConsoleTiming = [] {
-        const char *e = std::getenv("PS2X_CONSOLE_TIMING");
+        const char *e = bench::env("PS2X_CONSOLE_TIMING");
         return e && *e && std::strcmp(e, "0") != 0;
     }();
     // (29/12) COP0 Config as the console's BIOS sets it at reset (its first `mtc0 rt, $16`, the value built by the
     // lui/ori before it), read from the BIOS image the bench gives (PS2X_BENCH_IOP); 0 when there is none
     inline uint32_t biosResetConfig()
     {
-        const char *path = std::getenv("PS2X_BENCH_IOP");
+        const char *path = bench::env("PS2X_BENCH_IOP");
         if (!path || !*path)
             return 0;
         std::FILE *f = std::fopen(path, "rb");
@@ -73,7 +74,7 @@ namespace bozo
     // PCSX2's factor: x2 while Config's DIE (bit 18) is 0. PS2X_CONSOLE_TIMING_DIE=1 or 0 sets DIE; without it, the
     // BIOS's own reset value when the bench gives its BIOS (SCPH-70004: 0x73003, DIE on), else PCSX2's reset (DIE off)
     inline const uint32_t kConsoleFactor = [] {
-        if (const char *e = std::getenv("PS2X_CONSOLE_TIMING_DIE"); e && *e)
+        if (const char *e = bench::env("PS2X_CONSOLE_TIMING_DIE"); e && *e)
             return std::strcmp(e, "1") == 0 ? 1u : 2u;
         return (biosResetConfig() & 0x40000u) ? 1u : 2u;
     }();

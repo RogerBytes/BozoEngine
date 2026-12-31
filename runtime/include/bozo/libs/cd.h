@@ -11,6 +11,7 @@
 #include <map>
 #include <utility>
 #include <vector>
+#include "bozo/bench_env.h"
 
 namespace bozo::libs
 {
@@ -21,7 +22,7 @@ namespace bozo::libs
     // (24/12, bench: PS2X_CD_SECTOR_CYCLES=<cycles>) a sector's time set from a measure of PCSX2's drive (A262: about 17
     // to 18 sectors a field at the disc's middle, where 114,400 gives 43): the default kSectorCycles without it
     inline const uint64_t kSectorCyclesNow = [] {
-        const char *e = std::getenv("PS2X_CD_SECTOR_CYCLES");
+        const char *e = bench::env("PS2X_CD_SECTOR_CYCLES");
         const unsigned long long v = e && *e ? std::strtoull(e, nullptr, 10) : 0ull;
         return v ? static_cast<uint64_t>(v) : kSectorCycles;
     }();

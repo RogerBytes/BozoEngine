@@ -10,6 +10,7 @@
 #include <format>
 #include <utility>
 #include <vector>
+#include "bozo/bench_env.h"
 
 namespace bozo::ee
 {
@@ -19,7 +20,7 @@ namespace bozo::ee
         // (24/12) The console time model (PS2X_CONSOLE_TIMING, bozo/recomp.h): the guest code's blocks charge PCSX2's
         // cycles, nothing charged for the dispatch itself.
         const uint64_t kDispatchCost = [] {
-            const char *e = std::getenv("PS2X_CONSOLE_TIMING");
+            const char *e = bench::env("PS2X_CONSOLE_TIMING");
             return (e && *e && std::strcmp(e, "0") != 0) ? uint64_t{0} : kDispatchCycles;
         }();
         constexpr uint64_t kTimeSlice = 65536;  // a thread's time slice against threads of its priority
@@ -355,7 +356,7 @@ namespace bozo::ee
     // Status only: the handlers ran at the vblank, inside the game's DI section.
     bool Dispatcher::interruptsHeld(const Thread *t) const
     {
-        static const bool on = [] { const char *e = std::getenv("PS2X_EE_DI"); return e && *e == '1'; }();
+        static const bool on = [] { const char *e = bench::env("PS2X_EE_DI"); return e && *e == '1'; }();
         if (!on || !t || t->depth() != 0)
             return false;
         const uint32_t status = t == current_ && inGuest_ ? rt_.cop0Status : t->frames.front()->status;
@@ -369,7 +370,7 @@ namespace bozo::ee
             // section of 4.85 million cycles holding back the vblank of vsync 162)
             // (30/12, A862: with the game's own film player 1 160 pairs a field, a 500 MB log) only with
             // PS2X_CYCLE_LOG_DI=1 (nothing of the bench reads them)
-            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG_DI") != nullptr;
+            static const bool cycleLog = bench::env("PS2X_CYCLE_LOG_DI") != nullptr;
             if (cycleLog && ctx)
                 std::fprintf(stderr, "[bench] ee %s pc 0x%x cycle %llu\n", enabled ? "ei" : "di", ctx->pc,
                              static_cast<unsigned long long>(ctx->cycles));
@@ -448,8 +449,8 @@ namespace bozo::ee
         // (31/12) read once: PS2X_KERNEL_TIMED=1 and PS2X_KERNEL_CYCLES given (the bench's measure, never by hand)
         static const std::array<uint32_t, 256> table = [] {
             std::array<uint32_t, 256> t{};
-            const char *on = std::getenv("PS2X_KERNEL_TIMED");
-            const char *values = std::getenv("PS2X_KERNEL_CYCLES");
+            const char *on = bench::env("PS2X_KERNEL_TIMED");
+            const char *values = bench::env("PS2X_KERNEL_CYCLES");
             if (!on || *on != '1' || !values)
                 return t;
             for (const char *p = values; *p;)
@@ -475,7 +476,7 @@ namespace bozo::ee
         // (31/12, bench: PS2X_KERNEL_LOG=<from>-<to>, EE cycles) each kernel call in that window, beside PCSX2's
         // "ksys" lines (BENCH_KERNEL_TIMES): which calls the port makes that the console does not, or more often
         static const std::pair<uint64_t, uint64_t> window = [] {
-            const char *w = std::getenv("PS2X_KERNEL_LOG");
+            const char *w = bench::env("PS2X_KERNEL_LOG");
             unsigned long long a = 0, b = 0;
             if (!w || std::sscanf(w, "%llu-%llu", &a, &b) != 2)
                 return std::pair<uint64_t, uint64_t>{1, 0};
@@ -632,7 +633,7 @@ namespace bozo::ee
     // counters) logged with their pc and the EE cycle: the game's seed made from them set beside PCSX2's (its trace)
     uint32_t Dispatcher::clockRead(const R5900Context *ctx, const char *what, uint32_t value) const
     {
-        static long left = [] { const char *e = std::getenv("PS2X_CLOCK_READ_LOG"); return e && *e ? std::atol(e) : 0L; }();
+        static long left = [] { const char *e = bench::env("PS2X_CLOCK_READ_LOG"); return e && *e ? std::atol(e) : 0L; }();
         if (left > 0)
         {
             --left;
@@ -1250,12 +1251,12 @@ namespace bozo::ee
         {
             // (29/12, the bench's steps, A785: libgraph's AddIntcHandler(2, ...) a step of PCSX2's, none here) the
             // native install told as that step, beside PCSX2's "add 2"
-            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+            static const bool cycleLog = bench::env("PS2X_CYCLE_LOG") != nullptr;
             if (cycleLog && !old && pc)
                 std::fprintf(stderr, "[bench] intc 2 handler 0x%x added cycle %llu (sceGsSyncVCallback, native)\n", pc,
                              static_cast<unsigned long long>(kernel_.lastCycle()));
         }
-        static const bool pending = [] { const char *e = std::getenv("PS2X_SYNCV_INSTALL_PENDING"); return e && *e == '1'; }();
+        static const bool pending = [] { const char *e = bench::env("PS2X_SYNCV_INSTALL_PENDING"); return e && *e == '1'; }();
         if (pending && !old && pc)
         {
             QueuedHandler h;
@@ -1275,7 +1276,7 @@ namespace bozo::ee
         // vblank (T3, the mark its frame's wait counts from); run at the port's frame end instead (0.5 field after the
         // vblank), the game started its frame clock 0.53 million cycles late, its budget's wait ran past the next
         // vblank, and its loader saw each read's end a field before PCSX2's game.
-        static const bool forced = [] { const char *e = std::getenv("PS2X_SYNCV_AT_VBLANK"); return e && *e == '1'; }();
+        static const bool forced = [] { const char *e = bench::env("PS2X_SYNCV_AT_VBLANK"); return e && *e == '1'; }();
         syncVAtVblank_ = on || forced;
         updateVblankHandler();
     }
@@ -1310,7 +1311,7 @@ namespace bozo::ee
         {
             // (25/12, bench: PS2X_EVENT_LOG=1) the thread and semaphore calls, beside PCSX2's "syscall" events (the
             // call's number in this enum, not the PS2's), with the caller, the first arguments and the running thread
-            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            static const bool eventLog = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && *v == '1'; }();
             const auto n = static_cast<uint16_t>(call);
             if (eventLog && n >= static_cast<uint16_t>(KernelCall::CreateThread) &&
                 n <= static_cast<uint16_t>(KernelCall::iReferSemaStatus) && call != KernelCall::GetThreadId)
@@ -1337,7 +1338,7 @@ namespace bozo::ee
             const uint32_t p = arg(ctx, 0);
             const int32_t id = k.createThread(word(p + 4), word(p + 8), word(p + 12), word(p + 20), word(p + 16),
                                               word(p + 28), word(p + 32));
-            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            static const bool eventLog = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && *v == '1'; }();
             if (eventLog)
                 std::fprintf(stderr, "[bench] event createthread id %d entry 0x%x priority %u\n", id, word(p + 4), word(p + 20));
             ret(ctx, id);
@@ -1644,7 +1645,7 @@ namespace bozo
         const bool writeWatchRead = [] {
             g_readWatchedHook = &readWatchedWork;
             g_writeWatchedHook = &writeWatchedWork;
-            if (const char *e = std::getenv("PS2X_WRITE_WATCH"))
+            if (const char *e = bench::env("PS2X_WRITE_WATCH"))
             {
                 char *end = nullptr;
                 const unsigned long at = std::strtoul(e, &end, 16);
@@ -1656,7 +1657,7 @@ namespace bozo
                                  g_writeWatchAt, g_writeWatchBytes);
                 }
             }
-            if (const char *e = std::getenv("PS2X_CAUSE"))
+            if (const char *e = bench::env("PS2X_CAUSE"))
             {
                 g_causeFrame = std::strtoull(e, nullptr, 10);
                 g_causeRing.resize(kCauseRing);
@@ -1664,7 +1665,7 @@ namespace bozo
                              static_cast<unsigned long long>(g_causeFrame));
             }
             // PS2X_READ_WATCH_FN=<function>:<first>-<last> (see ops_mem.h): armed by benchFrameEnd on those frames only
-            if (const char *e = std::getenv("PS2X_READ_WATCH_FN"))
+            if (const char *e = bench::env("PS2X_READ_WATCH_FN"))
             {
                 char *end = nullptr;
                 unsigned long fn = std::strtoul(e, &end, 16);
@@ -1753,7 +1754,7 @@ namespace bozo
         // PS2X_WRITE_WATCH_REGS=1 (the bench, 21/12: a value written from a register its function got from its caller,
         // the function's loads all the same on both sides) the float registers and the FPU accumulator at the write,
         // beside PCSX2's own trace of the same store (its "fpr" field)
-        static const bool regs = [] { const char *e = std::getenv("PS2X_WRITE_WATCH_REGS"); return e && *e == '1'; }();
+        static const bool regs = [] { const char *e = bench::env("PS2X_WRITE_WATCH_REGS"); return e && *e == '1'; }();
         if (regs)
         {
             std::fprintf(stderr, "[bench] write regs acc %08x fpr", ctx->facc);

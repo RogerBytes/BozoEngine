@@ -16,6 +16,7 @@
 #include <ctime>
 #include <vector>
 #include <cctype>
+#include "bozo/bench_env.h"
 
 namespace bozo::libs
 {
@@ -365,8 +366,8 @@ namespace bozo::libs
         // IOP's own scheduling). Answered at once natively, the game's thread never lost that time (doc 14).
         uint64_t rpcCycles(char kind)
         {
-            static const uint64_t s = [] { const char *e = std::getenv("PS2X_CD_RPC_S"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
-            static const uint64_t n = [] { const char *e = std::getenv("PS2X_CD_RPC_N"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+            static const uint64_t s = [] { const char *e = bench::env("PS2X_CD_RPC_S"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+            static const uint64_t n = [] { const char *e = bench::env("PS2X_CD_RPC_N"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
             return kind == 'S' ? s : n;
         }
         // (28/12, bench: PS2X_CD_RPC_S_IOP=1, A696 beside A684) an S command's reply as PCSX2 gives it: the IOP's CD
@@ -376,7 +377,7 @@ namespace bozo::libs
         // file loads came a field early, 4 fields over the boot)
         uint64_t rpcSWait(Libraries &l, Guest &g)
         {
-            static const bool iop = [] { const char *e = std::getenv("PS2X_CD_RPC_S_IOP"); return e && *e == '1'; }();
+            static const bool iop = [] { const char *e = bench::env("PS2X_CD_RPC_S_IOP"); return e && *e == '1'; }();
             if (!iop || !l.dispatcher())
                 return rpcCycles('S');
             const ee::Kernel &k = l.dispatcher()->kernel();
@@ -466,7 +467,7 @@ namespace bozo::libs
                     year = tm->tm_year % 100;
                 }
             }
-            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+            static const bool eventLog = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
             if (eventLog) // the bench (20/12, E13): the console's clock as the game reads it, set beside PCSX2's
                 std::fprintf(stderr, "[bench] event clock %02d-%02d-%02d %02d:%02d:%02d frame %llu\n", year, month, day, hour, min,
                              sec, static_cast<unsigned long long>(bozo::g_benchFrame));
@@ -480,7 +481,7 @@ namespace bozo::libs
         {
             const uint32_t distance = lbn > cd.head ? lbn - cd.head : cd.head - lbn;
             // (24/12, bench: PS2X_CD_PCSX2_SEEK=1) PCSX2's seeks for a DVD: 100 ms from 14,764 sectors away, 30 ms from 16
-            static const bool pcsx2Seek = [] { const char *e = std::getenv("PS2X_CD_PCSX2_SEEK"); return e && *e == '1'; }();
+            static const bool pcsx2Seek = [] { const char *e = bench::env("PS2X_CD_PCSX2_SEEK"); return e && *e == '1'; }();
             if (pcsx2Seek && cd.driveTime)
                 return distance >= 14764u ? 29491200u : distance >= 16u ? 8847360u : 0u;
             return cd.seekTime && distance >= kLongSeekSectors ? kLongSeekCycles : 0;
@@ -532,7 +533,7 @@ namespace bozo::libs
         // events (PS2X_EVENT_LOG: "spin" beside PCSX2's "spindl").
         uint32_t pcsx2Spindl(uint32_t spin)
         {
-            if (const char *e = std::getenv("PS2X_CD_SPINDL_MAP")) // "game=drive,..." in hex, e.g. "0=83,1=2"
+            if (const char *e = bench::env("PS2X_CD_SPINDL_MAP")) // "game=drive,..." in hex, e.g. "0=83,1=2"
             {
                 for (const char *c = e; *c;)
                 {
@@ -655,7 +656,7 @@ namespace bozo::libs
             {
                 // (29/12, the bench's steps: a read's time apart from PCSX2's, its seek's figures beside PCSX2's
                 // "cdseek" line) the same figures, at the same point of the same logic
-                static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+                static const bool ev = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
                 if (ev)
                     std::fprintf(stderr, "[bench] event cdseek lsn %u from %u delta %u seeking %d spinning %d buffered %u readtime %u rot %u seek %lld iop %lld\n",
                                  lsn, d.current, delta, seeking ? 1 : 0, d.spinning ? 1 : 0, d.buffered, d.readTime, d.rotSpeed,
@@ -724,13 +725,13 @@ namespace bozo::libs
                 // of its IOP in 64-sector blocks): 3.3 fields a contiguous 64-sector block (253,900 cycles a sector),
                 // a read of 16 sectors or fewer right after the one before served from its read-ahead (0.2 field),
                 // and its seeks (PS2X_CD_PCSX2_SEEK: 6 fields far, 1.7 near, as measured)
-                static const bool model = [] { const char *e = std::getenv("PS2X_CD_PCSX2_MODEL"); return e && *e == '1'; }();
+                static const bool model = [] { const char *e = bench::env("PS2X_CD_PCSX2_MODEL"); return e && *e == '1'; }();
                 if (model && cd.driveTime)
                     transfer = (lbn == cd.head && n <= 16u) ? 984000u : static_cast<uint64_t>(n) * 253900u;
             }
             {
                 // (25/12, bench: PS2X_CD_PCSX2_EXACT=1) PCSX2's drive followed event by event (CdState::Pcsx2Drive)
-                static const bool exact = [] { const char *e = std::getenv("PS2X_CD_PCSX2_EXACT"); return e && *e == '1'; }();
+                static const bool exact = [] { const char *e = bench::env("PS2X_CD_PCSX2_EXACT"); return e && *e == '1'; }();
                 if (exact && cd.driveTime)
                 {
                     const uint64_t nowEe = l.now(g);
@@ -743,10 +744,10 @@ namespace bozo::libs
                     // read, not the drive (doc 14). PS2X_CD_START_OFFSET (EE cycles); PS2X_CD_START_AT_VSYNC=1: the
                     // drive starts at the first vsync after the call + the offset (it hid that field, A370-A371).
                     static const uint64_t startOffset = [] {
-                        const char *e = std::getenv("PS2X_CD_START_OFFSET");
+                        const char *e = bench::env("PS2X_CD_START_OFFSET");
                         return e && *e ? std::strtoull(e, nullptr, 10) : 54000ull * 8;
                     }();
-                    static const bool atVsync = [] { const char *e = std::getenv("PS2X_CD_START_AT_VSYNC"); return e && *e == '1'; }();
+                    static const bool atVsync = [] { const char *e = bench::env("PS2X_CD_START_AT_VSYNC"); return e && *e == '1'; }();
                     uint64_t startEe = nowEe + startOffset;
                     if (atVsync && l.dispatcher())
                     {
@@ -777,7 +778,7 @@ namespace bozo::libs
                     // the game's poll (741524, 778744...: +1.16), 1.25 still one on 1593460; 1.40 frames (6,900,000)
                     // gives every start-to-start interval of partie5's boot to 0.02 frame, but the first read
                     static const uint64_t doneLatency = [] {
-                        const char *e = std::getenv("PS2X_CD_DONE_LATENCY");
+                        const char *e = bench::env("PS2X_CD_DONE_LATENCY");
                         return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; // (A366) 0: the start's wait above
                     }();
                     transfer = (startEe - nowEe) + iop * 8 + doneLatency;
@@ -790,7 +791,7 @@ namespace bozo::libs
             cd.readEnd = l.now(g) + g.cycles + seek + (cd.timedCompletion ? transfer : 0);
             {
                 // (24/12, bench: PS2X_EVENT_LOG=1) the read's end in fields from now, beside PCSX2's "cdreaddone"
-                static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+                static const bool eventLog = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
                 if (eventLog && l.dispatcher())
                 {
                     const uint64_t field = l.dispatcher()->kernel().field();
@@ -835,7 +836,7 @@ namespace bozo::libs
         // (its fork's event log) to tell which load came a frame apart
         void benchCdEvent(uint32_t lbn, uint32_t n, uint32_t spin)
         {
-            static const bool on = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+            static const bool on = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
             if (on)
                 std::fprintf(stderr, "[bench] event cdread lsn %u sectors %u frame %llu spin %u\n", lbn, n,
                              static_cast<unsigned long long>(bozo::g_benchFrame), spin);
@@ -877,7 +878,7 @@ namespace bozo::libs
             const bool busy = now < cd.readEnd;
             {
                 // (25/12, bench: PS2X_EVENT_LOG=1) each sceCdSync: its mode, the drive busy or not, when
-                static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+                static const bool eventLog = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
                 // only when its answer changes (25/12: a busy poll answered 88,000 times within one frame)
                 static int lastBusy = -1;
                 static uint32_t lastMode = ~0u;
@@ -1075,7 +1076,7 @@ namespace bozo::libs
             // (A713: PCSX2's cdvdman reads at spindle 0x83, as the game's reads: spin 1)
             const uint64_t moment = cdDriveStartEe(l, now, first);
             const uint64_t end = pcsx2DriveRead(cd, moment ? moment : now + 54000ull * 8, first, at - first + 1, 1);
-            static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+            static const bool ev = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
             if (ev) // (29/12, the bench's steps) the directory's read, as PCSX2's "cdread" lines, in EE cycles
                 std::fprintf(stderr, "[bench] event cdpiece lsn %u sectors %u ee %llu end %llu dir\n", first, at - first + 1,
                              static_cast<unsigned long long>(moment ? moment : now + 54000ull * 8),
@@ -1089,7 +1090,7 @@ namespace bozo::libs
         }
         void searchDriveTime(Libraries &l, Guest &g, const std::string &name, const std::string &, uint32_t layer)
         {
-            static const bool on = [] { const char *e = std::getenv("PS2X_CD_SEARCH_TIMED"); return e && *e == '1'; }();
+            static const bool on = [] { const char *e = bench::env("PS2X_CD_SEARCH_TIMED"); return e && *e == '1'; }();
             if (!on || !l.cd.driveTime || layer)
                 return;
             const uint64_t now = l.now(g);
@@ -1158,7 +1159,7 @@ namespace bozo::libs
         // server's S commands (rpcCycles), sceRead's sectors through PCSX2's drive (pcsx2DriveRead, its head moved).
         bool fsTimed()
         {
-            static const bool on = [] { const char *e = std::getenv("PS2X_CD_FS_TIMED"); return e && *e == '1'; }();
+            static const bool on = [] { const char *e = bench::env("PS2X_CD_FS_TIMED"); return e && *e == '1'; }();
             return on;
         }
         void fsWait(Libraries &l, Guest &g, uint64_t extra = 0)
@@ -1309,7 +1310,7 @@ namespace bozo::libs
     bool sofdecPreparation()
     {
         static const bool on = [] {
-            const char *e = std::getenv("PS2X_SOFDEC_PREP");
+            const char *e = bench::env("PS2X_SOFDEC_PREP");
             const char *old = std::getenv("SC3_SOFDEC_PREP"); // (27/12) the first name, kept for the recordings made with it
             return (e && *e == '1') || (old && *old == '1');
         }();
@@ -1361,11 +1362,11 @@ namespace bozo::libs
     // The loader's end in EE cycles, nowEe when off or not a disc file
     uint64_t cdModuleReadEnd(Libraries &l, uint64_t nowEe, const std::string &path)
     {
-        static const bool on = [] { const char *e = std::getenv("PS2X_CD_MODULE_TIMED"); return e && *e == '1'; }();
+        static const bool on = [] { const char *e = bench::env("PS2X_CD_MODULE_TIMED"); return e && *e == '1'; }();
         // (29/12, no value set by hand) the loader's piece and the gap between pieces, measured by the bench on PCSX2's
         // reads (replay.py measure_iop): PS2X_CD_MODULE_PIECE (sectors), PS2X_CD_MODULE_GAP (IOP cycles)
-        static const uint64_t pieceSectors = [] { const char *e = std::getenv("PS2X_CD_MODULE_PIECE"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
-        static const uint64_t pieceGap = [] { const char *e = std::getenv("PS2X_CD_MODULE_GAP"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+        static const uint64_t pieceSectors = [] { const char *e = bench::env("PS2X_CD_MODULE_PIECE"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+        static const uint64_t pieceGap = [] { const char *e = bench::env("PS2X_CD_MODULE_GAP"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
         if (!on || !l.cd.driveTime || !pieceSectors)
             return nowEe;
         std::string lower = path.substr(0, std::min<size_t>(7, path.size()));
@@ -1379,7 +1380,7 @@ namespace bozo::libs
             return nowEe;
         uint64_t at = directoryReadEnd(l, nowEe, name);
         const uint32_t sectors = (bytes + kSectorBytes - 1) / kSectorBytes;
-        static const bool pieceEv = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+        static const bool pieceEv = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
         for (uint32_t done = 0; done < sectors;)
         {
             const uint32_t piece = std::min<uint32_t>(static_cast<uint32_t>(pieceSectors), sectors - done);
@@ -1398,7 +1399,7 @@ namespace bozo::libs
         // bench on PCSX2's events by the module's first sector: PS2X_CD_MODULE_START "sector:EE cycles,..."
         static const std::vector<std::pair<uint32_t, uint64_t>> starts = [] {
             std::vector<std::pair<uint32_t, uint64_t>> v;
-            const char *e = std::getenv("PS2X_CD_MODULE_START");
+            const char *e = bench::env("PS2X_CD_MODULE_START");
             for (const char *c = e; c && *c;)
             {
                 char *end = nullptr;
@@ -1414,7 +1415,7 @@ namespace bozo::libs
         for (const auto &[sector, cycles] : starts)
             if (sector == lbn)
                 at += cycles;
-        static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+        static const bool ev = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
         if (ev)
             std::fprintf(stderr, "[bench] event cdmodule %s sectors %u-%u frame %llu ee %llu end %llu\n", path.c_str(), lbn, lbn + sectors - 1,
                          static_cast<unsigned long long>(bozo::g_benchFrame), static_cast<unsigned long long>(nowEe),
@@ -1452,7 +1453,7 @@ namespace bozo::libs
     uint64_t cdDriveStartEe(Libraries &l, uint64_t nowEe, uint32_t lbn)
     {
         uint64_t startEe = 0;
-        static const bool iopMoment = [] { const char *e = std::getenv("PS2X_CD_IOP_MOMENT"); return e && *e == '1'; }();
+        static const bool iopMoment = [] { const char *e = bench::env("PS2X_CD_IOP_MOMENT"); return e && *e == '1'; }();
         if (iopMoment && iopTiming().ok && l.dispatcher() && l.dispatcher()->kernel().field())
         {
             const IopTiming &t = iopTiming();
@@ -1478,7 +1479,7 @@ namespace bozo::libs
             }
             const uint64_t served = (vbIop + work) * 8;
             startEe = served > nowEe + t.call * 8 ? served : nowEe + t.call * 8;
-            static const bool ev = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+            static const bool ev = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
             if (ev)
                 std::fprintf(stderr, "[bench] event cdmoment lsn %u call %llu iop after the vblank, the IOP's work %llu%s\n", lbn,
                              static_cast<unsigned long long>(nowEe / 8 - vbIop), static_cast<unsigned long long>(work),

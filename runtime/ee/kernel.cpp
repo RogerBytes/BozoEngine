@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <sstream>
 #include <stdexcept>
+#include "bozo/bench_env.h"
 
 namespace bozo::ee
 {
@@ -62,11 +63,11 @@ namespace bozo::ee
         // (29/12, bench: PS2X_FIELD_UNSET_60=1, A780: PCSX2's vsyncs 4,915,200 EE cycles apart in the boot, the port's
         // 4,920,115) PCSX2's vertical frequency before SetGsCrt (GS_VideoMode::Uninitialized): 60.00 exactly
         // (pcsx2/Counters.cpp GetVerticalFrequency)
-        if (const char *e = std::getenv("PS2X_FIELD_UNSET_60"); e && *e == '1')
+        if (const char *e = bench::env("PS2X_FIELD_UNSET_60"); e && *e == '1')
             fieldCycles_ = fieldCycles(60, 1);
         // (25/12, bench: PS2X_PS2_IDS=1) the interrupt handlers numbered as the PS2's BIOS does: the game's first
         // AddIntcHandler gets 4 in PCSX2 (0x46CD00 at frame 3, A429), 1 here
-        if (const char *e = std::getenv("PS2X_PS2_IDS"); e && *e == '1')
+        if (const char *e = bench::env("PS2X_PS2_IDS"); e && *e == '1')
             nextIntcHandler_ = 4;
         // (29/12, bench: PS2X_BOOT_INTC=1, measured in A748) the INTC as the BIOS hands it to the game in PCSX2: the
         // vblank causes masked, their status bits already raised. PCSX2 sets INTC_STAT's bit at every vblank whatever
@@ -75,7 +76,7 @@ namespace bozo::ee
         // 727,453,019 and every 5,898,240 (one PAL field) after: its first run was no vblank but the cause enabled by
         // the game, taken at once because already raised (the game's counter 0x473e08 going 0 -> 2 in vsync 148);
         // here both causes started unmasked, nothing was pending, the first run came at the next vblank.
-        if (const char *e = std::getenv("PS2X_BOOT_INTC"); e && *e == '1')
+        if (const char *e = bench::env("PS2X_BOOT_INTC"); e && *e == '1')
         {
             intcMask_ &= ~((1u << 2) | (1u << 3));
             intcPending_ |= (1u << 2) | (1u << 3);
@@ -84,20 +85,20 @@ namespace bozo::ee
         // (29/12, bench: PS2X_BOOT_VBLANK_PHASE, A781) the port has no BIOS: its game starts at cycle 0, PCSX2's after
         // its BIOS, at its own place in a field. The first vblank's cycle, measured by the bench (the next vblank after
         // the game's first common step, both sides), so that the game's steps fall at the same place in their fields
-        if (const char *e = std::getenv("PS2X_BOOT_VBLANK_PHASE"); e && *e)
+        if (const char *e = bench::env("PS2X_BOOT_VBLANK_PHASE"); e && *e)
             if (const uint64_t v = std::strtoull(e, nullptr, 10); v > 0 && v <= fieldCycles_)
                 nextStart_ = v;
         nextEnd_ = nextStart_ + vblankLength();
-        fieldPerFrame_ = std::getenv("PS2X_FIELD_PER_FRAME") != nullptr;
+        fieldPerFrame_ = bench::env("PS2X_FIELD_PER_FRAME") != nullptr;
         // (30/12, bench: PS2X_HSYNC_PCSX2=1) the lines counted from the console's power-on as the reference counts them:
         // the BIOS's time before the game (PS2X_BOOT_CLOCK, measured by the bench) run through at the video mode the
         // console starts in (the reference's before any is set: the frame rate PS2X_FIELD_UNSET_60 gives, 525 lines,
         // interlaced), each of its vertical blanks a field apart, on the same phase as the game's first one
-        if (const char *e = std::getenv("PS2X_BOOT_CLOCK"); e && *e)
+        if (const char *e = bench::env("PS2X_BOOT_CLOCK"); e && *e)
             bootClock_ = std::strtoull(e, nullptr, 10);
-        if (const char *e = std::getenv("PS2X_BOOT_T3_LINES"); e && *e)
+        if (const char *e = bench::env("PS2X_BOOT_T3_LINES"); e && *e)
             bootT3Lines_ = std::strtoull(e, nullptr, 10);
-        if (const char *e = std::getenv("PS2X_HSYNC_PCSX2"); e && *e == '1')
+        if (const char *e = bench::env("PS2X_HSYNC_PCSX2"); e && *e == '1')
         {
             hsyncOn_ = true;
             hsync_.setMode(0, fieldCycles_ == fieldCycles(60, 1) ? 30.0 : 59.94 / 2.0, 525, true);
@@ -269,7 +270,7 @@ namespace bozo::ee
     static bool benchThreadLog()
     {
         static const std::pair<uint64_t, uint64_t> span = [] {
-            const char *e = std::getenv("PS2X_THREAD_LOG");
+            const char *e = bench::env("PS2X_THREAD_LOG");
             if (!e || !*e)
                 return std::pair<uint64_t, uint64_t>{1, 0};
             char *end = nullptr;
@@ -661,7 +662,7 @@ namespace bozo::ee
         emit(kOpIrq, {dmac ? 1u : 0u, cause, enabled ? 1u : 0u});
         if (!enabled)
         {
-            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG_DI") != nullptr; // (30/12) as the di/ei lines
+            static const bool cycleLog = bench::env("PS2X_CYCLE_LOG_DI") != nullptr; // (30/12) as the di/ei lines
             if (cycleLog && !dmac && ((intcPending_ & bit) != 0))
                 std::fprintf(stderr, "[bench] intc %u merged (pending, masked) cycle %llu\n", cause,
                              static_cast<unsigned long long>(lastCycle_));
@@ -671,7 +672,7 @@ namespace bozo::ee
         Nested n(*this);
         {
             // (29/12, bench: PS2X_CYCLE_LOG) each INTC cause taken, with its handlers, for the start's vblank (A748-A749)
-            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+            static const bool cycleLog = bench::env("PS2X_CYCLE_LOG") != nullptr;
             if (cycleLog && !dmac)
             {
                 unsigned n_ = 0;
@@ -698,7 +699,7 @@ namespace bozo::ee
     {
         emit(kOpHandlerAdd, {dmac ? 1u : 0u, cause, pc, static_cast<uint32_t>(next), arg, gp, sp});
         {
-            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+            static const bool cycleLog = bench::env("PS2X_CYCLE_LOG") != nullptr;
             if (cycleLog && !dmac)
                 std::fprintf(stderr, "[bench] intc %u handler 0x%x added cycle %llu\n", cause, pc,
                              static_cast<unsigned long long>(lastCycle_));
@@ -740,7 +741,7 @@ namespace bozo::ee
         {
             // (24/12, bench: PS2X_CYCLE_LOG, A247: 64 vblanks of the kernel not counted by the game during a load) the
             // INTC causes turned on and off, with the cycle
-            static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+            static const bool cycleLog = bench::env("PS2X_CYCLE_LOG") != nullptr;
             if (cycleLog && !dmac)
                 std::fprintf(stderr, "[bench] intc %u %s cycle %llu\n", cause, on ? "on" : "off",
                              static_cast<unsigned long long>(lastCycle_));
@@ -945,7 +946,7 @@ namespace bozo::ee
             // in the field of vsync 148: PCSX2's next vblank 2.06 M cycles on, the port's 5.06 M (the field stretched),
             // its vblank handler once less in that field (the game's counter 1, not 2)
             static const bool keep = [] {
-                const char *e = std::getenv("PS2X_FIELD_RATE_KEEP");
+                const char *e = bench::env("PS2X_FIELD_RATE_KEEP");
                 return e && *e == '1';
             }();
             const bool drawing = nextStart_ <= nextEnd_;
@@ -1099,7 +1100,7 @@ namespace bozo::ee
         benchVblanksBegun.store(vblankCount_ + 1, std::memory_order_relaxed);
         // (24/12, bench: PS2X_CYCLE_LOG=1) each vblank's cycle and the cycles the dispatcher idled since the one before
         // (every thread waiting: Dispatcher::idleUntilEvent), to set beside PCSX2's (its BENCH_CYCLE_LOG)
-        static const bool cycleLog = std::getenv("PS2X_CYCLE_LOG") != nullptr;
+        static const bool cycleLog = bench::env("PS2X_CYCLE_LOG") != nullptr;
         if (cycleLog)
         {
             std::fprintf(stderr, "[bench] vsync %llu cycle %llu idle %llu\n",
@@ -1145,7 +1146,7 @@ namespace bozo::ee
     uint64_t Kernel::vblankLength() const
     {
         static const bool pcsx2 = [] {
-            const char *e = std::getenv("PS2X_VBLANK_PCSX2");
+            const char *e = bench::env("PS2X_VBLANK_PCSX2");
             return e && *e == '1';
         }();
         return pcsx2 ? pcsx2Vblank(fieldCycles_, lines_) : kVblankLength;

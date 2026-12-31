@@ -10,6 +10,7 @@
 #include <atomic>
 #include <format>
 #include <set>
+#include "bozo/bench_env.h"
 
 namespace bozo::port
 {
@@ -82,7 +83,7 @@ namespace bozo::port
     }
     std::optional<uint32_t> givenArgument(uint32_t function)
     {
-        const char *list = std::getenv("PS2X_ARG_SET");
+        const char *list = bench::env("PS2X_ARG_SET");
         for (const char *p = list; p && *p;)
         {
             char *end = nullptr;
@@ -104,7 +105,7 @@ namespace bozo::port
         if (!done)
         {
             done = true;
-            const char *logged = std::getenv("PS2X_SEED_LOG");
+            const char *logged = bench::env("PS2X_SEED_LOG");
             if (const auto given = givenArgument(address))
             {
                 std::fprintf(stderr, "[bench] seed %#x given %#x (the game's own %#x)\n", address, *given, getRegU32(ctx, 4));

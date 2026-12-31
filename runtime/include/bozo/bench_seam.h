@@ -10,6 +10,7 @@
 // clock and set on the kernel's: each came 406 M cycles late, the intro film stalled.)
 #pragma once
 
+#include "bozo/bench_env.h"
 #include "bozo/state.h"
 
 #include <array>

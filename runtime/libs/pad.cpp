@@ -15,6 +15,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "bozo/bench_env.h"
 
 namespace bozo::libs
 {
@@ -298,7 +299,7 @@ namespace bozo::libs
         {
             static const std::vector<std::pair<std::string, uint64_t>> times = [] {
                 std::vector<std::pair<std::string, uint64_t>> v;
-                const char *e = std::getenv("PS2X_PAD_RPC_TIMES");
+                const char *e = bench::env("PS2X_PAD_RPC_TIMES");
                 std::string s = e ? e : "";
                 size_t at = 0;
                 while (at < s.size())
@@ -432,7 +433,7 @@ namespace bozo::libs
         // configuration (2 then 5) are not measured: hypothesis (doc 14).
         bool pcsx2Pad()
         {
-            static const bool on = [] { const char *e = std::getenv("PS2X_PAD_PCSX2"); return e && *e == '1'; }();
+            static const bool on = [] { const char *e = bench::env("PS2X_PAD_PCSX2"); return e && *e == '1'; }();
             return on;
         }
         // The driver's state for a port now: 1 finding the pad, 2 its first configuration, 5 a mode change or its
@@ -489,7 +490,7 @@ namespace bozo::libs
         // (25/12, bench: PS2X_EVENT_LOG=1) the pad library's mode calls with their frame, beside PCSX2's (doc 14: 0x47339C)
         void padEvent(const char *what, Guest &g, int32_t ret)
         {
-            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            static const bool eventLog = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && *v == '1'; }();
             if (eventLog)
                 std::fprintf(stderr, "[bench] event pad %s a0 %u a1 %u a2 %u a3 %u ret %d frame %llu\n", what, g.arg(0),
                              g.arg(1), g.arg(2), g.arg(3), ret, static_cast<unsigned long long>(bozo::g_benchFrame));

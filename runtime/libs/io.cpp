@@ -12,6 +12,7 @@
 #include "bozo/port.h"
 #include <stdexcept>
 #include <cstring>
+#include "bozo/bench_env.h"
 
 namespace bozo::libs
 {
@@ -66,7 +67,7 @@ namespace bozo::libs
         // drawings, the models, the textures in them), set beside PCSX2's (its fork's event log, the same walk)
         void benchDmaDigest(Libraries &l, uint32_t ch, bool chain, uint32_t madr, uint32_t qwc, uint32_t tadr)
         {
-            static const bool on = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
+            static const bool on = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && *v == '1'; }();
             if (!on || (ch != 1 && ch != 2) || !l.dispatcher())
                 return;
             auto &mem = l.dispatcher()->runtime().memory;
@@ -219,7 +220,7 @@ namespace bozo::libs
                 static long budget[4] = {-1, -1, -1, -1}; // each timer's own n reads (T0's polls do not use up T3's)
                 if (budget[n] < 0)
                 {
-                    const char *e = std::getenv("PS2X_CLOCK_READ_LOG");
+                    const char *e = bench::env("PS2X_CLOCK_READ_LOG");
                     budget[n] = e && *e ? std::atol(e) : 0L;
                 }
                 if (budget[n] > 0)
@@ -240,7 +241,7 @@ namespace bozo::libs
             // kept in step with FIELD only where it resyncs (SC3 0x12cf60), its double-buffered camera written on the
             // other field than the console's when the vblanks counted since boot differ by one (loads timed otherwise).
             static const uint64_t invert = [] {
-                const char *e = std::getenv("PS2X_FIELD_INVERT");
+                const char *e = bench::env("PS2X_FIELD_INVERT");
                 return static_cast<uint64_t>(e && *e == '1');
             }();
             v = (static_cast<uint64_t>(l.dispatcher()->kernel().vblankCount() & 1u) ^ invert) << 13;

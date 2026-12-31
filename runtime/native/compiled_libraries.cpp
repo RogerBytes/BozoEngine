@@ -13,6 +13,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include "bozo/bench_env.h"
 namespace bozo::native::irx
 {
     namespace
@@ -830,7 +831,7 @@ namespace bozo::native::irx
             // (pcsx2/SPU2/Dma.cpp: DMAICounter = halfwords x CYCLES_PER_WORD, 24): sceSdVoiceTransStatus's WAIT (flag 1)
             // charges the task the rest of it, as LIBSD's polling loop spends it on the console (A734: 21,209 of an
             // RPC's 46,697 IOP cycles in PCSX2), and its CHECK (flag 0) answers 0 until it is over.
-            static const bool dmaTimed = [] { const char *e = std::getenv("PS2X_LIBSD_DMA_TIMED"); return e && *e == '1'; }();
+            static const bool dmaTimed = [] { const char *e = bench::env("PS2X_LIBSD_DMA_TIMED"); return e && *e == '1'; }();
             static constexpr uint64_t kPcsx2CyclesPerHalfword = 24u;
             const uint64_t now = cycle + env.executed;
             if (dmaTimed && n == 19u)
