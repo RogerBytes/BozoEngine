@@ -326,6 +326,9 @@ if(BOZO_APP)
     app/dxgi_present.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
+  if(BOZO_BENCH)
+    target_sources(bozo_app PRIVATE app/window_bench.cpp) # the window's bench part (the seam)
+  endif()
   # The settings window's Online co-op tab (bozo/net/netplay_tab.h): a port that links bozo_netplay adds it.
   add_library(bozo_netplay_ui STATIC net/netplay_tab.cpp)
   target_link_libraries(bozo_netplay_ui PUBLIC bozo_netplay bozo_ui)
