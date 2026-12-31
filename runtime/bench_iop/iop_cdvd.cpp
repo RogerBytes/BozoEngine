@@ -209,7 +209,14 @@ namespace bozo::bench_iop
                             delta = 1; // nothing buffered nor buffering: a rotation's wait below
                     }
                     else
+                    {
+                        if (log && cdLogOn())
+                            std::fprintf(log, "[bench-iop] cdseek lsn %u from %u delta %u seeking 0 spinning %d buffered %u readtime %u "
+                                              "rot %u action %d iop %llu served\n", seekTo_, current_, delta, spinning_ ? 1 : 0,
+                                         buffered_, readTime_, rotation_, static_cast<int>(action_),
+                                         static_cast<unsigned long long>(now_));
                         return handOver; // served from the read-ahead
+                    }
                 }
                 else if (delta >= buffered_)
                     cancelReadAhead();
@@ -218,6 +225,12 @@ namespace bozo::bench_iop
             }
         }
         seekTime += speedChange;
+        // (31/12, bench: PS2X_BENCH_IOP_CDLOG) each seek's figures, beside PCSX2's "cdseek" lines: which case each read
+        // took on each side (a seek, a read on, the read-ahead) and from where
+        if (log && cdLogOn())
+            std::fprintf(log, "[bench-iop] cdseek lsn %u from %u delta %u seeking %d spinning %d buffered %u readtime %u rot %u "
+                              "action %d iop %llu\n", seekTo_, current_, delta, seeking ? 1 : 0, spinning_ ? 1 : 0, buffered_,
+                         readTime_, rotation_, static_cast<int>(action_), static_cast<unsigned long long>(now_));
         if ((delta || action_ == kSeek) && !seeking && !buffered_)
         {
             const uint32_t latency = rotationTime(isDvd()) / 2u; // half a turn on average
