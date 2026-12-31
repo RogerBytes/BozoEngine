@@ -112,6 +112,50 @@ def find_seed(elf, reads):
             f'{len(found)} candidate(s); kept the one {len(clocks)} clock read(s) feed')
 
 
+def clock_writes(port_log):
+    """{instruction address: what} of the game's writes to the clock registers (PCCR, PCR0, PCR1) in a port log."""
+    seen = collections.OrderedDict()
+    for l in open(port_log, errors='replace'):
+        m = re.match(r'\[bench\] clock read write (\w+) pc 0x([0-9a-f]+) ', l)
+        if m:
+            seen.setdefault(int(m.group(2), 16), m.group(1))
+    return seen
+
+
+def function_around(elf, pc, limit=1024):
+    """(start, end) of the function holding `pc`: from just after the previous `jr ra` and its delay slot to the next
+    `jr ra`'s delay slot (end excluded)."""
+    start = pc
+    for _ in range(limit):
+        w = ps2_disc.elf_words(elf, start - 8, 1)
+        if not w or w[0] == 0x03E00008:
+            break
+        start -= 4
+    while start < pc and (ps2_disc.elf_words(elf, start, 1) or [1])[0] == 0:  # the padding between two functions
+        start += 4
+    end = pc
+    for _ in range(limit):
+        w = ps2_disc.elf_words(elf, end, 1)
+        if not w:
+            break
+        end += 4
+        if w[0] == 0x03E00008:
+            end += 4
+            break
+    return start, end
+
+
+def find_trace(elf, writes):
+    """The state.txt trace line: the routines writing the performance counters' control (PCCR: their set and stop),
+    one range from the first's start to the last's end, traced in PCSX2 beside the seed."""
+    pcs = [pc for pc, what in writes.items() if what == 'PCCR']
+    if not pcs:
+        return None, 'no write of the performance counters'
+    spans = [function_around(elf, pc) for pc in pcs]
+    lo, hi = min(a for a, _ in spans), max(b for _, b in spans)
+    return f'trace 0x{lo:x} 0x{hi:x} performance-counters-set-and-stop auto', f'{len(pcs)} PCCR write(s) in {len(set(spans))} routine(s)'
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('run', help='a follow\'s folder (its port.log) or a port.log')
@@ -121,6 +165,8 @@ def main():
     elf = open(args.elf, 'rb').read()
     line, why = find_seed(elf, clock_reads(log))
     print(line or 'seed: not found', '|', why)
+    line, why = find_trace(elf, clock_writes(log))
+    print(line or 'trace: not found', '|', why)
 
 
 if __name__ == '__main__':

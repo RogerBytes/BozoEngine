@@ -6650,17 +6650,25 @@ def auto_state(game, port_log):
         return ['AUTO STATE: no disc image']
     _, elf = ps2_disc.boot_elf(iso)
     state_path = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
-    line, why = autostate.find_seed(elf, autostate.clock_reads(port_log))
-    if not line:
-        return [f'AUTO STATE seed: not found ({why})']
-    found = load_seeds_text(line)
-    have = load_seeds(state_path)
-    if have:
-        same = found and found[0][:3] == have[0][:3]
-        return [f'AUTO STATE seed: {"the same as" if same else "APART from"} state.txt\'s ({line}; {why})']
-    with open(state_path, 'a', encoding='utf-8') as fh:
-        fh.write('# (found by the bench, autostate.py: the clock reads made once followed to the call they feed)\n' + line + '\n')
-    return [f'AUTO STATE seed: written to state.txt ({line}; {why})']
+    out_ = []
+    text_ = open(state_path, encoding='utf-8').read() if os.path.isfile(state_path) else ''
+    # each kind: (its finder's line, the file's own line of that kind)
+    seed_line, seed_why = autostate.find_seed(elf, autostate.clock_reads(port_log))
+    trace_line, trace_why = autostate.find_trace(elf, autostate.clock_writes(port_log))
+    for kind, line, why in (('seed', seed_line, seed_why), ('trace', trace_line, trace_why)):
+        if not line:
+            out_.append(f'AUTO STATE {kind}: not found ({why})')
+            continue
+        key_ = ' '.join(line.split()[:4 if kind == 'seed' else 3])
+        have_ = [l.strip() for l in text_.splitlines() if l.startswith(kind + ' ')]
+        if have_:
+            same = any(' '.join(h.split()[:4 if kind == 'seed' else 3]).replace('$', '') == key_ for h in have_)
+            out_.append(f'AUTO STATE {kind}: {"the same as" if same else "APART from"} state.txt\'s ({line}; {why})')
+        else:
+            with open(state_path, 'a', encoding='utf-8') as fh:
+                fh.write(f'# (found by the bench, autostate.py find_{kind})\n{line}\n')
+            out_.append(f'AUTO STATE {kind}: written to state.txt ({line}; {why})')
+    return out_
 
 
 def load_seeds_text(text):
