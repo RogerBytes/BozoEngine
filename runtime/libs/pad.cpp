@@ -1,7 +1,6 @@
 // libpad (libraries.md section 6): the DualShock 2 controllers in ports 1 and 2 and a multitap's slots, answered as the
 // reference does in its deterministic runs, their buttons from a PadInput (a frame-keyed script in the checks, the PC's
 // devices in a window).
-#include "bozo/ops_mem.h"
 #include <tuple>
 #include "bozo/libs/libraries.h"
 #include "bozo/app/live_debug.h"
@@ -12,9 +11,6 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace bozo::libs
 {
@@ -289,42 +285,10 @@ namespace bozo::libs
             pt.commandFrame = l.framesEnded;
         }
 
-        // (29/12, bench: PS2X_PAD_RPC_TIMES="scePadInit:C,scePadPortOpen:C,...", A787) on the console these calls send
-        // their requests to the IOP's padman (sceSifCallRpc, waiting for its answer): PCSX2's boot, its ten requests
-        // between two of the game's steps, 2.7 M EE cycles, none here. Each call's wait, measured by the bench on the
-        // reference (the request's SIF1 packet to its answer's SIF0 transfer, paired with the port's own calls): the
-        // calling thread blocked that long, others running, as on the console
-        void padRpcTime(Libraries &l, Guest &g, const char *name, int32_t result)
-        {
-            static const std::vector<std::pair<std::string, uint64_t>> times = [] {
-                std::vector<std::pair<std::string, uint64_t>> v;
-                const char *e = std::getenv("PS2X_PAD_RPC_TIMES");
-                std::string s = e ? e : "";
-                size_t at = 0;
-                while (at < s.size())
-                {
-                    const size_t comma = s.find(',', at), end = comma == std::string::npos ? s.size() : comma;
-                    const std::string item = s.substr(at, end - at);
-                    const size_t colon = item.find(':');
-                    if (colon != std::string::npos)
-                        v.emplace_back(item.substr(0, colon), std::strtoull(item.c_str() + colon + 1, nullptr, 10));
-                    at = end + 1;
-                }
-                return v;
-            }();
-            for (const auto &[n, cycles] : times)
-                if (n == name && cycles)
-                {
-                    blockForCycles(l, g, cycles, result);
-                    return;
-                }
-        }
-
         void init(Libraries &l, Guest &g)
         {
             l.pad.initialized = true;
             g.ret(1);
-            padRpcTime(l, g, "scePadInit", 1);
         }
 
         void copyName(Guest &g, const char *const *names, uint32_t count)
@@ -396,11 +360,8 @@ namespace bozo::libs
             {
                 pt->open = true;
                 pt->dmaBuffer = g.arg(2);
-                pt->openFrame = static_cast<int64_t>(l.framesEnded);
-                pt->modeFrame = -1;
             }
             g.ret(1);
-            padRpcTime(l, g, "scePadPortOpen", 1);
         }
 
         void portClose(Libraries &l, Guest &g)
@@ -424,42 +385,6 @@ namespace bozo::libs
             g.ret(multitapIn(l, g.arg(0)) && l.pad.multitap ? 4 : g.arg(0) <= 1u ? 1 : 0);
         }
 
-
-        // (25/12, bench: PS2X_PAD_PCSX2=1, A419) the IOP pad driver as PCSX2 runs it, one command a frame: from the frame
-        // after scePadPortOpen, a read (FINDPAD), ten frames of configuration (0x43, 0x45-0x4D, 0x43: the driver finding
-        // the controller's modes), then reads (stable, digital); after scePadSetMainMode, three frames (0x43, 0x44, 0x43:
-        // the mode changed), two reads in the new mode, and ten frames of configuration again. The states during the
-        // configuration (2 then 5) are not measured: hypothesis (doc 14).
-        bool pcsx2Pad()
-        {
-            static const bool on = [] { const char *e = std::getenv("PS2X_PAD_PCSX2"); return e && *e == '1'; }();
-            return on;
-        }
-        // The driver's state for a port now: 1 finding the pad, 2 its first configuration, 5 a mode change or its
-        // configuration after, 6 stable; `analog`: the mode the reads have.
-        int32_t driverState(Libraries &l, const PadState::Port &pt, bool &analog)
-        {
-            const int64_t f = static_cast<int64_t>(l.framesEnded);
-            analog = false;
-            if (pt.openFrame < 0)
-                return 6;
-            const int64_t d = f - pt.openFrame;
-            if (d < 2)
-                return 1;
-            if (d < 12)
-                return 2;
-            if (pt.modeFrame < 0 || f <= pt.modeFrame)
-                return 6;
-            const int64_t m = f - pt.modeFrame;
-            analog = m > 3 ? pt.analog : false;
-            if (m <= 3)
-                return 5;
-            if (m <= 5)
-                return 6;
-            if (m <= 15)
-                return 5;
-            return 6;
-        }
         // scePadGetState(port, slot): 6 (stable), 5 (executing a command), 0 (nothing there: a slot without a multitap,
         // or a multitap slot whose player has no controller).
         void getState(Libraries &l, Guest &g)
@@ -470,12 +395,6 @@ namespace bozo::libs
                 g.ret(0);
                 return;
             }
-            if (pcsx2Pad())
-            {
-                bool analog = false;
-                g.ret(driverState(l, *pt, analog));
-                return;
-            }
             g.ret(busy(l, *pt) ? 5 : 6);
         }
 
@@ -484,15 +403,6 @@ namespace bozo::libs
         {
             const PadState::Port *pt = port(l, g);
             g.ret(pt ? pt->reqState : 0);
-        }
-
-        // (25/12, bench: PS2X_EVENT_LOG=1) the pad library's mode calls with their frame, beside PCSX2's (doc 14: 0x47339C)
-        void padEvent(const char *what, Guest &g, int32_t ret)
-        {
-            static const bool eventLog = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
-            if (eventLog)
-                std::fprintf(stderr, "[bench] event pad %s a0 %u a1 %u a2 %u a3 %u ret %d frame %llu\n", what, g.arg(0),
-                             g.arg(1), g.arg(2), g.arg(3), ret, static_cast<unsigned long long>(bozo::g_benchFrame));
         }
 
         // scePadInfoMode(port, slot, term, offset): the current or extended ID (1, 2): 7 (DualShock 2, analog) once
@@ -507,11 +417,7 @@ namespace bozo::libs
                 g.ret(0);
                 return;
             }
-            bool analog = pt->analog && !busy(l, *pt);
-            if (pcsx2Pad())
-                driverState(l, *pt, analog);
-            if (term == 1)
-                padEvent("infomode", g, analog ? 7 : 4);
+            const bool analog = pt->analog && !busy(l, *pt);
             switch (term)
             {
             case 1:
@@ -524,24 +430,10 @@ namespace bozo::libs
 
         void setMainMode(Libraries &l, Guest &g)
         {
-            padEvent("setmainmode", g, 1);
             if (PadState::Port *pt = port(l, g))
             {
-                if (pcsx2Pad())
-                {
-                    // (A422: the game asks every frame until the reads are analog) a mode command is taken only from a
-                    // stable pad, not while the driver is still finding it or busy with one
-                    bool analogNow = false;
-                    if (driverState(l, *pt, analogNow) != 6 || (pt->modeFrame >= 0 && analogNow == (g.arg(2) == 1)))
-                    {
-                        padEvent("setmainmode-refused", g, 0);
-                        g.ret(0);
-                        return;
-                    }
-                }
                 pt->analog = g.arg(2) == 1;
                 pt->locked = g.arg(3) == 3;
-                pt->modeFrame = static_cast<int64_t>(l.framesEnded);
                 command(l, *pt);
             }
             g.ret(1);
@@ -630,28 +522,13 @@ namespace bozo::libs
             d[3] = static_cast<uint8_t>(released >> 8);
             uint32_t bytes = 4;
             d[1] = 0x41;
-            bool readAnalog = pt->analog;
-            if (pcsx2Pad() && driverState(l, *pt, readAnalog) != 6)
-            {
-                // (A419) no reading until the driver has the pad: PCSX2's 0x47339C stays 0 until then
-                padEvent("read-notready", g, 0);
-                g.ret(0);
-                return;
-            }
-            if (readAnalog)
+            if (pt->analog)
             {
                 d[1] = pt->pressureMode ? 0x79 : 0x73;
                 d[4] = st.rx;
                 d[5] = st.ry;
                 d[6] = st.lx;
                 d[7] = st.ly;
-                // (27/12, bench, A571: the game's pad buffer 0x4733a4 0x7f7f7f7f in PCSX2, 0x80808080 here, at the
-                // boot already) PCSX2's DualShock 2 has its sticks at rest at 0x7f (Pad::ANALOG_NEUTRAL_POSITION,
-                // PadTypes.h), the port at 0x80: with PS2X_PAD_PCSX2 a stick at rest reads as PCSX2's
-                if (pcsx2Pad())
-                    for (int i = 4; i < 8; ++i)
-                        if (d[i] == 0x80u)
-                            d[i] = 0x7fu;
                 bytes = 8;
                 if (pt->pressureMode)
                 {
@@ -661,15 +538,6 @@ namespace bozo::libs
                 }
             }
             g.write(g.arg(2), d, bytes);
-            {
-                static uint8_t lastMode[8] = {};
-                const uint32_t k = (g.arg(0) & 3) * 2 + (g.arg(1) & 1);
-                if (lastMode[k] != d[1])
-                {
-                    lastMode[k] = d[1];
-                    padEvent("readmode", g, d[1]);
-                }
-            }
             g.ret(1);
         }
 

@@ -13,6 +13,7 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include "bozo/bench_env.h"
 
 // Short names for the generated code (prefixed BZ_ so they do not collide with a port's own).
 #define BZ_D(n) ctx->r[n].ud[0]  /* a GPR's low 64 bits, unsigned */
@@ -28,20 +29,21 @@ namespace bozo
     // A 32-bit result written to a 64-bit register: sign-extended (the MIPS rule for 32-bit operations).
     BOZO_INLINE uint64_t sx32(uint32_t v) { return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(v))); }
 
+#if BOZO_BENCH
     // (24/12) The console time model (PS2X_CONSOLE_TIMING=1, off by default): every block of guest code charged the
     // cycles PCSX2 charges its instructions (the recompiler's consoleCycles8, in eighths, x2 while the R5900's dual
     // issue is off: PCSX2's (2 - Config.DIE), PS2X_CONSOLE_TIMING_DIE=1 for x1), and the checkpoints' own charges 0.
     // A frame then takes as many fields as it does in PCSX2 (its slow frames: a field more when the game's work
     // overruns one). Off, the reference's model (calllog.md section 2) as before.
     inline const bool kConsoleTiming = [] {
-        const char *e = std::getenv("PS2X_CONSOLE_TIMING");
+        const char *e = bench::env("PS2X_CONSOLE_TIMING");
         return e && *e && std::strcmp(e, "0") != 0;
     }();
     // (29/12) COP0 Config as the console's BIOS sets it at reset (its first `mtc0 rt, $16`, the value built by the
     // lui/ori before it), read from the BIOS image the bench gives (PS2X_BENCH_IOP); 0 when there is none
     inline uint32_t biosResetConfig()
     {
-        const char *path = std::getenv("PS2X_BENCH_IOP");
+        const char *path = bench::env("PS2X_BENCH_IOP");
         if (!path || !*path)
             return 0;
         std::FILE *f = std::fopen(path, "rb");
@@ -70,11 +72,9 @@ namespace bozo
         }
         return 0;
     }
-    // PCSX2's factor: x2 while Config's DIE (bit 18) is 0. PS2X_CONSOLE_TIMING_DIE=1 or 0 sets DIE; without it, the
+    // PCSX2's factor: x2 while Config's DIE (bit 18) is 0. DIE is the
     // BIOS's own reset value when the bench gives its BIOS (SCPH-70004: 0x73003, DIE on), else PCSX2's reset (DIE off)
     inline const uint32_t kConsoleFactor = [] {
-        if (const char *e = std::getenv("PS2X_CONSOLE_TIMING_DIE"); e && *e)
-            return std::strcmp(e, "1") == 0 ? 1u : 2u;
         return (biosResetConfig() & 0x40000u) ? 1u : 2u;
     }();
     inline const uint32_t kBackwardCost = kConsoleTiming ? 0u : 32u; // calllog.md section 2: a taken backward branch
@@ -84,6 +84,13 @@ namespace bozo
         if (BOZO_UNLIKELY(kConsoleTiming))
             ctx->cycles += (cycles8 * kConsoleFactor) >> 3;
     }
+#else
+    // a player's build (the bench's seam): the reference's model only, everything below a constant
+    constexpr bool kConsoleTiming = false;
+    constexpr uint32_t kBackwardCost = 32u; // calllog.md section 2: a taken backward branch
+    constexpr uint32_t kLeaveCost = 8u;     // a call or jump leaving the function
+    BOZO_INLINE void consoleCharge(R5900Context *, uint32_t) {}
+#endif
 
     // The scheduler's checkpoint (abi.md section 3): count guest cycles, call the runtime past the limit. `pc` is
     // where the guest code goes on from (a transfer's target): the runtime may stop the thread here (it does not

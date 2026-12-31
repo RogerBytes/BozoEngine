@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
-#include <cstdlib>
 #include <map>
 #include <utility>
 #include <vector>
@@ -18,13 +17,6 @@ namespace bozo::libs
     // EE cycles a sector takes on a PS2 drive (DVD at 4x; the reference's deterministic mode charges the same:
     // reference/tmb/README.md, the Midtown Suburbs freeze).
     constexpr uint64_t kSectorCycles = 114400;
-    // (24/12, bench: PS2X_CD_SECTOR_CYCLES=<cycles>) a sector's time set from a measure of PCSX2's drive (A262: about 17
-    // to 18 sectors a field at the disc's middle, where 114,400 gives 43): the default kSectorCycles without it
-    inline const uint64_t kSectorCyclesNow = [] {
-        const char *e = std::getenv("PS2X_CD_SECTOR_CYCLES");
-        const unsigned long long v = e && *e ? std::strtoull(e, nullptr, 10) : 0ull;
-        return v ? static_cast<uint64_t>(v) : kSectorCycles;
-    }();
     constexpr uint64_t kSeekCycles = 29491200; // 100 ms
     // A read's seek, when CdState::seekTime is on: a read that starts kLongSeekSectors or more from the drive's position
     // (either way) waits kLongSeekCycles before its sectors come; a nearer one does not. Measured on PCSX2 with Dragon
@@ -101,7 +93,6 @@ namespace bozo::libs
         // The drive: the last read (sceCdRead) and its error (sceCdGetError).
         int32_t error = 0;
         uint64_t readEnd = 0; // the EE cycle the last read finished
-        uint64_t driveStart = 0; // (bench, PS2X_CD_PCSX2_EXACT) the EE cycle the drive started the last read (not saved)
         uint32_t readBytes = 0; // bytes actually copied by the current native read
         // Native SDK completion registration; no private SDK worker/semaphores.
         uint32_t callback = 0, callbackGp = 0, callbackStack = 0;
@@ -123,18 +114,6 @@ namespace bozo::libs
         // sees it arrive frames later, as on PCSX2.
         bool seekTime = false;
         uint32_t head = 0; // the sector after the drive's last read or seek (seekTime)
-
-        // (25/12, bench: PS2X_CD_PCSX2_EXACT=1) PCSX2's drive (CDVD.cpp: cdvdStartSeek, cdvdSectorReady,
-        // cdvdReadInterrupt) followed event by event in IOP cycles (an EE cycle is 1/8 of one): its read-ahead of up to
-        // 16 sectors, its seeks, its rotational wait, its sector time by speed and by place on the disc (CAV)
-        struct Pcsx2Drive
-        {
-            bool spinning = true;
-            uint32_t current = 0;      // CurrentSector
-            uint32_t buffered = 0;     // nextSectorsBuffered
-            int64_t sectorReadyAt = -1; // the IOP cycle of the next IopEvt_CdvdSectorReady, -1 none
-            uint32_t spindl = 0x83, readTime = 0, rotSpeed = 0;
-        } pcsx2;
 
         // The stream (sceCdStInit / sceCdStStart / sceCdStRead / sceCdStStop).
         uint32_t ringSectors = 0, banks = 0, iopBuffer = 0;
@@ -164,7 +143,7 @@ namespace bozo::libs
                 return;
             }
             const uint64_t room = delivered + ringSectors > produced ? delivered + ringSectors - produced : 0;
-            const uint64_t n = (cycle - producedAt) / kSectorCyclesNow;
+            const uint64_t n = (cycle - producedAt) / kSectorCycles;
             if (n >= room)
             {
                 produced += room;
@@ -173,40 +152,14 @@ namespace bozo::libs
             else
             {
                 produced += n;
-                producedAt += n * kSectorCyclesNow;
+                producedAt += n * kSectorCycles;
             }
         }
         // The cycle by which the ring holds `sectors` past those delivered (the drive keeps reading meanwhile).
         uint64_t readyAt(uint32_t sectors) const
         {
             const uint64_t want = delivered + sectors;
-            return want <= produced ? producedAt : producedAt + (want - produced) * kSectorCyclesNow;
+            return want <= produced ? producedAt : producedAt + (want - produced) * kSectorCycles;
         }
     };
-
-    struct CdState;
-    // (27/12, bench) a read through PCSX2's drive model (PS2X_CD_PCSX2_EXACT) for a library the port answers itself: the
-    // EE cycle it ends, started at `startEe` (cd.cpp).
-    uint64_t pcsx2DriveRead(CdState &cd, uint64_t startEe, uint32_t lbn, uint32_t n, uint32_t spin = 0);
-    // (29/12, bench: PS2X_CD_MODULE_TIMED) the IOP loader's read of a module from the disc: its end (EE cycles), nowEe when off
-    class Libraries;
-    uint64_t cdModuleReadEnd(Libraries &l, uint64_t nowEe, const std::string &path);
-    class Libraries;
-    // (27/12, bench) Sofdec's preparation of a film as PCSX2 shows it (cd.cpp): whether it is on (PS2X_SOFDEC_PREP=1), and
-    // the EE cycle a film started now at `lbn` is ready (its input buffer read through PCSX2's drive, then its decoder).
-    bool sofdecPreparation();
-    double sofdecClockDelayFields();
-    double sofdecEndMarginSamples();
-    // (28/12, bench) the IOP sound driver's output blocks (CRI's ADX driver, its PSM on core 1's AutoDMA): their grid set
-    // from the game's request that starts it, and the field a film's sound is seen ended (cd.cpp)
-    void sofdecNoteSoundStart(uint64_t eeCycle);
-    // (30/12, the bench IOP) the ADX driver's block grid from the IOP itself: a block's start (an AutoDMA transfer of
-    // the SPU2's core 1 once its output runs), in IOP cycles (EE cycles / 8)
-    void sofdecSetGrid(uint64_t iopCycle);
-    // (30/12, bench IOP, A839) the drive Sofdec's preparation reads through (sofdecReadyAt): the bench IOP's own, its
-    // state copied in before the read (the native drive's state is not moved when the game reads through the IOP)
-    using SofdecDriveSource = void (*)(CdState::Pcsx2Drive &drive);
-    void setSofdecDriveSource(SofdecDriveSource source);
-    uint64_t sofdecEndTicks(uint64_t playVblankEe, uint64_t fieldEe, uint64_t samples);
-    uint64_t sofdecReadyAt(Libraries &l, uint32_t lbn, uint32_t bufferSectors = 512);
 }

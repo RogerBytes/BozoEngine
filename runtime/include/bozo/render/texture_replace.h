@@ -3,18 +3,24 @@
 //
 // Texture replacements, a player's option: a folder of PNG files, each named by the identity of the texture it replaces
 // (16 hex digits, textureIdentity below: the value the draw-list hash gives that texture), drawn instead of it. A port's
-// texture assets only (Texture::asset). The folder is the player's own: made on their PC (an upscaler run over a dump of
+// texture assets only (Texture::asset). A pack made for PCSX2 is taken too, its files as they are named
+// (<texture>-<palette>-<format>.png / .dds, pcsx2_names.h), where the port gives its textures' PCSX2 names
+// (Texture::pcsx2). The folder is the player's own: made on their PC (an upscaler run over a dump of
 // their game's textures, or hand edits); nothing of a game ships with the engine.
 //
+// - Folders: subfolders are read too, but one named "dumps" (PCSX2's own dump, beside its "replacements"). Of two files
+//   for the same texture the one nearer the top is taken, and a name by identity goes before a PCSX2 name.
 // - Size: the texture's own, or 2, 4 or 8 times it each way (the same factor both ways, at most kUpscaleMaxSide). Any
 //   other is refused once, with a message. A larger copy gets the upscaled copy's mip levels (texture_upscale.h): levels
 //   1..k-1 halved from it, level k the texture's level 0 as it is, then its own levels; the present side moves a level
-//   the game chose k levels down.
+//   the game chose k levels down. A PCSX2 pack's levels are all halved from its own picture, as PCSX2 draws them: such a
+//   pack may hold other art than the texture's, not only a sharper copy of it.
 // - Texels: as the port's Texture holds them (alpha as the port decoded it: the GS's 0x80 is 1.0 for a PS2 game's).
 // - DDS: <identity>.dds, BC7 blocks (DX10 header, DXGI_FORMAT_BC7_UNORM) with the whole mip chain down to 1 x 1, is
 //   taken over a PNG of the same texture: no decode (the GPU takes the blocks as they are), a quarter of the memory on
 //   the CPU and the GPU. Its levels are its own (the texture's are not used); the same sizes as a PNG's. Used only where
-//   the driver takes BC7 (GL 4.2, or ARB_texture_compression_bptc).
+//   the driver takes BC7 (GL 4.2, or ARB_texture_compression_bptc). A DDS in BC1, BC2 or BC3 (DXT1 to DXT5), in 32-bit
+//   colours, or in BC7 without its whole chain is decoded and used as a PNG of its first level would be.
 // - Loading: worker threads read and decode the files; until a replacement is ready the texture is drawn as it is (or
 //   from its upscaled copy). Nothing waits for a file on the thread that draws.
 // - A replacement takes precedence over texture upscaling.
@@ -38,7 +44,7 @@ namespace bozo::render
     public:
         static TextureReplacements &instance();
 
-        // The folder of <identity>.png / .dds files (empty: none). Its files are listed now; set again to list them again.
+        // The folder of <identity>.png / .dds files, or of PCSX2's names (empty: none). Its files are listed now; set again to list them again.
         void setFolder(const std::string &folder);
         std::string folder() const;
         bool active() const;

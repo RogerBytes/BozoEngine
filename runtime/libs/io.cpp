@@ -2,16 +2,16 @@
 // call logs' io-load and io-store records (their values, and the interrupts raised inside them).
 #include <cstdlib>
 #include "bozo/libs/io.h"
-#include "bozo/libs/bench_dma_digest.h"
 #include "bozo/ops_mem.h"
 #include <cstdio>
 
 #include "bozo/ee/dispatcher.h"
 #include "bozo/libs/libraries.h"
-#include "../bench_ipu/ipu_device.h"
+#include "bozo/bench_seam.h"
 #include "bozo/port.h"
 #include <stdexcept>
 #include <cstring>
+#include "bozo/bench_env.h"
 
 namespace bozo::libs
 {
@@ -62,31 +62,6 @@ namespace bozo::libs
 
         constexpr uint32_t kFromScratchpadChannel = 8, kToScratchpadChannel = 9;
 
-        // PS2X_EVENT_LOG=1 (the bench, 20/12, E13): a GIF or VIF1 transfer's digest when the game starts it (the
-        // drawings, the models, the textures in them), set beside PCSX2's (its fork's event log, the same walk)
-        void benchDmaDigest(Libraries &l, uint32_t ch, bool chain, uint32_t madr, uint32_t qwc, uint32_t tadr)
-        {
-            static const bool on = [] { const char *v = std::getenv("PS2X_EVENT_LOG"); return v && *v == '1'; }();
-            if (!on || (ch != 1 && ch != 2) || !l.dispatcher())
-                return;
-            auto &mem = l.dispatcher()->runtime().memory;
-            auto read = [&mem](uint32_t a, uint8_t *out) {
-                if (a & 0x80000000u)
-                {
-                    std::memcpy(out, mem.scratchpad() + (a & 0x3FF0u), 16);
-                    return true;
-                }
-                std::memcpy(out, mem.ram() + (a & 0x01FFFFF0u), 16);
-                return true;
-            };
-            const bench_dma::Digest d = bench_dma::walk(read, chain, madr, qwc, tadr, ch == 2);
-            const char *name = ch == 2 ? "gif" : "vif1";
-            std::fprintf(stderr, "[bench] event draw %s qwords %u tags %u hash %016llx frame %llu\n", name, d.qwords, d.tags,
-                         static_cast<unsigned long long>(d.hash), static_cast<unsigned long long>(bozo::g_benchFrame));
-            for (const auto &im : d.images)
-                std::fprintf(stderr, "[bench] event texture %s qwords %u hash %016llx frame %llu\n", name, im.second,
-                             static_cast<unsigned long long>(im.first), static_cast<unsigned long long>(bozo::g_benchFrame));
-        }
 
         // A scratchpad channel in normal mode: the copy is all the transfer is. The chain modes are not reached.
         void copyScratchpad(Libraries &l, uint32_t ch, const IoState::Channel &c)
@@ -121,44 +96,8 @@ namespace bozo::libs
             l.dispatcher()->kernel().irq(true, ch);
         }
 
-        // (30/12, bench: PS2X_BENCH_IPU=1) the bench's IPU and its channels 3 and 4 (runtime/bench_ipu), attached on their
-        // first access: the EE's memory, the kernel's native deadlines and its DMAC and INTC interrupts
-        bool benchIpu(Libraries &l, uint32_t a)
-        {
-            if (!bench_ipu::enabled() || !bench_ipu::owns(a))
-                return false;
-            if (!bench_ipu::attached() && l.dispatcher())
-            {
-                Libraries *lib = &l;
-                bench_ipu::Host h;
-                h.memory = [lib](uint32_t address) { return lib->dispatcher()->runtime().memory.hostPointer(address, 16); };
-                // (31/12, A973-A976: the intro film stalled with PS2X_BOOT_CLOCK) the IPU counts on the clock the game
-                // reads (the EE's plus the clock offset, the console's time since power-on), the kernel's deadlines on
-                // the EE's own: each event set back by the offset there, given its time with the offset again
-                h.schedule = [lib](uint32_t key, uint64_t cycle, std::function<void(uint64_t)> fn) {
-                    // (31/12, the bench's own check, R28) PS2X_BENCH_TEST_IPU_LATE=1 puts back A973's fault (the events
-                    // set with the offset): the bench must find the IPU by itself from the film's stall
-                    static const bool late = std::getenv("PS2X_BENCH_TEST_IPU_LATE") != nullptr;
-                    const uint64_t offset = late ? 0 : lib->dispatcher()->clockOffset();
-                    lib->dispatcher()->kernel().scheduleNative(key, cycle >= offset ? cycle - offset : 0,
-                                                               [lib, fn = std::move(fn)](uint64_t due) {
-                                                                   fn(due + (late ? 0 : lib->dispatcher()->clockOffset()));
-                                                               });
-                };
-                h.cancel = [lib](uint32_t key) { lib->dispatcher()->kernel().cancelDeadline(key); };
-                h.dmacIrq = [lib](uint32_t ch) {
-                    lib->io.stat |= 1u << ch;
-                    lib->io.cpcondDone |= 1u << ch;
-                    lib->dispatcher()->kernel().irq(true, ch);
-                };
-                h.intcIrq = [lib](uint32_t cause) { lib->dispatcher()->kernel().irq(false, cause); };
-                bench_ipu::attach(std::move(h));
-                std::fprintf(stderr, "[bench] the IPU is the bench's (PS2X_BENCH_IPU)\n");
-            }
-            return bench_ipu::attached();
-        }
-
     }
+
 
     bool ioKnown(uint32_t address, uint32_t size, bool store)
     {
@@ -166,7 +105,7 @@ namespace bozo::libs
         uint32_t reg = 0;
         if (timerOf(a, reg) >= 0)
             return size == 4;
-        if (bench_ipu::enabled() && bench_ipu::owns(a))
+        if (bench::device(a))
             return size == 1 || size == 2 || size == 4 || size == 8;
         if (channelOf(a, reg) >= 0)
             return size == 1 || size == 2 || size == 4;
@@ -191,27 +130,14 @@ namespace bozo::libs
         return false;
     }
 
-    bool benchIpuFifo(Libraries &l, Guest &g, uint32_t address, bool store, uint64_t value[2])
-    {
-        const uint32_t a = address & 0x1FFFFFF0u;
-        if (!bench_ipu::enabled() || (a != 0x10007000u && a != 0x10007010u) || !benchIpu(l, 0x10002000u))
-            return false;
-        const uint64_t now = l.now(g) + l.dispatcher()->clockOffset();
-        if (store)
-            bench_ipu::fifoWrite(a, value, now);
-        else
-            bench_ipu::fifoRead(a, value, now);
-        return true;
-    }
-
     uint64_t ioLoad(Libraries &l, uint32_t address, uint32_t size, uint32_t &timerPending, uint64_t cycle)
     {
         IoState &io = l.io;
         const uint32_t a = address & 0x1FFFFFFFu;
         uint64_t v = 0;
         uint32_t reg = 0;
-        if (benchIpu(l, a))
-            return bench_ipu::read(a, size, cycle);
+        if (bench::Device *d = benchDevice(l, a)) // the seam takes the EE's cycle (`cycle` is the game's clock)
+            return d->load(a, size, cycle - l.dispatcher()->clockOffset());
         if (const int n = timerOf(a, reg); n >= 0)
         {
             IoState::Timer &t = io.timers[static_cast<uint32_t>(n)];
@@ -222,34 +148,12 @@ namespace bozo::libs
                 const uint64_t period = timerPeriod(l, t.mode);
                 const uint32_t start = t.start;
                 uint32_t count = static_cast<uint32_t>((start + (cycle - t.base) / period) & 0xFFFFu);
-                // (30/12, bench: PS2X_HSYNC_PCSX2=1) on the horizontal blank's clock, the blanks the reference's line
-                // count gives between the count's base and now (the console's lines since power-on); T3 never written by
-                // the game counts from where the BIOS started it (PS2X_BOOT_T3_LINES, measured by the bench)
-                if ((t.mode & 3u) == 3u && l.dispatcher() && l.dispatcher()->kernel().hsyncTimeline())
-                {
-                    ee::Kernel &k = l.dispatcher()->kernel();
-                    const uint64_t boot = k.bootClock();
-                    const uint64_t now = cycle >= boot ? cycle - boot : 0, base = t.base >= boot ? t.base - boot : 0;
-                    const uint64_t from = (n == 3 && t.base == 0 && t.start == 0) ? k.bootT3Lines() : k.hblanksAt(base);
-                    count = static_cast<uint32_t>((start + k.hblanksAt(now) - from) & 0xFFFFu);
-                }
+                count = benchTimerCount(l, n, t, cycle, count); // the bench's line clock (io_bench.cpp)
                 if (count == t.lastRead)
                     timerPending = static_cast<uint32_t>(period);
                 t.lastRead = count;
                 v = count;
-                // (30/12, bench: PS2X_CLOCK_READ_LOG=<n>) a timer's count read, as the EE's clocks are (dispatcher.cpp)
-                static long budget[4] = {-1, -1, -1, -1}; // each timer's own n reads (T0's polls do not use up T3's)
-                if (budget[n] < 0)
-                {
-                    const char *e = std::getenv("PS2X_CLOCK_READ_LOG");
-                    budget[n] = e && *e ? std::atol(e) : 0L;
-                }
-                if (budget[n] > 0)
-                {
-                    --budget[n];
-                    std::fprintf(stderr, "[bench] clock read T%d value 0x%x cycle %llu mode 0x%x base %llu start 0x%x\n", n, count,
-                                 static_cast<unsigned long long>(cycle), t.mode, static_cast<unsigned long long>(t.base), t.start);
-                }
+                benchTimerRead(n, t, cycle, count); // PS2X_CLOCK_READ_LOG (io_bench.cpp)
             }
             else
                 v = reg == 1 ? t.mode : t.comp;
@@ -258,14 +162,7 @@ namespace bozo::libs
         {
             // CSR: FIELD (bit 13) is the vblank count's parity (read inside TMB's vblankHandler override, boot #729700
             // on: gp - 0x36d4 alternates 1, 0, ... from an odd count). Nothing else of it is observed.
-            // Bench option (PS2X_FIELD_INVERT=1; off without it): the other parity. The game's own frame toggle is
-            // kept in step with FIELD only where it resyncs (SC3 0x12cf60), its double-buffered camera written on the
-            // other field than the console's when the vblanks counted since boot differ by one (loads timed otherwise).
-            static const uint64_t invert = [] {
-                const char *e = std::getenv("PS2X_FIELD_INVERT");
-                return static_cast<uint64_t>(e && *e == '1');
-            }();
-            v = (static_cast<uint64_t>(l.dispatcher()->kernel().vblankCount() & 1u) ^ invert) << 13;
+            v = static_cast<uint64_t>(l.dispatcher()->kernel().vblankCount() & 1u) << 13;
         }
         else if (const int ch = channelOf(a, reg); ch >= 0)
         {
@@ -298,13 +195,14 @@ namespace bozo::libs
         // decoder took the transfer (asked for more data), before the store's own effect (libraries.md section 11).
         if (io.channels[kIpuTo].running && io.ipuDemand && !io.hostAccess)
             complete(l, kIpuTo);
-        if (benchIpu(l, a))
+        if (bench::Device *d = benchDevice(l, a))
         {
-            bench_ipu::write(a, size, value, cycle);
+            d->store(a, size, value, cycle - l.dispatcher()->clockOffset());
             return;
         }
-        if (a == 0x1000E000u && bench_ipu::enabled())
-            bench_ipu::dctrl(v);
+        if (a == 0x1000E000u)
+            if (bench::Device *d = benchDevice(l, 0x10002000u))
+                d->dmacControl(v);
         if (const int n = timerOf(a, reg); n >= 0)
         {
             IoState::Timer &t = io.timers[static_cast<uint32_t>(n)];
@@ -338,7 +236,6 @@ namespace bozo::libs
                     c.running = false; // STR cleared: the channel stops (TMB stops channel 4 at a movie's end)
                 else if (!c.running)
                 {
-                    benchDmaDigest(l, static_cast<uint32_t>(ch), ((v >> 2) & 3u) == 1u, c.madr, c.qwc, c.tadr);
                     if (l.dmaStarted)
                         l.dmaStarted(static_cast<uint32_t>(ch), c);
                     if (ch == 0)
@@ -450,12 +347,6 @@ namespace bozo::libs
         void submitDma(Libraries &l, Guest &g)
         {
             const uint32_t ch = sdkChannel(g);
-            // the bench: the transfer the game asks for, before the native renderer takes it (sceDmaSend: a chain's first
-            // tag; sceDmaSendN/I: data and its quadword count)
-            if ((Mode & 0xcu) == 4u)
-                benchDmaDigest(l, ch, true, 0, 0, g.arg(1));
-            else
-                benchDmaDigest(l, ch, false, g.arg(1), g.arg(2), 0);
             if ((ch == kFromScratchpad || ch == kToScratchpad) && (Mode & 0xcu) == 0)
             {
                 scratchpadCopy(l, g, ch);
@@ -465,20 +356,20 @@ namespace bozo::libs
             // (30/12, bench: PS2X_BENCH_IPU=1) channels 3 and 4 started on the bench's IPU as libdma's code starts them:
             // the address (TADR in chain mode, else MADR and QWC), then CHCR with STR
             const uint32_t base = kChannelBase[ch];
-            if ((ch == 3u || ch == kIpuTo) && benchIpu(l, base))
+            if (bench::Device *d = (ch == 3u || ch == kIpuTo) ? benchDevice(l, base) : nullptr)
             {
-                const uint64_t now = l.now(g) + l.dispatcher()->clockOffset();
+                const uint64_t now = l.now(g);
                 if ((Mode & 0xcu) == 4u)
                 {
-                    bench_ipu::write(base + 0x20u, 4, 0, now);
-                    bench_ipu::write(base + 0x30u, 4, g.arg(1), now);
+                    d->store(base + 0x20u, 4, 0, now);
+                    d->store(base + 0x30u, 4, g.arg(1), now);
                 }
                 else
                 {
-                    bench_ipu::write(base + 0x10u, 4, g.arg(1), now);
-                    bench_ipu::write(base + 0x20u, 4, g.arg(2), now);
+                    d->store(base + 0x10u, 4, g.arg(1), now);
+                    d->store(base + 0x20u, 4, g.arg(2), now);
                 }
-                bench_ipu::write(base, 4, Mode, now);
+                d->store(base, 4, Mode, now);
                 g.ret(0);
                 return;
             }
@@ -524,9 +415,9 @@ namespace bozo::libs
         {
             const uint32_t ch = sdkChannel(g);
             ++l.io.nativeSynchronizations;
-            if ((ch == 3u || ch == kIpuTo) && benchIpu(l, kChannelBase[ch]))
+            if (bench::Device *d = (ch == 3u || ch == kIpuTo) ? benchDevice(l, kChannelBase[ch]) : nullptr)
             {
-                const bool running = (bench_ipu::read(kChannelBase[ch], 4, l.now(g) + l.dispatcher()->clockOffset()) & 0x100u) != 0;
+                const bool running = (d->load(kChannelBase[ch], 4, l.now(g)) & 0x100u) != 0;
                 if (running && g.arg(1) != 1u)
                     throw std::runtime_error("native libdma: blocking wait on the bench's IPU channel");
                 g.ret(running ? 1 : 0);
@@ -592,11 +483,12 @@ namespace bozo::libs
 
         void pauseDma(Libraries &l, Guest &g)
         {
-            if (const uint32_t ch = sdkChannel(g); (ch == 3u || ch == kIpuTo) && benchIpu(l, kChannelBase[ch]))
+            const uint32_t ch_ = sdkChannel(g);
+            if (bench::Device *d = (ch_ == 3u || ch_ == kIpuTo) ? benchDevice(l, kChannelBase[ch_]) : nullptr)
             {
-                const uint64_t now = l.now(g) + l.dispatcher()->clockOffset();
-                const uint32_t old = static_cast<uint32_t>(bench_ipu::read(kChannelBase[ch], 4, now));
-                bench_ipu::write(kChannelBase[ch], 4, old & ~0x100u, now);
+                const uint64_t now = l.now(g);
+                const uint32_t old = static_cast<uint32_t>(d->load(kChannelBase[ch_], 4, now));
+                d->store(kChannelBase[ch_], 4, old & ~0x100u, now);
                 g.retU(old);
                 return;
             }
@@ -610,11 +502,11 @@ namespace bozo::libs
         void restartDma(Libraries &l, Guest &g)
         {
             const uint32_t ch = sdkChannel(g);
-            if ((ch == 3u || ch == kIpuTo) && benchIpu(l, kChannelBase[ch]))
+            if (bench::Device *d = (ch == 3u || ch == kIpuTo) ? benchDevice(l, kChannelBase[ch]) : nullptr)
             {
-                const uint64_t now = l.now(g) + l.dispatcher()->clockOffset();
-                const uint32_t old = static_cast<uint32_t>(bench_ipu::read(kChannelBase[ch], 4, now));
-                bench_ipu::write(kChannelBase[ch], 4, g.arg(1), now);
+                const uint64_t now = l.now(g);
+                const uint32_t old = static_cast<uint32_t>(d->load(kChannelBase[ch], 4, now));
+                d->store(kChannelBase[ch], 4, g.arg(1), now);
                 g.ret((old >> 8) & 1);
                 return;
             }

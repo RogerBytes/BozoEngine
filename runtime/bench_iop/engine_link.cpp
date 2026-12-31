@@ -30,7 +30,6 @@ namespace bozo::bench_iop
     {
         EngineLink *g_link = nullptr; // the kernel's vblank hooks are plain functions
         void (*g_previousVblank)(uint64_t) = nullptr; // a hook set before the link (kept, run first)
-        Iop *g_sofdecIop = nullptr; // (30/12) the drive Sofdec's preparation reads through (libs::setSofdecDriveSource)
         void (*g_previousVblankEnd)() = nullptr;      // the same at the vblank's end (the bench's watched words)
         std::string biosPath_;        // the BIOS image's path (its companions are found beside it)
 
@@ -66,6 +65,7 @@ namespace bozo::bench_iop
                            Disc disc)
         : d_(d), dmacStatus_(std::move(dmacStatus))
     {
+        bench::add(&sifDevice_); // the SIF's registers answer through the bench's seam
         // ROMVER, from the BIOS's ROMDIR (16-byte entries: name, extended size, size; the files laid out from the
         // image's start, each to 16 bytes): "0200EC20040614", the region its fifth letter
         for (size_t p = 0; p + 6 <= bios.size() && p < 0x10000; p += 16)
@@ -156,24 +156,6 @@ namespace bozo::bench_iop
         }
         else
             log_ = stderr;
-        // (30/12, A837) the ADX driver's grid for the films' end (libs/cd.cpp sofdecEndTicks): the measured origin of the
-        // native path (+198 039 IOP cycles after the 0x40c request, sif.cpp) replaced by the driver's own AutoDMA
-        // blocks on core 1: the third (the first two come at their own times, 31 850 and 166 189 after the request)
-        g_sofdecIop = iop_.get();
-        libs::setSofdecDriveSource([](libs::CdState::Pcsx2Drive &d) {
-            const auto s = g_sofdecIop->cdvd().drive();
-            d.current = s.current;
-            d.spinning = s.spinning;
-            d.spindl = s.spindle;
-            d.buffered = s.buffered;
-            d.sectorReadyAt = s.sectorReadyAt;
-            d.readTime = s.readTime;
-            d.rotSpeed = s.rotation;
-        });
-        iop_->spu2().admaStarted = [n = 0](int core, uint64_t cycle) mutable {
-            if (core == 1 && ++n == 3 && libs::sofdecPreparation())
-                libs::sofdecSetGrid(cycle);
-        };
         profile_ = std::getenv("PS2X_BENCH_IOP_PROFILE") != nullptr;
         iop_->spu2().profile = profile_;
         if (profile_)
@@ -219,6 +201,7 @@ namespace bozo::bench_iop
 
     EngineLink::~EngineLink()
     {
+        bench::remove(&sifDevice_);
         if (log_ && log_ != stderr)
         {
             if (iop_)
@@ -617,5 +600,51 @@ namespace bozo::bench_iop
         if (const uint32_t reg = kReg[(a - 0x1000f200u) >> 4])
             iop_->setReg(reg, static_cast<uint32_t>(value));
         return true;
+    }
+}
+
+namespace bozo::bench
+{
+    // (31/12, the bench's seam) the bench's IOP behind the seam: made from the environment, kept here for the run
+    std::optional<IopAttached> attachIop(ee::Dispatcher &d, IopHost host)
+    {
+        static std::unique_ptr<bench_iop::EngineLink> link;
+        auto discFn = [h = host.disc]() {
+            bench_iop::Disc disc;
+            if (!h)
+                return disc;
+            const IopDisc i = h();
+            disc.read = i.read;
+            disc.sectors = i.sectors;
+            disc.dualType = i.dualType;
+            disc.layer1Start = i.layer1Start;
+            disc.bootEnd = i.bootEnd;
+            return disc;
+        };
+        auto padFn = [h = host.pad]() {
+            bench_iop::EngineLink::PadSample p;
+            if (h)
+            {
+                const IopPad i = h();
+                p.buttons = i.buttons;
+                p.rx = i.rx;
+                p.ry = i.ry;
+                p.lx = i.lx;
+                p.ly = i.ly;
+                p.pressure = i.pressure;
+            }
+            return p;
+        };
+        link = bench_iop::EngineLink::fromEnvironment(d, host.dmacStatus, discFn, padFn);
+        if (!link)
+            return std::nullopt;
+        bench_iop::EngineLink *l = link.get();
+        d.benchSyscallHandles = [l](int32_t n) { return l->handles(n); };
+        d.benchSyscall = [l](int32_t n, R5900Context *ctx) { l->syscall(n, ctx); };
+        IopAttached a;
+        a.palConsole = l->palConsole();
+        a.osdConfig = l->osdConfigFromNvm();
+        a.section = l->stateSection();
+        return a;
     }
 }

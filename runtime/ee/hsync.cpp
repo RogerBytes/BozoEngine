@@ -8,10 +8,13 @@ namespace bozo::ee
         if (started_)
             advance(at);
         constexpr double kClock = 294'912'000.0;
-        // in 1/10000 cycles: a frame, a line of it, its drawn part (the reference's float product) and its blank
+        // in 1/10000 cycles: a frame, a line of it, its drawn part and its blank. A line is 858 pixel clocks, 718 of
+        // them drawn and 140 blank (the GS's video timing, both standards); the drawn part a single-precision product,
+        // as the reference rounds it
+        constexpr float kDrawnOfLine = static_cast<float>(718.0 / 858.0);
         const uint64_t frame = static_cast<uint64_t>(kClock * 10000.0 / framesPerSecond);
         const uint64_t line = frame / lines;
-        uint64_t drawn = static_cast<uint64_t>(static_cast<float>(line) * 0.8368298368298368f);
+        uint64_t drawn = static_cast<uint64_t>(static_cast<float>(line) * kDrawnOfLine);
         uint64_t blank = line - drawn;
         if (!interlaced)
         {

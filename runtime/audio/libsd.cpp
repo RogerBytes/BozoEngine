@@ -6,7 +6,6 @@
 
 #include <array>
 #include <cmath>
-#include <cstdlib>
 #include <stdexcept>
 #include <vector>
 
@@ -338,19 +337,6 @@ namespace bozo::audio
 
     // A transfer's end, as libsd's DMA interrupt reports it: the channel's handler (handler(channel, its argument)),
     // else its callback (callback(0)), shortly after, as an interrupt handler.
-    namespace
-    {
-        // (29/12, the bench: PS2X_LIBSD_DMA_TIMED=1) the SPU2's DMA timed as PCSX2 times it (pcsx2/SPU2/Dma.cpp,
-        // spu2sys.cpp): 24 IOP cycles a halfword, the channel's interrupt raised the moment the count reaches 0 (no
-        // further delay: kTransferDelay is not PCSX2's).
-        bool dmaTimed()
-        {
-            static const bool on = [] { const char *e = std::getenv("PS2X_LIBSD_DMA_TIMED"); return e && *e == '1'; }();
-            return on;
-        }
-        constexpr uint32_t kPcsx2CyclesPerHalfword = 24u;
-    }
-
     void Libsd::transferDone(uint32_t channel, uint32_t work)
     {
         const Callback &handler = m_state.transHandler[channel], &callback = m_state.transCallback[channel];
@@ -358,11 +344,10 @@ namespace bozo::audio
         if (target.function == 0u)
             return;
         const uint32_t a0 = handler.function != 0u ? channel : 0u, a1 = handler.function != 0u ? handler.argument : 0u;
-        const uint32_t delay = dmaTimed() ? 0u : kTransferDelay;
         if (work != 0u)
-            m_host.interruptCallAfterWork(target.function, a0, a1, target.gp, work + delay);
+            m_host.interruptCallAfterWork(target.function, a0, a1, target.gp, work + kTransferDelay);
         else
-            m_host.interruptCall(target.function, a0, a1, target.gp, delay);
+            m_host.interruptCall(target.function, a0, a1, target.gp, kTransferDelay);
     }
 
     // Each half is kept until a status read answers it: a driver reading the status after its handler, once the
@@ -403,7 +388,7 @@ namespace bozo::audio
                 w8(iop + i, data[i]);
         }
         if (mode != 2u)
-            transferDone(channel & 1u, dmaTimed() ? size / 2u * kPcsx2CyclesPerHalfword : 0u);
+            transferDone(channel & 1u);
         return mode == 2u ? 0u : size;
     }
 
@@ -505,8 +490,7 @@ namespace bozo::audio
     {
         const Callback &handler = m_state.spu2Handler;
         if (handler.function != 0u)
-            m_host.interruptCall(handler.function, 1u << core, handler.argument, handler.gp,
-                                 dmaTimed() ? 0u : kIrqResponse); // (29/12) PCSX2: spu2Irq() raises the IOP's at once (spu2sys.cpp)
+            m_host.interruptCall(handler.function, 1u << core, handler.argument, handler.gp, kIrqResponse);
     }
 
     uint32_t Libsd::setIrqCallback(uint32_t function)
@@ -607,7 +591,7 @@ namespace bozo::audio
     {
         clearEffectWorkArea(core, channel, mode);
         const uint32_t bytes = (mode & 0xFFu) < 10u ? Mixer::effectAreaBytes(static_cast<int>(mode & 0xFFu)) : 0u;
-        transferDone(channel & 1u, bytes / 2u * (dmaTimed() ? kPcsx2CyclesPerHalfword : kSpu2DmaCyclesPerHalfword));
+        transferDone(channel & 1u, bytes / 2u * kSpu2DmaCyclesPerHalfword);
         return 0u;
     }
 

@@ -50,7 +50,6 @@ namespace bozo::native::irx
         audio::Mixer mixer;
         audio::Libsd libsd;
         uint64_t cycle = 0, eeOrigin = 0, calls = 0;
-        uint64_t voiceTransEnd[2] = {0, 0}; // (29/12) PS2X_LIBSD_DMA_TIMED: each channel's voice transfer's end (IOP cycle)
         bool origin = false;
         std::vector<Image> images;
         std::map<uint32_t, Import> imports;
@@ -195,10 +194,8 @@ namespace bozo::native::irx
                                                                          const libs::NativeRpcRequest &request)
                 {
                     syncEe(libraries.now(guest));
-                    const uint64_t servedFrom = cycle;
                     copy(buffer, guest.in(request.send, request.sendBytes), request.sendBytes);
                     const uint32_t reply = serve(ownerTask, function, gp, request.command, buffer, request.sendBytes);
-                    libraries.sif.lastServeIop = cycle - servedFrom;
                     if (request.receiveBytes)
                     {
                         try
@@ -826,32 +823,9 @@ namespace bozo::native::irx
             const uint32_t args[5] = {a0, a1, a2, a3, read(c.gpr[29] + 16)};
             if (n == 17 && std::getenv("BOZO_NATIVE_IRX_TRACE"))
                 std::fprintf(stderr, "[libsd] voiceTrans(%x,%x,%x,%x,%x) sp=%x\n", a0, a1, a2, a3, args[4], c.gpr[29]);
-            // (29/12, the bench: PS2X_LIBSD_DMA_TIMED=1) a voice transfer takes the SPU2 DMA's time as PCSX2 gives it
-            // (pcsx2/SPU2/Dma.cpp: DMAICounter = halfwords x CYCLES_PER_WORD, 24): sceSdVoiceTransStatus's WAIT (flag 1)
-            // charges the task the rest of it, as LIBSD's polling loop spends it on the console (A734: 21,209 of an
-            // RPC's 46,697 IOP cycles in PCSX2), and its CHECK (flag 0) answers 0 until it is over.
-            static const bool dmaTimed = [] { const char *e = std::getenv("PS2X_LIBSD_DMA_TIMED"); return e && *e == '1'; }();
-            static constexpr uint64_t kPcsx2CyclesPerHalfword = 24u;
-            const uint64_t now = cycle + env.executed;
-            if (dmaTimed && n == 19u)
-            {
-                const uint64_t end = voiceTransEnd[a0 & 1u];
-                if (a1 == 1u)
-                {
-                    if (end > now)
-                        env.tick(static_cast<uint32_t>(end - now));
-                }
-                else if (end > now)
-                {
-                    ret(0u);
-                    return;
-                }
-            }
             uint32_t result = 0;
             if (!libsd.call(n, args, c.gpr[28], result))
                 throw std::runtime_error(std::format("no native libsd export {}", n));
-            if (dmaTimed && n == 17u && (a1 & 3u) != 2u)
-                voiceTransEnd[a0 & 1u] = now + uint64_t{args[4]} / 2u * kPcsx2CyclesPerHalfword;
             ret(result);
             return;
         }
@@ -2410,7 +2384,6 @@ namespace bozo::native::irx
         p.deferredTarget = 0;
         p.transferSerial = 0;
         p.cycle = 0;
-        p.voiceTransEnd[0] = p.voiceTransEnd[1] = 0;
         p.origin = false;
         std::fill(p.memory.begin(), p.memory.end(), 0);
         for (const auto &image : p.images)
@@ -2466,7 +2439,7 @@ namespace bozo::native::irx
                p.deferredTarget, p.transferSerial, p.nextStack, p.nextTimer, p.readyAudioCompletions,
                p.discRequestSerial, p.discRequests, p.discError, p.discCallback, p.discCallbackGp,
                p.completedFrames, p.frameListenerSerial, p.commandBuffer, p.commandCapacity, p.commandSerial,
-               p.nextSema, p.nextEventFlag, p.voiceTransEnd[0], p.voiceTransEnd[1]);
+               p.nextSema, p.nextEventFlag);
         state::require(a, p.memory.size() == Impl::kMemoryBytes, "the IOP's memory has another size");
         p.heap.serialize(a);
         state::require(a, p.heap.blocksWithin(Impl::kMemoryBytes), "an IOP heap block outside its memory");

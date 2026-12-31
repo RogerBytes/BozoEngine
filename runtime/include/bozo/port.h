@@ -135,6 +135,7 @@ namespace bozo::port
     // The EE clock (cycles), and charging it from inside an override (the events it passes are taken after it).
     uint64_t now(Runtime *rt);
     void accountCycles(Runtime *rt, R5900Context *ctx, uint64_t cycles);
+#if BOZO_BENCH
     // PS2X_CLOCK_DRIFT (the bench): the cycles added to what the game reads of the console's clocks; a port whose own
     // overrides answer the game's clock reads (SC3's lines, its frame clock) adds it to theirs. 0 without it.
     uint64_t clockDrift(Runtime *rt);
@@ -154,6 +155,19 @@ namespace bozo::port
     void seedHook(uint8_t *rdram, R5900Context *ctx, Runtime *rt);
     uint64_t lineTimer(Runtime *rt);
     uint64_t cyclesToNextHblank(Runtime *rt);
+#else
+    // a player's build (the bench's seam): no drift, no line count kept, the game's own seed
+    inline uint64_t clockDrift(Runtime *) { return 0; }
+    inline bool hsyncLines(Runtime *) { return false; }
+    inline std::optional<uint32_t> givenArgument(uint32_t) { return std::nullopt; }
+    inline void seedHook(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+    {
+        if (RecompiledFunction own = rt->functions.generated(ctx->pc))
+            own(rdram, ctx, rt);
+    }
+    inline uint64_t lineTimer(Runtime *) { return 0; }
+    inline uint64_t cyclesToNextHblank(Runtime *) { return 1; }
+#endif
     constexpr uint64_t kEeClockHz = 294912000ull;
     // The vblanks started so far.
     uint64_t vblankCount(Runtime *rt);

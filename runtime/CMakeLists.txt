@@ -79,14 +79,28 @@ add_library(bozo_libs STATIC
   libs/snd989.cpp)
 target_link_libraries(bozo_libs PUBLIC bozo_runtime_core bozo_audio)
 if(BOZO_BENCH)
+# (31/12) The bench's seam (bozo/bench_seam.h): the registry of the devices the bench's models answer for.
+add_library(bozo_bench_seam STATIC
+  bench_seam.cpp)
+# the core's bench parts (the memory watches of ops_mem.h, the kernel's and the dispatcher's): in the core itself, bench
+# builds only
+target_sources(bozo_runtime_core PRIVATE ee/watch_bench.cpp ee/kernel_bench.cpp ee/dispatcher_bench.cpp)
+target_sources(bozo_libs PRIVATE libs/io_bench.cpp) # the I/O's bench part (its devices' host link, its digests)
+target_compile_features(bozo_bench_seam PRIVATE cxx_std_20)
+target_link_libraries(bozo_bench_seam PUBLIC bozo_runtime_headers)
+target_link_libraries(bozo_libs PUBLIC bozo_bench_seam)
+target_link_libraries(bozo_runtime_core PUBLIC bozo_bench_seam) # the kernel's and the dispatcher's activity counts
 # The bench's IPU (runtime/bench_ipu, bench-only: off unless PS2X_BENCH_IPU=1): the IPU and its DMA channels, written
 # for the bench from the hardware's description and the MPEG-2 standard's tables, for a game's own film player.
 add_library(bozo_bench_ipu STATIC
   bench_ipu/ipu_device.cpp
-  bench_ipu/ipu_vlc.cpp)
+  bench_ipu/ipu_vlc.cpp
+  bench_ipu/ipu_seam.cpp)
 target_compile_features(bozo_bench_ipu PRIVATE cxx_std_20)
 target_compile_options(bozo_bench_ipu PRIVATE -Wall -Wextra)
 target_link_libraries(bozo_bench_ipu PRIVATE bozo_runtime_headers)
+target_link_libraries(bozo_bench_ipu PUBLIC bozo_bench_seam)
+target_link_libraries(bozo_bench_seam PRIVATE bozo_bench_ipu)
 target_link_libraries(bozo_libs PRIVATE bozo_bench_ipu)
 endif()
 target_compile_options(bozo_libs PRIVATE -Wall -Wextra)
@@ -102,6 +116,8 @@ add_library(bozo_render STATIC
   render/texture_pack.cpp
   render/texture_upscale.cpp
   render/texture_replace.cpp
+  render/pcsx2_names.cpp
+  render/block_decode.cpp
   render/png_read.cpp
   render/png_write.cpp
   render/texture_dump.cpp
@@ -135,6 +151,9 @@ add_library(bozo_port STATIC
   port/port.cpp
   text/translation.cpp)
 target_link_libraries(bozo_port PUBLIC bozo_libs)
+if(BOZO_BENCH)
+  target_sources(bozo_port PRIVATE port/port_bench.cpp) # the port API's bench part (the seam)
+endif()
 target_compile_options(bozo_port PRIVATE -Wall -Wextra)
 
 find_package(Threads REQUIRED)
@@ -152,7 +171,7 @@ add_library(bozo_bench_iop STATIC
   bench_iop/iop_sio2.cpp
   bench_iop/iop.cpp
   bench_iop/engine_link.cpp)
-target_link_libraries(bozo_bench_iop PUBLIC bozo_runtime_headers)
+target_link_libraries(bozo_bench_iop PUBLIC bozo_runtime_headers bozo_bench_seam bozo_runtime_core) # fills (the IOP's writes into EE memory)
 target_compile_options(bozo_bench_iop PRIVATE -Wall -Wextra)
 endif()
 
@@ -161,6 +180,7 @@ add_library(bozo_host STATIC
   host/free_host.cpp)
 target_link_libraries(bozo_host PUBLIC bozo_port bozo_render bozo_libs bozo_runtime_core bozo_recomp_lib)
 if(BOZO_BENCH)
+  target_sources(bozo_host PRIVATE host/free_host_bench.cpp) # the bench's part of the host (the seam)
   target_link_libraries(bozo_host PUBLIC bozo_bench_iop)
 endif()
 target_compile_options(bozo_host PRIVATE -Wall -Wextra)

@@ -26,10 +26,6 @@
 #include <unordered_set>
 #include <vector>
 
-namespace bozo::bench_iop
-{
-    class EngineLink; // the bench's IOP (runtime/bench_iop/engine_link.h)
-}
 
 namespace bozo::host
 {
@@ -114,6 +110,18 @@ namespace bozo::host
         // A state was loaded at this safe point (the host's own: the guest must be given it too).
         virtual void loaded() = 0;
     };
+
+    // (31/12, the bench's seam) the libraries PS2X_NO_NATIVE leaves to the game's own code, as a mask; none in a
+    // player's build
+#if BOZO_BENCH
+    uint32_t benchNoNativeLibraries();
+    bool benchLeftToGame(const std::string &name, uint32_t address, uint32_t library);
+    void benchBound(const std::string &name, uint32_t address, const libs::Function *f); // f null: a kernel call
+#else
+    inline uint32_t benchNoNativeLibraries() { return 0; }
+    inline bool benchLeftToGame(const std::string &, uint32_t, uint32_t) { return false; }
+    inline void benchBound(const std::string &, uint32_t, const libs::Function *) {}
+#endif
 
     class FreeHost final : public ee::Host, public ee::KernelObserver, public port::Host
     {
@@ -269,7 +277,6 @@ namespace bozo::host
         FreeOptions opt_;
         ee::Dispatcher *d_ = nullptr;
         libs::Libraries libs_;
-        std::unique_ptr<bench_iop::EngineLink> benchIop_; // PS2X_BENCH_IOP: the bench's IOP (off: nullptr)
         // Looked up at every out-call (a few thousand a frame in a match): hashed.
         std::unordered_map<uint32_t, port::Function> portAt_;
         std::unordered_map<uint32_t, const libs::Function *> nativeAt_;
@@ -283,7 +290,27 @@ namespace bozo::host
         bool writing_ = false;
         std::string endReason_;
         libs::ScriptInput padScript_;
-        void padClockSample(); // (29/12) PS2X_PAD_CLOCK: the game word the pad script follows, read at a frame's end
+        // (31/12, the bench's seam) the bench's part of the host (free_host_bench.cpp, built with BOZO_BENCH only; empty
+        // in a player's build): its settings at the start, its IOP, its pad clock, its saves and watches at a frame's end
+#if BOZO_BENCH
+        void benchSetUp();
+        void benchAttachIop(ee::Dispatcher &d);
+        void padClockSample(); // PS2X_PAD_CLOCK: the game word the pad script follows, read at a frame's end
+        void benchFrameSave();
+        void benchEndOfFrame();
+        void benchLibraryCall(const libs::Function &f, R5900Context *ctx);
+        void benchFrameCycles(R5900Context *ctx, uint64_t frame);
+        bool benchNoFramePad();
+#else
+        void benchSetUp() {}
+        void benchAttachIop(ee::Dispatcher &) {}
+        void padClockSample() {}
+        void benchFrameSave() {}
+        void benchEndOfFrame() {}
+        void benchLibraryCall(const libs::Function &, R5900Context *) {}
+        void benchFrameCycles(R5900Context *, uint64_t) {}
+        bool benchNoFramePad() { return false; }
+#endif
         state::Sections sections_;
         std::mutex stateMutex_;
         std::string saveTo_, loadFrom_;

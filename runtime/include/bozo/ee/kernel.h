@@ -354,22 +354,43 @@ namespace bozo::ee
         uint64_t nextVblankEnd() const { return nextEnd_; }
         uint64_t field() const { return fieldCycles_; } // a field's length in EE cycles
         // (31/12, bench: PS2X_KERNEL_LOG=counts) the kernel calls by number since the last vblank, printed at each one
-        std::array<uint32_t, 256> benchKernelCalls{};
-        // (31/12, the bench's activity per field, beside PCSX2's: each INTC and DMAC cause raised, masked or not)
-        std::array<uint32_t, 32> benchIntcRaised{}, benchDmacRaised{};
         // A horizontal blank's length in EE cycles, from the field rate the game set (525 lines NTSC, 625 PAL).
         uint64_t hblank() const { return fieldCycles_ * 2 / lines_; }
         // (30/12, bench: PS2X_HSYNC_PCSX2=1) the horizontal blanks started by the port's EE cycle `at` since the console's
         // power-on (the BIOS's time before the game, PS2X_BOOT_CLOCK, included), and the cycle the next one starts at;
         // false when the reference's line count is off (the lines then a plain division of the clock)
         bool hsyncTimeline() const { return hsyncOn_; }
+#if BOZO_BENCH
         uint64_t hblanksAt(uint64_t at);
         uint64_t nextHblankAt(uint64_t at);
+#else
+        uint64_t hblanksAt(uint64_t) { return 0; }
+        uint64_t nextHblankAt(uint64_t at) { return at; }
+#endif
         uint64_t bootClock() const { return bootClock_; }
         // the line count at which the BIOS started timer 3 (PS2X_BOOT_T3_LINES, measured by the bench): its count as the
         // game finds it is the lines since
         uint64_t bootT3Lines() const { return bootT3Lines_; }
+        // (31/12, the bench's seam) the kernel's bench part (kernel_bench.cpp, BOZO_BENCH builds only)
+#if BOZO_BENCH
         uint64_t vblankLength() const; // a vblank's cycles (PS2X_VBLANK_PCSX2: PCSX2's per mode)
+        void benchBootRules();
+        void benchBootPhase();
+        void benchBootClocks();
+        void benchLogIntcTaken(bool dmac, uint32_t cause);
+        void benchLogHandlerAdded(bool dmac, uint32_t cause, uint32_t pc);
+        void benchLogIntcSwitch(bool dmac, uint32_t cause, bool on);
+        void benchLogVsync();
+#else
+        uint64_t vblankLength() const { return 147'456ull; }
+        void benchBootRules() {}
+        void benchBootPhase() {}
+        void benchBootClocks() {}
+        void benchLogIntcTaken(bool, uint32_t) {}
+        void benchLogHandlerAdded(bool, uint32_t, uint32_t) {}
+        void benchLogIntcSwitch(bool, uint32_t, bool) {}
+        void benchLogVsync() {}
+#endif
         // The next scheduler event's cycle.
         uint64_t nextEvent() const;
         // Native callbacks in the scheduler clock domain. A key owns at most
@@ -491,7 +512,15 @@ namespace bozo::ee
         HsyncTimeline hsync_;
         bool hsyncOn_ = false;
         uint64_t bootClock_ = 0, bootT3Lines_ = 0;
-        bool holdVblank() const;
+#if BOZO_BENCH
+        bool holdVblank() const; // PS2X_FIELD_PER_FRAME (kernel_bench.cpp)
+        bool benchFieldRateKeep();
+        void benchLogFieldRate(uint32_t numerator, uint32_t denominator, bool drawing, uint64_t c, uint64_t before);
+#else
+        bool holdVblank() const { return false; }
+        bool benchFieldRateKeep() { return false; }
+        void benchLogFieldRate(uint32_t, uint32_t, bool, uint64_t, uint64_t) {}
+#endif
         struct Deadline
         {
             uint64_t cycle = 0;

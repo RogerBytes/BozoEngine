@@ -76,13 +76,15 @@ namespace bozo
     // calls an access (bozo_memory_slow, GuestMemory::flatOffset). The same bytes either way.
     constexpr uint32_t kScratchpadAt = 0x70000000u, kScratchpadSize = 0x4000u, kScratchpadInFlat = kRamSize;
 
+    // the bench's frame and vblank-end counts, for its logs (0 and unused in a player's build)
+    inline uint64_t g_benchFrame = 1;
+    inline uint64_t g_benchVsync = 0;
+#if BOZO_BENCH
     // Bench option (PS2X_READ_WATCH_FN=<function>:<first frame>-<last frame>, hexadecimal then decimal; off without it):
     // each load the guest function makes (ctx->pc, set at its entry) during those frames logged with its value: what a
     // function read when it wrote a word that differs (tools/bench, the trace of a difference). <function> "all": every
     // load of those frames, with the block it is in (ctx->pc), the writes of PS2X_WRITE_WATCH between them.
     inline uint32_t g_readWatchFn = 0;
-    extern uint64_t g_benchFrame;
-    extern uint64_t g_benchVsync; // the vblank ends counted (PCSX2's frame count: Counters.cpp VSyncEnd), for the bench's logs
     // The watches' work (ee/dispatcher.cpp), set when a watch is on; a program without the dispatcher (the tests) has
     // none and never reaches them (the watches stay 0)
     inline void (*g_readWatchedHook)(R5900Context *, uint32_t, uint32_t, const void *) = nullptr;
@@ -93,6 +95,12 @@ namespace bozo
             g_readWatchedHook(ctx, addr, size, value);
     }
     void benchFrameEnd(uint64_t frames);
+#else
+    // (31/12, the bench's seam) a player's build: no watch, every check below a constant false
+    constexpr uint32_t g_readWatchFn = 0;
+    inline void readWatched(R5900Context *, uint32_t, uint32_t, const void *) {}
+    inline void benchFrameEnd(uint64_t) {}
+#endif
 
     template <typename T>
     BOZO_INLINE T load(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr)
@@ -112,6 +120,7 @@ namespace bozo
             return loadRaw<T>(rdram + kScratchpadInFlat + (addr - kScratchpadAt));
         return loadSlow<T>(rdram, ctx, rt, addr);
     }
+#if BOZO_BENCH
     // Bench option (PS2X_WRITE_WATCH=<address>:<bytes>, hexadecimal; off without it): each store into that range logged
     // with the guest function storing it (ctx->pc, set at function entry) and its caller ($ra): who writes a word.
     inline uint32_t g_writeWatchAt = 0, g_writeWatchBytes = 0;
@@ -121,6 +130,11 @@ namespace bozo
             g_writeWatchedHook(ctx, addr, size, value);
     }
     void writeWatchedNative(R5900Context *ctx, uint32_t addr, uint32_t size); // a native library's write (memcpy…)
+#else
+    constexpr uint32_t g_writeWatchAt = 0, g_writeWatchBytes = 0;
+    inline void writeWatched(R5900Context *, uint32_t, uint32_t, uint64_t) {}
+    inline void writeWatchedNative(R5900Context *, uint32_t, uint32_t) {}
+#endif
 
     template <typename T>
     BOZO_INLINE void store(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t addr, T v)

@@ -353,6 +353,10 @@ namespace bozo::app::ui
 
     namespace
     {
+        // A colour for the draw list as ImGui's own widgets have it: faint in a disabled row (ImGui::BeginDisabled fades by
+        // the style's alpha, which the draw list's calls do not look at: a locked choice stood out as one to pick).
+        uint32_t shade(uint32_t colour) { return ImGui::GetColorU32(colour); }
+
         bool drawSwitch(const char *id, bool *value)
         {
             const float u = unit();
@@ -366,9 +370,9 @@ namespace bozo::app::ui
             ImDrawList *draw = ImGui::GetWindowDrawList();
             const bool hovered = ImGui::IsItemHovered();
             const uint32_t track = *value ? (hovered ? p.accentHover : p.accent) : (hovered ? p.dim : p.border);
-            draw->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), track, size.y * 0.5f);
+            draw->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), shade(track), size.y * 0.5f);
             const float x = *value ? at.x + size.x - size.y * 0.5f : at.x + size.y * 0.5f;
-            draw->AddCircleFilled(ImVec2(x, at.y + size.y * 0.5f), size.y * 0.5f - 3.0f * u, *value ? IM_COL32_WHITE : p.text);
+            draw->AddCircleFilled(ImVec2(x, at.y + size.y * 0.5f), size.y * 0.5f - 3.0f * u, shade(*value ? IM_COL32_WHITE : p.text));
             return pressed;
         }
     }
@@ -452,11 +456,11 @@ namespace bozo::app::ui
                 reportFocus(selected ? "selected" : "choice", names[i], label);
                 const bool hovered = ImGui::IsItemHovered();
                 if (selected)
-                    draw->AddRectFilled(min, max, hovered ? p.accentHover : p.accent, 6.0f * u);
+                    draw->AddRectFilled(min, max, shade(hovered ? p.accentHover : p.accent), 6.0f * u);
                 else if (hovered)
                     draw->AddRectFilled(min, max, p.cardHover, 6.0f * u);
-                draw->AddText(ImVec2(x + (w - text.x) * 0.5f, at.y + (height - text.y) * 0.5f), selected ? IM_COL32_WHITE : p.dim,
-                              names[i]);
+                draw->AddText(ImVec2(x + (w - text.x) * 0.5f, at.y + (height - text.y) * 0.5f),
+                              shade(selected ? IM_COL32_WHITE : p.dim), names[i]);
                 x += w + kChoiceGap * u;
                 ImGui::PopID();
             }
@@ -491,14 +495,14 @@ namespace bozo::app::ui
                     draw->AddRectFilled(ImVec2(x + 2.0f * u, at.y + 2.0f * u), ImVec2(x + arrow - 2.0f * u, at.y + height - 2.0f * u),
                                         p.cardHover, 6.0f * u);
                 const float s = ImGui::GetFontSize() * 0.55f;
-                ImGui::RenderArrow(draw, ImVec2(x + (arrow - s) * 0.5f, at.y + (height - s) * 0.5f), hovered ? p.text : p.dim, dir, 0.55f);
+                ImGui::RenderArrow(draw, ImVec2(x + (arrow - s) * 0.5f, at.y + (height - s) * 0.5f), shade(hovered ? p.text : p.dim), dir, 0.55f);
             };
             step("##previous", "previous", at.x, -1, ImGuiDir_Left);
             step("##next", "next", at.x + width - arrow, 1, ImGuiDir_Right);
             const char *name = *index >= 0 && *index < count ? names[*index] : "";
             const ImVec2 text = ImGui::CalcTextSize(name);
             draw->PushClipRect(ImVec2(at.x + arrow, at.y), ImVec2(at.x + width - arrow, at.y + height), true);
-            draw->AddText(ImVec2(at.x + (width - text.x) * 0.5f, at.y + (height - text.y) * 0.5f), p.text, name);
+            draw->AddText(ImVec2(at.x + (width - text.x) * 0.5f, at.y + (height - text.y) * 0.5f), shade(p.text), name);
             draw->PopClipRect();
             ImGui::SetCursorScreenPos(at);
             ImGui::Dummy(ImVec2(width, height));
