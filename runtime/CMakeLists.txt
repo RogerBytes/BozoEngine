@@ -83,7 +83,8 @@ if(BOZO_BENCH)
 # for the bench from the hardware's description and the MPEG-2 standard's tables, for a game's own film player.
 add_library(bozo_bench_ipu STATIC
   bench_ipu/ipu_device.cpp
-  bench_ipu/ipu_vlc.cpp)
+  bench_ipu/ipu_vlc.cpp
+  bench_ipu/ipu_seam.cpp)
 target_compile_features(bozo_bench_ipu PRIVATE cxx_std_20)
 target_compile_options(bozo_bench_ipu PRIVATE -Wall -Wextra)
 target_link_libraries(bozo_bench_ipu PRIVATE bozo_runtime_headers)
