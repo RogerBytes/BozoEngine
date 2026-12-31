@@ -84,8 +84,11 @@ int main()
         d.setNow(&perf, start + 100);
         if (d.cop0Read(&perf, &rt, kCop0Pcr0) != 5 || d.cop0Read(&perf, &rt, kCop0Pcr1) != 50)
             return 9;
-        d.cop0Write(&perf, &rt, kCop0Pccr, kPccrCountEnable | 0x3F8);
-        if (d.cop0Read(&perf, &rt, kCop0Pccr) != (kPccrCountEnable | 0x3F8))
+        // (30/12) each counter counts only with an event that runs with the clock and a mode bit set: event 1
+        // (processor cycle) and EXL, K, S, U on both counters
+        const uint32_t pccr = kPccrCountEnable | (0xFu << 1) | (1u << 5) | (0xFu << 11) | (1u << 15);
+        d.cop0Write(&perf, &rt, kCop0Pccr, pccr);
+        if (d.cop0Read(&perf, &rt, kCop0Pccr) != pccr)
             return 10;
         d.setNow(&perf, start + 200);
         if (d.cop0Read(&perf, &rt, kCop0Pcr0) != 105 || d.cop0Read(&perf, &rt, kCop0Pcr1) != 150)

@@ -164,7 +164,7 @@ add_library(bozo_bench_iop STATIC
   bench_iop/iop_sio2.cpp
   bench_iop/iop.cpp
   bench_iop/engine_link.cpp)
-target_link_libraries(bozo_bench_iop PUBLIC bozo_runtime_headers bozo_bench_seam)
+target_link_libraries(bozo_bench_iop PUBLIC bozo_runtime_headers bozo_bench_seam bozo_runtime_core) # fills (the IOP's writes into EE memory)
 target_compile_options(bozo_bench_iop PRIVATE -Wall -Wextra)
 endif()
 
