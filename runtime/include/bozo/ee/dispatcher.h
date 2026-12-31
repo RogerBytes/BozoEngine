@@ -248,6 +248,8 @@ namespace bozo::ee
         }
         bool jump(uint8_t *, R5900Context *, Runtime *, uint32_t target) override;
         void syscall(uint8_t *, R5900Context *, Runtime *, uint32_t code) override;
+        // (31/12, bench) a kernel call's time on the console charged (PS2X_KERNEL_TIMED), logged (PS2X_KERNEL_LOG)
+        void chargeKernelCall(R5900Context *ctx, int32_t number);
         void breakpoint(uint8_t *, R5900Context *, Runtime *, uint32_t code) override;
         void trap(uint8_t *, R5900Context *, Runtime *) override;
         void unimplemented(uint8_t *, R5900Context *, Runtime *, uint32_t word) override;

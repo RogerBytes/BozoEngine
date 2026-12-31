@@ -198,6 +198,24 @@ namespace bozo::ee
         return it == numbers.end() ? KernelCall::None : it->second;
     }
 
+    // (31/12) the syscall number of a kernel call reached by its function (kernelEntry), as the console's kernel takes
+    // it (the low byte of the number, a negative one negated): the PS2X_KERNEL_TIMED table's key
+    static int32_t syscallOfKernelCall(KernelCall call)
+    {
+        static const std::map<KernelCall, int32_t> back = [] {
+            std::map<KernelCall, int32_t> m;
+            for (int32_t n = -255; n <= 255; ++n)
+            {
+                const KernelCall c = kernelCallBySyscall(n);
+                if (c != KernelCall::None && (!m.count(c) || n > 0))
+                    m[c] = n;
+            }
+            return m;
+        }();
+        auto it = back.find(call);
+        return it == back.end() ? 0 : it->second;
+    }
+
     const char *librarySyscall(int32_t number)
     {
         switch (number)
@@ -402,6 +420,8 @@ namespace bozo::ee
         const uint32_t target = ctx->pc;
         const KernelCall call = d.kernelCalls_[target];
         d.host_.kernelCallBegin(d, ctx, target, 1);
+        if (const int32_t number = syscallOfKernelCall(call))
+            d.chargeKernelCall(ctx, number);
         const bool stopping = d.kernelCall(call, ctx);
         d.host_.kernelCallEnd(d, ctx, target, stopping);
         d.markOutcallEnd(ctx);
@@ -449,6 +469,28 @@ namespace bozo::ee
         return table[call];
     }
 
+    void Dispatcher::chargeKernelCall(R5900Context *ctx, int32_t number)
+    {
+        // (31/12, bench: PS2X_KERNEL_LOG=<from>-<to>, EE cycles) each kernel call in that window, beside PCSX2's
+        // "ksys" lines (BENCH_KERNEL_TIMES): which calls the port makes that the console does not, or more often
+        static const std::pair<uint64_t, uint64_t> window = [] {
+            const char *w = std::getenv("PS2X_KERNEL_LOG");
+            unsigned long long a = 0, b = 0;
+            if (!w || std::sscanf(w, "%llu-%llu", &a, &b) != 2)
+                return std::pair<uint64_t, uint64_t>{1, 0};
+            return std::pair<uint64_t, uint64_t>{a, b};
+        }();
+        const uint64_t at = now(ctx);
+        if (at >= window.first && at <= window.second)
+            std::fprintf(stderr, "[bench] ksys 0x%x ra 0x%x cycle %llu\n",
+                         number < 0 ? static_cast<uint8_t>(-number) : static_cast<uint8_t>(number), ctx->r[31].uw[0],
+                         static_cast<unsigned long long>(at));
+        // (31/12, bench: PS2X_KERNEL_TIMED, in PS2X_PCSX2_LIKE) the console's kernel runs each call as code, the
+        // native one at no cost: each call's time measured on PCSX2 (PS2X_KERNEL_CYCLES) charged as the call starts
+        if (const uint32_t cost = kernelCallCycles(number))
+            setNow(ctx, at + cost);
+    }
+
     void Dispatcher::syscall(uint8_t *, R5900Context *ctx, Runtime *, uint32_t)
     {
         const int32_t number = ctx->r[3].sw[0];
@@ -468,25 +510,7 @@ namespace bozo::ee
         // measure_kernel_times) charged as the call starts. The calls by number as the console's kernel takes them
         // (a negative number's low byte, negated)
         if (bench || call != KernelCall::None || number == 60 || number == 61)
-        {
-            // (31/12, bench: PS2X_KERNEL_LOG=<from>-<to>, EE cycles) each kernel call in that window, beside PCSX2's
-            // "ksys" lines (BENCH_KERNEL_TIMES): which calls the port makes that the console does not, or more often
-            static const std::pair<uint64_t, uint64_t> window = [] {
-                const char *w = std::getenv("PS2X_KERNEL_LOG");
-                unsigned long long a = 0, b = 0;
-                if (!w || std::sscanf(w, "%llu-%llu", &a, &b) != 2)
-                    return std::pair<uint64_t, uint64_t>{1, 0};
-                return std::pair<uint64_t, uint64_t>{a, b};
-            }();
-            const uint64_t at_ = now(ctx);
-            if (at_ >= window.first && at_ <= window.second)
-                std::fprintf(stderr, "[bench] ksys 0x%x ra 0x%x cycle %llu\n",
-                             number < 0 ? static_cast<uint8_t>(-number) : static_cast<uint8_t>(number), ctx->r[31].uw[0],
-                             static_cast<unsigned long long>(at_));
-            const uint32_t cost = kernelCallCycles(number);
-            if (cost)
-                setNow(ctx, now(ctx) + cost);
-        }
+            chargeKernelCall(ctx, number);
         bool stopping = false;
         if (bench)
             benchSyscall(number, ctx);
