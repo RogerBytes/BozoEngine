@@ -354,9 +354,6 @@ namespace bozo::ee
         uint64_t nextVblankEnd() const { return nextEnd_; }
         uint64_t field() const { return fieldCycles_; } // a field's length in EE cycles
         // (31/12, bench: PS2X_KERNEL_LOG=counts) the kernel calls by number since the last vblank, printed at each one
-        std::array<uint32_t, 256> benchKernelCalls{};
-        // (31/12, the bench's activity per field, beside PCSX2's: each INTC and DMAC cause raised, masked or not)
-        std::array<uint32_t, 32> benchIntcRaised{}, benchDmacRaised{};
         // A horizontal blank's length in EE cycles, from the field rate the game set (525 lines NTSC, 625 PAL).
         uint64_t hblank() const { return fieldCycles_ * 2 / lines_; }
         // (30/12, bench: PS2X_HSYNC_PCSX2=1) the horizontal blanks started by the port's EE cycle `at` since the console's

@@ -5,6 +5,10 @@
 #include "bozo/bench_seam.h"
 
 #include <algorithm>
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <vector>
 
 namespace bozo::bench
@@ -49,4 +53,43 @@ namespace bozo::bench
     }
 
     void remove(Device *d) { g_devices.erase(std::remove(g_devices.begin(), g_devices.end(), d), g_devices.end()); }
+
+    namespace
+    {
+        std::array<uint32_t, 256> g_kernelCalls{};
+        std::array<uint32_t, 32> g_intc{}, g_dmac{};
+        bool countsOn()
+        {
+            static const bool on = [] { const char *e = std::getenv("PS2X_KERNEL_LOG"); return e && std::strcmp(e, "counts") == 0; }();
+            return on;
+        }
+    }
+
+    void countKernelCall(uint32_t number) { ++g_kernelCalls[number & 0xFFu]; }
+    void countInterrupt(bool dmac, uint32_t cause) { ++(dmac ? g_dmac : g_intc)[cause & 31u]; }
+
+    void fieldStart(uint64_t vblank)
+    {
+        if (countsOn())
+        {
+            char line[2048];
+            int n = std::snprintf(line, sizeof line, "[bench] ksys counts vsync %llu", static_cast<unsigned long long>(vblank));
+            for (size_t k = 0; k < g_kernelCalls.size() && n < static_cast<int>(sizeof line) - 24; ++k)
+                if (g_kernelCalls[k])
+                    n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %zx:%u", k, g_kernelCalls[k]);
+            std::fprintf(stderr, "%s\n", line);
+            n = std::snprintf(line, sizeof line, "[bench] act vsync %llu intc", static_cast<unsigned long long>(vblank));
+            for (size_t k = 0; k < 32; ++k)
+                if (g_intc[k])
+                    n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %zu:%u", k, g_intc[k]);
+            n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " dmac");
+            for (size_t k = 0; k < 32; ++k)
+                if (g_dmac[k])
+                    n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %zu:%u", k, g_dmac[k]);
+            std::fprintf(stderr, "%s\n", line);
+        }
+        g_kernelCalls.fill(0);
+        g_intc.fill(0);
+        g_dmac.fill(0);
+    }
 }

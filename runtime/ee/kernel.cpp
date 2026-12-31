@@ -1,6 +1,7 @@
 // BozoEngine's EE kernel. See bozo/ee/kernel.h and docs/specs/kernel.md.
 #include "bozo/ops_mem.h"
 #include "bozo/ee/kernel.h"
+#include "bozo/bench_seam.h"
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -655,7 +656,7 @@ namespace bozo::ee
     void Kernel::irq(bool dmac, uint32_t cause)
     {
         const uint32_t bit = 1u << (cause & 31u);
-        ++(dmac ? benchDmacRaised : benchIntcRaised)[cause & 31u];
+        bench::countInterrupt(dmac, cause); // (31/12) the bench's activity (bozo/bench_seam.h; nothing in a player's build)
         const bool enabled = ((dmac ? dmacMask_ : intcMask_) & bit) != 0;
         emit(kOpIrq, {dmac ? 1u : 0u, cause, enabled ? 1u : 0u});
         if (!enabled)
@@ -1106,29 +1107,7 @@ namespace bozo::ee
                          static_cast<unsigned long long>(benchIdleCycles));
             benchIdleCycles = 0;
         }
-        static const bool kernelCounts = [] { const char *e = std::getenv("PS2X_KERNEL_LOG"); return e && std::strcmp(e, "counts") == 0; }();
-        if (kernelCounts)
-        {
-            char line[2048];
-            int n = std::snprintf(line, sizeof line, "[bench] ksys counts vsync %llu", static_cast<unsigned long long>(vblankCount_ + 1));
-            for (size_t k = 0; k < benchKernelCalls.size() && n < static_cast<int>(sizeof line) - 24; ++k)
-                if (benchKernelCalls[k])
-                    n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %zx:%u", k, benchKernelCalls[k]);
-            std::fprintf(stderr, "%s\n", line);
-            benchKernelCalls.fill(0);
-            // (31/12) the field's INTC and DMAC causes raised, as PCSX2's bench lines "act" (the follow's activity)
-            n = std::snprintf(line, sizeof line, "[bench] act vsync %llu intc", static_cast<unsigned long long>(vblankCount_ + 1));
-            for (size_t k = 0; k < 32; ++k)
-                if (benchIntcRaised[k])
-                    n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %zu:%u", k, benchIntcRaised[k]);
-            n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " dmac");
-            for (size_t k = 0; k < 32; ++k)
-                if (benchDmacRaised[k])
-                    n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %zu:%u", k, benchDmacRaised[k]);
-            std::fprintf(stderr, "%s\n", line);
-            benchIntcRaised.fill(0);
-            benchDmacRaised.fill(0);
-        }
+        bench::fieldStart(vblankCount_ + 1); // (31/12) the bench's activity lines (bozo/bench_seam.h)
         if (hsyncOn_) // the field's fractions of a line added at its vertical blank's start
             hsync_.vsyncStart(nextStart_ + bootClock_);
         ++vblankCount_;

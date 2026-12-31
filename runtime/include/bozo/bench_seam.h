@@ -49,7 +49,15 @@ namespace bozo::bench
     // A device its owner keeps (the IOP's SIF registers): added while it lives
     void add(Device *d);
     void remove(Device *d);
+    // (31/12) the field's activity the bench compares with PCSX2's (its "act" and "ksys counts" lines, PS2X_KERNEL_LOG):
+    // each kernel call and each INTC / DMAC cause raised, counted here and printed at each vertical blank's start
+    void countKernelCall(uint32_t number);
+    void countInterrupt(bool dmac, uint32_t cause);
+    void fieldStart(uint64_t vblank);
 #else
+    inline void countKernelCall(uint32_t) {}
+    inline void countInterrupt(bool, uint32_t) {}
+    inline void fieldStart(uint64_t) {}
     inline bool wanted() { return false; }
     inline void attach(HostLink) {}
     inline bool attached() { return false; }

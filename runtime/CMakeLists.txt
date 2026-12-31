@@ -85,6 +85,7 @@ add_library(bozo_bench_seam STATIC
 target_compile_features(bozo_bench_seam PRIVATE cxx_std_20)
 target_link_libraries(bozo_bench_seam PUBLIC bozo_runtime_headers)
 target_link_libraries(bozo_libs PUBLIC bozo_bench_seam)
+target_link_libraries(bozo_runtime_core PUBLIC bozo_bench_seam) # the kernel's and the dispatcher's activity counts
 # The bench's IPU (runtime/bench_ipu, bench-only: off unless PS2X_BENCH_IPU=1): the IPU and its DMA channels, written
 # for the bench from the hardware's description and the MPEG-2 standard's tables, for a game's own film player.
 add_library(bozo_bench_ipu STATIC
