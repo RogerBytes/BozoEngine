@@ -2,6 +2,7 @@
 #include "bozo/ee/dispatcher.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -421,6 +422,33 @@ namespace bozo::ee
         d.updateLimit(ctx);
     }
 
+    static uint32_t kernelCallCycles(int32_t number)
+    {
+        // (31/12) read once: PS2X_KERNEL_TIMED=1 and PS2X_KERNEL_CYCLES given (the bench's measure, never by hand)
+        static const std::array<uint32_t, 256> table = [] {
+            std::array<uint32_t, 256> t{};
+            const char *on = std::getenv("PS2X_KERNEL_TIMED");
+            const char *values = std::getenv("PS2X_KERNEL_CYCLES");
+            if (!on || *on != '1' || !values)
+                return t;
+            for (const char *p = values; *p;)
+            {
+                char *end = nullptr;
+                const unsigned long call = std::strtoul(p, &end, 10);
+                if (end == p || *end != ':')
+                    break;
+                const unsigned long cycles = std::strtoul(end + 1, &end, 10);
+                if (call < 256)
+                    t[call] = static_cast<uint32_t>(cycles);
+                p = *end == ',' ? end + 1 : end;
+            }
+            std::fprintf(stderr, "[bench] kernel calls timed (PS2X_KERNEL_TIMED): %s\n", values);
+            return t;
+        }();
+        const uint32_t call = number < 0 ? static_cast<uint8_t>(-number) : static_cast<uint8_t>(number);
+        return table[call];
+    }
+
     void Dispatcher::syscall(uint8_t *, R5900Context *ctx, Runtime *, uint32_t)
     {
         const int32_t number = ctx->r[3].sw[0];
@@ -435,6 +463,16 @@ namespace bozo::ee
             return;
         }
         host_.kernelCallBegin(*this, ctx, at, 3);
+        // (31/12, bench: PS2X_KERNEL_TIMED, in PS2X_PCSX2_LIKE) the console's kernel runs each call as code, the
+        // native one at no cost: each call's time measured on PCSX2 (PS2X_KERNEL_CYCLES="call:cycles,...", the bench's
+        // measure_kernel_times) charged as the call starts. The calls by number as the console's kernel takes them
+        // (a negative number's low byte, negated)
+        if (bench || call != KernelCall::None || number == 60 || number == 61)
+        {
+            const uint32_t cost = kernelCallCycles(number);
+            if (cost)
+                setNow(ctx, now(ctx) + cost);
+        }
         bool stopping = false;
         if (bench)
             benchSyscall(number, ctx);

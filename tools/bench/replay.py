@@ -1414,6 +1414,12 @@ def iop_timing_env(args, game, lines):
     pad_ = measure_pad_rpc(refs_[0], port_pad_calls(game['runs'])) if refs_ else None
     if pad_:
         values['PS2X_PAD_RPC_TIMES'] = ','.join(f'{k}:{v}' for k, v in sorted(pad_.items()))
+    # (31/12, the EE time brick: PCR0 7,821 cycles more in the port between the seed's counters' set and stop, the
+    # port's native kernel charging nothing for a call) each kernel call's time in the console's kernel, measured on
+    # the newest reference (PCSX2's BENCH_KERNEL_TIMES lines), again at each run (rule 1)
+    kernel_ = measure_kernel_times(refs_[0]) if refs_ else None
+    if kernel_:
+        values['PS2X_KERNEL_CYCLES'] = ','.join(f'{k}:{v}' for k, v in sorted(kernel_.items()))
     refs = sorted(glob.glob(os.path.join(game['runs'], 'reference', '*', '*', 'pcsx2_events.txt')),
                   key=os.path.getmtime, reverse=True)
     table = measure_module_start(refs[0], int(values.get('PS2X_CD_MODULE_PIECE', 0) or 0),
@@ -1439,6 +1445,45 @@ def iop_timing_env(args, game, lines):
     lines.append('the IOP\'s timing (measured, ' + path + '): ' + (', '.join(f'{k}={values[k]}' for k in sorted(values))
                                                               or 'nothing measured yet: its rules stay off'))
     print(lines[-1], flush=True)
+
+
+def measure_kernel_times(events_path, limit=4000000):
+    """(31/12) each kernel call's time in the console's kernel: PCSX2's "ksys" line (the call's entry) paired with the
+    "eret" after it (the return to the program), EE cycles. Only the calls that come back where that call usually comes
+    back (no thread switched in between); the median of each call number with 8 samples or more. None without
+    BENCH_KERNEL_TIMES lines (an older reference)."""
+    import collections
+    import statistics
+    samples = collections.defaultdict(list)  # (call, eret target) -> times
+    open_ = None
+    seen = False
+    with open(events_path, errors='replace') as fh:
+        for i, line in enumerate(fh):
+            if i > limit:
+                break
+            if ' ksys ' in line:
+                m = re.match(r'frame \d+ ksys 0x([0-9a-f]+) ra 0x[0-9a-f]+ ee (\d+)', line)
+                if m:
+                    open_ = (int(m.group(1), 16), int(m.group(2)))
+                    seen = True
+            elif ' kint ' in line:
+                open_ = None  # an interrupt's own kernel time is not a call's
+            elif ' eret ' in line and open_:
+                m = re.match(r'frame \d+ eret to 0x([0-9a-f]+) ee (\d+)', line)
+                if m:
+                    samples[(open_[0], int(m.group(1), 16))].append((int(m.group(2)) - open_[1]) & 0xFFFFFFFF)
+                open_ = None
+    if not seen:
+        return None
+    by_call = collections.defaultdict(list)
+    for (call, _to), times in samples.items():
+        by_call[call].append(times)
+    out = {}
+    for call, groups in by_call.items():
+        times = max(groups, key=len)  # where the call usually comes back: no other thread run
+        if len(times) >= 8:
+            out[call] = int(statistics.median(times))
+    return out or None
 
 
 def events_beside(args, game, script_path, lines):
@@ -7359,7 +7404,7 @@ def pcsx2_reference(args, game, lines, window=None):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2'  # (29/12) watched words, PCSX2's states and pictures
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2 kernel'  # (29/12) watched words, PCSX2's states and pictures
     # (30/12, A840) the game's other watched words ([anchors] extra: a film player's state...) in the reference too
     extra_words = [int(w) for w in game['anchors'].get('extra', [])]
     if extra_words:
@@ -7434,6 +7479,7 @@ def pcsx2_reference(args, game, lines, window=None):
     environment = compositor.environment(dict(os.environ))
     if not window:  # (30/12) PCSX2's final mix, compared with the port's (compare_sound)
         environment['BENCH_SOUND_FILE'] = os.path.join(out, 'sound.raw')
+        environment['BENCH_KERNEL_TIMES'] = '1'  # (31/12) each kernel call's time (measure_kernel_times)
         # (30/12, A917: the random state apart from the first state) the instructions making the game's seed traced at
         # the boot (state.txt's seed lines: their instruction and the 0x28 bytes before it), set beside the port's
         seeds_ = load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
