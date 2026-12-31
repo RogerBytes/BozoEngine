@@ -620,6 +620,9 @@ def measure_module_start(path, piece=0, files=None):
 
 TRIAL = False  # (31/12) --trial: the measured files not written
 RECORDING = None  # (31/12) the recording this run follows (measured_file)
+# (31/12, Harry: the tests near a known difference from a state, not from the boot) the first PCSX2 vsync a follow
+# resumed from a port state compares (the whole-pass checks start there); 200 (the boot left out) otherwise
+BOOT_LO = 200
 # (31/12) the engine's rules still on trial (off by default, outside PS2X_PCSX2_LIKE): any of them given makes a trial
 TRIAL_RULES = {'PS2X_KERNEL_TIMED', 'PS2X_IOP_MULDIV_CYCLES', 'PS2X_IOP_BLOCK_INTERRUPTS', 'PS2X_CD_SECTOR_RESTART'}
 
@@ -3779,7 +3782,7 @@ def compare_disc_sectors(events, port_log, upto_vsync, offset, shown=6, namer=No
             po.append((vb + offset, int(p[3]), int(p[5])))
     # the sectors each side read (the boot left out: PCSX2's BIOS loads its modules where the port does not): a read is
     # "only" when none of its sectors was read by the other side (a film's stream read in other pieces is not)
-    boot = 200
+    boot = BOOT_LO
     pr = [x for x in pr if x[0] >= boot]
     po = [x for x in po if x[0] >= boot]
     sa, sb = set(), set()
@@ -3865,13 +3868,14 @@ def _act_counts(text):
 ACTIVITY_BY_DESIGN = {('dmac', 0), ('dmac', 1), ('dmac', 2), ('dmac', 8), ('dmac', 9)}
 
 
-def compare_activity(events, port_log, upto_vsync, offset, window=10, start=200, shown=4):
+def compare_activity(events, port_log, upto_vsync, offset, window=10, start=None, shown=4):
     """(31/12, rule 13, Harry: "remonter automatiquement jusqu'à l'origine") the follow-up to the origin of any
     difference: the console's devices' activity, every INTC and DMAC cause raised, field by field on both sides
     (PCSX2's "act" lines, the port's "[bench] act" lines, the port's vblank + offset against PCSX2's vsync), summed
     over windows of `window` fields from `start` to the difference. The first device a side raises and the other
     never does in a window, then the first window whose counts differ, are the origin: the device named, with the
     engine's file that answers it (A973-A976: the IPU's DMA 3/4 a film never got, found by hand)."""
+    start = BOOT_LO if start is None else start
     pc, po = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
     with open(events, encoding='utf-8', errors='replace') as fh:
         for line in fh:
@@ -3966,7 +3970,7 @@ def compare_disc_files(events, port_log, upto_vsync, offset, namer, late=30):
                 p = line.split()
                 if int(p[1]) > upto_vsync:
                     break
-                if int(p[1]) < 200:
+                if int(p[1]) < BOOT_LO:
                     continue
                 n_ = namer(int(p[4])) or f'sector {p[4]}'
                 first_a.setdefault(n_, int(p[1]))
@@ -3978,7 +3982,7 @@ def compare_disc_files(events, port_log, upto_vsync, offset, namer, late=30):
             vb = int(line.split()[2])
             if vb + offset > upto_vsync:
                 break
-        elif '[bench-iop] cdread lsn ' in line and vb + offset >= 200:
+        elif '[bench-iop] cdread lsn ' in line and vb + offset >= BOOT_LO:
             n_ = namer(int(line.split()[3])) or f'sector {line.split()[3]}'
             first_b.setdefault(n_, vb + offset)
             last_b[n_] = vb + offset
@@ -4035,7 +4039,7 @@ def compare_sound_presence(ref_out, folder, port_log, upto_v, offset, block=50, 
             return None
         return (sum(l * l + r * r for l, r in x) / (2 * len(x))) ** 0.5
     bad, checked = [], 0
-    for v in range(200, upto_v - block, block):
+    for v in range(BOOT_LO, upto_v - block, block):
         a = rms(pc_file, pc_snd.get(v), pc_snd.get(v + block))
         b = rms(port_file, port_snd.get(v - offset), port_snd.get(v - offset + block))
         if a is None or b is None:
@@ -4066,6 +4070,8 @@ def compare_rpc_calls(events, port_log, upto_vsync, shown=8, upto_counter=None):
             f = int(line.split()[1])
             if f > upto_vsync:
                 break
+            if f < BOOT_LO and BOOT_LO > 200:  # a follow resumed from a state: from its first vsync on
+                continue
             words = line.split(' words ', 1)[1].split(' cyc ')[0].split()
             if len(words) >= 13 and int(words[6], 16) == 0x8000000a:
                 k = (int(words[11], 16), int(words[12], 16))
@@ -4090,7 +4096,7 @@ def compare_rpc_calls(events, port_log, upto_vsync, shown=8, upto_counter=None):
     # hand) a call the port makes fewer times: its first call missing, said first
     # (a call missing long before the pass's end: the per-frame calls' last few, cut by the pass's end, left out)
     missing = sorted((first[k][po[k]], k) for k in diff if k in first and po[k] < pc[k]
-                     and 200 <= first[k][po[k]] < upto_vsync - 300)  # the boot left out (PCSX2's BIOS calls)
+                     and BOOT_LO <= first[k][po[k]] < upto_vsync - 300)  # the boot left out (PCSX2's BIOS calls)
     if missing:
         v_, k_ = missing[0]
         out.append(f'RPC MISSING at PCSX2 vsync {v_}: client {k_[0]:#x} function {k_[1]:#x}, call {po[k_] + 1} of {pc[k_]} '
@@ -4346,6 +4352,34 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     items = list(port_env if port_env is not None else (getattr(args, 'port_env', None) or [])) + list(extra_env)
     for item in items + bench_iop_env(game, items):
         command += ['--env', item]
+    # (31/12, Harry: the tests near a known difference) --follow-from V: the port started from its own state kept from
+    # an earlier follow of the same build, script and settings (runs/<game>/follow_cache/<record>/<key>), the newest one
+    # before PCSX2's vsync V; the checks of the whole pass then start at its first compared vsync (BOOT_LO). No state
+    # yet: this pass from the boot keeps one for the next.
+    import hashlib as _hl
+    follow_from_ = int(getattr(args, 'follow_from', 0) or 0)
+    cache_key_ = _hl.sha1(json.dumps([port_build_stamp(game), script, sorted(e for e in items if not e.startswith(WATCH_ENVS))],
+                                     default=str).encode()).hexdigest()[:12]
+    cache_ = os.path.join(game['runs'], 'follow_cache', args.name, cache_key_)
+    resumed_ = None
+    if follow_from_ and sheets and not tag:
+        meta_ = {}
+        try:
+            meta_ = json.load(open(os.path.join(cache_, 'meta.json')))
+        except (OSError, ValueError):
+            pass
+        off_ = int(meta_.get('offset', 0) or 0)
+        cands_ = [x for x in follow_states(cache_) if x[0] and off_ and x[0] + off_ <= follow_from_ - 50]
+        if cands_:
+            resumed_ = cands_[-1]
+            command += ['--load-state', os.path.join(cache_, resumed_[2])]
+            lines.append(f'RESUMED: the port from its state at its vblank {resumed_[0]} (frame {resumed_[1]}, about PCSX2 '
+                         f'vsync {resumed_[0] + off_}), kept by an earlier follow of this build and settings; the whole '
+                         f'pass\'s checks from there on')
+        else:
+            lines.append(f'RESUMED: no state yet for this build and settings before vsync {follow_from_}: this pass from '
+                         f'the boot keeps one ({cache_})')
+    args._follow_resumed = resumed_ is not None
     if sheets:
         # (29/12, the tests' speed) the port's state every PORT_FOLLOW_STATE_EVERY frames (follow/NAME/port_states,
         # made again with each follow: no states piling up), for a tracing to start near its difference
@@ -4527,8 +4561,13 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         take()
         if sheets:  # (30/12) the follow's states rolled: the newest kept (the disk's rule)
             try:
+                keep_ = None
+                if follow_from_ and not resumed_:  # (31/12) and the newest before --follow-from, for the cache
+                    before_ = [x for x in follow_states(states) if x[0] and x[0] + 150 <= follow_from_]
+                    keep_ = before_[-1][2] if before_ else None
                 for _, _, f_ in follow_states(states)[:-PORT_FOLLOW_STATES_KEPT]:
-                    os.remove(os.path.join(states, f_))
+                    if f_ != keep_:
+                        os.remove(os.path.join(states, f_))
             except OSError:
                 pass
         now_ = time.monotonic()
@@ -4636,6 +4675,25 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                      f'first value both show; values shown by one side only: '
                      + (', '.join(f'{w} {c} for {n}' for w, c, n in boot_skipped) or 'none'))
     lines.append(difference or f'the same over {done_i} counter values ({v} vsyncs)')
+    global BOOT_LO
+    BOOT_LO = 200
+    if resumed_ is not None and boot_lengths:
+        BOOT_LO = max(200, boot_lengths[0])  # the first vsync both sides showed after the state
+    elif follow_from_ and sheets and not tag and port_vblanks and not getattr(args, '_follow_invalid', False):
+        try:  # (31/12) the state kept for the next --follow-from, with this pass's offset (PCSX2's vsync - the vblank)
+            k_ = min(p_, len(port_vblanks) - 1)
+            off_ = v - port_vblanks[k_]
+            before_ = [x for x in follow_states(os.path.join(folder, 'port_states'))
+                       if x[0] and x[0] + off_ <= follow_from_ - 50]
+            if before_:
+                os.makedirs(cache_, exist_ok=True)
+                for _, _, old_f in follow_states(cache_):
+                    os.remove(os.path.join(cache_, old_f))
+                shutil.copy2(os.path.join(folder, 'port_states', before_[-1][2]), os.path.join(cache_, before_[-1][2]))
+                json.dump({'offset': off_}, open(os.path.join(cache_, 'meta.json'), 'w'))
+                lines.append(f'RESUMED: the port\'s state at its vblank {before_[-1][0]} kept for --follow-from {follow_from_}')
+        except OSError as e:
+            lines.append(f'RESUMED: no state kept ({e})')
     # (31/12, A969-A973) the port's frames frozen while its vblanks go on (a game stuck in a load or a film whose data
     # never comes), whatever the screen word shows: said beside the result
     try:
@@ -4660,7 +4718,8 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     # (29/12, rule 5: the disc reads compared by hand once) with the bench's IOP, its disc reads against PCSX2's
     if any(i.startswith('PS2X_BENCH_IOP_CDLOG=') for i in items):
         try:
-            lines.extend(compare_disc_reads(os.path.join(out, 'pcsx2_events.txt'), log))
+            if not resumed_:  # in order from the boot
+                lines.extend(compare_disc_reads(os.path.join(out, 'pcsx2_events.txt'), log))
         except Exception as e:  # noqa: BLE001
             lines.append(f'disc reads: not compared ({e})')
         try:
@@ -4679,7 +4738,8 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             lines.append(f'disc sectors: not compared ({e})')
     if any(i.startswith('PS2X_BENCH_IOP_SIFLOG=') for i in items):
         try:
-            lines.extend(compare_sif_packets(os.path.join(out, 'pcsx2_events.txt'), log))
+            if not resumed_:  # in order from the boot
+                lines.extend(compare_sif_packets(os.path.join(out, 'pcsx2_events.txt'), log))
         except Exception as e:  # noqa: BLE001
             lines.append(f'SIF packets: not compared ({e})')
         try:
@@ -4687,7 +4747,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                                            upto_counter=ref[min(v, len(ref) - 1)][0] if ref else None))
         except Exception as e:  # noqa: BLE001
             lines.append(f'RPC calls: not compared ({e})')
-    if any(i.startswith(('PS2X_BENCH_IOP_CDLOG=', 'PS2X_BENCH_IOP_SIFLOG=')) for i in items):
+    if any(i.startswith(('PS2X_BENCH_IOP_CDLOG=', 'PS2X_BENCH_IOP_SIFLOG=')) for i in items) and not resumed_:
         try:
             # from the game's start on both sides: its counter's first value other than 0
             j_v = next((i for i, (c_, _) in enumerate(ref) if c_), 0)
@@ -4722,18 +4782,20 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         # (31/12, with Harry: state.txt's lines found by the bench, for every port) the seed line found on its own and
         # set beside state.txt's; written there (marked auto) when state.txt has none
         try:
-            lines.extend(auto_state(game, log))
+            if not resumed_:  # (31/12) the boot's lines: a pass from the boot only
+                lines.extend(auto_state(game, log))
         except Exception as e:  # noqa: BLE001
             lines.append(f'AUTO STATE: not found ({e})')
         # (31/12, rule 26) --autostate: the time words (vblank, timer) found from the game's memory on consecutive
         # frames of a pass of the follow's own script, set beside state.txt's
-        if getattr(args, 'autostate', False):
+        if getattr(args, 'autostate', False) and not resumed_:
             try:
                 lines.extend(auto_time_words(args, game, folder, log))
             except Exception as e:  # noqa: BLE001
                 lines.append(f'AUTO STATE time words: not found ({e})')
         try:
-            lines.extend(compare_seeds(game, out, log))
+            if not resumed_:
+                lines.extend(compare_seeds(game, out, log))
         except Exception as e:  # noqa: BLE001
             lines.append(f'SEED: not compared ({e})')
         # (31/12, rule 5: A946-A962 traced by hand) the seed's time followed down on its own: the IOP's answers
@@ -4744,7 +4806,8 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                 m_ = re.search(r'SEED counters: set at PCSX2 vsync (\d+) .*stopped at PCSX2 vsync (\d+)', l_)
                 if m_:
                     win_ = (int(m_.group(1)), int(m_.group(2)))
-            lines.extend(trace_seed_time(out, log, window=win_))
+            if not resumed_:
+                lines.extend(trace_seed_time(out, log, window=win_))
         except Exception as e:  # noqa: BLE001
             lines.append(f'SEED TIME: not followed ({e})')
     if sheets and os.path.isdir(os.path.join(folder, 'state_dumps')):
@@ -4771,7 +4834,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                       port_pubs=port_pubs)
     # (30/12, Harry: the bench learns by itself) the pass beside the last valid one, the causes kept (--learned)
     # (a difference made on purpose, PS2X_POKE: a test of the bench, nothing learnt from it)
-    if sheets and not tag and not getattr(args, '_follow_invalid', False) and \
+    if sheets and not tag and not resumed_ and not getattr(args, '_follow_invalid', False) and \
             not any(l.startswith('NOT DETERMINISTIC') for l in lines) and \
             not any(e.startswith('PS2X_POKE=') for e in items):
         try:
@@ -7189,6 +7252,10 @@ def main():
                              "and fields are apart")
     parser.add_argument('--trace-from-boot', action='store_true',
                         help="(bench) the follow's tracing: the port's window from its boot, not from the follow's states")
+    parser.add_argument('--follow-from', type=int, default=0, metavar='VSYNC',
+                        help="(31/12, Harry: tests near a known difference) --port-follow from the port's own state kept "
+                             "by an earlier follow of the same build, script and settings, the newest before this PCSX2 "
+                             "vsync; the first such follow runs from the boot and keeps one")
     parser.add_argument('--until', type=int, default=0, metavar='FRAME',
                         help="PCSX2 stopped after the port's frame FRAME, the comparison made up to there: a test on one "
                              "question in minutes, not the whole recording (0, the default: to the end)")
