@@ -1339,6 +1339,9 @@ def measure_module_start(path, piece=0, files=None):
     return table or None
 
 
+TRIAL = False  # (31/12) --trial: the measured files not written
+
+
 def iop_timing_env(args, game, lines):
     """(29/12) the IOP rules' values (PS2X_CD_IOP_*, PS2X_CD_MODULE_*) given to the port, measured, never set by hand:
     the bench's own file (runs/<game>/iop_timing.txt) when it is there, else measured from the newest PCSX2 event log
@@ -6498,7 +6501,9 @@ def compare_seeds(game, out, port_log):
             # refused measures nothing
             if not clock_refused and (new_.get('PS2X_BOOT_CLOCK') == old_.get('PS2X_BOOT_CLOCK') or 'PS2X_BOOT_CLOCK' not in old_):
                 new_['PS2X_BOOT_T3_LINES'] = max(0, old_.get('PS2X_BOOT_T3_LINES', 0) + ((port_t3 - pc_t3 + 0x8000) & 0xFFFF) - 0x8000)
-            if new_ != old_:
+            if new_ != old_ and TRIAL:
+                out_extra.append(f'  SEED: a trial (--trial): {boot_path} not written')
+            elif new_ != old_:
                 with open(boot_path, 'w') as fh:
                     fh.write(f'# measured by replay.py (compare_seeds): T3 at the seed PCSX2 0x{pc_t3:x}, the port 0x{port_t3:x}; '
                              f'the vsync before it PCSX2 {pc_before}, the port {po_before}; with {old_}\n')
@@ -6948,7 +6953,7 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
                      f'the port; the vblanks\' spacing around it: PCSX2 {p_sp[:3]}, the port {q_sp[:3]}')
         # (29/12, A781: the port has no BIOS, its first vblank at its own place) the port's first vblank moved so that
         # the step's next vblank comes as PCSX2's: measured, kept for the next run (PS2X_BOOT_VBLANK_PHASE)
-        if phase_file and q_sp and p_sp and q_sp[0] == p_sp[0]:
+        if phase_file and q_sp and p_sp and q_sp[0] == p_sp[0] and not TRIAL:
             field_ = q_sp[0]
             now_ = phase_now or field_
             new_ = (now_ + (p_next - p0) - (q_next - q0)) % field_ or field_
@@ -11447,6 +11452,9 @@ def main():
     parser.add_argument('--pcsx2-set', action='append', metavar='SECTION/KEY=VALUE',
                         help="one of PCSX2's settings for this run only (PCSX2.ini; put back after), e.g. "
                              "EmuCore/CPU/VU0.Roundmode=0")
+    parser.add_argument('--trial', action='store_true',
+                        help="(31/12, A949-A954: trials of a rule rewrote boot_clock.txt and boot_phase.txt) a trial: "
+                             'the measured files (boot clock, boot phase) read, never written')
     parser.add_argument('--port-env', action='append', default=[], metavar='KEY=VALUE',
                         help='an environment variable for the port\'s passes (port.py --env)')
     parser.add_argument('--no-menu-check', action='store_true',
@@ -11739,6 +11747,8 @@ def main():
     if '--no-defaults' in sys.argv and '--auto-resume' not in sys.argv and '--full' not in sys.argv:
         sys.argv += ['--auto-resume']
     args = parser.parse_args()
+    global TRIAL
+    TRIAL = bool(getattr(args, 'trial', False))
     # (29/12) the installed game checked once against the branches' last commits (built again when behind, the run
     # refused when it stays behind), and not again by each port run: every run of this comparison on the same build
     # (29/12) PCSX2's own runs (its reference, a recording) need no port build
