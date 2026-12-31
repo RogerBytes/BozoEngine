@@ -89,6 +89,8 @@ add_library(bozo_render STATIC
   render/texture_pack.cpp
   render/texture_upscale.cpp
   render/texture_replace.cpp
+  render/pcsx2_names.cpp
+  render/block_decode.cpp
   render/png_read.cpp
   render/png_write.cpp
   render/texture_dump.cpp
