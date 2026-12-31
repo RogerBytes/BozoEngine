@@ -263,7 +263,33 @@ def fetch_kit(host, msys2, system, kit_dir):
     print(f'kit copied: {size / 1e9:.2f} GB in {(time.monotonic() - started) / 60:.1f} min', flush=True)
 
 
-def wine_build(game, build, install_only=False, no_install=False):
+def docker_wine_image(cross):
+    """(31/12) the bench's build image (cross/Dockerfile: Wine and the kit made from the port's pins by
+    cross/make_kit.py), made once per set of pins: its tag a hash of the Dockerfile, make_kit.py and the pins."""
+    import hashlib
+    here = os.path.dirname(os.path.abspath(__file__))
+    files = {'Dockerfile': os.path.join(here, 'cross', 'Dockerfile'),
+             'make_kit.py': os.path.join(here, 'cross', 'make_kit.py'),
+             'pins/build_kit_packages.json': os.path.join(cross, 'src', 'game', 'scripts', 'build_kit_packages.json'),
+             'pins/make_build_kit.py': os.path.join(cross, 'src', 'game', 'scripts', 'make_build_kit.py')}
+    h = hashlib.sha256()
+    for k in sorted(files):
+        h.update(k.encode())
+        h.update(open(files[k], 'rb').read())
+    tag = 'sc3-bench-build:' + h.hexdigest()[:12]
+    if subprocess.run(['docker', 'image', 'inspect', tag], capture_output=True).returncode == 0:
+        return tag
+    ctx = os.path.join(cross, 'docker-ctx')
+    shutil.rmtree(ctx, ignore_errors=True)
+    os.makedirs(os.path.join(ctx, 'pins'))
+    for k, v in files.items():
+        shutil.copy2(v, os.path.join(ctx, k))
+    print(f'making the build image {tag} (Wine and the kit from its pins: once, about 20 min)', flush=True)
+    subprocess.run(['docker', 'build', '-t', tag, ctx], check=True)
+    return tag
+
+
+def wine_build(game, build, install_only=False, no_install=False, docker=False):
     """(31/12, the build without the VM; A942: Docker's Clang gives other cycles than the VM's GCC) the VM's own
     build (scripts/sc3_build.py --bench with the VM's kit: GCC 16.2, CMake, Ninja, Python, all Windows programs) run on
     the host under Wine, every processor used (Ninja's own count), from the trees of [build] sources. Its own Wine
@@ -273,7 +299,7 @@ def wine_build(game, build, install_only=False, no_install=False):
     kit = os.path.join(cross, 'kit2')
     out = os.path.join(cross, 'wine-out')
     if not install_only:
-        if not os.path.isfile(os.path.join(kit, 'kit_manifest.json')):
+        if not docker and not os.path.isfile(os.path.join(kit, 'kit_manifest.json')):
             raise SystemExit(f'no kit in {kit}: build.py --fetch-kit first (the VM\'s C:/sc3/kit2)')
         os.makedirs(os.path.join(cross, 'src'), exist_ok=True)
         update_trees(build, cross)
@@ -283,7 +309,7 @@ def wine_build(game, build, install_only=False, no_install=False):
         env = dict(os.environ, WINEPREFIX=os.path.join(cross, 'wine'), WINEDEBUG='-all', WINEDLLOVERRIDES='mscoree,mshtml=')
         env.pop('DISPLAY', None)
         env.pop('WAYLAND_DISPLAY', None)
-        if not os.path.isdir(os.path.join(cross, 'wine', 'drive_c')):
+        if not docker and not os.path.isdir(os.path.join(cross, 'wine', 'drive_c')):
             subprocess.run(['wineboot', '-i'], env=env, capture_output=True, timeout=600)
         stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
         run = os.path.join(game['runs'], f'{stamp}-build')
@@ -293,7 +319,19 @@ def wine_build(game, build, install_only=False, no_install=False):
         command = ['wine', z(os.path.join(kit, 'python', 'python.exe')), '-I',
                    z(os.path.join(cross, 'src', 'game', 'scripts', 'sc3_build.py')), '--kit', z(kit), '--disc', z(iso),
                    '--out', z(out), '--engine', z(os.path.join(cross, 'src', 'engine')), '--bench']
-        print(f'building on the host under Wine ({os.cpu_count()} processors, the VM\'s kit); the log: {log}', flush=True)
+        if docker:
+            # (31/12, with Harry: the build reproducible anywhere Docker is) the same build in the bench's image: its
+            # own Wine and kit, the sources, the disc and the output mounted; the output given back to the user
+            tag = docker_wine_image(cross)
+            out = os.path.join(cross, 'docker-out')
+            os.makedirs(out, exist_ok=True)
+            command = ['docker', 'run', '--rm', '-v', f'{os.path.join(cross, "src")}:/src',
+                       '-v', f'{os.path.dirname(os.path.abspath(iso))}:/disc:ro', '-v', f'{out}:/out', tag, 'sh', '-c',
+                       'wine /kit/python/python.exe -I Z:/src/game/scripts/sc3_build.py --kit Z:/kit '
+                       f'--disc "Z:/disc/{os.path.basename(iso)}" --out Z:/out --engine Z:/src/engine --bench; '
+                       f'code=$?; chown -R {os.getuid()}:{os.getgid()} /out; exit $code']
+        print(f'building on the host under Wine ({os.cpu_count()} processors, '
+              f'{"the Docker image" if docker else "the VM\'s kit"}); the log: {log}', flush=True)
         started = time.monotonic()
         with open(log, 'w', encoding='utf-8', errors='replace') as fh:
             fh.write(' '.join(command) + '\n')
@@ -348,6 +386,9 @@ def main():
     parser.add_argument('--wine', action='store_true', help="(31/12) the build on the host under Wine with the VM's kit "
                         'even when [build] wine is not set')
     parser.add_argument('--docker', action='store_true', help='(31/12) the Docker build even when [build] docker is not set')
+    parser.add_argument('--docker-wine', action='store_true',
+                        help='(31/12) the build in the bench\'s Docker image (cross/Dockerfile: Wine and the kit made from '
+                             'the port\'s pins), even when [build] docker_wine is not set')
     parser.add_argument('--vm', action='store_true', help='(31/12) the VM\'s build even when [build] docker is set')
     parser.add_argument('--host-check', action='store_true',
                         help='(31/12) what the host offers a build without the VM (its tools, Docker and a cross '
@@ -363,6 +404,11 @@ def main():
     build = game.get('build')
     if not build:
         raise SystemExit(f'{game["path"]}: no [build] section')
+    # (31/12, with Harry) the build in the bench's Docker image ([build] docker_wine = true, --docker-wine)
+    if (build.get('docker_wine') or args.docker_wine) and not args.vm and not args.branch and not args.get \
+            and not args.check and not args.fetch_kit and not args.compare_gen:
+        wine_build(game, build, install_only=args.install, no_install=args.no_install, docker=True)
+        return
     # (31/12) the build on the host under Wine with the VM's kit ([build] wine = true): no VM, the VM's programs
     if (build.get('wine') or args.wine) and not args.vm and not args.branch and not args.get and not args.check \
             and not args.fetch_kit and not args.compare_gen:
