@@ -462,6 +462,20 @@ void cardDirectoryPages()
     checkFile("z.bin", 1024 * 1024);
     eq("exact lookup exhausted", query("SAVE/z.bin", 1, 1), -4);
     eq("missing directory", query("SAV/*", 0, 1), -4);
+    // A negative limit counts the matches and writes nothing: how a title screen asks whether there are saves.
+    constexpr uint32_t count = 0xffffffffu;
+    eq("count of matching files", query("SAVE/*.bin", 0, count), 2);
+    eq("count writes nothing", out[0], 0xcc);
+    eq("count with ? wildcards", query("SAVE?", 0, count), 1);
+    eq("count of an exact name", query("SAVE/z.bin", 0, count), 1);
+    eq("count without a match", query("NONE-??", 0, count), 0);
+    eq("listing after a count starts over", query("SAVE/*.bin", 0, 1), 1);
+    checkFile("z.bin", 1024 * 1024);
+    std::memset(m.rt->memory.ram(), 0xcc, 128);
+    m.string(0x110000, "SAVE/*.bin");
+    m.call("sceMcGetDir", {0, 0, 0x110000, 0, count, 0});
+    eq("count with a null table", m.result(), 2);
+    eq("null table untouched", m.rt->memory.ram()[0], 0xcc);
 }
 // An online session's virtual cards, then the player's own again: what is saved afterwards reaches the disk, and nothing of the
 // session does.

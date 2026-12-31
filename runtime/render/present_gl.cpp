@@ -1103,10 +1103,12 @@ void main()
             double lastUsed = 0.0;   // the present that last drew it (presentNow): unused slots are let go (sweepTextures)
             bool compressed = false; // holds a compressed replacement's blocks (no generated levels; the overlay scales its alpha)
         };
-        // Larger copies (replacements, upscaled copies) on the GPU, by the copy (the same object for the same texels: the
-        // replacements' and the upscaler's caches give it back): a slot whose key changed for the same texture (a game's
-        // texture manager moving it in its VRAM gives it a new TEX0) takes the copy already there instead of sending it
-        // again. Copies no slot uses are kept, least recently used dropped first, up to kIdleCopyBytes.
+        // Copies on the GPU by what they were sent from: the larger ones (replacements, upscaled copies), the same object
+        // for the same texels (the replacements' and the upscaler's caches give it back), and the plain textures as they
+        // are (`plain`). A slot whose key changed for the same texture (a game's texture manager moving it in its VRAM
+        // gives it a new TEX0), or that takes turns between several, takes the copy already there instead of sending it
+        // again. Copies no slot uses are kept, least recently used dropped first, up to kIdleCopyBytes; a plain one only
+        // while something else holds its texture (dropUnheld).
         struct SharedCopy
         {
             gl::GLuint id = 0;
@@ -1116,6 +1118,7 @@ void main()
             int users = 0;
             std::list<const Texture *>::iterator idle;
             bool generated = false; // its levels made from level 0 (texture smoothing), kept for the next slot to take it
+            bool plain = false;     // the texture as it is, not a larger copy
         };
         std::unordered_map<const Texture *, SharedCopy> sharedCopies;
         std::list<const Texture *> idleCopies; // users 0, most recent first
@@ -1337,6 +1340,7 @@ void main()
         }
         void sweepTextures()
         {
+            dropUnheld();
             if (now - sweptAt < 5.0)
                 return;
             sweptAt = now;
@@ -1371,6 +1375,32 @@ void main()
                 gl::api().DeleteTextures(1, &it->second.id);
                 idleBytes -= it->second.bytes;
                 textureBytes -= it->second.bytes;
+                sharedCopies.erase(it);
+            }
+        }
+
+        // The idle plain copies whose texture nothing but this cache holds any more, let go a few times a second: no draw
+        // can ask for that texture again (a movie's pictures, a texture decoded anew after its texels changed). Kept to
+        // kIdleCopyBytes, a movie filled that much memory, on the GPU and in RAM, with pictures already shown.
+        double unheldAt = 0.0;
+        static constexpr double kUnheldSeconds = 0.25;
+        void dropUnheld()
+        {
+            if (idleCopies.empty() || now - unheldAt < kUnheldSeconds)
+                return;
+            unheldAt = now;
+            for (auto idle = idleCopies.begin(); idle != idleCopies.end();)
+            {
+                const auto it = sharedCopies.find(*idle);
+                if (!it->second.plain || it->second.copy.use_count() > 1)
+                {
+                    ++idle;
+                    continue;
+                }
+                gl::api().DeleteTextures(1, &it->second.id);
+                idleBytes -= it->second.bytes;
+                textureBytes -= it->second.bytes;
+                idle = idleCopies.erase(idle);
                 sharedCopies.erase(it);
             }
         }
@@ -1413,12 +1443,12 @@ void main()
             if (stale(slot, source, upscale, wrapU, wrapV, scaled))
             {
                 release(slot);
-                // With texture smoothing, the texture as it is is a shared copy too (by the texture): a slot whose key
-                // takes turns between textures (a game reusing its VRAM every frame) takes each one's GPU texture back,
-                // its generated levels with it, instead of sending it and making its levels again (Shinobido_WOTN_Recomp
-                // issue #26: about 800 levels made a second, the GPU's time a frame 4 ms to 14 ms, spikes past 100 ms).
-                const bool shareSource = !scaled && Renderer::instance().textureSmoothing() > 0 && source->levels.empty() &&
-                                         source->compressedFormat == 0u;
+                // The texture as it is is a shared copy too (by the texture): a slot whose key takes turns between
+                // textures (a game reusing its VRAM every frame) takes each one's GPU texture back, its generated levels
+                // with it, instead of sending it and making its levels again (Shinobido_WOTN_Recomp issue #26: about 800
+                // levels made a second with texture smoothing, the GPU's time a frame 4 ms to 14 ms, spikes past 100 ms;
+                // issue #62: without it, about 2000 textures sent a second, 100 MB, and a fifth fewer pictures).
+                const bool shareSource = !scaled && source->levels.empty() && source->compressedFormat == 0u;
                 const Texture *const shareKey = scaled ? scaled.get() : shareSource ? source.get() : nullptr;
                 if (shareKey)
                 {
@@ -1478,7 +1508,7 @@ void main()
                 if (shareKey) // the slot's texture becomes a shared copy
                 {
                     SharedCopy &c = sharedCopies[shareKey];
-                    c = SharedCopy{slot.id, scaled ? scaled : source, slot.levels, slot.bytes, 1, {}};
+                    c = SharedCopy{slot.id, scaled ? scaled : source, slot.levels, slot.bytes, 1, {}, false, shareSource};
                     slot.shared = shareKey;
                 }
             }

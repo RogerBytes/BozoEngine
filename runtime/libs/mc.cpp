@@ -205,7 +205,8 @@ namespace bozo::libs
         }
 
         // sceMcGetDir(port, slot, name, mode, maxent, table): the entries matching `name` written at once (a listing
-        // with a wildcard starts with "." and ".."); the result is their count, or -4 when there is none.
+        // with a wildcard starts with "." and ".."); the result is their count, or -4 when there is none. A negative maxent
+        // only counts them: no limit, and no table is written (it may be null).
         void getDir(Libraries &l, Guest &g)
         {
             const int port = static_cast<int>(g.arg(0));
@@ -227,10 +228,13 @@ namespace bozo::libs
                 cursor = 0;
             uint32_t index = 0;
             int32_t n = 0;
+            const bool countOnly = maxent < 0;
+            const auto full = [&] { return !countOnly && n >= maxent; };
             const auto emit = [&](const std::string &entryName, const McCard::Entry &e) {
-                if (index++ < cursor || n >= maxent)
+                if (index++ < cursor || full())
                     return;
-                putEntry(g, table + 64u * static_cast<uint32_t>(n), entryName, e);
+                if (!countOnly)
+                    putEntry(g, table + 64u * static_cast<uint32_t>(n), entryName, e);
                 ++n;
             };
             const McCard::Entry *folder = wildcard && !dir.empty() ? card.find(dir) : nullptr;
@@ -247,13 +251,13 @@ namespace bozo::libs
                     emit(".", self);
                 if (matches(pattern.c_str(), ".."))
                     emit("..", self);
-                if (n < maxent)
+                if (!full())
                     for (const std::string &p : card.list(dir))
                     {
                         const std::string base = baseOf(p);
                         if (matches(pattern.c_str(), base.c_str()))
                             emit(base, *card.find(p));
-                        if (n >= maxent)
+                        if (full())
                             break;
                     }
             }
