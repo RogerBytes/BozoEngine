@@ -6904,7 +6904,10 @@ def auto_time_words(args, game, folder, port_log, window=8):
     last = max(vbl)
     fracs = [float(x) for x in (getattr(args, 'autostate_at', None) or '0.4,0.8,0.97').split(',')]
     groups = [list(range(int(last * q), int(last * q) + window)) for q in fracs]
-    frames = [f for g in groups for f in g]
+    # (31/12, the random state for any generator) a window just after the game's seeding, in both passes
+    sf_ = autostate.seed_frame(port_log)
+    early = list(range(sf_ + 2, sf_ + 6)) if sf_ is not None else []
+    frames = sorted(set([f for g in groups for f in g] + early))
     run, _ = port_replay_run(args, game, os.path.join(folder, 'pad_script.txt'), max(frames) + 2, [],
                              f'follow-{args.name}-autostate', ram=frames)
     pass_log = os.path.join(run, 'port.log')
@@ -6915,13 +6918,41 @@ def auto_time_words(args, game, folder, port_log, window=8):
     # pass its own value: what the game drew and keeps (state.txt's decided lines)
     seeds_ = load_seeds(state_path_ := os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     decided_ = []
+    extra_lines_ = []
     if seeds_:
         fn_ = seeds_[0][2]
         other = f'PS2X_ARG_SET={fn_:x}:{0x5a5:x}'
         run2, _ = port_replay_run(args, game, os.path.join(folder, 'pad_script.txt'), max(groups[-1]) + 2, [],
-                                  f'follow-{args.name}-autostate-seed2', ram=groups[-1], extra_env=[other])
+                                  f'follow-{args.name}-autostate-seed2', ram=sorted(set(groups[-1] + early)),
+                                  extra_env=[other])
         decided_ = autostate.find_decided(os.path.join(run, 'ram'), os.path.join(run2, 'ram'), groups[-1])
-        for f in groups[-1]:
+        # the random state by the two seeds (any generator, its constants known or not), against the file's random
+        # lines (their *pointer forms read in the first pass's memory)
+        rnd_ = autostate.find_random_by_seeds(os.path.join(run, 'ram'), os.path.join(run2, 'ram'), early)
+        rlines_ = [l.strip() for l in open(state_path_, encoding='utf-8') if l.startswith('random ')] \
+            if os.path.isfile(state_path_) else []
+        ram0_ = os.path.join(run, 'ram', f'ram_{early[0]}.bin') if early else None
+        theirs_ = [(l, autostate.resolve(l, ram0_)) for l in rlines_] if ram0_ and os.path.isfile(ram0_) else []
+        hit_ = [l for l, r in theirs_ if r and any(a < r[0] + r[1] and r[0] < a + n for a, n in rnd_)]
+        extra_lines_ = [f'AUTO STATE random by two seeds (frames {early[0]}-{early[-1]} after the seeding): '
+                        f'{len(rnd_)} range(s) apart; the file\'s random lines found {len(hit_)} of {len(theirs_)}']
+        extra_lines_ += [f'    not found: {l}' for l, r in theirs_ if l not in hit_]
+        extra_lines_ += [f'    AUTO new: random 0x{a:x} {n} by-two-seeds auto' for a, n in rnd_
+                         if not any(r and a < r[0] + r[1] and r[0] < a + n for _, r in theirs_)][:8]
+        # padtable's place when the game has no stirring function: the longest run of zeros in every memory taken
+        free_ = autostate.find_free_area([(os.path.join(run, 'ram'), frames), (os.path.join(run2, 'ram'), groups[-1])])
+        extra_lines_.append(f'AUTO STATE free area (padtable without a skip line): '
+                            + (f'0x{free_:x}' if free_ is not None else 'none found'))
+        text0_ = open(state_path_, encoding='utf-8').read() if os.path.isfile(state_path_) else ''
+        pad0_ = next((l.split() for l in text0_.splitlines() if l.startswith('pad ')), None)
+        rd0_ = next((l.split() for l in text0_.splitlines() if l.lstrip('# ').startswith('padread ')), None)
+        clk_ = next((x for x in found if x[0] == 'clock'), None)
+        if free_ is not None and clk_ and rd0_ and not any(l.startswith('skip ') for l in text0_.splitlines()):
+            # (the game without a stirring function: the stub and its table in the free area)
+            rd0_ = rd0_[1:] if rd0_[0] == '#' else rd0_
+            extra_lines_.append(f'AUTO STATE padtable (free area): padtable {rd0_[1]} {rd0_[2]} {rd0_[3]} 0x{clk_[1]:x} '
+                                f'0x{free_ + 0x100:x} 0x{free_:x} pad-by-clock auto')
+        for f in sorted(set(groups[-1] + early)):
             try:
                 os.remove(os.path.join(run2, 'ram', f'ram_{f}.bin'))
             except OSError:
@@ -6964,6 +6995,7 @@ def auto_time_words(args, game, folder, port_log, window=8):
                     f'{len(new)} not in the file')
         out_ += [f'    not found: {k} 0x{a:x} 0x{n:x}' for k, a, n in theirs if (k, a, n) not in hit][:10]
         out_ += [f'    AUTO new: {k} 0x{a:x} 0x{n:x} auto (window {w})' for k, a, n, w in new][:10]
+    out_ += extra_lines_
     return out_
 
 

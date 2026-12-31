@@ -646,6 +646,89 @@ def find_decided(ram_a, ram_b, frames, limit=32):
     return [(lo, hi - lo) for lo, hi in spans[:limit]]
 
 
+def seed_frame(port_log):
+    """The port's frame its seeding function ran in (the "[bench] seed" line, after the frame lines before it), or None."""
+    frame = 0
+    for l in open(port_log, errors='replace'):
+        m = re.match(r'\[bench\] frame (\d+) cycles', l)
+        if m:
+            frame = int(m.group(1)) + 1
+        elif l.startswith('[bench] seed 0x'):
+            return frame
+    return None
+
+
+def find_random_by_seeds(ram_a, ram_b, frames, limit=16):
+    """(31/12, Harry: every port, whatever its generator) the random state from two passes given different seeds, just
+    after the seeding: the words apart between the passes at every one of `frames` (the generators' state, tables and
+    variables: whatever the seed set), joined when under 64 bytes apart. [(address, size)], the largest first."""
+    import numpy as np
+    diff = None
+    for f in frames:
+        pa, pb = os.path.join(ram_a, f'ram_{f}.bin'), os.path.join(ram_b, f'ram_{f}.bin')
+        if not (os.path.isfile(pa) and os.path.isfile(pb)):
+            continue
+        d = np.fromfile(pa, dtype='<u4') != np.fromfile(pb, dtype='<u4')
+        diff = d if diff is None else diff & d
+    if diff is None:
+        return []
+    spans = []
+    for i in np.nonzero(diff)[0]:
+        x = int(i) * 4
+        if spans and x - spans[-1][1] < 64:
+            spans[-1][1] = x + 4
+        else:
+            spans.append([x, x + 4])
+    spans.sort(key=lambda s_: s_[0] - s_[1])
+    return [(lo, hi - lo) for lo, hi in spans[:limit]]
+
+
+def resolve(line, ram_file):
+    """(address, size) of a state.txt line, its *pointer+offset form read in a memory dump."""
+    p = line.split()
+    m = re.match(r'(\*)?0x([0-9a-f]+)(?:\+0x([0-9a-f]+))?$', p[1])
+    if not m:
+        return None
+    a = int(m.group(2), 16)
+    if m.group(1):
+        import numpy as np
+        mem = np.fromfile(ram_file, dtype='<u4')
+        a = int(mem[a // 4]) & 0x1ffffff
+    a += int(m.group(3), 16) if m.group(3) else 0
+    try:
+        n = int(p[2], 0) if len(p) > 2 else 4
+    except ValueError:
+        n = 4
+    return a, n
+
+
+def find_free_area(ram_dirs_frames, size=0x400):
+    """(31/12, padtable for every port) a place for the bench's pad stub and table when the game has no stirring
+    function to make room in: the longest run of zero words in every memory dump of the passes (the intro, the menus,
+    a fight, both seeds), its middle; None if no run of `size` bytes."""
+    import numpy as np
+    zero = None
+    for d, frames in ram_dirs_frames:
+        for f in frames:
+            path = os.path.join(d, f'ram_{f}.bin')
+            if os.path.isfile(path):
+                z = np.fromfile(path, dtype='<u4') == 0
+                zero = z if zero is None else zero & z
+    if zero is None:
+        return None
+    zero[: 0x100000 // 4] = False  # the kernel's and the boot's memory left out
+    z = np.concatenate(([0], zero.astype(np.int8), [0]))
+    edges = np.diff(z)
+    starts, ends = np.nonzero(edges == 1)[0], np.nonzero(edges == -1)[0]
+    if not len(starts):
+        return None
+    k = int(np.argmax(ends - starts))
+    best, best_len = int(starts[k]), int(ends[k] - starts[k])
+    if best_len * 4 < size:
+        return None
+    return ((best + best_len // 2) * 4) & ~0xff
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('run', help='a follow\'s folder (its port.log) or a port.log')
