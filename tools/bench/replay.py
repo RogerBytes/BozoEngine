@@ -1341,7 +1341,7 @@ def measure_module_start(path, piece=0, files=None):
 
 TRIAL = False  # (31/12) --trial: the measured files not written
 # (31/12) the engine's rules still on trial (off by default, outside PS2X_PCSX2_LIKE): any of them given makes a trial
-TRIAL_RULES = {'PS2X_CD_WAIT_PCSX2', 'PS2X_KERNEL_TIMED', 'PS2X_IOP_MULDIV_CYCLES', 'PS2X_IOP_BLOCK_INTERRUPTS', 'PS2X_CD_SECTOR_RESTART'}
+TRIAL_RULES = {'PS2X_KERNEL_TIMED', 'PS2X_IOP_MULDIV_CYCLES', 'PS2X_IOP_BLOCK_INTERRUPTS', 'PS2X_CD_SECTOR_RESTART'}
 
 
 def iop_timing_env(args, game, lines):
@@ -6086,7 +6086,12 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         # (31/12, rule 5: A946-A962 traced by hand) the seed's time followed down on its own: the IOP's answers
         # command by command, the kernel calls, the drive's seeks and sectors
         try:
-            lines.extend(trace_seed_time(out, log))
+            win_ = None
+            for l_ in lines:
+                m_ = re.search(r'SEED counters: set at PCSX2 vsync (\d+) .*stopped at PCSX2 vsync (\d+)', l_)
+                if m_:
+                    win_ = (int(m_.group(1)), int(m_.group(2)))
+            lines.extend(trace_seed_time(out, log, window=win_))
         except Exception as e:  # noqa: BLE001
             lines.append(f'SEED TIME: not followed ({e})')
     if sheets and os.path.isdir(os.path.join(folder, 'state_dumps')):
@@ -6440,7 +6445,7 @@ def drive_timeline(ev_path, port_log, sector, events=16):
             f'DRIVE timeline the port: ' + ' '.join(side(port_log, '[bench-iop]'))]
 
 
-def trace_seed_time(out, port_log, limit=40):
+def trace_seed_time(out, port_log, limit=40, window=None):
     """(31/12, rule 5: what A946-A962 followed by hand, now the bench's own) the seed's clocks apart, its causes
     followed on both sides, from the reference's event log (out/pcsx2_events.txt) and the port's log:
     - RPC TIMES: each SIF command (its sequence word) from its sending to the IOP's answer, in the IOP's cycles
@@ -6459,6 +6464,7 @@ def trace_seed_time(out, port_log, limit=40):
     pc, cur = {}, None
     pc_kernel, pc_seek, pc_sector = [], [], []
     pc_first10 = None
+    pc_frame = {}  # a command's sequence -> the PCSX2 vsync it was sent at
     rx_seek = re.compile(r'cdseek lsn (\d+) from (\d+) delta (\d+) seeking (\d) spinning (\d) buffered (\d+) readtime (\d+) '
                          r'rot (\d+).*?action (-?\d+) iop (\d+)( served)?')
     with open(ev_path, errors='replace') as fh:
@@ -6529,6 +6535,12 @@ def trace_seed_time(out, port_log, limit=40):
                      f'{len(apart)} apart, the port {sum(x[2] - x[1] for x in d):+d} over them')
         for k, a_, b_ in sorted(apart, key=lambda x: -abs(x[2] - x[1]))[:8]:
             lines.append(f'  RPC 0x{k:x}: PCSX2 {a_}, the port {b_} ({b_ - a_:+d})')
+        if window:
+            # the seed's own window: the commands sent between the counters' set and stop (PCSX2's vsyncs), in order
+            w_ = [x for x in d if window[0] <= pc_frame.get(x[0], -1) <= window[1]]
+            lines.append(f'RPC TIMES in the seed\'s window (PCSX2 vsyncs {window[0]}-{window[1]}): {len(w_)} commands, the port '
+                         f'{sum(x[2] - x[1] for x in w_):+d} IOP cycles over them; '
+                         + ', '.join(f'0x{k:x} {b_ - a_:+d}' for k, a_, b_ in w_[:24]))
     else:
         lines.append('RPC TIMES: not compared (no IOP cycles on one side: a reference older than 31/12?)')
     # ---- the kernel calls: by number over the same vsyncs, the two sides set side by side by the first RPC 0x10
