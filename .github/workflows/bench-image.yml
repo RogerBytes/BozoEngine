@@ -9,6 +9,7 @@ on:
     branches: [bench]
     paths:
       - tools/bench/cross/Dockerfile.cross
+      - tools/bench/cross/Dockerfile.deps
       - .github/workflows/bench-image.yml
   workflow_dispatch:
 
@@ -22,25 +23,35 @@ jobs:
     timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
-      - name: Tag
+      - name: Tags
         id: tag
         run: |
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          hash=$(sha256sum tools/bench/cross/Dockerfile.cross | cut -c1-12)
-          echo "image=ghcr.io/$owner/sc3-bench-build:$hash" >> "$GITHUB_OUTPUT"
+          tool=$(sha256sum tools/bench/cross/Dockerfile.cross | cut -c1-12)
+          full=$(cat tools/bench/cross/Dockerfile.cross tools/bench/cross/Dockerfile.deps | sha256sum | cut -c1-12)
+          echo "tool=ghcr.io/$owner/sc3-bench-build:$tool" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/$owner/sc3-bench-build:$full" >> "$GITHUB_OUTPUT"
       - name: Already published?
         id: have
         run: |
           if docker manifest inspect "${{ steps.tag.outputs.image }}" > /dev/null 2>&1; then echo "yes=1" >> "$GITHUB_OUTPUT"; fi
+          if docker manifest inspect "${{ steps.tag.outputs.tool }}" > /dev/null 2>&1; then echo "tool=1" >> "$GITHUB_OUTPUT"; fi
       - uses: docker/login-action@v3
         if: steps.have.outputs.yes != '1'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # (31/12) the toolchain (GCC 16.2, about an hour) built only when its own file changed; FFmpeg and the sources on top
+      - name: Toolchain
+        if: steps.have.outputs.yes != '1' && steps.have.outputs.tool != '1'
+        run: |
+          mkdir ctx && cp tools/bench/cross/Dockerfile.cross ctx/Dockerfile
+          docker build -t "${{ steps.tag.outputs.tool }}" ctx
+          docker push "${{ steps.tag.outputs.tool }}"
       - name: Build and publish
         if: steps.have.outputs.yes != '1'
         run: |
-          mkdir ctx && cp tools/bench/cross/Dockerfile.cross ctx/Dockerfile
-          docker build -t "${{ steps.tag.outputs.image }}" ctx
+          mkdir -p ctx2 && cp tools/bench/cross/Dockerfile.deps ctx2/Dockerfile
+          docker build --build-arg TOOLCHAIN="${{ steps.tag.outputs.tool }}" -t "${{ steps.tag.outputs.image }}" ctx2
           docker push "${{ steps.tag.outputs.image }}"

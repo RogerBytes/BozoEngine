@@ -21,7 +21,16 @@ cd /cross
 # cross compiler's tools in place of MSYS2's
 FF_VERSION=9.0.2
 FF_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
-if [ ! -f /cross/ffmpeg-gcc/lib/libavcodec.a ]; then
+# (31/12, Harry) the image's own FFmpeg and sources (cross/Dockerfile.deps) when it has them: nothing built or
+# downloaded here
+FFW=/cross/ffmpeg-gcc; FFH=/cross/ffmpeg-host; FETCH=()
+if [ -n "${BENCH_IMAGE_DEPS:-}" ]; then
+    FFW=/opt/ffmpeg-win; FFH=/opt/ffmpeg-host
+    FETCH=(-DFETCHCONTENT_SOURCE_DIR_SDL3=/opt/src/sdl3 -DFETCHCONTENT_SOURCE_DIR_IMGUI=/opt/src/imgui
+           -DFETCHCONTENT_SOURCE_DIR_WYRMYON=/opt/src/wyrmyon -DFETCHCONTENT_FULLY_DISCONNECTED=ON)
+    echo "FFmpeg, SDL3, ImGui and wyrmyon: the image's"
+fi
+if [ -z "${BENCH_IMAGE_DEPS:-}" ] && [ ! -f /cross/ffmpeg-gcc/lib/libavcodec.a ]; then
     echo "FFmpeg $FF_VERSION for Windows: built once ($JOBS jobs)"
     mkdir -p /cross/work
     tarball=/cross/work/ffmpeg-$FF_VERSION.tar.xz
@@ -51,7 +60,7 @@ fi
 # ---- the same FFmpeg for this machine (A932: the externals writer built without FFmpeg leaves libmpeg's functions out
 # of the externals, the generated code then calls the game's own sceMpeg* where the VM's build calls the engine's: the
 # boot's first vsync 2 cycles later, a disc read 4.2 M IOP cycles later)
-if [ ! -f /cross/ffmpeg-host/lib/libavcodec.a ]; then
+if [ -z "${BENCH_IMAGE_DEPS:-}" ] && [ ! -f /cross/ffmpeg-host/lib/libavcodec.a ]; then
     echo "FFmpeg $FF_VERSION for this machine: built once ($JOBS jobs)"
     rm -rf /cross/work/ffmpeg-host-$FF_VERSION && mkdir -p /cross/work/ffmpeg-host-$FF_VERSION
     tar -xf /cross/work/ffmpeg-$FF_VERSION.tar.xz -C /cross/work/ffmpeg-host-$FF_VERSION --strip-components=1
@@ -72,7 +81,7 @@ fi
 # ---- the recompiler and the externals writer, for this machine (the cross build's SC3_HOST_TOOLS)
 echo "tools: bozo-recomp, bozo-externals ($JOBS jobs)"
 cmake -S "$ENGINE" -B /cross/build/tools -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOZO_BUILD_TOOLS=OFF -DBUILD_TESTING=OFF \
-    -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DBOZO_FFMPEG_ROOT=/cross/ffmpeg-host > /cross/build/tools-configure.log 2>&1
+    -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DBOZO_FFMPEG_ROOT="$FFH" "${FETCH[@]}" > /cross/build/tools-configure.log 2>&1
 grep -q "FFmpeg found" /cross/build/tools-configure.log || { echo "the tools' FFmpeg not found"; tail -20 /cross/build/tools-configure.log; exit 1; }
 cmake --build /cross/build/tools --target bozo-recomp bozo-externals -j"$JOBS" > /cross/build/tools-build.log 2>&1
 mkdir -p /cross/build/host-tools
@@ -116,7 +125,7 @@ cmake -S "$GAME" -B /cross/build/game-gcc -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DSC3_WINDOW=ON -DSC3_NATIVE_SOUND=ON -DSC3_INPUT_ASSIST=ON \
     -DSC3_ELF="$DISC/SCES_533.12" -DSC3_DISC_DIR="$DISC" -DSC3_IRX_DIR="$DISC/IRX" -DSC3_ISO= \
     -DBOZO_BUILD_TOOLS=OFF -DBUILD_TESTING=OFF -DSC3_GUI_SUBSYSTEM=ON -DBOZO_BENCH=ON \
-    -DPython3_EXECUTABLE="$(command -v python3)" -DBOZO_FFMPEG_ROOT=/cross/ffmpeg-gcc > /cross/build/game-gcc-configure.log 2>&1 ||
+    -DPython3_EXECUTABLE="$(command -v python3)" -DBOZO_FFMPEG_ROOT="$FFW" "${FETCH[@]}" > /cross/build/game-gcc-configure.log 2>&1 ||
     { tail -40 /cross/build/game-gcc-configure.log; exit 1; }
 cmake --build /cross/build/game-gcc --target sc3 sc3_packs -j"$JOBS" > /cross/build/game-gcc-build.log 2>&1 ||
     { grep -m20 -E "error|Error" /cross/build/game-gcc-build.log; tail -20 /cross/build/game-gcc-build.log; exit 1; }
