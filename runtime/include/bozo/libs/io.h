@@ -98,12 +98,9 @@ namespace bozo::libs
     void ioStore(Libraries &l, uint32_t address, uint32_t size, uint64_t value, uint64_t cycle);
     // (31/12, the bench's seam: bozo/bench_seam.h) the bench's device answering at a physical address (the IOP's SIF,
     // the IPU and its channels 3/4), given the engine's host link on its first use; nullptr in a player's game
-    // and (the bench's event log, PS2X_EVENT_LOG) a GIF or VIF1 transfer's digest when the game starts it: io_bench.cpp
 #if BOZO_BENCH
     bench::Device *benchDevice(Libraries &l, uint32_t address);
-    void benchDmaDigest(Libraries &l, uint32_t ch, bool chain, uint32_t madr, uint32_t qwc, uint32_t tadr);
 #else
     inline bench::Device *benchDevice(Libraries &, uint32_t) { return nullptr; }
-    inline void benchDmaDigest(Libraries &, uint32_t, bool, uint32_t, uint32_t, uint32_t) {}
 #endif
 }

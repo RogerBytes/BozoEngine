@@ -258,7 +258,6 @@ namespace bozo::libs
                     c.running = false; // STR cleared: the channel stops (TMB stops channel 4 at a movie's end)
                 else if (!c.running)
                 {
-                    benchDmaDigest(l, static_cast<uint32_t>(ch), ((v >> 2) & 3u) == 1u, c.madr, c.qwc, c.tadr);
                     if (l.dmaStarted)
                         l.dmaStarted(static_cast<uint32_t>(ch), c);
                     if (ch == 0)
@@ -370,12 +369,6 @@ namespace bozo::libs
         void submitDma(Libraries &l, Guest &g)
         {
             const uint32_t ch = sdkChannel(g);
-            // the bench: the transfer the game asks for, before the native renderer takes it (sceDmaSend: a chain's first
-            // tag; sceDmaSendN/I: data and its quadword count)
-            if ((Mode & 0xcu) == 4u)
-                benchDmaDigest(l, ch, true, 0, 0, g.arg(1));
-            else
-                benchDmaDigest(l, ch, false, g.arg(1), g.arg(2), 0);
             if ((ch == kFromScratchpad || ch == kToScratchpad) && (Mode & 0xcu) == 0)
             {
                 scratchpadCopy(l, g, ch);

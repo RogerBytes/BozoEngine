@@ -151,6 +151,9 @@ add_library(bozo_port STATIC
   port/port.cpp
   text/translation.cpp)
 target_link_libraries(bozo_port PUBLIC bozo_libs)
+if(BOZO_BENCH)
+  target_sources(bozo_port PRIVATE port/port_bench.cpp) # the port API's bench part (the seam)
+endif()
 target_compile_options(bozo_port PRIVATE -Wall -Wextra)
 
 find_package(Threads REQUIRED)
