@@ -157,13 +157,21 @@ def find_trace(elf, writes):
 
 
 def frame_vblanks(port_log):
-    """{the game's frame: the vblank it ended at} from the port's log ("[bench] vblank V frame F")."""
-    out = {}
+    """{the port's frame (port.py's count, its --ram frames): the vblanks begun by its end}, from the port's log: each
+    frame's cycles ("[bench] frame N cycles C", summed) set against the vsyncs' cycles ("[bench] vsync V cycle C")."""
+    import bisect
+    ends, total, vsyncs = {}, 0, []
     for l in open(port_log, errors='replace'):
-        m = re.match(r'\[bench\] vblank (\d+) frame (\d+) ', l)
+        m = re.match(r'\[bench\] frame (\d+) cycles (\d+)', l)
         if m:
-            out.setdefault(int(m.group(2)), int(m.group(1)))
-    return out
+            total += int(m.group(2))
+            ends[int(m.group(1))] = total
+            continue
+        m = re.match(r'\[bench\] vsync (\d+) cycle (\d+)', l)
+        if m:
+            vsyncs.append(int(m.group(2)))
+    vsyncs.sort()
+    return {f: bisect.bisect_right(vsyncs, c) for f, c in ends.items()}
 
 
 def find_time_words(ram_dir, groups, vblanks, limit=64):
