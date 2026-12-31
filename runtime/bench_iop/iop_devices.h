@@ -54,7 +54,12 @@ namespace bozo::bench_iop
 
         explicit Devices(MemoryBus &bus);
 
-        void raise(Irq line) { istat_ |= 1u << line; }
+        void raise(Irq line)
+        {
+            istat_ |= 1u << line;
+            ++raised[line & 31u]; // (31/12, the bench's activity per field: each IOP interrupt line raised)
+        }
+        uint32_t raised[32] = {};
         uint32_t istat() const { return istat_; }
         uint32_t imask() const { return imask_; }
         bool irqPending() const { return (ictrl_ & 1u) && (istat_ & imask_); }

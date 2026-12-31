@@ -375,6 +375,17 @@ namespace bozo::bench_iop
         if (sound && g_link->log_)
             std::fprintf(g_link->log_, "[bench-iop] vblank %llu snd %llu\n", static_cast<unsigned long long>(vblank),
                          static_cast<unsigned long long>(g_link->iop_->spu2().samples()));
+        // (31/12, R28) the field's IOP interrupt lines raised, beside PCSX2's "iop" part of its act lines
+        if (g_link->log_)
+        {
+            Devices &dv_ = g_link->iop_->devices();
+            std::fprintf(g_link->log_, "[bench-iop] act vblank %llu iop", static_cast<unsigned long long>(vblank));
+            for (int k = 0; k < 32; ++k)
+                if (dv_.raised[k])
+                    std::fprintf(g_link->log_, " %d:%u", k, dv_.raised[k]);
+            std::fprintf(g_link->log_, "\n");
+            std::fill(std::begin(dv_.raised), std::end(dv_.raised), 0u);
+        }
         if (DumpAtWord &dw = dumpAtWord(); !dw.pending.empty())
         {
             dumpIopState(*g_link->iop_, dw.dir, dw.pending);

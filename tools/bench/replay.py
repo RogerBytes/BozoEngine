@@ -3819,6 +3819,15 @@ INTC_CAUSES = {0: ('GS', 'runtime/render (the GS)'), 1: ('SBUS', 'runtime/bench_
                9: ('timer 0', 'runtime/libs/io.cpp (timers)'), 10: ('timer 1', 'runtime/libs/io.cpp (timers)'),
                11: ('timer 2', 'runtime/libs/io.cpp (timers)'), 12: ('timer 3', 'runtime/libs/io.cpp (timers)'),
                13: ('SFIFO', 'runtime/libs/sif.cpp'), 14: ('VU0 watchdog', 'runtime (VU0)')}
+IOP_CAUSES = {0: ('IOP vblank start', 'runtime/bench_iop/iop_devices.cpp'), 1: ('SBUS', 'runtime/bench_iop (SIF)'),
+              2: ('CDVD', 'runtime/bench_iop/iop_cdvd.cpp (the drive)'), 3: ('IOP DMA', 'runtime/bench_iop/iop_dma.cpp'),
+              4: ('IOP timer 0', 'runtime/bench_iop/iop_devices.cpp (timers)'), 5: ('IOP timer 1', 'runtime/bench_iop/iop_devices.cpp (timers)'),
+              6: ('IOP timer 2', 'runtime/bench_iop/iop_devices.cpp (timers)'), 7: ('SIO0', 'runtime/bench_iop'),
+              8: ('SIO1', 'runtime/bench_iop'), 9: ('SPU2', 'runtime/bench_iop/iop_spu2.cpp (the sound)'),
+              10: ('PIO', 'runtime/bench_iop'), 11: ('IOP vblank end', 'runtime/bench_iop/iop_devices.cpp'),
+              12: ('DEV9', 'runtime/bench_iop'), 13: ('PCMCIA', 'runtime/bench_iop'),
+              14: ('IOP timer 3', 'runtime/bench_iop/iop_devices.cpp (timers)'), 15: ('IOP timer 4', 'runtime/bench_iop/iop_devices.cpp (timers)'),
+              16: ('IOP timer 5', 'runtime/bench_iop/iop_devices.cpp (timers)'), 17: ('SIO2 (pads, cards)', 'runtime/bench_iop/iop_sio2.cpp')}
 DMAC_CAUSES = {0: ('VIF0', 'runtime/libs/io.cpp (DMA 0)'), 1: ('VIF1', 'runtime/libs/io.cpp (DMA 1)'),
                2: ('GIF', 'runtime/libs/io.cpp (DMA 2, the GS)'), 3: ('from IPU', 'runtime/bench_ipu (DMA 3)'),
                4: ('to IPU', 'runtime/bench_ipu (DMA 4)'), 5: ('SIF0 (IOP to EE)', 'runtime/libs/sif.cpp, runtime/bench_iop (DMA 5)'),
@@ -3831,7 +3840,7 @@ def _act_counts(text):
     """{('intc'|'dmac', cause): count} of an act line's tail ("intc 2:1 3:1 dmac 5:12")."""
     out, kind = {}, None
     for w in text.split():
-        if w in ('intc', 'dmac'):
+        if w in ('intc', 'dmac', 'iop'):
             kind = w
         elif kind and ':' in w:
             c, n = w.split(':')
@@ -3857,7 +3866,7 @@ def compare_activity(events, port_log, upto_vsync, offset, window=10, start=200,
                 if v >= start:
                     pc[(v - start) // window].update(_act_counts(p[1]))
     for line in open(port_log, encoding='utf-8', errors='replace'):
-        if line.startswith('[bench] act vsync '):
+        if line.startswith(('[bench] act vsync ', '[bench-iop] act vblank ')):
             p = line.split()
             v = int(p[3]) + offset
             if v > upto_vsync:
@@ -3869,7 +3878,7 @@ def compare_activity(events, port_log, upto_vsync, offset, window=10, start=200,
     if not po:
         return ['ACTIVITY: not compared (no act lines in the port\'s log: an engine from 31/12 on, PS2X_KERNEL_LOG)']
     def name(k):
-        table = INTC_CAUSES if k[0] == 'intc' else DMAC_CAUSES
+        table = {'intc': INTC_CAUSES, 'dmac': DMAC_CAUSES, 'iop': IOP_CAUSES}[k[0]]
         what, where = table.get(k[1], (f'cause {k[1]}', 'runtime'))
         return f'{k[0].upper()} {k[1]} ({what})', where
     out, absent, apart = [], None, None
