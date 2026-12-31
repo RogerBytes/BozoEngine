@@ -4,7 +4,6 @@
 // The PNG reader and texture replacements (bozo/render/png_read.h, texture_replace.h), with no GPU: zlib streams made by
 // Python's zlib (dynamic and fixed Huffman, stored; all five row filters; RGBA, RGB, grey + alpha, palette + tRNS:
 // png_fixtures.h, synthetic images), then replacements read from a temporary folder by the worker threads.
-#include "bozo/render/pcsx2_names.h"
 #include "bozo/render/png_read.h"
 #include "bozo/render/texture_replace.h"
 
@@ -242,8 +241,8 @@ int main()
             const auto stem = [&](const std::shared_ptr<const Texture> &t) { return name(textureIdentity(*t)).substr(0, 16); };
             writeDds(folder / (stem(d) + ".dds"), 16, 16, 5, 0x40);                                   // 4x, whole chain
             writePng(folder / (stem(d) + ".png"), 16, 16, big);                                        // the DDS wins
-            writeDds(folder / (stem(e) + ".dds"), 16, 16, 1, 0x40);                                   // no chain: decoded
-            writeDds(folder / (stem(f) + ".dds"), 16, 16, 5, 0x40, 95);                               // BC6H: refused
+            writeDds(folder / (stem(e) + ".dds"), 16, 16, 1, 0x40);                                   // no chain: refused
+            writeDds(folder / (stem(f) + ".dds"), 16, 16, 5, 0x40, 71);                               // BC1: refused
             writeDds(folder / (stem(g) + ".dds"), 12, 12, 4, 0x40);                                   // 3x: refused
             check(r.rescan(), "DDS files seen");
             const auto copyD = waitFor(d, loading);
@@ -252,13 +251,9 @@ int main()
                       copyD->blocks[4].size() == 16u && copyD->blocks[0][0] == 0x40,
                   "a BC7 DDS read over the PNG, its whole chain");
             check(textureBytes(*copyD) == 256u + 64u + 16u + 16u + 16u, "its bytes");
-            const auto copyE = waitFor(e, loading);
-            check(copyE && copyE->compressedFormat == 0u && copyE->blocks.empty() && copyE->rgba.size() == 256u && copyE->levels.size() == 1u &&
-                      copyE->levels[0] == e->rgba,
-                  "a BC7 DDS without its chain: decoded, its levels made as a PNG's");
-            const uint64_t before = r.stats().refused;
-            check(!waitFor(f, loading) && !waitFor(g, loading) && r.stats().refused == before + 2u, "a DDS of another format, or 3x: refused");
-            const uint64_t refused = before - 1u; // the count below is from e, f and g
+            const uint64_t refused = r.stats().refused;
+            check(!waitFor(e, loading) && !waitFor(f, loading) && !waitFor(g, loading) && r.stats().refused == refused + 3u,
+                  "a DDS without its chain, not BC7, or 3x: refused");
             // A header that claims a huge image (its whole chain, no data): refused, the game goes on.
             const auto huge = asset(4, 4, 25), wide = asset(4, 4, 26);
             const auto claim = [&](const std::shared_ptr<const Texture> &t, uint32_t w, uint32_t h, uint32_t levels) {
@@ -325,62 +320,6 @@ int main()
             const auto empty = waitFor(blank, loading);
             check(empty && empty->rgba[255] >> 24 == 0u, "a picture blanked on purpose stays blank");
         }
-        // ---- a pack made for PCSX2: its names, its folders, its DDS formats ----
-        {
-            const auto known = [&](uint32_t seed, uint64_t texture) {
-                auto t = std::make_shared<Texture>(*asset(4, 4, seed));
-                Pcsx2Name n;
-                n.texture = texture, n.palette = 0xcdu, n.format = 0x1dd4u;
-                t->pcsx2 = n.key();
-                return std::pair<std::shared_ptr<const Texture>, std::string>(t, n.text());
-            };
-            const auto [p, pName] = known(51, 0x111);
-            const auto [q, qName] = known(52, 0x222);
-            const auto [s, sName] = known(53, 0x333);
-            const auto [u, uName] = known(54, 0x444);
-            const auto [v, vName] = known(55, 0x555);
-            const std::filesystem::path deep = folder / "SCES-53931" / "replacements" / "walls", dumps = folder / "SCES-53931" / "dumps";
-            std::filesystem::create_directories(deep);
-            std::filesystem::create_directories(dumps);
-            const auto plain = [&](uint32_t red) { return std::vector<uint32_t>(64, rgba(red, 0, 0, 0x80)); };
-            writePng(deep / (pName + ".png"), 8, 8, plain(1));
-            writePng(deep / (qName + ".png"), 8, 8, plain(2));
-            writePng(folder / (qName + ".png"), 8, 8, plain(3));                       // nearer the top
-            writePng(deep / (sName + ".png"), 8, 8, plain(4));
-            writePng(folder / name(textureIdentity(*s)), 8, 8, plain(5));              // the identity first
-            writePng(dumps / (uName + ".png"), 4, 4, std::vector<uint32_t>(16, 0));    // PCSX2's own dump
-            writePng(deep / (pName + "-mip1.png"), 4, 4, std::vector<uint32_t>(16, 0)); // a mip level of its own: not used
-            // 32-bit BGRA, as image tools save it
-            {
-                uint8_t head[128] = {};
-                const auto put = [&](size_t at, uint32_t value) { std::memcpy(head + at, &value, 4); };
-                std::memcpy(head, "DDS ", 4);
-                put(4, 124), put(12, 8), put(16, 8), put(76, 32), put(80, 0x41), put(88, 32);
-                put(92, 0xff0000u), put(96, 0xff00u), put(100, 0xffu), put(104, 0xff000000u);
-                std::ofstream out(deep / (vName + ".dds"), std::ios::binary);
-                out.write(reinterpret_cast<const char *>(head), 128);
-                const std::vector<uint32_t> texels(64, 0x80112233u);
-                out.write(reinterpret_cast<const char *>(texels.data()), 256);
-            }
-            check(r.rescan(), "the pack's files seen");
-            const auto red = [&](const std::shared_ptr<const Texture> &t) {
-                const auto copy = waitFor(t, loading);
-                return copy ? static_cast<int>(copy->rgba[0] & 0xffu) : -1;
-            };
-            check(red(p) == 1, "found by its PCSX2 name, in a subfolder");
-            const auto own = r.find(p, loading);
-            check(own && own->levels.size() == 1u && own->levels[0] == std::vector<uint32_t>(16, rgba(1, 0, 0, 0x80)),
-                  "its picture at the texture's own size too, not the texture's");
-            check(red(q) == 3, "of two, the one nearer the top");
-            check(red(s) == 5, "a name by identity before a PCSX2 name");
-            check(red(u) == -1 && !loading, "PCSX2's own dumps are not replacements");
-            const auto direct = waitFor(v, loading);
-            check(direct && direct->rgba[0] == rgba(0x11, 0x22, 0x33, 0x80), "a DDS of 32-bit colours");
-            auto unnamed = std::make_shared<Texture>(*p);
-            unnamed->pcsx2 = 0;
-            unnamed->rgba[0] ^= 1u;
-            check(!r.find(unnamed, loading) && !loading, "a texture whose PCSX2 name is not known: none");
-        }
         // ---- the textures drawn without a replacement, listed (the settings window's Debug tab) ----
         {
             const std::filesystem::path list = folder / "missing.txt";
@@ -402,7 +341,7 @@ int main()
         r.setFolder("");
         check(!r.active() && !r.find(a, loading), "off with no folder");
         std::filesystem::remove_all(folder);
-        std::puts("png reader (dynamic/fixed/stored, 5 filters, 5 colour types) and texture replacements (4x levels, same size, refusal, non-assets, rescan, DDS, PCSX2 packs, the missing ones listed) passed");
+        std::puts("png reader (dynamic/fixed/stored, 5 filters, 5 colour types) and texture replacements (4x levels, same size, refusal, non-assets, rescan, BC7 DDS, the missing ones listed) passed");
         return 0;
     }
     catch (const std::exception &e)

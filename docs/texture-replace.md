@@ -33,8 +33,6 @@ files and puts them in the pack's folder.
   (`bozo/render/texture_replace.h`): the XXH64 of the texture's level-0 RGBA, seeded with the XXH64 of
   `{width, height}`. It is the same value the draw-list hash gives that texture, so a port's dump can name files
   by it.
-- **Subfolders** are read too, except one named `dumps`. Of two files for the same texture, the one nearer the top is
-  taken.
 - **Size:** the texture's own size, or 2, 4 or 8 times it each way, with the same factor both ways and no side
   over 8192. Any other size is refused once, with a message.
 - **Texels:** as the port's `Texture` holds them. For a PS2 game, alpha is the GS's (`0x80` is 1.0, up to `0xff`).
@@ -54,10 +52,8 @@ of a PNG's decode (about 25 ms for Soulcalibur III's 4x pack), and holds a quart
 (Soulcalibur III: 1557 replacements in 629 MB, against 437 in 1040 MB as PNG).
 
 - **Format:** a DX10 header with `DXGI_FORMAT_BC7_UNORM` (98; `_SRGB`, 99, is read as UNORM), one 2D image, and the
-  whole mip chain down to 1 x 1: the GPU cannot make levels for a compressed texture.
-- **Other DDS files** are decoded on the worker thread (`bozo/render/block_decode.h`) and used as a PNG of their first
-  level would be, with a PNG's memory: BC7 without its whole chain (13 ms for 1024 x 1024), BC1, BC2 and BC3 (DXT1 to
-  DXT5), and 32-bit colours. Anything else is refused with a message.
+  whole mip chain down to 1 x 1: the GPU cannot make levels for a compressed texture. Anything else is refused with a
+  message.
 - **Size:** as a PNG's. Its levels are its own: the texture's own levels are not used under it.
 - **Over a PNG:** when a folder holds both for the same identity, the DDS is taken.
 - **Alpha:** the texels as a PNG would hold them (a PS2 game's GS alpha, `0x80` is 1.0); the overlay scales it in its
@@ -66,24 +62,6 @@ of a PNG's decode (about 25 ms for Soulcalibur III's 4x pack), and holds a quart
   elsewhere a DDS replacement is not used and the texture is drawn as it is.
 - **Making them:** `tools/texture_dds.py <folder>` writes `<identity>.dds` beside each PNG (BC7 through `etcpak`,
   levels halved as the engine halves them), resuming where it stopped.
-
-## Packs made for PCSX2
-
-A pack for PCSX2's "Load Textures" works as it is, where the port supports it: copy it into the pack's folder, whole
-(its `replacements` folder too) or its files alone.
-
-- **Names:** `<texture>-<palette>-<format>.png` or `.dds`, `<texture>-<format>` without a palette, and either with
-  `-r<width>x<height>` before the format for a part of a texture. `bozo/render/pcsx2_names.h` says what each part is:
-  hashes (XXH3-64) of the texture's data as the GS holds it and of the palette's colours, not of the decoded picture. So
-  the name cannot be made from a `Texture` alone.
-- **A port's part:** where it decodes a texture from GS data, fill a `Pcsx2Name` (`formatOf`, `hashedByBlocks`) and set
-  `Texture::pcsx2` to its `key()`. A port that decodes from the game's own files would have to lay the data out as the
-  game uploads it. 0 (the default): only names by identity are found.
-- **Order:** a file named by the texture's identity goes before one with its PCSX2 name.
-- **Not taken:** a level's own file (`-mip1`), zip archives, and sizes this engine refuses.
-- **Alpha:** the GS's in both.
-- **Levels:** all halved from the file's picture, down past the texture's own size: a remaster's art is drawn at any
-  distance. (A file named by identity takes the texture's own picture at its own size: below.)
 
 ## Settings
 
@@ -111,7 +89,7 @@ A pack for PCSX2's "Load Textures" works as it is, where the port supports it: c
 - A replacement takes precedence over texture upscaling (`texture-upscale.md`). Textures without a replacement
   still get upscaled.
 - A larger copy gets the upscaled copy's mip layout: levels 1..k-1 halved from it, level k the texture's own
-  level 0, then the texture's own levels (a PCSX2 pack's: all halved from it).
+  level 0, then the texture's own levels.
 - Larger copies sent to the GPU are limited to 4 MB per present. This covers replacements and upscaled copies
   alike, and the first one of a present always goes. Copies that finish together are therefore spread over
   several presents and never take a frame's time.
@@ -137,12 +115,8 @@ A pack for PCSX2's "Load Textures" works as it is, where the port supports it: c
 - refusal of cut or wrong files;
 - replacements read by the workers: 4x levels and the mean of a halved texel, same-size files, a refused 3x,
   non-assets, and a rescan after a change and after a removal;
-- DDS files: a BC7 DDS read over a PNG of the same texture with its whole chain, one without it decoded, and refusal of
-  another format and of a refused size;
-- a PCSX2 pack: files found by their PCSX2 names in subfolders, the order of two for one texture, `dumps` left out.
-
-`tests/render/pcsx2_pack_tests.cpp` (no GPU, CI) covers XXH3-64 against the reference library, PCSX2's names, and BC1,
-BC2, BC3 and BC7 blocks against Pillow's decoder.
+- DDS files: a BC7 DDS read over a PNG of the same texture with its whole chain, and refusal of one without its
+  chain, of another format, and of a refused size.
 
 `tests/render/texture_dump_tests.cpp` (no GPU, CI) covers the PNG writer (RGBA and RGB read back, a UTF-8 path) and
 the dump: off until set, `1`'s folder, each texture once and assets only, every file read back with its identity, the
