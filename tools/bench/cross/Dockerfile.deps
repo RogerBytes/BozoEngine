@@ -6,6 +6,7 @@
 #   /opt/src/sdl3      SDL3 3.4.20's sources        (BozoEngine runtime/CMakeLists.txt pins it, FETCHCONTENT_SOURCE_DIR_SDL3)
 #   /opt/src/imgui     Dear ImGui b1bcb12's sources (the same file, FETCHCONTENT_SOURCE_DIR_IMGUI)
 #   /opt/src/wyrmyon   wyrmyon 0.11.0 for Windows   (the same file, FETCHCONTENT_SOURCE_DIR_WYRMYON)
+#   pypy3              Debian's PyPy, for the pack scripts
 # Each version and SHA-256 below is the one the port or the engine pins; build.py --docker checks them against the trees
 # before each build (bench_image_pins) and says which one changed. Published by .github/workflows/bench-image.yml as
 # ghcr.io/<owner>/sc3-bench-build:<the first 12 hex digits of the SHA-256 of Dockerfile.cross then Dockerfile.deps>.
@@ -20,6 +21,10 @@ ARG IMGUI_URL=https://github.com/ocornut/imgui/archive/b1bcb12a624af7509894c8e77
 ARG IMGUI_SHA256=123926eb22d4990dea06bec0739d92f7790c8ee505b3d903fe2de7e5940f2c27
 ARG WYRMYON_URL=https://github.com/TheBozos/BozoEngine/releases/download/wyrmyon-v0.11.0/wyrmyon-link-udp-v0.11.0-windows-x64.tar.gz
 ARG WYRMYON_SHA256=b31bd1edfd463653ca9095e97c205960f5c042b82db6b0c9f245a64afaeff942
+
+# (31/12, Harry) PyPy: the port's pack scripts (scripts/sc3_*_pack.py, pure Python, the standard library only) run
+# with it when it gives the same packs, byte for byte (cross_build.sh checks it), several times faster
+RUN apt-get update && apt-get install -y --no-install-recommends pypy3 && rm -rf /var/lib/apt/lists/* && pypy3 --version
 
 WORKDIR /tmp/deps
 # (ffmpeg.org drops some runners' connections: the port's kit has the same file on TheBozos' build-deps release)
