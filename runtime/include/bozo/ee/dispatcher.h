@@ -248,8 +248,15 @@ namespace bozo::ee
         }
         bool jump(uint8_t *, R5900Context *, Runtime *, uint32_t target) override;
         void syscall(uint8_t *, R5900Context *, Runtime *, uint32_t code) override;
-        // (31/12, bench) a kernel call's time on the console charged (PS2X_KERNEL_TIMED), logged (PS2X_KERNEL_LOG)
+        // (31/12, bench) a kernel call's time on the console charged (PS2X_KERNEL_TIMED), logged (PS2X_KERNEL_LOG):
+        // dispatcher_bench.cpp, bench builds only
+#if BOZO_BENCH
         void chargeKernelCall(R5900Context *ctx, int32_t number);
+        void chargeKernelCallOf(KernelCall call, R5900Context *ctx);
+#else
+        void chargeKernelCall(R5900Context *, int32_t) {}
+        void chargeKernelCallOf(KernelCall, R5900Context *) {}
+#endif
         void breakpoint(uint8_t *, R5900Context *, Runtime *, uint32_t code) override;
         void trap(uint8_t *, R5900Context *, Runtime *) override;
         void unimplemented(uint8_t *, R5900Context *, Runtime *, uint32_t word) override;
@@ -320,7 +327,11 @@ namespace bozo::ee
         std::map<uint32_t, KernelCall> kernelCalls_;
         uint64_t cycle_ = 0;
         uint32_t pccr_ = 0;
-        uint32_t clockRead(const R5900Context *ctx, const char *what, uint32_t value) const;
+#if BOZO_BENCH
+        uint32_t clockRead(const R5900Context *ctx, const char *what, uint32_t value) const; // PS2X_CLOCK_READ_LOG
+#else
+        uint32_t clockRead(const R5900Context *, const char *, uint32_t value) const { return value; }
+#endif
         uint32_t pcr_[2] = {0, 0};
         uint64_t perfSince_ = 0;
         uint32_t epc_ = 0;
