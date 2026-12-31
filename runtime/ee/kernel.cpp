@@ -69,18 +69,6 @@ namespace bozo::ee
         // AddIntcHandler gets 4 in PCSX2 (0x46CD00 at frame 3, A429), 1 here
         if (const char *e = bench::env("PS2X_PS2_IDS"); e && *e == '1')
             nextIntcHandler_ = 4;
-        // (29/12, bench: PS2X_BOOT_INTC=1, measured in A748) the INTC as the BIOS hands it to the game in PCSX2: the
-        // vblank causes masked, their status bits already raised. PCSX2 sets INTC_STAT's bit at every vblank whatever
-        // the mask (pcsx2/Hw.cpp hwIntcIrq, Counters.cpp VBLANK_S/VBLANK_E); masked, nothing acknowledges it. A748's
-        // trace: the game's vblank handler (0x12cf40, called on the kernel's stack) ran at EE cycle 725,389,348, then at
-        // 727,453,019 and every 5,898,240 (one PAL field) after: its first run was no vblank but the cause enabled by
-        // the game, taken at once because already raised (the game's counter 0x473e08 going 0 -> 2 in vsync 148);
-        // here both causes started unmasked, nothing was pending, the first run came at the next vblank.
-        if (const char *e = bench::env("PS2X_BOOT_INTC"); e && *e == '1')
-        {
-            intcMask_ &= ~((1u << 2) | (1u << 3));
-            intcPending_ |= (1u << 2) | (1u << 3);
-        }
         nextStart_ = fieldCycles_;
         // (29/12, bench: PS2X_BOOT_VBLANK_PHASE, A781) the port has no BIOS: its game starts at cycle 0, PCSX2's after
         // its BIOS, at its own place in a field. The first vblank's cycle, measured by the bench (the next vblank after
@@ -265,21 +253,6 @@ namespace bozo::ee
         running_ = 0;
     }
 
-    // (28/12, bench: PS2X_THREAD_LOG=<first>-<last> frames) the threads the kernel switches to (priority, entry) and
-    // those that block (reason, object): the order the game's threads run in a frame, set beside PCSX2's
-    static bool benchThreadLog()
-    {
-        static const std::pair<uint64_t, uint64_t> span = [] {
-            const char *e = bench::env("PS2X_THREAD_LOG");
-            if (!e || !*e)
-                return std::pair<uint64_t, uint64_t>{1, 0};
-            char *end = nullptr;
-            const uint64_t a = std::strtoull(e, &end, 10);
-            return std::pair<uint64_t, uint64_t>{a, *end == '-' ? std::strtoull(end + 1, nullptr, 10) : a};
-        }();
-        return bozo::g_benchFrame >= span.first && bozo::g_benchFrame <= span.second;
-    }
-
     void Kernel::setRunning(int32_t id)
     {
         if (running_ == id)
@@ -287,13 +260,6 @@ namespace bozo::ee
         deschedule(false); // preempted: it runs again before the threads of its priority
         running_ = id;
         ++picks_;
-        if (benchThreadLog())
-            if (const Thread *l = thread(id))
-                std::fprintf(stderr, "[bench] thread %d prio %u entry 0x%x pc 0x%x ra 0x%x cycle %llu frame %llu vsync %llu\n", id,
-                             l->priority, l->entry, l->frames.empty() ? 0u : l->frames[0]->ctx.pc,
-                             l->frames.empty() ? 0u : l->frames[0]->ctx.r[31].uw[0], static_cast<unsigned long long>(lastCycle_),
-                             static_cast<unsigned long long>(bozo::g_benchFrame),
-                             static_cast<unsigned long long>(bozo::g_benchVsync));
         if (Thread *t = thread(id); t && (t->state == ThreadState::Ready || t->pseudo))
         {
             removeFromQueue(*t);
@@ -528,10 +494,6 @@ namespace bozo::ee
                        uint64_t token, int32_t fixedResult)
     {
         emit(kOpBlock, {static_cast<uint32_t>(id), reason, object, bits, mode, completion ? 1u : 0u}, token);
-        if (benchThreadLog())
-            std::fprintf(stderr, "[bench] block thread %d reason %u object 0x%x cycle %llu frame %llu vsync %llu\n", id, reason, object,
-                         static_cast<unsigned long long>(lastCycle_),
-                         static_cast<unsigned long long>(bozo::g_benchFrame), static_cast<unsigned long long>(bozo::g_benchVsync));
         Thread *t = thread(id);
         if (!t)
             return;
@@ -662,10 +624,6 @@ namespace bozo::ee
         emit(kOpIrq, {dmac ? 1u : 0u, cause, enabled ? 1u : 0u});
         if (!enabled)
         {
-            static const bool cycleLog = bench::env("PS2X_CYCLE_LOG_DI") != nullptr; // (30/12) as the di/ei lines
-            if (cycleLog && !dmac && ((intcPending_ & bit) != 0))
-                std::fprintf(stderr, "[bench] intc %u merged (pending, masked) cycle %llu\n", cause,
-                             static_cast<unsigned long long>(lastCycle_));
             (dmac ? dmacPending_ : intcPending_) |= bit;
             return;
         }

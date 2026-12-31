@@ -365,16 +365,6 @@ namespace bozo::ee
 
     void Dispatcher::interruptsChanged(uint8_t *, R5900Context *ctx, Runtime *, bool enabled)
     {
-        {
-            // (29/12, bench: PS2X_CYCLE_LOG) each di and ei, where and when, beside PCSX2's (A760: the game's DI
-            // section of 4.85 million cycles holding back the vblank of vsync 162)
-            // (30/12, A862: with the game's own film player 1 160 pairs a field, a 500 MB log) only with
-            // PS2X_CYCLE_LOG_DI=1 (nothing of the bench reads them)
-            static const bool cycleLog = bench::env("PS2X_CYCLE_LOG_DI") != nullptr;
-            if (cycleLog && ctx)
-                std::fprintf(stderr, "[bench] ee %s pc 0x%x cycle %llu\n", enabled ? "ei" : "di", ctx->pc,
-                             static_cast<unsigned long long>(ctx->cycles));
-        }
         // ei: the handlers held back by the di before run now (the guest stops at its next checkpoint)
         if (enabled && ctx)
             updateLimit(ctx);

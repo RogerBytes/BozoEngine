@@ -71,11 +71,9 @@ namespace bozo
         }
         return 0;
     }
-    // PCSX2's factor: x2 while Config's DIE (bit 18) is 0. PS2X_CONSOLE_TIMING_DIE=1 or 0 sets DIE; without it, the
+    // PCSX2's factor: x2 while Config's DIE (bit 18) is 0. DIE is the
     // BIOS's own reset value when the bench gives its BIOS (SCPH-70004: 0x73003, DIE on), else PCSX2's reset (DIE off)
     inline const uint32_t kConsoleFactor = [] {
-        if (const char *e = bench::env("PS2X_CONSOLE_TIMING_DIE"); e && *e)
-            return std::strcmp(e, "1") == 0 ? 1u : 2u;
         return (biosResetConfig() & 0x40000u) ? 1u : 2u;
     }();
     inline const uint32_t kBackwardCost = kConsoleTiming ? 0u : 32u; // calllog.md section 2: a taken backward branch
