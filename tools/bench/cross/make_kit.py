@@ -146,7 +146,9 @@ def step_ffmpeg(out, pins, downloads, work, jobs):
                      '        return "Z:" + a\n'
                      '    m = re.match(r"^(-[A-Za-z]{1,2}|--?[A-Za-z][\\w-]*=)(/.*)$", a)\n'
                      '    return m.group(1) + "Z:" + m.group(2) if m else a\n'
-                     f'sys.exit(subprocess.call(["wine", "{out}/ucrt64/bin/{tool}.exe"] + [fix(a) for a in sys.argv[1:]]))\n')
+                     'import os\n'
+                     'env = dict(os.environ, TEMP="Z:\\\\tmp", TMP="Z:\\\\tmp")\n'
+                     f'sys.exit(subprocess.call(["wine", "{out}/ucrt64/bin/{tool}.exe"] + [fix(a) for a in sys.argv[1:]], env=env))\n')
         os.chmod(os.path.join(wrappers, tool), 0o755)
     env = dict(os.environ, PATH=wrappers + ':' + os.environ['PATH'], WINEDEBUG='-all', XDG_RUNTIME_DIR='/tmp')
     # (31/12, A995: configure's compiler test failed with no message) the compiler tried alone first, everything it says
@@ -155,11 +157,11 @@ def step_ffmpeg(out, pins, downloads, work, jobs):
     os.makedirs(probe, exist_ok=True)
     with open(os.path.join(probe, 't.c'), 'w') as fh:
         fh.write('int main(void){ return 0; }\n')
-    for cmd in (['gcc', '--version'], ['gcc', '-c', '-o', os.path.join(probe, 't.o'), os.path.join(probe, 't.c')],
+    for cmd in (['gcc', '--version'], ['gcc', '-v', '-c', '-o', os.path.join(probe, 't.o'), os.path.join(probe, 't.c')],
                 ['gcc', '-o', os.path.join(probe, 't.exe'), os.path.join(probe, 't.o')]):
         r = subprocess.run(cmd, env=env, capture_output=True, text=True)
         print(f'  compiler probe: {" ".join(cmd)} -> exit {r.returncode}', flush=True)
-        for line in (r.stdout + r.stderr).splitlines()[:20]:
+        for line in (r.stdout + r.stderr).splitlines()[-40:]:
             print(f'    {line}', flush=True)
     flags = [x for x in pins['FFMPEG_CONFIGURE']] + ['--enable-cross-compile']
     # (31/12, A986: "gcc is unable to create an executable file") configure on Linux takes the host's system: without the
