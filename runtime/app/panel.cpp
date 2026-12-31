@@ -1402,7 +1402,9 @@ namespace bozo::app
             static const char *kFilters[] = {"Sharp edges", "Smooth"};
             int filter = edited.textureUpscale.filter == render::UpscaleFilter::Smooth ? 1 : 0;
             ImGui::BeginDisabled(locked || !edited.textureUpscale.on());
-            if (ui::choiceRow("Upscaling filter", withEnv("", "PS2X_TEXTURE_FILTER").c_str(), &filter, kFilters, 2))
+            if (ui::choiceRow("Upscaling filter",
+                              withEnv(locked || !edited.textureUpscale.on() ? "Needs texture upscaling." : "", "PS2X_TEXTURE_FILTER").c_str(),
+                              &filter, kFilters, 2))
                 edited.textureUpscale.filter = filter == 1 ? render::UpscaleFilter::Smooth : render::UpscaleFilter::Edge;
             ImGui::EndDisabled();
         }
