@@ -6167,7 +6167,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             last_f_, last_vb_ = max(fv_.items(), key=lambda kv: kv[0])
             all_vb_ = max((int(m_.group(1)) for m_ in (re.match(r'\[bench\] vsync (\d+) cycle', l_)
                                                           for l_ in open(log, errors='replace')) if m_), default=0)
-            if all_vb_ - last_vb_ > 100:
+            if all_vb_ - last_vb_ > 300:  # (A976: 176 vblanks at a film's start, the pass cut there)
                 lines.append(f'FROZEN: the port ended no frame after its frame {last_f_} (vblank {last_vb_}); its vblanks went '
                              f'on to {all_vb_} ({all_vb_ - last_vb_} vblanks without a frame)')
     except Exception as e:  # noqa: BLE001
