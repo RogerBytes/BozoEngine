@@ -1,0 +1,46 @@
+# (31/12, the comparison bench's fork only) The bench's build image (tools/bench/cross/Dockerfile.cross: GCC 16.2 for
+# Windows at the port's kit versions) built once per version of that file and published ready-made to GHCR, so nobody
+# builds GCC: ghcr.io/<owner>/sc3-bench-build:<the first 12 hex digits of the Dockerfile's SHA-256> (build.py --docker
+# pulls that tag, builds the image itself only when it is not there).
+name: bench-image
+
+on:
+  push:
+    branches: [bench]
+    paths:
+      - tools/bench/cross/Dockerfile.cross
+      - .github/workflows/bench-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag
+        id: tag
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          hash=$(sha256sum tools/bench/cross/Dockerfile.cross | cut -c1-12)
+          echo "image=ghcr.io/$owner/sc3-bench-build:$hash" >> "$GITHUB_OUTPUT"
+      - name: Already published?
+        id: have
+        run: |
+          if docker manifest inspect "${{ steps.tag.outputs.image }}" > /dev/null 2>&1; then echo "yes=1" >> "$GITHUB_OUTPUT"; fi
+      - uses: docker/login-action@v3
+        if: steps.have.outputs.yes != '1'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish
+        if: steps.have.outputs.yes != '1'
+        run: |
+          mkdir ctx && cp tools/bench/cross/Dockerfile.cross ctx/Dockerfile
+          docker build -t "${{ steps.tag.outputs.image }}" ctx
+          docker push "${{ steps.tag.outputs.image }}"

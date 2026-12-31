@@ -162,9 +162,14 @@ def docker_build(game, build, install_only=False, no_install=False):
         # once per version of that file: its tag a hash of it
         import hashlib
         dockerfile = os.path.join(cross_dir_ := os.path.join(bench, 'cross'), 'Dockerfile.cross')
-        image = 'sc3-bench-cross:' + hashlib.sha256(open(dockerfile, 'rb').read()).hexdigest()[:12]
+        # (31/12, with Harry) published ready-made by the engine fork's workflow (bench-image.yml): pulled; made here
+        # (GCC 16.2 built, about an hour, once) only when it is not there
+        image = 'ghcr.io/rogerbytes/sc3-bench-build:' + hashlib.sha256(open(dockerfile, 'rb').read()).hexdigest()[:12]
+        if subprocess.run(['docker', 'image', 'inspect', image], capture_output=True).returncode != 0 and \
+                subprocess.run(['docker', 'pull', '-q', image], capture_output=True).returncode == 0:
+            print(f'the build image {image}: downloaded', flush=True)
         if subprocess.run(['docker', 'image', 'inspect', image], capture_output=True).returncode != 0:
-            print(f'making the build image {image} (Debian and its mingw-w64 GCC: once)', flush=True)
+            print(f'making the build image {image} here (GCC 16.2 for Windows built: once, about an hour)', flush=True)
             ctx = os.path.join(cross, 'docker-cross-ctx')  # the Dockerfile alone (cross/ holds gigabytes)
             shutil.rmtree(ctx, ignore_errors=True)
             os.makedirs(ctx)
