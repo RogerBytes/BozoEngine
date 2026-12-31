@@ -241,7 +241,7 @@ namespace bozo::host
                 "PS2X_SOFDEC_PREP",      "PS2X_SYNCV_AT_VBLANK", "PS2X_CD_IOP_MOMENT",    "PS2X_CD_SEARCH_TIMED",
                 "PS2X_CD_MODULE_TIMED",  "PS2X_IOP_RPC_TIMED",   "PS2X_LIBSD_DMA_TIMED",  "PS2X_SYNCV_INSTALL_PENDING", "PS2X_EE_DI",
                 "PS2X_FIELD_UNSET_60",   "PS2X_FIELD_RATE_KEEP",   "PS2X_NO_FRAME_PAD",     "PS2X_SYNCV_WAIT",
-                "PS2X_VBLANK_PCSX2",     "PS2X_HSYNC_PCSX2",     "PS2X_KERNEL_TIMED"};
+                "PS2X_VBLANK_PCSX2",     "PS2X_HSYNC_PCSX2"};  // (31/12, A949-A951) PS2X_KERNEL_TIMED not in it: worse (first difference at vsync 433)
             for (const char *rule : kRules)
             {
                 if (std::getenv(rule))
