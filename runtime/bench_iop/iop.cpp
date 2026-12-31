@@ -90,8 +90,12 @@ namespace bozo::bench_iop
             devices_.dma.eeSend(words.data(), words.size());
             eeInterrupt = eeInterrupt || (t.attributes & kIntI);
         }
-        if (eeInterrupt && ee_.dmacIrq)
-            ee_.dmacIrq(6); // SIF_DMA_INT_I: the EE's SIF1 channel interrupts once its data is sent
+        // (31/12, A993: DMAC 6 raised 117 times in 30 fields by PCSX2, never here) the EE's SIF1 channel ends its chain
+        // once its data is sent: its cause raised then, whatever the tags (the console sets D_STAT's CIS6 at every
+        // channel end; the EE User's Manual: a channel's end sets its CIS bit whatever the tag). A masked cause is only pending.
+        (void)eeInterrupt;
+        if (count && ee_.dmacIrq)
+            ee_.dmacIrq(6);
         return ++dmaId_ ? dmaId_ : ++dmaId_;
     }
 
