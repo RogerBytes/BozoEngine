@@ -207,6 +207,13 @@ def masked_difference(reference, picture, mask, offset):
     return ImageStat.Stat(diff, mask.crop(box_a)).mean[0]
 
 
+def state_file(game):
+    """(31/12) the game's state.txt: games/<game>/state.txt, or the file BENCH_STATE_FILE names (--state-file: a new
+    game's state made by the bench from nothing, autostate)."""
+    over = os.environ.get('BENCH_STATE_FILE')
+    return os.path.expanduser(over) if over else os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+
+
 def load_state(path):
     """The game's random state (games/<game>/state.txt: discover.py, or read in the game's code): its parts, each
     {'pointer': the address of a pointer to it or None, 'address': its address (or offset from the pointer's value),
@@ -4432,7 +4439,7 @@ def port_build_stamp(game):
 def state_lines(game):
     """games/<game>/state.txt's lines that are not comments, for the port's cache key."""
     try:
-        path = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+        path = state_file(game)
         return [l.strip() for l in open(path, encoding='utf-8') if l.strip() and not l.lstrip().startswith('#')]
     except OSError:
         return []
@@ -5917,7 +5924,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             # (30/12, A916) the EE's memory too: the game's random state compared at PCSX2's states
             command += ['--env', 'PS2X_STATE_DUMP_EE=1']
         # (30/12) the port's seed at its boot (state.txt's seed lines: the seeding function's first argument)
-        for _, _, fn_, _ in load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')):
+        for _, _, fn_, _ in load_seeds(state_file(game)):
             command += ['--env', f'PS2X_SEED_LOG={fn_:x}']
             command += ['--env', 'PS2X_CLOCK_READ_LOG=64']  # (30/12) the clocks the seed reads (compare_seeds)
             # (31/12, with Harry: the seed given from the side the recording was made in to the other; this recording
@@ -5930,6 +5937,10 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             # (31/12, rule 5: the kernel calls compared by hand, A950-A951) the port's kernel calls of its first
             # fields (the seed's window, PCSX2's kernel lines of vsyncs 100-199), compared by trace_seed_time
             command += ['--env', 'PS2X_KERNEL_LOG=counts']  # (A963: each call's line slowed the port to a stop) counts by vsync
+        # (31/12, a new game: no state.txt yet) the logs autostate reads (the clocks' reads and writes for the seed and
+        # the trace, the kernel's and the pad reads' lines) on in every follow, not only when a seed line exists
+        if '--env' not in command or 'PS2X_CLOCK_READ_LOG=64' not in command:
+            command += ['--env', 'PS2X_CLOCK_READ_LOG=64', '--env', 'PS2X_KERNEL_LOG=counts']
         if at_:
             command += ['--env', f'PS2X_CAPTURE_AT_WORD={frame_word:x}:' + ','.join(f'{c:x}' for c in at_),
                         '--env', 'PS2X_CAPTURE_AT_DIR=Z:' + os.path.abspath(shots_dir).replace('/', '\\')]
@@ -6807,7 +6818,8 @@ def auto_state(game, port_log):
     if not os.path.isfile(iso):
         return ['AUTO STATE: no disc image']
     _, elf = ps2_disc.boot_elf(iso)
-    state_path = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+    state_path = state_file(game)
+    os.makedirs(os.path.dirname(state_path), exist_ok=True)  # (31/12) a new game: its folder made, its file written
     out_ = []
     text_ = open(state_path, encoding='utf-8').read() if os.path.isfile(state_path) else ''
     # each kind: (its finder's line, the file's own line of that kind)
@@ -6917,7 +6929,7 @@ def auto_time_words(args, game, folder, port_log, window=8):
     # (31/12, rule 26: the opponent's numbers found by hand by changing rand, 13/12) decided: a second pass with
     # another seed given to the game's seeding function; the words held through the last window in both passes, each
     # pass its own value: what the game drew and keeps (state.txt's decided lines)
-    seeds_ = load_seeds(state_path_ := os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    seeds_ = load_seeds(state_path_ := state_file(game))
     decided_ = []
     extra_lines_ = []
     if True:
@@ -6967,7 +6979,7 @@ def auto_time_words(args, game, folder, port_log, window=8):
             os.remove(os.path.join(run, 'ram', f'ram_{f}.bin'))
         except OSError:
             pass
-    state_path = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+    state_path = state_file(game)
     # the file's kinds each finder answers
     family = {'timer': 'time', 'vblank': 'time', 'clock': 'time', 'padhold': 'time', 'padlogic': 'time',
               'phase': 'phase', 'check': 'object', 'observe': 'object', 'phasestate': 'object', 'resync': 'object',
@@ -7101,7 +7113,7 @@ def load_seeds_text(text):
 def pcsx2_seed(game, out):
     """(31/12) (function, value): the game's seed as PCSX2 made it in the reference (its trace of the seed's
     instruction, as compare_seeds reads it), for the port; None when not traced."""
-    seeds_ = load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    seeds_ = load_seeds(state_file(game))
     path = os.path.join(out, 'seed_trace.txt')
     if not seeds_ or not os.path.isfile(path):
         return None
@@ -7121,7 +7133,7 @@ def compare_seeds(game, out, port_log):
     """(30/12, A917/A918: the random state apart at PCSX2's first state, not by a number of steps) the game's seed on
     both sides: PCSX2's from its trace of the seed's instruction (BENCH_TRACE, seed_trace.txt: the register it reads
     there, and the EE's cycle), the port's from its log ("[bench] seed <function> a0 <value>")."""
-    seeds_ = load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    seeds_ = load_seeds(state_file(game))
     if not seeds_:
         return []
     ins_, reg_, fn_, what_ = seeds_[0]
@@ -7300,7 +7312,7 @@ def compare_random_states(game, out, dumps, found):
     (eeMemory.bin) and in the port's EE memory at the same moments (ee_v<N>.bin, PS2X_STATE_DUMP_EE): the first state
     where a part is apart, with its first word apart. The port's EE dumps removed once compared (32 MB each)."""
     import zipfile
-    base = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+    base = state_file(game)
     parts = load_state(base) or []
     blocks = [(('*0x%x+0x%x' % (p['pointer'], p['address'])) if p['pointer'] is not None else '0x%x' % p['address'],
                p['pointer'], p['address'], p['size']) for p in parts]
@@ -7479,7 +7491,7 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
         lines.append(f'TRACE: the port\'s window not made ({str(e)[:200]})')
         args.port_env = saved
         return
-    timers = load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    timers = load_timers(state_file(game))
     # (29/12, A746: 0x153ef0 "apart" from the first frame: PCSX2's skip patch, "jr ra; nop" written into the game's
     # code, the port skipping the same function in its recompiled code) the skips' patched words, by design not the
     # same: said in the result when one is the first apart, never the start of a tracing
@@ -8201,7 +8213,7 @@ def pcsx2_reference(args, game, lines, window=None):
     with open(os.path.join(cards, 'Mcd001.ps2'), 'wb') as f:
         f.write(memcard.build_card(bench_game.card_saves(game['card'], memcard)))
     settings['Folders']['MemoryCards'] = cards
-    skips = load_skips(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    skips = load_skips(state_file(game))
     if skips:
         cheats = os.path.join(out, 'cheats')
         shutil.rmtree(cheats, ignore_errors=True)
@@ -8230,11 +8242,11 @@ def pcsx2_reference(args, game, lines, window=None):
         environment['BENCH_KERNEL_TIMES'] = '1'  # (31/12) each kernel call's time (measure_kernel_times)
         # (30/12, A917: the random state apart from the first state) the instructions making the game's seed traced at
         # the boot (state.txt's seed lines: their instruction and the 0x28 bytes before it), set beside the port's
-        seeds_ = load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+        seeds_ = load_seeds(state_file(game))
         if seeds_:
             ins_ = seeds_[0][0]
             extra_ = ''
-            for l_ in open(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'), encoding='utf-8'):
+            for l_ in open(state_file(game), encoding='utf-8'):
                 m_ = re.match(r'trace\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', l_)
                 if m_:  # (30/12) a second range: the routines setting what the seed reads
                     extra_ = f',{int(m_.group(1), 16):x}-{int(m_.group(2), 16):x}'
@@ -12176,6 +12188,9 @@ def main():
     parser.add_argument('--pcsx2-set', action='append', metavar='SECTION/KEY=VALUE',
                         help="one of PCSX2's settings for this run only (PCSX2.ini; put back after), e.g. "
                              "EmuCore/CPU/VU0.Roundmode=0")
+    parser.add_argument('--state-file', default=None,
+                        help='(31/12) the state.txt to use (a new game\'s, made by --autostate from nothing) instead of '
+                             'games/<game>/state.txt')
     parser.add_argument('--autostate-at', default=None,
                         help='(31/12) the --autostate windows, fractions of the follow (default 0.4,0.8,0.97)')
     parser.add_argument('--autostate', action='store_true',
@@ -12479,6 +12494,8 @@ def main():
     if '--no-defaults' in sys.argv and '--auto-resume' not in sys.argv and '--full' not in sys.argv:
         sys.argv += ['--auto-resume']
     args = parser.parse_args()
+    if args.state_file:  # (31/12) this run's state.txt, for its port.py passes too
+        os.environ['BENCH_STATE_FILE'] = os.path.abspath(os.path.expanduser(args.state_file))
     global TRIAL
     TRIAL = bool(getattr(args, 'trial', False))
     # (31/12) the rules in front of every result: printed first in each test's output
@@ -12660,7 +12677,7 @@ def main():
     if getattr(args, 'pcsx2_reference', False) or getattr(args, 'port_follow', False) or \
             getattr(args, 'follow_records', False) or getattr(args, 'known_causes', False):
         ref_lines = []
-        state_txt = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+        state_txt = state_file(game)
         args.skips = load_skips(state_txt)
         prune_runs(game['runs'])  # (29/12) the new circuit's runs cleaned as the old ones
         if getattr(args, 'known_causes', False):
@@ -12675,7 +12692,7 @@ def main():
         return
     if getattr(args, 'pcsx2_record', False):
         # (29/12) a recording made in PCSX2: nothing of the port run, the comparisons' PCSX2 settings only
-        state_txt = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+        state_txt = state_file(game)
         args.skips, args.seeds = load_skips(state_txt), []
         args.pcsx2_record = args.name
         rec_lines = []
@@ -12686,7 +12703,7 @@ def main():
     iop_timing_env(args, game, _iop_lines)  # (29/12) the IOP rules' measured values (never set by hand)
     args._iop_lines = _iop_lines
     prune_runs(game['runs'])
-    args.resync_ranges = load_resync(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    args.resync_ranges = load_resync(state_file(game))
     folder = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.name)
     if not os.path.isdir(folder):
         raise SystemExit(f'no record: {folder} (port.py --record {args.name})')
@@ -12723,8 +12740,8 @@ def main():
              f'port\'s frame {end}']
     print(lines[0], flush=True)
 
-    args.skips = load_skips(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
-    args.seeds = load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    args.skips = load_skips(state_file(game))
+    args.seeds = load_seeds(state_file(game))
     args._record_folder = folder
     for extra in getattr(args, 'extra_skip', None) or []:
         # --extra-skip ADDR (19/12, 897-902: the random library's 0x154208, called at 0x12d600 with a count from the
@@ -12762,14 +12779,14 @@ def main():
     print(lines[-1], flush=True)
     # The game's random state (discover.py): the port's value just before each press on a menu (the first on each
     # screen, those that wait), given to PCSX2 at that press: the same draws (an opponent, a stage).
-    random_state = load_state(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
-    pad_word = load_pad(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
-    padread = load_padread(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
-    padtable = load_padtable(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
-    args._padtick = load_padtick(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
-    args._padhold = load_padhold(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    random_state = load_state(state_file(game))
+    pad_word = load_pad(state_file(game))
+    padread = load_padread(state_file(game))
+    padtable = load_padtable(state_file(game))
+    args._padtick = load_padtick(state_file(game))
+    args._padhold = load_padhold(state_file(game))
     args._padlogic = None
-    _state = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+    _state = state_file(game)
     if os.path.isfile(_state):
         for _line in open(_state, encoding='utf-8'):
             _m = re.match(r'padlogic\s+0x([0-9a-fA-F]+)', _line)
@@ -12777,7 +12794,7 @@ def main():
                 args._padlogic = int(_m.group(1), 16)
     if args.pad_key is None:  # the game's own (state.txt "padkey clock|read"), else by the clock
         args.pad_key = 'clock'
-        path = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+        path = state_file(game)
         if os.path.isfile(path):
             for line in open(path, encoding='utf-8'):
                 m = re.match(r'padkey\s+(clock|read|logic)\b', line)
@@ -12785,7 +12802,7 @@ def main():
                     args.pad_key = m.group(1)
     if padtable and not padread:
         padread = padtable[:3]  # the buffer watched in the port the same way
-    decided = load_decided(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    decided = load_decided(state_file(game))
     if random_state and decided:
         random_state = random_state + [{'pointer': None, 'address': a, 'size': n} for a, n in decided]
     sync = sorted(set(firsts) | set(gates)) if random_state else []
@@ -12804,7 +12821,7 @@ def main():
     print('the port, run 2 ...', flush=True)
     # the screens that come soon after a press (a menu's choice, a match after the character select): the random
     # state given at their first frame
-    draws = load_draws(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    draws = load_draws(state_file(game))
     # The drawn words are given with the random state too (13/12: in an arena fight the computer's cursor walks at
     # random over the characters during the whole character select and its pick is drawn from where it stands: the
     # same random state with its cursor elsewhere still gave another opponent).
@@ -12979,12 +12996,12 @@ def main():
     for f, _, _ in presses:
         press_screens.setdefault(locate(anchors, f, strict=True)[0], []).append(f)
     match_screens = {k for k, fs in press_screens.items() if len(fs) > MATCH_PRESSES}
-    match_clock = load_clock(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
-    check_blocks = load_checks(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
-    OBSERVE_BLOCKS[:] = load_observes(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    match_clock = load_clock(state_file(game))
+    check_blocks = load_checks(state_file(game))
+    OBSERVE_BLOCKS[:] = load_observes(state_file(game))
     observe_watch = [(a, n) for a, n, _ in OBSERVE_BLOCKS]
     check_values = {}
-    timer_blocks = load_timers(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    timer_blocks = load_timers(state_file(game))
     # (21/12) the game's load flags (state.txt "loaded"): a difference made only of them and of pointers set on one side
     # is a load's timing, not traced first
     LOADED_WORDS.clear()
@@ -12996,7 +13013,7 @@ def main():
             _m = re.match(r'0x([0-9a-fA-F]+)', _l.strip())
             if _m:
                 TIMING_WORDS.add(int(_m.group(1), 16))
-    _st = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+    _st = state_file(game)
     if os.path.isfile(_st):
         for _l in open(_st, encoding='utf-8'):
             _m = re.match(r'loaded\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', _l)
@@ -13037,9 +13054,9 @@ def main():
         if w.strip():
             a_s, _, n_s = w.strip().partition(':')
             timer_blocks.append((int(a_s, 16), int(n_s, 16) if n_s else 4))
-    vblank_words = load_vblank(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    vblank_words = load_vblank(state_file(game))
     global PHASES
-    PHASES = load_phases(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    PHASES = load_phases(state_file(game))
     # the timers outside the check blocks: watched on their own (8-byte aligned)
     outside_timers = [(t & ~7, ((t & 7) + n + 7) // 8 * 8) for t, n in timer_blocks
                       if not any(b <= t < b + size for b, size in check_blocks)]
@@ -13139,7 +13156,7 @@ def main():
         # (23/12, Harry's choice B: nothing of the port's given to PCSX2) state.txt's phasestate given only on
         # --phasestate (a test); by default PCSX2 keeps its own state at the fight's start
         args._phase_state = ([] if getattr(args, 'no_phasestate', False) or not getattr(args, 'phasestate', False) else
-                             load_phase_state(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')))
+                             load_phase_state(state_file(game)))
         args._phase_ram = {}
         phase_frames = set()
         for p_address, p_size in PHASES:
