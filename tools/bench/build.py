@@ -416,6 +416,7 @@ def main():
     parser.add_argument('--try', dest='try_it', action='store_true',
                         help="with --branch: its build installed into the Lutris game's folder to be played (the files "
                              "that differ; build.py --install puts the usual build back)")
+    parser.add_argument('--fresh', action='store_true', help='with --branch: the work folder (C:/sc3/build-pr-check) emptied first, a first build from nothing')
     parser.add_argument('--check', action='store_true', help='check the VM and MSYS2, build nothing')
     parser.add_argument('--quiet', action='store_true', help='a build line now and then, not all of them')
     parser.add_argument('--get', metavar='PATH', help="a file of the VM (path in MSYS2's form, /c/...) copied to "
@@ -524,6 +525,8 @@ def main():
                        # (31/12, the PyPy pull request) a branch whose kit carries PyPy: added to the VM's kit once
                        f"&& (! grep -q 'def step_pypy' scripts/make_build_kit.py || test -f /c/sc3/kit2/pypy/pypy3.exe "
                        f"|| python scripts/make_build_kit.py --out C:/sc3/kit2 --only pypy) "
+                       # (01/01, Harry: a first build from nothing) --fresh: the pull request's work folder emptied first
+                       + (f"&& rm -rf /c/sc3/build-pr-check " if args.fresh else '') +
                        f"&& python scripts/sc3_build.py --kit C:/sc3/kit2 "
                        f"--disc '{build.get('pr_disc', '')}' --out C:/sc3/build-pr-check"
                        + (" --engine C:/sc3/pr-engine" if args.engine_branch else '')
