@@ -6906,7 +6906,8 @@ def auto_time_words(args, game, folder, port_log, window=8):
     groups = [list(range(int(last * q), int(last * q) + window)) for q in fracs]
     # (31/12, the random state for any generator) a window just after the game's seeding, in both passes
     sf_ = autostate.seed_frame(port_log)
-    early = list(range(sf_ + 2, sf_ + 6)) if sf_ is not None else []
+    # (no seed line: a window at 5 % of the follow, the game's start)
+    early = list(range(sf_ + 2, sf_ + 6)) if sf_ is not None else list(range(int(last * 0.05), int(last * 0.05) + 4))
     frames = sorted(set([f for g in groups for f in g] + early))
     run, _ = port_replay_run(args, game, os.path.join(folder, 'pad_script.txt'), max(frames) + 2, [],
                              f'follow-{args.name}-autostate', ram=frames)
@@ -6919,9 +6920,11 @@ def auto_time_words(args, game, folder, port_log, window=8):
     seeds_ = load_seeds(state_path_ := os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
     decided_ = []
     extra_lines_ = []
-    if seeds_:
-        fn_ = seeds_[0][2]
-        other = f'PS2X_ARG_SET={fn_:x}:{0x5a5:x}'
+    if True:
+        # (31/12, Harry: every game) another seed given to the seeding function the bench found; for a game it found
+        # none for, another time since the console's power-on (the clocks a game's seed is made from on the console)
+        other = (f'PS2X_ARG_SET={seeds_[0][2]:x}:{0x5a5:x}' if seeds_
+                 else f'PS2X_BOOT_CLOCK={123456789 + 7919 * 4096}')
         run2, _ = port_replay_run(args, game, os.path.join(folder, 'pad_script.txt'), max(groups[-1]) + 2, [],
                                   f'follow-{args.name}-autostate-seed2', ram=sorted(set(groups[-1] + early)),
                                   extra_env=[other])
@@ -6934,7 +6937,8 @@ def auto_time_words(args, game, folder, port_log, window=8):
         ram0_ = os.path.join(run, 'ram', f'ram_{early[0]}.bin') if early else None
         theirs_ = [(l, autostate.resolve(l, ram0_)) for l in rlines_] if ram0_ and os.path.isfile(ram0_) else []
         hit_ = [l for l, r in theirs_ if r and any(a < r[0] + r[1] and r[0] < a + n for a, n in rnd_)]
-        extra_lines_ = [f'AUTO STATE random by two seeds (frames {early[0]}-{early[-1]} after the seeding): '
+        extra_lines_ = [f'AUTO STATE random by two seeds ({other}; frames {early[0] if early else "-"}-{early[-1] if early else "-"} '
+                        f'after the seeding): '
                         f'{len(rnd_)} range(s) apart; the file\'s random lines found {len(hit_)} of {len(theirs_)}']
         extra_lines_ += [f'    not found: {l}' for l, r in theirs_ if l not in hit_]
         extra_lines_ += [f'    AUTO new: random 0x{a:x} {n} by-two-seeds auto' for a, n in rnd_
