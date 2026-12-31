@@ -4,6 +4,7 @@
 // documentation; the bench checks its timing against PCSX2's events. Its memory and devices are the host's (Bus).
 #pragma once
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 
@@ -40,7 +41,13 @@ namespace bozo::bench_iop
       public:
         // (bench) its state, both ways (iop_state.cpp)
         void serialize(state::Archive &a);
-        explicit Cpu(Bus &bus) : bus_(bus) { reset(); }
+        explicit Cpu(Bus &bus) : bus_(bus)
+        {
+            reset();
+            const char *m = std::getenv("PS2X_IOP_MULDIV_CYCLES"), *b = std::getenv("PS2X_IOP_BLOCK_INTERRUPTS");
+            mulDivCycles_ = m && *m == '1';
+            blockInterrupts_ = b && *b == '1';
+        }
 
         void reset();
         // Runs until `cycles` have passed (the processor's own clock, 36.864 MHz); returns the cycles run.
@@ -168,6 +175,12 @@ namespace bozo::bench_iop
         uint32_t currentPc_ = 0;   // the instruction executing
         bool inDelaySlot_ = false; // the current instruction is a branch's delay slot
         bool branchTaken_ = false; // the current instruction is a branch: its target set
+        // (31/12, bench) the console's IOP as PCSX2 runs it (its documentation): PS2X_IOP_MULDIV_CYCLES, a multiply 7
+        // cycles more and a divide 40; PS2X_IOP_BLOCK_INTERRUPTS, an interrupt taken only where a block of code ends
+        // (after a branch's delay slot, or an exception), not between any two instructions
+        bool mulDivCycles_ = false, blockInterrupts_ = false;
+        uint32_t extraCycles_ = 0;
+        bool branchInFlight_ = false, atBlockEnd_ = true;
         // The R3000A's load delay: a load's value reaches its register after the next instruction
         uint32_t loadReg_ = 0, loadValue_ = 0;
         uint32_t pendingReg_ = 0, pendingValue_ = 0;

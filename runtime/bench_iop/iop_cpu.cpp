@@ -77,7 +77,9 @@ namespace bozo::bench_iop
             cop0[kCause] |= 0x400u;
         else
             cop0[kCause] &= ~0x400u;
-        if ((cop0[kSr] & 1u) && (cop0[kSr] & cop0[kCause] & 0x700u))
+        const bool blockEnd = atBlockEnd_;
+        atBlockEnd_ = false;
+        if ((cop0[kSr] & 1u) && (cop0[kSr] & cop0[kCause] & 0x700u) && (!blockInterrupts_ || blockEnd))
         {
             // the instruction not yet run may be a branch's delay slot: EPC is then the branch (BD set), which the
             // return runs again, or the delay slot would run with the branch's target lost
@@ -90,6 +92,8 @@ namespace bozo::bench_iop
                 gpr[loadReg_] = loadValue_;
             loadReg_ = 0;
             cycle += 1;
+            atBlockEnd_ = true; // the handler's code starts a block
+            branchInFlight_ = false;
             return 1;
         }
         currentPc_ = pc;
@@ -109,12 +113,33 @@ namespace bozo::bench_iop
         const bool wasDelaySlot = branchTaken_;
         inDelaySlot_ = wasDelaySlot;
         branchTaken_ = false;
+        const uint32_t pcBefore = pc;
         execute(op);
         if (pendingReg_)
             gpr[pendingReg_] = pendingValue_;
         pendingReg_ = 0;
         gpr[0] = 0;
-        cycle += 1;
+        cycle += 1 + extraCycles_;
+        extraCycles_ = 0;
+        if (blockInterrupts_)
+        {
+            // a block ends after the delay slot of any branch or jump (taken or not), and at an exception
+            const uint32_t major = op >> 26, funct = op & 0x3Fu;
+            const bool isBranch = (major >= 1 && major <= 7) || (major == 0 && (funct == 8 || funct == 9)) ||
+                                  ((major & 0x3Cu) == 0x10 && ((op >> 21) & 0x1Fu) == 8);
+            if (pc != pcBefore) // an exception taken by the instruction (syscall, break, a fault)
+            {
+                atBlockEnd_ = true;
+                branchInFlight_ = false;
+            }
+            else if (branchInFlight_)
+            {
+                branchInFlight_ = false;
+                atBlockEnd_ = true;
+            }
+            else if (isBranch)
+                branchInFlight_ = true;
+        }
         return 1;
     }
 
@@ -160,6 +185,8 @@ namespace bozo::bench_iop
             case 0x13: lo = s; break;                                                             // MTLO
             case 0x18:                                                                            // MULT
             {
+                if (mulDivCycles_)
+                    extraCycles_ = 7;
                 const int64_t r = static_cast<int64_t>(static_cast<int32_t>(s)) * static_cast<int32_t>(t);
                 lo = static_cast<uint32_t>(r);
                 hi = static_cast<uint32_t>(static_cast<uint64_t>(r) >> 32);
@@ -167,6 +194,8 @@ namespace bozo::bench_iop
             }
             case 0x19:                                                                            // MULTU
             {
+                if (mulDivCycles_)
+                    extraCycles_ = 7;
                 const uint64_t r = static_cast<uint64_t>(s) * t;
                 lo = static_cast<uint32_t>(r);
                 hi = static_cast<uint32_t>(r >> 32);
@@ -174,6 +203,8 @@ namespace bozo::bench_iop
             }
             case 0x1A:                                                                            // DIV
             {
+                if (mulDivCycles_)
+                    extraCycles_ = 40;
                 const int32_t n = static_cast<int32_t>(s), d = static_cast<int32_t>(t);
                 if (d == 0)
                 {
@@ -193,6 +224,8 @@ namespace bozo::bench_iop
                 break;
             }
             case 0x1B:                                                                            // DIVU
+                if (mulDivCycles_)
+                    extraCycles_ = 40;
                 if (t == 0)
                 {
                     hi = s;
