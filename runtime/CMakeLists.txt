@@ -85,6 +85,7 @@ add_library(bozo_bench_seam STATIC
 # the core's bench parts (the memory watches of ops_mem.h, the kernel's and the dispatcher's): in the core itself, bench
 # builds only
 target_sources(bozo_runtime_core PRIVATE ee/watch_bench.cpp ee/kernel_bench.cpp ee/dispatcher_bench.cpp)
+target_sources(bozo_libs PRIVATE libs/io_bench.cpp) # the I/O's bench part (its devices' host link, its digests)
 target_compile_features(bozo_bench_seam PRIVATE cxx_std_20)
 target_link_libraries(bozo_bench_seam PUBLIC bozo_runtime_headers)
 target_link_libraries(bozo_libs PUBLIC bozo_bench_seam)
