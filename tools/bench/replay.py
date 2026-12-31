@@ -5480,6 +5480,104 @@ def compare_disc_sectors(events, port_log, upto_vsync, offset, shown=6, namer=No
     return out
 
 
+def compare_disc_files(events, port_log, upto_vsync, offset, namer, late=30):
+    """(31/12, A969-A973, Harry: "que les films, que les sons se lancent bien") the disc's files read on each side, by
+    name (the film's MOVIE.AFS, a stage's pack...), each with its first read: a file PCSX2 reads and the port never does
+    (a film or a sound that never starts) and a file the port starts reading more than `late` fields later are
+    differences (rule 6), whatever the screen and the counter show"""
+    if not namer:
+        return ['disc files: not compared (no disc names)']
+    first_a, first_b, last_a, last_b = {}, {}, {}, {}
+    count_a, count_b = collections.Counter(), collections.Counter()
+    with open(events, encoding='utf-8', errors='replace') as fh:
+        for line in fh:
+            if ' cdread lsn ' in line:
+                p = line.split()
+                if int(p[1]) > upto_vsync:
+                    break
+                if int(p[1]) < 200:
+                    continue
+                n_ = namer(int(p[4])) or f'sector {p[4]}'
+                first_a.setdefault(n_, int(p[1]))
+                last_a[n_] = int(p[1])
+                count_a[n_] += 1
+    vb = 0
+    for line in open(port_log, encoding='utf-8', errors='replace'):
+        if line.startswith('[bench] vsync '):
+            vb = int(line.split()[2])
+            if vb + offset > upto_vsync:
+                break
+        elif '[bench-iop] cdread lsn ' in line and vb + offset >= 200:
+            n_ = namer(int(line.split()[3])) or f'sector {line.split()[3]}'
+            first_b.setdefault(n_, vb + offset)
+            last_b[n_] = vb + offset
+            count_b[n_] += 1
+    never = sorted((v, n_) for n_, v in first_a.items() if n_ not in first_b)
+    later = sorted((v, n_, first_b[n_] - v) for n_, v in first_a.items() if n_ in first_b and first_b[n_] - v > late)
+    # (A973: the film's first pieces read, then its stream never went on) a file whose reads stop in the port while
+    # PCSX2 goes on reading it
+    stopped = sorted((last_b[n_], n_, last_a[n_]) for n_ in first_a if n_ in last_b
+                     and last_a[n_] - last_b[n_] > late and count_b[n_] < count_a[n_])
+    out = []
+    if stopped:
+        vb_, n_, va_ = stopped[0]
+        out.append(f'FILE READING STOPPED in the port: {n_} read up to vsync {vb_} ({count_b[n_]} reads), PCSX2 goes on to '
+                   f'{va_} ({count_a[n_]} reads): a film or a sound streamed from it stalls')
+    if never:
+        v, n_ = never[0]
+        out.append(f'FILE NEVER READ by the port: {n_} (PCSX2 reads it from vsync {v}, {count_a[n_]} reads)'
+                   + (f'; also {", ".join(f"{x} at {y}" for y, x in never[1:6])}' if len(never) > 1 else ''))
+    if later:
+        v, n_, d = later[0]
+        out.append(f'FILE READ LATE by the port: {n_} from vsync {v} in PCSX2, {d} fields later in the port'
+                   + (f'; also {", ".join(f"{x} ({z:+d})" for y, x, z in later[1:6])}' if len(later) > 1 else ''))
+    out.append(f'disc files: {len(first_a)} read by PCSX2, {len(first_b)} by the port up to vsync {upto_vsync}; '
+               + ', '.join(f'{n_} {count_a[n_]}/{count_b.get(n_, 0)}' for v, n_ in sorted((v, n_) for n_, v in first_a.items())[:12]))
+    return out
+
+
+def compare_sound_presence(ref_out, folder, port_log, upto_v, offset, block=50, loud=200, quiet=20):
+    """(31/12, Harry: "que les sons se lancent bien") whatever the counter shows, second by second (`block` fields) from
+    vsync 200: a second where one side plays sound (rms over `loud`) and the other is silent (rms under `quiet`) is a
+    sound that did not start, or did not stop (rule 6). PCSX2's vsync v against the port's vblank v - offset."""
+    pc_file, port_file = os.path.join(ref_out, 'sound.raw'), os.path.join(folder, 'port_sound.raw')
+    if not (os.path.isfile(pc_file) and os.path.isfile(port_file)):
+        return ['sound presence: not checked (no sound file)']
+    pc_snd, port_snd = {}, {}
+    for l in open(os.path.join(ref_out, 'pcsx2_events.txt'), errors='replace'):
+        m = re.match(r'frame (\d+) vsync .* snd (\d+)', l)
+        if m:
+            pc_snd[int(m.group(1))] = int(m.group(2))
+    for l in open(port_log, errors='replace'):
+        m = re.match(r'\[bench-iop\] vblank (\d+) snd (\d+)', l)
+        if m:
+            port_snd[int(m.group(1))] = int(m.group(2))
+
+    def rms(path, a, b):
+        if a is None or b is None or b <= a:
+            return None
+        x = _sound_slice(path, a, min(b - a, 96000))
+        if not x:
+            return None
+        return (sum(l * l + r * r for l, r in x) / (2 * len(x))) ** 0.5
+    bad, checked = [], 0
+    for v in range(200, upto_v - block, block):
+        a = rms(pc_file, pc_snd.get(v), pc_snd.get(v + block))
+        b = rms(port_file, port_snd.get(v - offset), port_snd.get(v - offset + block))
+        if a is None or b is None:
+            continue
+        checked += 1
+        if (a > loud and b < quiet) or (b > loud and a < quiet):
+            bad.append((v, a, b))
+    out = []
+    if bad:
+        v, a, b = bad[0]
+        out.append(f'SOUND MISSING at PCSX2 vsync {v}: PCSX2 rms {a:.0f}, the port rms {b:.0f} over {block} fields; '
+                   f'{len(bad)} such second(s): ' + ', '.join(f'{x[0]}' for x in bad[:10]))
+    out.append(f'sound presence: {checked} seconds checked, {len(bad)} with sound on one side only')
+    return out
+
+
 def compare_rpc_calls(events, port_log, upto_vsync, shown=8, upto_counter=None):
     """(30/12, A842, rule 5: the ADX driver's 0x408/0x409 per film found missing by hand) the EE's RPC calls to the IOP
     (SIF command 0x8000000a) counted by client and function on both sides, PCSX2's up to the vsync the port's pass
@@ -6080,6 +6178,8 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             k_ = min(p_, len(port_vblanks) - 1)
             lines.extend(compare_disc_sectors(os.path.join(out, 'pcsx2_events.txt'), log, v,
                                               v - port_vblanks[k_] if port_vblanks else 0, namer=disc_namer(game)))
+            lines.extend(compare_disc_files(os.path.join(out, 'pcsx2_events.txt'), log, v,
+                                            v - port_vblanks[k_] if port_vblanks else 0, disc_namer(game)))
         except Exception as e:  # noqa: BLE001
             lines.append(f'disc sectors: not compared ({e})')
     if any(i.startswith('PS2X_BENCH_IOP_SIFLOG=') for i in items):
@@ -6108,6 +6208,14 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             lines.extend(compare_sound(out, folder, log, ref, port, port_vblanks, v))
         except Exception as e:  # noqa: BLE001
             lines.append(f'SOUND: not compared ({e})')
+        try:
+            j_v = next((i for i, (c_, _) in enumerate(ref) if c_), 0)
+            j_q = next((port_vblanks[i] for i, (c_, _) in enumerate(port) if c_), 0)
+            sp_ = compare_sound_presence(out, folder, log, v, j_v - j_q)
+            lines[:0] = [x for x in sp_ if x.startswith('SOUND MISSING')]
+            lines.extend(x for x in sp_ if not x.startswith('SOUND MISSING'))
+        except Exception as e:  # noqa: BLE001
+            lines.append(f'sound presence: not checked ({e})')
         # (31/12, A969-A972: the later passes of this follow waited for a frame the game never ended in a film, until
         # their timeout) those passes also stop at the vblank this follow reached, plus a few
         try:
