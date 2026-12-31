@@ -12,8 +12,9 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#include "bozo/bench_env.h"
 #endif
+
+#include "bozo/bench_env.h"
 
 namespace bozo::libs
 {

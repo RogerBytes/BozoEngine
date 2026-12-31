@@ -17,7 +17,6 @@
 #if !defined(BOZO_PS2F_EXACT_ONLY) && (defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64))
 #include <emmintrin.h>
 #include <cmath>
-#include "bozo/bench_env.h"
 #endif
 
 namespace bozo::vu0

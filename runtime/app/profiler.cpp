@@ -41,9 +41,10 @@
 #include <sched.h>
 #include <ucontext.h>
 #include <unistd.h>
-#include "bozo/bench_env.h"
 #define BOZO_PROFILER_LINUX 1
 #endif
+
+#include "bozo/bench_env.h"
 
 namespace bozo::app::profiler
 {
