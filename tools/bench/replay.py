@@ -3858,8 +3858,11 @@ def _act_counts(text):
     return out
 
 
-# the devices a port's native renderer retires (its draws go to the host's GPU, not through these transfers)
-ACTIVITY_BY_DESIGN = {('dmac', 0), ('dmac', 1), ('dmac', 2)}
+# the devices a port's native renderer retires (its draws go to the host's GPU, not through these transfers); set
+# aside only while the game handles none of them (the port's "enabled" mask)
+# (31/12, B002/B004: the scratchpad's channels 8/9, 1 410 ends in 30 fields on the console, none in the port: SC3's packets
+# for the GS built through the scratchpad by the drawing code the native renderer replaces; set aside on the same terms)
+ACTIVITY_BY_DESIGN = {('dmac', 0), ('dmac', 1), ('dmac', 2), ('dmac', 8), ('dmac', 9)}
 
 
 def compare_activity(events, port_log, upto_vsync, offset, window=10, start=200, shown=4):
@@ -3916,7 +3919,7 @@ def compare_activity(events, port_log, upto_vsync, offset, window=10, start=200,
     design = [k for k in keys if k in ACTIVITY_BY_DESIGN and not handled >> k[1] & 1]
     if design:
         tot = lambda side, k: sum(side[w].get(k, 0) for w in side)
-        out.append('ACTIVITY by design (the native renderer, not compared): ' + ', '.join(
+        out.append('ACTIVITY by design (the native renderer, not compared; the game handles none of them): ' + ', '.join(
             f'{name(k)[0]} PCSX2 {tot(pc, k)}, the port {tot(po, k)}' for k in design))
         keys = [k for k in keys if k not in design]
     persist = 3  # a device raised on one side only for 3 windows in a row (a field's jitter moves single events)
