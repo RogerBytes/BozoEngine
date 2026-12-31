@@ -438,7 +438,10 @@ def find_pad(elf, reads, skip_lines=(), clock=None):
     # the pair seen last when several: the game's own loop (the first ones: its boot's checks)
     call, buf, n = reads[-1][:3]
     out = [(f'pad 0x{buf:x} player-1-buttons auto', f'scePadRead called at 0x{call:x} into 0x{buf:x} ({len(by)} pair(s))'),
-           (f'# padread 0x{call:x} 0x{buf:x} {n} scePadRead-player-1 auto', 'off by default (--padread)')]
+           (f'# padread 0x{call:x} 0x{buf:x} {n} scePadRead-player-1 auto', 'off by default (--padread)'),
+           # (31/12, rule 26, Harry: padkey global too) the key the presses are lined up by: the game's own reads of
+           # its pad, which every game makes (found above), rather than a clock or a count only some games keep
+           ('padkey read auto', f'the game reads its pad at 0x{call:x}: the presses keyed by its reads')]
     skip = next((int(l.split()[1], 16) for l in skip_lines if l.startswith('skip ')), None)
     if skip is not None and clock is not None:
         out.append((f'padtable 0x{call:x} 0x{buf:x} {n} 0x{clock:x} 0x{skip + 0xf0:x} 0x{skip + 8:x} pad-by-clock auto',
