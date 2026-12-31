@@ -132,8 +132,15 @@ namespace bozo::libs
                 Libraries *lib = &l;
                 bench_ipu::Host h;
                 h.memory = [lib](uint32_t address) { return lib->dispatcher()->runtime().memory.hostPointer(address, 16); };
+                // (31/12, A973-A976: the intro film stalled with PS2X_BOOT_CLOCK) the IPU counts on the clock the game
+                // reads (the EE's plus the clock offset, the console's time since power-on), the kernel's deadlines on
+                // the EE's own: each event set back by the offset there, given its time with the offset again
                 h.schedule = [lib](uint32_t key, uint64_t cycle, std::function<void(uint64_t)> fn) {
-                    lib->dispatcher()->kernel().scheduleNative(key, cycle, std::move(fn));
+                    const uint64_t offset = lib->dispatcher()->clockOffset();
+                    lib->dispatcher()->kernel().scheduleNative(key, cycle >= offset ? cycle - offset : 0,
+                                                               [lib, fn = std::move(fn)](uint64_t due) {
+                                                                   fn(due + lib->dispatcher()->clockOffset());
+                                                               });
                 };
                 h.cancel = [lib](uint32_t key) { lib->dispatcher()->kernel().cancelDeadline(key); };
                 h.dmacIrq = [lib](uint32_t ch) {
