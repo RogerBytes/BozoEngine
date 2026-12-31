@@ -6815,7 +6815,15 @@ def auto_state(game, port_log):
             out_.append(f'AUTO STATE {kind}: written to state.txt ({line}; {why})')
     # (31/12, rule 26) the kinds found in the executable alone: random (by the generators' constants), skip (the
     # stirring while waiting); each line the same as one of the file's, inside one (part of it), or apart
-    out_.extend(check_auto_lines(state_path, text_, autostate.find_random(elf) + autostate.find_skip(elf)))
+    found_ = autostate.find_random(elf) + autostate.find_skip(elf)
+    # (31/12, rule 26) the pad from the engine's log of scePadRead; padtable only with a clock the bench found
+    clock_ = next((int(l.split()[1], 16) for l in text_.splitlines() if l.startswith('clock ') and ' auto' in l), None)
+    pad_ = autostate.find_pad(elf, autostate.pad_reads(port_log), [l for l, _ in found_], clock_)
+    out_.extend(f'AUTO STATE pad: not found ({why})' for l, why in pad_ if not l)
+    found_ += [(l, why) for l, why in pad_ if l and not l.startswith('#')]
+    if clock_ is None:
+        out_.append('AUTO STATE padtable: not built (no clock line found by the bench yet: the fighters\' clock needs a fight)')
+    out_.extend(check_auto_lines(state_path, text_, found_))
     return out_
 
 

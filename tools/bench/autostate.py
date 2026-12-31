@@ -416,6 +416,36 @@ def find_skip(elf):
     return out
 
 
+def pad_reads(port_log):
+    """[(call, buffer, bytes, frame)] of the game's scePadRead calls (port 0, slot 0) in a port log, each pair once."""
+    out = []
+    for l in open(port_log, errors='replace'):
+        m = re.match(r'\[bench\] padread call 0x([0-9a-f]+) buffer 0x([0-9a-f]+) bytes (\d+) frame (\d+)', l)
+        if m:
+            out.append((int(m.group(1), 16), int(m.group(2), 16), int(m.group(3)), int(m.group(4))))
+    return out
+
+
+def find_pad(elf, reads, skip_lines=(), clock=None):
+    """(31/12, rule 26) the pad lines from the engine's log of scePadRead (PS2X_KERNEL_LOG): the call the game reads
+    player 1's pad with most (its last pair seen) and its buffer: "pad <buffer> player-1-buttons", the commented
+    "padread <call> <buffer> <bytes>", and padtable built from them, the fighters' clock (`clock`) and the stirring
+    function the skip line makes return at once (its body free from its 8th byte: the stub there, the table at +0xf0).
+    [(line, reason)]."""
+    if not reads:
+        return [('', 'pad: no padread lines (PS2X_KERNEL_LOG off, or an older engine)')]
+    by = {(c, b, n) for c, b, n, _ in reads}
+    # the pair seen last when several: the game's own loop (the first ones: its boot's checks)
+    call, buf, n = reads[-1][:3]
+    out = [(f'pad 0x{buf:x} player-1-buttons auto', f'scePadRead called at 0x{call:x} into 0x{buf:x} ({len(by)} pair(s))'),
+           (f'# padread 0x{call:x} 0x{buf:x} {n} scePadRead-player-1 auto', 'off by default (--padread)')]
+    skip = next((int(l.split()[1], 16) for l in skip_lines if l.startswith('skip ')), None)
+    if skip is not None and clock is not None:
+        out.append((f'padtable 0x{call:x} 0x{buf:x} {n} 0x{clock:x} 0x{skip + 0xf0:x} 0x{skip + 8:x} pad-by-clock auto',
+                    'built from the pad read, the fighters\' clock and the stirring function\'s free body'))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('run', help='a follow\'s folder (its port.log) or a port.log')
