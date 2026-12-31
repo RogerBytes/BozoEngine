@@ -419,6 +419,9 @@ namespace bozo::bench_iop
             {
                 setStatus(kPause);
                 waitingDma_ = true; // DMA channel 3 not ready: dmaStarted() goes on
+                if (log && cdLogOn()) // (31/12) beside PCSX2's "cdwaitdma"
+                    std::fprintf(log, "[bench-iop] cdwaitdma lsn %u iop %llu buffered %u\n", seekTo_,
+                                 static_cast<unsigned long long>(now_), buffered_);
                 return;
             }
             --buffered_;
@@ -464,6 +467,9 @@ namespace bozo::bench_iop
         auto &c = dma_.channel(3);
         if (!(c.bcr >> 16))
             return;
+        if (log && cdLogOn()) // (31/12) beside PCSX2's "cddmastart"
+            std::fprintf(log, "[bench-iop] cddmastart iop %llu waiting %d blocks %u\n", static_cast<unsigned long long>(now_),
+                         waitingDma_ ? 1 : 0, c.bcr >> 16);
         if (waitingDma_)
             schedule(kRead, (blockSize_ / 4u) * 12u); // the sector is buffered: its hand-over's time
     }

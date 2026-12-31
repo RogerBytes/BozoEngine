@@ -7404,7 +7404,7 @@ def reduce_events(ev_path, lines):
                 # (31/12) the kernel's lines of vsyncs 100-199 too: the seed's counters' window, call by call
                 if keep.match(l) or (' dma-out sif1 ' in l and (' 8000000a ' in l or ' 80000009 ' in l)) or ' dma sif0 ' in l \
                         or ((' ksys ' in l or ' eret ' in l or ' kint ' in l) and l[6:7] == '1' and l[9:10] == ' ') \
-                        or l.startswith('cdsector '):  # (31/12) each sector handed over (the drive's read-ahead)
+                        or l.startswith(('cdsector ', 'cdwaitdma ', 'cddmastart ')):  # (31/12) each sector handed over (the drive's read-ahead)
                     dst.write(l)
         os.replace(ev_path + '.part', ev_path)
         open(ev_path + '.reduced', 'w').close()
@@ -7429,7 +7429,7 @@ def pcsx2_reference(args, game, lines, window=None):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2 kernel3 iop cdsector'  # (29/12) watched words, PCSX2's states and pictures
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2 kernel3 iop cdsector cddma'  # (29/12) watched words, PCSX2's states and pictures
     # (30/12, A840) the game's other watched words ([anchors] extra: a film player's state...) in the reference too
     extra_words = [int(w) for w in game['anchors'].get('extra', [])]
     if extra_words:
