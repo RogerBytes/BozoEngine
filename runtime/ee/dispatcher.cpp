@@ -469,6 +469,20 @@ namespace bozo::ee
         // (a negative number's low byte, negated)
         if (bench || call != KernelCall::None || number == 60 || number == 61)
         {
+            // (31/12, bench: PS2X_KERNEL_LOG=<from>-<to>, EE cycles) each kernel call in that window, beside PCSX2's
+            // "ksys" lines (BENCH_KERNEL_TIMES): which calls the port makes that the console does not, or more often
+            static const std::pair<uint64_t, uint64_t> window = [] {
+                const char *w = std::getenv("PS2X_KERNEL_LOG");
+                unsigned long long a = 0, b = 0;
+                if (!w || std::sscanf(w, "%llu-%llu", &a, &b) != 2)
+                    return std::pair<uint64_t, uint64_t>{1, 0};
+                return std::pair<uint64_t, uint64_t>{a, b};
+            }();
+            const uint64_t at_ = now(ctx);
+            if (at_ >= window.first && at_ <= window.second)
+                std::fprintf(stderr, "[bench] ksys 0x%x ra 0x%x cycle %llu\n",
+                             number < 0 ? static_cast<uint8_t>(-number) : static_cast<uint8_t>(number), ctx->r[31].uw[0],
+                             static_cast<unsigned long long>(at_));
             const uint32_t cost = kernelCallCycles(number);
             if (cost)
                 setNow(ctx, now(ctx) + cost);
