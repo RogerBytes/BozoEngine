@@ -5719,7 +5719,7 @@ def compare_seeds(game, out, port_log):
             if not clock_refused and (new_.get('PS2X_BOOT_CLOCK') == old_.get('PS2X_BOOT_CLOCK') or 'PS2X_BOOT_CLOCK' not in old_):
                 new_['PS2X_BOOT_T3_LINES'] = max(0, old_.get('PS2X_BOOT_T3_LINES', 0) + ((port_t3 - pc_t3 + 0x8000) & 0xFFFF) - 0x8000)
             if new_ != old_ and TRIAL:
-                out_extra.append(f'  SEED: a trial (--trial): {boot_path} not written')
+                out_extra.append(f'  SEED: a trial, another state.txt or a resumed pass: {boot_path} not written')
             elif new_ != old_:
                 with open(boot_path, 'w') as fh:
                     fh.write(f'# measured by replay.py (compare_seeds): T3 at the seed PCSX2 0x{pc_t3:x}, the port 0x{port_t3:x}; '
@@ -7382,6 +7382,12 @@ def main():
             args.follow_run_on = True
     global TRIAL, RECORDING
     TRIAL = bool(getattr(args, 'trial', False))
+    # (31/12, B005-B010: B005, partie20 with another state.txt (newgame5), wrote its boot phase over partie20's, 1315406
+    # -> 1878606; B008 then started from it and wrote 406094, and partie20 went apart at vsync 3355 instead of the same
+    # over 22252 values) the boot's measures (boot_phase.txt, boot_clock.txt) written only by a pass from the boot with the
+    # recording's own state.txt: another state.txt or a resumed pass reads them, never writes them
+    if getattr(args, 'state_file', None) or getattr(args, 'follow_from', None):
+        TRIAL = True
     RECORDING = getattr(args, 'name', None)
     # (31/12) the rules in front of every result: printed first in each test's output
     rules_ = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'RULES.txt')
