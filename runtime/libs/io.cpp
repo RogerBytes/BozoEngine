@@ -121,34 +121,34 @@ namespace bozo::libs
             l.dispatcher()->kernel().irq(true, ch);
         }
 
-        // (31/12, the bench's seam: bozo/bench_seam.h) the bench's device answering at `a` (its IPU and channels 3/4),
-        // given the engine's host link on its first use; nullptr in a player's game. EE cycles only across the seam.
-        bench::Device *benchDevice(Libraries &l, uint32_t a)
-        {
-            if (!bench::wanted())
-                return nullptr;
-            bench::Device *d = bench::device(a);
-            if (d && !bench::attached() && l.dispatcher())
-            {
-                Libraries *lib = &l;
-                bench::HostLink h;
-                h.memory = [lib](uint32_t address) { return lib->dispatcher()->runtime().memory.hostPointer(address, 16); };
-                h.schedule = [lib](uint32_t key, uint64_t cycle, std::function<void(uint64_t)> fn) {
-                    lib->dispatcher()->kernel().scheduleNative(key, cycle, std::move(fn));
-                };
-                h.cancel = [lib](uint32_t key) { lib->dispatcher()->kernel().cancelDeadline(key); };
-                h.dmacIrq = [lib](uint32_t ch) {
-                    lib->io.stat |= 1u << ch;
-                    lib->io.cpcondDone |= 1u << ch;
-                    lib->dispatcher()->kernel().irq(true, ch);
-                };
-                h.intcIrq = [lib](uint32_t cause) { lib->dispatcher()->kernel().irq(false, cause); };
-                h.clockOffset = [lib] { return lib->dispatcher()->clockOffset(); };
-                bench::attach(std::move(h));
-            }
-            return d && bench::attached() ? d : nullptr;
-        }
+    }
 
+    // (31/12, the bench's seam: bozo/bench_seam.h) the bench's device answering at `a` (its IPU and channels 3/4, the
+    // IOP's SIF), given the engine's host link on its first use; nullptr in a player's game. EE cycles only across it.
+    bench::Device *benchDevice(Libraries &l, uint32_t a)
+    {
+        if (!bench::wanted())
+            return nullptr;
+        bench::Device *d = bench::device(a);
+        if (d && !bench::attached() && l.dispatcher())
+        {
+            Libraries *lib = &l;
+            bench::HostLink h;
+            h.memory = [lib](uint32_t address) { return lib->dispatcher()->runtime().memory.hostPointer(address, 16); };
+            h.schedule = [lib](uint32_t key, uint64_t cycle, std::function<void(uint64_t)> fn) {
+                lib->dispatcher()->kernel().scheduleNative(key, cycle, std::move(fn));
+            };
+            h.cancel = [lib](uint32_t key) { lib->dispatcher()->kernel().cancelDeadline(key); };
+            h.dmacIrq = [lib](uint32_t ch) {
+                lib->io.stat |= 1u << ch;
+                lib->io.cpcondDone |= 1u << ch;
+                lib->dispatcher()->kernel().irq(true, ch);
+            };
+            h.intcIrq = [lib](uint32_t cause) { lib->dispatcher()->kernel().irq(false, cause); };
+            h.clockOffset = [lib] { return lib->dispatcher()->clockOffset(); };
+            bench::attach(std::move(h));
+        }
+        return d && (bench::attached() || !d->needsLink()) ? d : nullptr;
     }
 
     bool ioKnown(uint32_t address, uint32_t size, bool store)
@@ -180,13 +180,6 @@ namespace bozo::libs
         if (a == 0x10003010u || a == 0x10003820u || a == 0x10003C20u) // GIF_MODE, VIF0_ERR, VIF1_ERR: no path, no error
             return store && size == 4;
         return false;
-    }
-
-    bool benchIpuFifo(Libraries &l, Guest &g, uint32_t address, bool store, uint64_t value[2])
-    {
-        const uint32_t a = address & 0x1FFFFFF0u;
-        bench::Device *d = (a == 0x10007000u || a == 0x10007010u) ? benchDevice(l, a) : nullptr;
-        return d && d->fifo(a, store, value, l.now(g));
     }
 
     uint64_t ioLoad(Libraries &l, uint32_t address, uint32_t size, uint32_t &timerPending, uint64_t cycle)

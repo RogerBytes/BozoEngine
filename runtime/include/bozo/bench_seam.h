@@ -36,6 +36,7 @@ namespace bozo::bench
         virtual void store(uint32_t address, uint32_t size, uint64_t value, uint64_t eeCycle) = 0;
         virtual bool fifo(uint32_t, bool, uint64_t[2], uint64_t) { return false; } // a quadword at its FIFO
         virtual void dmacControl(uint32_t) {}                      // D_CTRL written
+        virtual bool needsLink() const { return true; }            // answers only once the host link is given
     };
 
 #if BOZO_BENCH
@@ -45,10 +46,15 @@ namespace bozo::bench
     bool attached();
     // The device answering at `address`, or nullptr
     Device *device(uint32_t address);
+    // A device its owner keeps (the IOP's SIF registers): added while it lives
+    void add(Device *d);
+    void remove(Device *d);
 #else
     inline bool wanted() { return false; }
     inline void attach(HostLink) {}
     inline bool attached() { return false; }
     inline Device *device(uint32_t) { return nullptr; }
+    inline void add(Device *) {}
+    inline void remove(Device *) {}
 #endif
 }

@@ -1,5 +1,6 @@
 // The free host. See bozo/host/free_host.h.
 #include "bozo/host/free_host.h"
+#include "bozo/bench_seam.h"
 #if BOZO_BENCH
 #include "../bench_iop/engine_link.h"
 #else
@@ -891,17 +892,12 @@ namespace bozo::host
             std::memcpy(value, vu0Code_ + (address & 0xFF0u) + (address & 0xFu & ~(size - 1u)), size);
             return;
         }
-#if BOZO_BENCH
-        if (benchIop_ && benchIop_->ioRead(address, value[0]))
+        // (31/12, the bench's seam: bozo/bench_seam.h) a device the bench models (the IOP's SIF, the IPU) answers here;
+        // in a player's game there is none. The seam takes the EE's own cycle.
+        if (bench::Device *dv = libs::benchDevice(libs_, address & 0x1FFFFFFFu))
         {
-            value[1] = 0;
-            return;
-        }
-#endif
-        if (size == 16)
-        {
-            libs::Guest g(d_->runtime(), ctx);
-            if (libs::benchIpuFifo(libs_, g, address, false, value))
+            const uint32_t a = address & 0x1FFFFFFFu;
+            if (size == 16 ? dv->fifo(a & ~0xFu, false, value, d_->now(ctx)) : (value[0] = dv->load(a, size, d_->now(ctx)), value[1] = 0, true))
                 return;
         }
         ++stats_.ioAccesses;
@@ -930,15 +926,11 @@ namespace bozo::host
             std::memcpy(vu0Code_ + (address & 0xFF0u) + (address & 0xFu & ~(size - 1u)), value, size);
             return;
         }
-#if BOZO_BENCH
-        if (benchIop_ && benchIop_->ioWrite(address, value[0]))
-            return;
-#endif
-        if (size == 16)
+        if (bench::Device *dv = libs::benchDevice(libs_, address & 0x1FFFFFFFu))
         {
+            const uint32_t a = address & 0x1FFFFFFFu;
             uint64_t q[2] = {value[0], value[1]};
-            libs::Guest g(d_->runtime(), ctx);
-            if (libs::benchIpuFifo(libs_, g, address, true, q))
+            if (size == 16 ? dv->fifo(a & ~0xFu, true, q, d_->now(ctx)) : (dv->store(a, size, value[0], d_->now(ctx)), true))
                 return;
         }
         ++stats_.ioAccesses;

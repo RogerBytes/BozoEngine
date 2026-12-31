@@ -32,18 +32,23 @@ namespace bozo::bench
         };
 
         HostLink g_link;
-        bool g_attached = false;
         std::unique_ptr<IpuDevice> g_ipu;
     }
 
-    bool wanted() { return bench_ipu::enabled(); }
+    bool ipuWanted() { return bench_ipu::enabled(); }
 
-    void attach(HostLink link)
+    Device *ipuDevice()
     {
-        if (g_attached || !wanted())
+        if (!g_ipu && ipuWanted())
+            g_ipu = std::make_unique<IpuDevice>(); // answers from the start; its host link comes with attach()
+        return g_ipu.get();
+    }
+
+    void ipuAttach(const HostLink &link)
+    {
+        if (!ipuWanted() || bench_ipu::attached())
             return;
-        g_link = std::move(link);
-        g_attached = true;
+        g_link = link;
         bench_ipu::Host h;
         h.memory = g_link.memory;
         // (31/12, the bench's own check, R28) PS2X_BENCH_TEST_IPU_LATE=1 puts back A973's fault: the IPU's events set the
@@ -57,16 +62,5 @@ namespace bozo::bench
         h.intcIrq = g_link.intcIrq;
         bench_ipu::attach(std::move(h));
         std::fprintf(stderr, "[bench] the IPU is the bench's (PS2X_BENCH_IPU), through the seam\n");
-    }
-
-    bool attached() { return g_attached; }
-
-    Device *device(uint32_t address)
-    {
-        if (!g_ipu && wanted())
-            g_ipu = std::make_unique<IpuDevice>(); // answers from the start; its host link comes with attach()
-        if (g_ipu && (g_ipu->owns(address) || address == 0x10007000u || address == 0x10007010u))
-            return g_ipu.get();
-        return nullptr;
     }
 }

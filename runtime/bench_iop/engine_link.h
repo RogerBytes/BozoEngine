@@ -7,6 +7,8 @@
 // The game's libraries that talk to the IOP must then be left to the game's own code (PS2X_NO_NATIVE with sif, pad,
 // cd, mc, snd): their natives answer without an IOP.
 #pragma once
+
+#include "bozo/bench_seam.h"
 #include "iop.h"
 #include "bozo/state.h"
 
@@ -68,6 +70,26 @@ namespace bozo::bench_iop
         ~EngineLink();
 
       private:
+        // (31/12, the bench's seam) the SIF's registers (0x1000f200-0x1000f260) behind the seam, while this link lives
+        class SifDevice final : public bench::Device
+        {
+        public:
+            explicit SifDevice(EngineLink &l) : l_(l) {}
+            bool owns(uint32_t a) const override { return a >= 0x1000f200u && a <= 0x1000f260u && !(a & 0xFu); }
+            uint64_t load(uint32_t a, uint32_t, uint64_t) override
+            {
+                uint64_t v = 0;
+                l_.ioRead(a, v);
+                return v;
+            }
+            void store(uint32_t a, uint32_t, uint64_t v, uint64_t) override { l_.ioWrite(a, v); }
+            bool needsLink() const override { return false; } // the link has the dispatcher already
+
+        private:
+            EngineLink &l_;
+        };
+        SifDevice sifDevice_{*this};
+
         void schedule(uint64_t from);
         std::function<void(uint64_t)> run(); // the deadline's work: the IOP run up to it, the next one set
         static void vblankStart(uint64_t);

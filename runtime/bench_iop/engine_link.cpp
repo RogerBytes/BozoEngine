@@ -66,6 +66,7 @@ namespace bozo::bench_iop
                            Disc disc)
         : d_(d), dmacStatus_(std::move(dmacStatus))
     {
+        bench::add(&sifDevice_); // the SIF's registers answer through the bench's seam
         // ROMVER, from the BIOS's ROMDIR (16-byte entries: name, extended size, size; the files laid out from the
         // image's start, each to 16 bytes): "0200EC20040614", the region its fifth letter
         for (size_t p = 0; p + 6 <= bios.size() && p < 0x10000; p += 16)
@@ -219,6 +220,7 @@ namespace bozo::bench_iop
 
     EngineLink::~EngineLink()
     {
+        bench::remove(&sifDevice_);
         if (log_ && log_ != stderr)
         {
             if (iop_)
