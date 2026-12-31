@@ -1,6 +1,7 @@
 // BozoEngine's dispatcher. See bozo/ee/dispatcher.h and docs/specs/kernel.md.
 #include "bozo/ee/dispatcher.h"
 #include "bozo/bench_seam.h"
+#include "bozo/recomp.h"
 
 #include <algorithm>
 #include <array>
@@ -19,10 +20,7 @@ namespace bozo::ee
         constexpr uint64_t kDispatchCycles = 8; // each time the dispatcher starts guest code (calllog.md section 2)
         // (24/12) The console time model (PS2X_CONSOLE_TIMING, bozo/recomp.h): the guest code's blocks charge PCSX2's
         // cycles, nothing charged for the dispatch itself.
-        const uint64_t kDispatchCost = [] {
-            const char *e = bench::env("PS2X_CONSOLE_TIMING");
-            return (e && *e && std::strcmp(e, "0") != 0) ? uint64_t{0} : kDispatchCycles;
-        }();
+        const uint64_t kDispatchCost = bozo::kConsoleTiming ? uint64_t{0} : kDispatchCycles; // (recomp.h)
         constexpr uint64_t kTimeSlice = 65536;  // a thread's time slice against threads of its priority
 
         Dispatcher &self(Runtime *rt) { return *static_cast<Dispatcher *>(rt->services); }

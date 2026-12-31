@@ -29,6 +29,7 @@ namespace bozo
     // A 32-bit result written to a 64-bit register: sign-extended (the MIPS rule for 32-bit operations).
     BOZO_INLINE uint64_t sx32(uint32_t v) { return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(v))); }
 
+#if BOZO_BENCH
     // (24/12) The console time model (PS2X_CONSOLE_TIMING=1, off by default): every block of guest code charged the
     // cycles PCSX2 charges its instructions (the recompiler's consoleCycles8, in eighths, x2 while the R5900's dual
     // issue is off: PCSX2's (2 - Config.DIE), PS2X_CONSOLE_TIMING_DIE=1 for x1), and the checkpoints' own charges 0.
@@ -83,6 +84,13 @@ namespace bozo
         if (BOZO_UNLIKELY(kConsoleTiming))
             ctx->cycles += (cycles8 * kConsoleFactor) >> 3;
     }
+#else
+    // a player's build (the bench's seam): the reference's model only, everything below a constant
+    constexpr bool kConsoleTiming = false;
+    constexpr uint32_t kBackwardCost = 32u; // calllog.md section 2: a taken backward branch
+    constexpr uint32_t kLeaveCost = 8u;     // a call or jump leaving the function
+    BOZO_INLINE void consoleCharge(R5900Context *, uint32_t) {}
+#endif
 
     // The scheduler's checkpoint (abi.md section 3): count guest cycles, call the runtime past the limit. `pc` is
     // where the guest code goes on from (a transfer's target): the runtime may stop the thread here (it does not
