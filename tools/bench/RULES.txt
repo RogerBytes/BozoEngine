@@ -1,0 +1,23 @@
+# The bench's rules, printed at the start of every test's output (replay.py): read again before every step.
+# The full list and each rule's origin: doc 18 of the port's fork ("Règles et méthode du banc").
+R1  No number set by hand: every value derived from code or measured by the bench, its source noted.
+R2  No regression: a rule kept only if no test goes apart sooner; checked on the other recordings.
+R3  The port up to date (last commit) before any test.
+R4  Determinism: two identical runs give the same result.
+R5  Nothing looked at by hand without adding it to the automatic follow-up AT ONCE (no side scripts).
+R6  No tolerance: nothing silenced; what differs by design is counted apart and said.
+R9  PCSX2's code read as documentation only: never copied (GPL); the engine's code written from it.
+R10 The rules imitating PCSX2 under PS2X_PCSX2_LIKE; a rule on trial stays off until kept (--trial).
+R13 The follow-up goes alone from the first difference to its origin, no step limit.
+R16 A test found wrong is done again before any other work.
+R17 The shortest test that answers the question.
+R20 A result is shown with its pictures, never a number alone.
+R21 The validated roadmap's order, never changed on one's own.
+R24 A fix for the bench in the bench or the engine, never in the port; R25 the engine first, every port gains.
+# Working rules
+W1  Never stop to wait: tests and fixes go on alone, present or not.
+W2  Reminders: only the kind that needs no click; never create, change or cancel a scheduled task with a tool
+    that needs a click; never ask for a task to be cancelled or deleted.
+W3  Commands that can be run here (git push, builds, deploys) are run here, retried after 30-60 s if they fail;
+    never handed over to be run.
+W4  Times given in France's time. Short answers, yes/no first.

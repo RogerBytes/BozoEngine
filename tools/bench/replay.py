@@ -1340,6 +1340,8 @@ def measure_module_start(path, piece=0, files=None):
 
 
 TRIAL = False  # (31/12) --trial: the measured files not written
+# (31/12) the engine's rules still on trial (off by default, outside PS2X_PCSX2_LIKE): any of them given makes a trial
+TRIAL_RULES = {'PS2X_KERNEL_TIMED', 'PS2X_IOP_MULDIV_CYCLES', 'PS2X_IOP_BLOCK_INTERRUPTS', 'PS2X_CD_SECTOR_RESTART'}
 
 
 def iop_timing_env(args, game, lines):
@@ -11907,6 +11909,15 @@ def main():
     args = parser.parse_args()
     global TRIAL
     TRIAL = bool(getattr(args, 'trial', False))
+    # (31/12) the rules in front of every result: printed first in each test's output
+    rules_ = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'RULES.txt')
+    if os.path.isfile(rules_):
+        print(''.join(l for l in open(rules_, encoding='utf-8') if not l.startswith('#')), end='', flush=True)
+    # (31/12, A949-A954: trials rewrote the measured files when --trial was forgotten) a rule still on trial
+    # (TRIAL_RULES: off in the engine, not in PS2X_PCSX2_LIKE) given with --port-env makes the run a trial by itself
+    if not TRIAL and any(e.split('=', 1)[0] in TRIAL_RULES for e in (getattr(args, 'port_env', None) or [])):
+        TRIAL = True
+        print('a rule on trial given: this run is a trial (the measured files not written)', flush=True)
     # (29/12) the installed game checked once against the branches' last commits (built again when behind, the run
     # refused when it stays behind), and not again by each port run: every run of this comparison on the same build
     # (29/12) PCSX2's own runs (its reference, a recording) need no port build
