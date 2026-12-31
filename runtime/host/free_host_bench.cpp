@@ -342,6 +342,10 @@ namespace bozo::host
 
     void FreeHost::benchSetUp()
     {
+        // (30/12, bench, A859) PS2X_STALL_FIELDS=<n>: the stall's length (0: never), for the game's own film player,
+        // whose film (2 112 fields, the intro 14 600) ends no frame of the port's
+        if (const char *e = bench::env("PS2X_STALL_FIELDS"); e && *e)
+            opt_.stallFields = static_cast<uint32_t>(std::strtoul(e, nullptr, 10));
         // (29/12, bench: PS2X_SYNCV_WAIT=1, in PS2X_PCSX2_LIKE; A832) sceGsSyncV waits for the next vblank, as libgraph's
         // does on the console: SC3 calls it 3 times at its start, PCSX2's game waited ~2.5 fields there (1.8 M IOP
         // cycles before its bind to 0x80000001); answered at once (and the frames no longer filled to a field) the
@@ -590,5 +594,63 @@ namespace bozo::host
         uint32_t v = 0;
         std::memcpy(&v, ram + libs_.pad.clockAddress, 4);
         libs_.pad.clockKey = v;
+    }
+
+    bool benchLeftToGame(const std::string &name, uint32_t address, uint32_t library)
+    {
+        // PS2X_NO_NATIVE=<libraries> ("libm,libc"...): those libraries' functions left to the game's own code (16/12:
+        // libm answers the sine and cosine kernels with another C runtime's bits than the game's own fdlibm, which
+        // PCSX2 runs)
+        static const uint32_t skip = benchNoNativeLibraries();
+        if (!(skip & library))
+            return false;
+        std::fprintf(stderr, "[bench] %s left to the game's own code (PS2X_NO_NATIVE) at %#x\n", name.c_str(), address);
+        return true;
+    }
+
+    void benchBound(const std::string &name, uint32_t address, const libs::Function *f)
+    {
+        if (!f)
+        {
+            if (bench::env("PS2X_EVENT_LOG"))
+                std::fprintf(stderr, "[bench] kernel call %s at 0x%x answered natively\n", name.c_str(), address);
+        }
+        else if (bench::env("PS2X_NO_NATIVE"))
+            std::fprintf(stderr, "[bench] %s answered natively (library %s) at %#x\n", name.c_str(),
+                         libs::libraryName(f->library), address);
+    }
+
+    void FreeHost::benchLibraryCall(const libs::Function &f, R5900Context *ctx)
+    {
+        // (29/12, the bench's steps, A786: PCSX2's ten padman requests between two of the game's steps, 2.7 M EE
+        // cycles; none here, libpad native) each native libpad call but the per-frame reads, with its EE cycle
+        static const bool ev = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
+        const std::string_view nm(f.name);
+        if (ev && (static_cast<uint32_t>(f.library) & static_cast<uint32_t>(libs::kPad)) && nm != "scePadRead" &&
+            nm != "scePadGetState" && nm != "scePadGetReqState" && nm != "scePadGetFrameCount")
+            std::fprintf(stderr, "[bench] event padcall %s ee %llu\n", f.name,
+                         static_cast<unsigned long long>(d_->now(ctx)));
+    }
+
+    void FreeHost::benchFrameCycles(R5900Context *ctx, uint64_t frame)
+    {
+        // (24/12, bench: PS2X_CYCLE_LOG) the EE cycles the frame took before its end (the period's hold aside)
+        static const bool cycleLog = bench::env("PS2X_CYCLE_LOG") != nullptr;
+        if (cycleLog && ctx && d_->currentDepth() == 0)
+            std::fprintf(stderr, "[bench] frame %llu cycles %llu\n", static_cast<unsigned long long>(frame + 1),
+                         static_cast<unsigned long long>(d_->now(ctx) - lastFrameCycle_));
+    }
+
+    bool FreeHost::benchNoFramePad()
+    {
+        // (29/12, bench: PS2X_NO_FRAME_PAD=1, in PS2X_PCSX2_LIKE; A828) no frame filled up to a field: the console has no
+        // such fill, its game waits for its vblank itself. Filled, the EE's clock leapt over the vblank (SC3's frame 2:
+        // 91 cycles filled to 4.92 M), taken at the leap's end, 2.8 M cycles late: the game's vblank handler once less
+        // in vsync 148 (its counter 1, PCSX2's 2)
+        static const bool noPad = [] {
+            const char *e = bench::env("PS2X_NO_FRAME_PAD");
+            return e && *e == '1';
+        }();
+        return noPad;
     }
 }

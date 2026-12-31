@@ -115,8 +115,12 @@ namespace bozo::host
     // player's build
 #if BOZO_BENCH
     uint32_t benchNoNativeLibraries();
+    bool benchLeftToGame(const std::string &name, uint32_t address, uint32_t library);
+    void benchBound(const std::string &name, uint32_t address, const libs::Function *f); // f null: a kernel call
 #else
     inline uint32_t benchNoNativeLibraries() { return 0; }
+    inline bool benchLeftToGame(const std::string &, uint32_t, uint32_t) { return false; }
+    inline void benchBound(const std::string &, uint32_t, const libs::Function *) {}
 #endif
 
     class FreeHost final : public ee::Host, public ee::KernelObserver, public port::Host
@@ -294,12 +298,18 @@ namespace bozo::host
         void padClockSample(); // PS2X_PAD_CLOCK: the game word the pad script follows, read at a frame's end
         void benchFrameSave();
         void benchEndOfFrame();
+        void benchLibraryCall(const libs::Function &f, R5900Context *ctx);
+        void benchFrameCycles(R5900Context *ctx, uint64_t frame);
+        bool benchNoFramePad();
 #else
         void benchSetUp() {}
         void benchAttachIop(ee::Dispatcher &) {}
         void padClockSample() {}
         void benchFrameSave() {}
         void benchEndOfFrame() {}
+        void benchLibraryCall(const libs::Function &, R5900Context *) {}
+        void benchFrameCycles(R5900Context *, uint64_t) {}
+        bool benchNoFramePad() { return false; }
 #endif
         state::Sections sections_;
         std::mutex stateMutex_;

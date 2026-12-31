@@ -324,34 +324,9 @@ namespace bozo::host
                 }
             auto n = names_.find(a);
             const std::string name = n != names_.end() ? n->second : std::string();
-            // (25/12, bench: PS2X_GAME_KERNEL=_InitSys,InitThread..., A385) those kernel wrappers left to the game's
-            // own code: libkernel's _InitSys (crt0) calls InitThread, which makes and starts the library's topThread
-            // (thread 2 on the PS2: PCSX2's syscall 0x20 from 0x43d2b8) and sets the main thread's priority to 1;
-            // answered natively, the game's own threads were numbered from 2, not 3 (0x558538, 0x55fdd4)
-            static const std::string gameKernel = [] { const char *e = bench::env("PS2X_GAME_KERNEL"); return std::string(e ? e : ""); }();
-            auto bare = [](std::string n) { // the names as kernelCallByName reads them ("ps2__InitSys" = "InitSys")
-                if (n.rfind("ps2_", 0) == 0)
-                    n.erase(0, 4);
-                while (!n.empty() && n[0] == '_')
-                    n.erase(0, 1);
-                return n;
-            };
-            static const std::string gameKernelBare = [&] {
-                std::string out, item;
-                for (char c : gameKernel + ",")
-                    if (c == ',') { out += ',' + bare(item); item.clear(); } else item += c;
-                return out + ',';
-            }();
-            if (!gameKernel.empty() && !name.empty() &&
-                gameKernelBare.find(',' + bare(name) + ',') != std::string::npos)
-            {
-                std::fprintf(stderr, "[bench] %s left to the game's own code (PS2X_GAME_KERNEL)\n", name.c_str());
-                continue;
-            }
             if (const ee::KernelCall k = ee::kernelCallByName(name); k != ee::KernelCall::None)
             {
-                if (bench::env("PS2X_EVENT_LOG"))
-                    std::fprintf(stderr, "[bench] kernel call %s at 0x%x answered natively\n", name.c_str(), a);
+                benchBound(name, a, nullptr); // the bench's log (free_host_bench.cpp)
                 d.bindKernelCall(a, k);
                 if (name.find("FlushCache") != std::string::npos)
                     flushCacheAt_.insert(a);
@@ -361,20 +336,11 @@ namespace bozo::host
             // stub nothing native answers) stays the game's own code there.
             if (const libs::Function *f = libs_.find(name))
             {
-                // PS2X_NO_NATIVE=<libraries> (the bench, "libm,libc"...; off without it): those libraries' functions
-                // left to the game's own code (16/12: libm answers the sine and cosine kernels with another C runtime's
-                // bits than the game's own fdlibm, which PCSX2 runs)
-                static const uint32_t skip = benchNoNativeLibraries();
-                if (skip & static_cast<uint32_t>(f->library))
-                {
-                    std::fprintf(stderr, "[bench] %s left to the game's own code (PS2X_NO_NATIVE) at %#x\n", name.c_str(), a);
+                if (benchLeftToGame(name, a, static_cast<uint32_t>(f->library))) // PS2X_NO_NATIVE (free_host_bench.cpp)
                     continue;
-                }
                 d.bindLibrary(a);
                 nativeAt_[a] = f;
-                if (bench::env("PS2X_NO_NATIVE"))
-                    std::fprintf(stderr, "[bench] %s answered natively (library %s) at %#x\n", name.c_str(),
-                                 libs::libraryName(f->library), a);
+                benchBound(name, a, f);
             }
         }
         uint32_t entry = 0;
@@ -498,16 +464,7 @@ namespace bozo::host
         const int32_t selfId = self ? self->id : 0;
         const uint32_t ra = gpr(ctx, 31);
         libs_.pin = libs::Pin{};
-        {
-            // (29/12, the bench's steps, A786: PCSX2's ten padman requests between two of the game's steps, 2.7 M EE
-            // cycles; none here, libpad native) each native libpad call but the per-frame reads, with its EE cycle
-            static const bool ev = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
-            const std::string_view nm(f.name);
-            if (ev && (static_cast<uint32_t>(f.library) & static_cast<uint32_t>(libs::kPad)) && nm != "scePadRead" &&
-                nm != "scePadGetState" && nm != "scePadGetReqState" && nm != "scePadGetFrameCount")
-                std::fprintf(stderr, "[bench] event padcall %s ee %llu\n", f.name,
-                             static_cast<unsigned long long>(d_->now(ctx)));
-        }
+        benchLibraryCall(f, ctx); // the bench's log (free_host_bench.cpp)
         libs::Guest g(d_->runtime(), ctx);
         try
         {
@@ -685,14 +642,6 @@ namespace bozo::host
                 libs_.audioProvider(at);
             }
         }
-        // (30/12, bench, A859) PS2X_STALL_FIELDS=<n>: the stall's length (0: never), for the game's own film player,
-        // whose film (2 112 fields, the intro 14 600) ends no frame of the port's
-        static const bool stallSet = [this] {
-            if (const char *e = bench::env("PS2X_STALL_FIELDS"); e && *e)
-                opt_.stallFields = static_cast<uint32_t>(std::strtoul(e, nullptr, 10));
-            return true;
-        }();
-        (void)stallSet;
         if (!opt_.stallFields)
             return;
         const uint64_t now = d_->now(ctx);
@@ -979,22 +928,8 @@ namespace bozo::host
     void FreeHost::endFrame(R5900Context *ctx)
     {
         const uint64_t frame = stats_.frames;
-        {
-            // (24/12, bench: PS2X_CYCLE_LOG) the EE cycles the frame took before its end (the period's hold aside)
-            static const bool cycleLog = bench::env("PS2X_CYCLE_LOG") != nullptr;
-            if (cycleLog && ctx && d_->currentDepth() == 0)
-                std::fprintf(stderr, "[bench] frame %llu cycles %llu\n", static_cast<unsigned long long>(frame + 1),
-                             static_cast<unsigned long long>(d_->now(ctx) - lastFrameCycle_));
-        }
-        // (29/12, bench: PS2X_NO_FRAME_PAD=1, in PS2X_PCSX2_LIKE; A828) no frame filled up to a field: the console has no
-        // such fill, its game waits for its vblank itself. Filled, the EE's clock leapt over the vblank (SC3's frame 2:
-        // 91 cycles filled to 4.92 M), taken at the leap's end, 2.8 M cycles late: the game's vblank handler once less
-        // in vsync 148 (its counter 1, PCSX2's 2)
-        static const bool noPad = [] {
-            const char *e = bench::env("PS2X_NO_FRAME_PAD");
-            return e && *e == '1';
-        }();
-        if (!noPad && ctx && d_->currentDepth() == 0 && opt_.framePeriodCycles && d_->now(ctx)-lastFrameCycle_ < opt_.framePeriodCycles)
+        benchFrameCycles(ctx, frame); // PS2X_CYCLE_LOG (free_host_bench.cpp)
+        if (!benchNoFramePad() && ctx && d_->currentDepth() == 0 && opt_.framePeriodCycles && d_->now(ctx)-lastFrameCycle_ < opt_.framePeriodCycles)
             port::accountCycles(&d_->runtime(),ctx,opt_.framePeriodCycles-(d_->now(ctx)-lastFrameCycle_));
         if (opt_.hostTimeClock && opt_.realTime && !lockstep_.load(std::memory_order_relaxed) && ctx && d_->currentDepth() == 0)
         {
