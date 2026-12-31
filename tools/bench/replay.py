@@ -6890,42 +6890,60 @@ def check_auto_lines(state_path, text_, found):
 
 
 def auto_time_words(args, game, folder, port_log, window=8):
-    """(31/12, rule 26) a pass of the follow's script with the game's memory on two windows of consecutive frames
-    (at 40 % and 80 % of the follow), its words that count time (autostate.find_time_words) against state.txt's
-    timer / vblank / clock lines: each found word inside one of the file's ranges or not."""
+    """(31/12, rule 26) a pass of the follow's script with the game's memory on windows of consecutive frames
+    (--autostate-at, fractions of the follow: by default 40 %, 80 % and 97 %, the last in a fight on a long pass), the
+    words and ranges autostate.find_words_by_window finds there (vblank, timer, clock, phase, check) against
+    state.txt's lines of the matching kinds: each of the file's lines found (the same, or overlapped) or not, each found
+    one in the file or new."""
     import autostate
     vbl = autostate.frame_vblanks(port_log)
     if not vbl:
-        return ['AUTO STATE time words: no frame-vblank lines in the follow']
+        return ['AUTO STATE memory words: no frame-vblank lines in the follow']
     last = max(vbl)
-    groups = [list(range(int(last * q), int(last * q) + window)) for q in (0.4, 0.8)]
+    fracs = [float(x) for x in (getattr(args, 'autostate_at', None) or '0.4,0.8,0.97').split(',')]
+    groups = [list(range(int(last * q), int(last * q) + window)) for q in fracs]
     frames = [f for g in groups for f in g]
     run, _ = port_replay_run(args, game, os.path.join(folder, 'pad_script.txt'), max(frames) + 2, [],
                              f'follow-{args.name}-autostate', ram=frames)
     pass_log = os.path.join(run, 'port.log')
     vbl2 = autostate.frame_vblanks(pass_log) if os.path.isfile(pass_log) else vbl
-    found = autostate.find_time_words(os.path.join(run, 'ram'), groups, vbl2)
+    found = autostate.find_words_by_window(os.path.join(run, 'ram'), groups, vbl2)
     for f in frames:
         try:
             os.remove(os.path.join(run, 'ram', f'ram_{f}.bin'))
         except OSError:
             pass
     state_path = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
-    ranges = []
+    # the file's kinds each finder answers
+    family = {'timer': 'time', 'vblank': 'time', 'clock': 'time', 'padhold': 'time', 'padlogic': 'time',
+              'phase': 'phase', 'check': 'object', 'observe': 'object', 'phasestate': 'object', 'resync': 'object',
+              'loaded': 'object'}
+    fam_found = {'vblank': 'time', 'timer': 'time', 'clock': 'time', 'phase': 'phase', 'check': 'object'}
+    lines = []
     for l in open(state_path, encoding='utf-8') if os.path.isfile(state_path) else []:
-        m = re.match(r'(timer|vblank|clock)\s+0x([0-9a-fA-F]+)\s+(0x[0-9a-fA-F]+|\d+)', l)
-        if m:
-            size = int(m.group(3), 0)
-            size = size if m.group(1) != 'vblank' else 4
-            ranges.append((m.group(1), int(m.group(2), 16), size))
-    inside = [x for x in found if any(a <= x[1] < a + n for _, a, n in ranges)]
-    outside = [x for x in found if x not in inside]
-    missed = [(k, a) for k, a, n in ranges if not any(a <= x[1] < a + n for x in found)]
-    out_ = [f'AUTO STATE time words: {len(found)} found on frames {groups[0][0]}-{groups[0][-1]} and '
-            f'{groups[1][0]}-{groups[1][-1]}; {len(inside)} inside state.txt\'s timer/vblank/clock lines, '
-            f'{len(outside)} outside, {len(missed)} of its lines not found']
-    out_ += [f'  AUTO new: {x[2]}' for x in outside[:12]]
-    out_ += [f'  AUTO not found: {k} 0x{a:x}' for k, a in missed[:12]]
+        p_ = l.split()
+        if not p_ or p_[0] not in family or len(p_) < 2 or not p_[1].startswith('0x'):
+            continue
+        size = 4
+        if len(p_) > 2:
+            try:
+                size = int(p_[2], 0)
+            except ValueError:
+                size = 4
+        if p_[0] in ('vblank', 'padhold', 'padlogic'):
+            size = 4
+        lines.append((p_[0], int(p_[1], 16), size))
+    out_ = [f'AUTO STATE memory words: windows at frames ' + ', '.join(f'{g[0]}-{g[-1]}' for g in groups)
+            + f': {len(found)} found']
+    for fam in ('time', 'phase', 'object'):
+        mine = [x for x in found if fam_found[x[0]] == fam]
+        theirs = [x for x in lines if family[x[0]] == fam]
+        hit = [x for x in theirs if any(a < x[1] + x[2] and x[1] < a + n for _, a, n, _ in mine)]
+        new = [x for x in mine if not any(x[1] < y[1] + y[2] and y[1] < x[1] + x[2] for y in theirs)]
+        out_.append(f'  {fam}: the file\'s lines found {len(hit)} of {len(theirs)}; found by the bench {len(mine)}, '
+                    f'{len(new)} not in the file')
+        out_ += [f'    not found: {k} 0x{a:x} 0x{n:x}' for k, a, n in theirs if (k, a, n) not in hit][:10]
+        out_ += [f'    AUTO new: {k} 0x{a:x} 0x{n:x} auto (window {w})' for k, a, n, w in new][:10]
     return out_
 
 
@@ -12013,6 +12031,8 @@ def main():
     parser.add_argument('--pcsx2-set', action='append', metavar='SECTION/KEY=VALUE',
                         help="one of PCSX2's settings for this run only (PCSX2.ini; put back after), e.g. "
                              "EmuCore/CPU/VU0.Roundmode=0")
+    parser.add_argument('--autostate-at', default=None,
+                        help='(31/12) the --autostate windows, fractions of the follow (default 0.4,0.8,0.97)')
     parser.add_argument('--autostate', action='store_true',
                         help="(31/12, rule 26) the follow also finds state.txt's time words (a pass with the game's "
                              'memory on consecutive frames)')

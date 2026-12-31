@@ -496,6 +496,84 @@ def find_pad_static(elf, libs):
     return out
 
 
+def find_words_by_window(ram_dir, groups, vblanks, limit=64):
+    """(31/12, rule 26) each window of consecutive frames alone (the intro's, the menus', a fight's), from the game's
+    memory: [(kind, address, size, window)]:
+    - vblank: a word growing by the vblanks between two frames (the game's count of fields);
+    - timer: a word or a halfword growing by the same step (under 0x1000) at every frame (a frame counter, a clock's
+      copy), those less than 16 bytes apart joined into one range;
+    - clock: a halfword growing by 1 at every frame whose value stays under 0x4000 (a count from a phase's start: the
+      fighters' own frame count);
+    - phase: a word holding the same small value (1-0xff) through a window and another in a later window (a screen's,
+      an intro's step);
+    - check: the ranges (over 0x80 bytes, joined when under 0x40 apart) changed at every frame of a window but by
+      none of the counters above (the objects the game moves: fighters, camera)."""
+    import numpy as np
+    out, held = [], []
+    for gi, frames in enumerate(groups):
+        mats = []
+        for f in frames:
+            path = os.path.join(ram_dir, f'ram_{f}.bin')
+            if not os.path.isfile(path) or vblanks.get(f) is None:
+                break
+            mats.append(np.fromfile(path, dtype='<u4'))
+        if len(mats) < 3:
+            continue
+        m = np.stack(mats)
+        d = (m[1:].astype(np.int64) - m[:-1].astype(np.int64)) & 0xFFFFFFFF
+        dvb = np.array([vblanks[b] - vblanks[a] for a, b in zip(frames, frames[1:len(mats)])], dtype=np.int64)[:, None]
+        moved = (d != 0).all(axis=0)
+        vb = moved & (d == dvb).all(axis=0)
+        tm = moved & (d == d[0]).all(axis=0) & (d[0] < 0x1000) & ~vb
+        h = np.stack([x.view('<u2') for x in mats])
+        dh = (h[1:].astype(np.int32) - h[:-1].astype(np.int32)) & 0xFFFF
+        hmoved = (dh != 0).all(axis=0)
+        htm = hmoved & (dh == dh[0]).all(axis=0) & (dh[0] < 0x1000)
+        hclock = htm & (dh[0] == 1) & (h[-1] < 0x4000)
+        counters = set()
+        for i in np.nonzero(vb)[0][:limit]:
+            out.append(('vblank', int(i) * 4, 4, gi))
+            counters.add(int(i) * 4)
+        spans = []
+        for a in sorted({int(i) * 4 for i in np.nonzero(tm)[0]} | {int(i) * 2 for i in np.nonzero(htm)[0]}):
+            if a in counters:
+                continue
+            counters.add(a & ~3)
+            if spans and a - spans[-1][1] < 16:
+                spans[-1][1] = a + 4
+            else:
+                spans.append([a, a + 4])
+        for lo, hi in spans[:limit]:
+            out.append(('timer', lo, hi - lo, gi))
+        for i in np.nonzero(hclock)[0][:limit]:
+            out.append(('clock', int(i) * 2, 2, gi))
+        const = (d == 0).all(axis=0) & (m[0] >= 1) & (m[0] <= 0xff)
+        held.append({int(i) * 4: int(m[0][i]) for i in np.nonzero(const)[0]})
+        ch = moved.copy()
+        for a in counters:
+            ch[a // 4] = False
+        idx = np.nonzero(ch)[0] * 4
+        blocks = []
+        for a in idx:
+            if blocks and a - blocks[-1][1] < 0x40:
+                blocks[-1][1] = int(a) + 4
+            else:
+                blocks.append([int(a), int(a) + 4])
+        for lo, hi in blocks:
+            if hi - lo > 0x80:
+                out.append(('check', lo, hi - lo, gi))
+    # the phase words: held through each window, another value in each later window
+    if len(held) >= 2:
+        common = set(held[0])
+        for x in held[1:]:
+            common &= set(x)
+        for a in sorted(common):
+            vals = [x[a] for x in held]
+            if len(set(vals)) == len(vals):
+                out.append(('phase', a, 4, -1))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('run', help='a follow\'s folder (its port.log) or a port.log')
