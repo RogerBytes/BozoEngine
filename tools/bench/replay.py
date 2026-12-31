@@ -6405,6 +6405,41 @@ def follow_state_compare(args, game, out, folder, ref, upto, frame_of=None):
 
 
 
+def drive_timeline(ev_path, port_log, sector, events=16):
+    """(31/12) both drives' events around a sector: from the seek of the read holding it (its last cdseek before),
+    each cdready / cdsector / cddmastart as IOP cycles after that seek, PCSX2 then the port."""
+    def side(path, prefix):
+        out_, seek_at, in_read = [], None, False
+        for l in open(path, errors='replace'):
+            l = l.strip()
+            if prefix and l.startswith(prefix):
+                l = l[len(prefix):].strip()
+            elif prefix:
+                continue
+            body = l.split(' ', 2)[2] if l.startswith('frame ') else l
+            if body.startswith('cdseek '):
+                m = re.match(r'cdseek lsn (\d+).* iop (\d+)', body)
+                if m and int(m.group(1)) <= sector < int(m.group(1)) + 64:
+                    seek_at, in_read, out_ = int(m.group(2)), True, [f'seek {m.group(1)}']
+                elif in_read and len(out_) > 1:
+                    break
+                continue
+            if not in_read:
+                continue
+            m = re.search(r' iop (\d+)', ' ' + body)
+            if m and body.split()[0] in ('cdready', 'cdsector', 'cddmastart', 'cdwaitdma'):
+                what = body.split()[0][2:]
+                lsn = re.search(r'lsn (\d+)', body)
+                buf = re.search(r'buffered (\d+)', body)
+                out_.append(f'{what}{(" " + lsn.group(1)) if lsn else ""}@{int(m.group(1)) - seek_at}'
+                            f'{("/b" + buf.group(1)) if buf else ""}')
+                if len(out_) > events:
+                    break
+        return out_
+    return [f'DRIVE timeline PCSX2: ' + ' '.join(side(ev_path, '')),
+            f'DRIVE timeline the port: ' + ' '.join(side(port_log, '[bench-iop]'))]
+
+
 def trace_seed_time(out, port_log, limit=40):
     """(31/12, rule 5: what A946-A962 followed by hand, now the bench's own) the seed's clocks apart, its causes
     followed on both sides, from the reference's event log (out/pcsx2_events.txt) and the port's log:
@@ -6461,6 +6496,8 @@ def trace_seed_time(out, port_log, limit=40):
                 if m:
                     cur = int(m.group(1), 16)
                     po.setdefault(cur, [int(m.group(2)), None])
+                    if cur == 0x10 and po_first10 is None:
+                        po_first10 = port_vsync_now
             elif 'sif0 to 0x0064af40 size 64 ' in l:
                 m = re.search(r'iop cycle (\d+)', l)
                 if m and cur is not None and po[cur][1] is None:
@@ -6475,8 +6512,7 @@ def trace_seed_time(out, port_log, limit=40):
                 m = re.match(r'\[bench\] vsync (\d+) cycle', l)
                 if m:
                     port_vsync_now = int(m.group(1))
-            elif 'sif EE->IOP ' in l and ' 2064b240 00000010 ' in l and po_first10 is None:
-                po_first10 = port_vsync_now
+
             elif 'cdseek ' in l:
                 m = rx_seek.search(l)
                 if m:
@@ -6568,6 +6604,13 @@ def trace_seed_time(out, port_log, limit=40):
                              f'gap PCSX2 {first[1]}, the port {first[2]}')
     elif not pc_sector:
         lines.append('DRIVE sectors: not compared (no PCSX2 cdsector lines: a reference older than 31/12?)')
+    # (31/12) the drive's events of the first read apart, side by side from its seek: sectors read ahead (cdready),
+    # handed over (cdsector), the DMA armed (cddmastart), each as IOP cycles after the seek
+    try:
+        if pc_sector and po_sector and first:
+            lines.extend(drive_timeline(ev_path, port_log, first[0]))
+    except Exception as e:  # noqa: BLE001
+        lines.append(f'DRIVE timeline: not made ({e})')
     return lines[:limit]
 
 
@@ -7581,7 +7624,7 @@ def reduce_events(ev_path, lines):
                 # (31/12) the kernel's lines of vsyncs 100-199 too: the seed's counters' window, call by call
                 if keep.match(l) or (' dma-out sif1 ' in l and (' 8000000a ' in l or ' 80000009 ' in l)) or ' dma sif0 ' in l \
                         or ((' ksys ' in l or ' eret ' in l or ' kint ' in l) and l[6:7] == '1' and l[9:10] == ' ') \
-                        or l.startswith(('cdsector ', 'cdwaitdma ', 'cddmastart ')):  # (31/12) each sector handed over (the drive's read-ahead)
+                        or l.startswith(('cdsector ', 'cdwaitdma ', 'cddmastart ', 'cdready ')):  # (31/12) each sector handed over (the drive's read-ahead)
                     dst.write(l)
         os.replace(ev_path + '.part', ev_path)
         open(ev_path + '.reduced', 'w').close()
@@ -7606,7 +7649,7 @@ def pcsx2_reference(args, game, lines, window=None):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2 kernel3 iop cdsector cddma'  # (29/12) watched words, PCSX2's states and pictures
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2 kernel3 iop cdsector cddma cdready'  # (29/12) watched words, PCSX2's states and pictures
     # (30/12, A840) the game's other watched words ([anchors] extra: a film player's state...) in the reference too
     extra_words = [int(w) for w in game['anchors'].get('extra', [])]
     if extra_words:

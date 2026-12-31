@@ -329,6 +329,8 @@ namespace bozo::bench_iop
     {
         if (buffered_ < 16)
             ++buffered_;
+        if (log && cdLogOn()) // (31/12) beside PCSX2's "cdready"
+            std::fprintf(log, "[bench-iop] cdready iop %llu buffered %u\n", static_cast<unsigned long long>(now_), buffered_);
         if (buffered_ < 16)
             schedule(kSectorReady, readTime_);
         else if (!reading_)
