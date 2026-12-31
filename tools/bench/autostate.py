@@ -208,7 +208,14 @@ def find_time_words(ram_dir, groups, vblanks, limit=64):
 
 # (31/12, rule 26) the random generators by their constants: C's rand() (newlib's 64-bit multiplier 0x5851f42d4c957f2d),
 # the Mersenne twister (its tempering mask 0x9d2c5680) and the TT800 (its tempering mask 0x2b5b2500).
-RANDOM_CONSTANTS = {'newlib-rand': (0x5851, 0xf42d, 0x4c95, 0x7f2d), 'mt19937': (0x9d2c, 0x5680), 'tt800': (0x2b5b, 0x2500)}
+RANDOM_CONSTANTS = {'newlib-rand': (0x5851, 0xf42d, 0x4c95, 0x7f2d), 'mt19937': (0x9d2c, 0x5680), 'tt800': (0x2b5b, 0x2500),
+                    # (31/12, Harry: for every port) the other usual generators: the C standard's example and glibc's
+                    # rand (1103515245, 12345), Microsoft's (214013, 2531011), Park-Miller's minimal standard (16807,
+                    # with its modulus 0x7fffffff), the twister's seeding multiplier (1812433253)
+                    'ansi-rand': (0x41c6, 0x4e6d, 0x3039), 'msvc-rand': (0x0003, 0x43fd, 0x0026, 0x9ec3),
+                    'park-miller': (0x41a7, 0x7fff), 'mt19937-seeding': (0x6c07, 0x8965)}
+# the generators whose own state is a fixed word or table their functions address (the C libraries' rand() keeps it in
+# a structure reached through a pointer: newlib's reentrancy structure, found by the load through the pointer)
 
 
 def elf_text(elf):
@@ -286,12 +293,33 @@ def find_random(elf, data_lo=0x100000, data_hi=0x2000000):
     or 8 bytes) and the library's own variables (the words its neighbouring functions load and store).
     [(line, reason)]."""
     words = elf_text(elf)
+    funcs = generator_functions(elf, words, data_lo)
+    out = []
+    return _random_lines(elf, words, funcs, data_lo, data_hi)
+
+
+def generator_functions(elf, words, data_lo=0x100000):
+    """{generator: {(start, end)}} of the functions holding each known generator's constants."""
     funcs = collections.defaultdict(set)
+    # a function holds a generator when all of its constants' halves are there (one half alone is too common)
+    seen_ = {}
     for a, w in words.items():
-        if w >> 26 in (0x0f, 0x0d, 0x09):
+        if w >> 26 in (0x0f, 0x0d, 0x09) and a < data_lo * 8:
             for name, consts in RANDOM_CONSTANTS.items():
-                if (w & 0xffff) in consts and a < data_lo * 8:
-                    funcs[name].add(function_around(elf, a))
+                if (w & 0xffff) == consts[0]:
+                    f = function_around(elf, a)
+                    if (name, f) in seen_:
+                        continue
+                    imms = {x & 0xffff for x in (words.get(y, 0) for y in range(f[0], f[1], 4))
+                            if x >> 26 in (0x0f, 0x0d, 0x09)}
+                    seen_[(name, f)] = True
+                    if all(c in imms for c in consts):
+                        funcs[name].add(f)
+    funcs.pop('mt19937-seeding', None) if 'mt19937' in funcs else None
+    return funcs
+
+
+def _random_lines(elf, words, funcs, data_lo, data_hi):
     out = []
     refs = {}            # generator: Counter of the data addresses its functions make
     variables, ends = set(), set()
@@ -403,14 +431,16 @@ def find_skip(elf):
     [(line, reason)]."""
     words = elf_text(elf)
     calls = calls_to(words)
-    rands = [s for spans in [{function_around(elf, a) for a, w in words.items()
-                              if w >> 26 == 0x0d and (w & 0xffff) == 0xf42d}] for s, _ in spans]
+    # (31/12) every generator's function the random finder knows, not only newlib's rand()
+    # the C library's rand() whichever its maker (the one the game's own generators reseed from)
+    rands = sorted({f[0] for name, spans in generator_functions(elf, words).items()
+                    if name in ('newlib-rand', 'ansi-rand', 'msvc-rand', 'park-miller') for f in spans})
     out = []
     for r in rands:
         callers = collections.Counter(function_around(elf, c)[0] for c in calls.get(r, []))
         for f, n in sorted(callers.items()):
             sites = calls.get(f, [])
-            if n >= 2 and sites and all(in_loop(words, c) for c in sites):
+            if n >= 2 and sites and all(in_loop(words, c) for c in sites) and not any(f'0x{f:x} ' in l for l, _ in out):
                 out.append((f'skip 0x{f:x} random-stirring-while-waiting auto',
                             f'calls rand() {n} times; its {len(sites)} caller(s) call it in a loop'))
     return out
