@@ -422,7 +422,10 @@ namespace bozo::bench_iop
                 return;
             }
             --buffered_;
-            if (!due_[kSectorReady])
+            // (31/12, bench: PS2X_CD_SECTOR_RESTART, A959: the read-ahead 2-3 sectors ahead in PCSX2, 1 here) the
+            // drive's next sector timed again from each sector handed over (as PCSX2 does), not kept when one is due
+            static const bool restart = [] { const char *e = std::getenv("PS2X_CD_SECTOR_RESTART"); return e && *e == '1'; }();
+            if (restart || !due_[kSectorReady])
                 schedule(kSectorReady, readTime_);
             ++current_;
             ++seekTo_;
