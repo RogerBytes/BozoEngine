@@ -188,6 +188,7 @@ def main():
     parser.add_argument('--quiet', action='store_true', help='a build line now and then, not all of them')
     parser.add_argument('--get', metavar='PATH', help="a file of the VM (path in MSYS2's form, /c/...) copied to "
                                                     'runs/<game>/<date>-get/, nothing built (to read the VM\'s sources)')
+    parser.add_argument('--docker', action='store_true', help='(31/12) the Docker build even when [build] docker is not set')
     parser.add_argument('--vm', action='store_true', help='(31/12) the VM\'s build even when [build] docker is set')
     parser.add_argument('--host-check', action='store_true',
                         help='(31/12) what the host offers a build without the VM (its tools, Docker and a cross '
@@ -204,7 +205,7 @@ def main():
     if not build:
         raise SystemExit(f'{game["path"]}: no [build] section')
     # (31/12) the build on the host, in the cross compiler's container ([build] docker = true): no VM
-    if build.get('docker') and not args.vm and not args.branch and not args.get and not args.check:
+    if (build.get('docker') or args.docker) and not args.vm and not args.branch and not args.get and not args.check:
         docker_build(game, build, install_only=args.install, no_install=args.no_install)
         return
     host, msys2 = build.get('ssh_host', 'winboat'), build.get('msys2', 'C:\\msys64')
