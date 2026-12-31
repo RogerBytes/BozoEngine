@@ -446,6 +446,56 @@ def find_pad(elf, reads, skip_lines=(), clock=None):
     return out
 
 
+def library_addresses(port_log):
+    """{library function's name: its address} from the engine's start lines (with PS2X_NO_NATIVE)."""
+    out = {}
+    for l in open(port_log, errors='replace'):
+        m = re.match(r"\[bench\] (\w+) (?:left to the game's own code \(PS2X_NO_NATIVE\)|answered natively \(library \w+\)) at 0x([0-9a-f]+)", l)
+        if m:
+            out[m.group(1)] = int(m.group(2), 16)
+    return out
+
+
+def constant_args(words, call, back=24):
+    """{register: value} of the argument registers a0-a3 set to constants (li, lui/addiu, lui/ori, move zero) in the
+    straight code before a call and in its delay slot."""
+    vals, hi = {}, {}
+    for a in list(range(call - 4 * back, call, 4)) + [call + 4]:
+        w = words.get(a, 0)
+        op, rs, rt, rd, imm = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31, w & 0xffff
+        if op == 0x0f:
+            hi[rt] = imm << 16
+            vals[rt] = imm << 16
+        elif op in (0x09, 0x0d):
+            base = 0 if rs == 0 else hi.get(rs, vals.get(rs))
+            vals[rt] = None if base is None else (base + (_s16(imm) if op == 0x09 else imm)) & 0xffffffff
+        elif op == 0 and (w & 63) in (0x21, 0x25, 0x2d) and rt == 0:
+            vals[rd] = 0 if rs == 0 else vals.get(rs)
+        elif op == 0 and (w & 63) not in (0x08, 0x09):
+            vals[rd] = None
+        elif op in (0x20, 0x21, 0x23, 0x24, 0x25, 0x27, 0x37):
+            vals[rt] = None
+        elif op in (0x02, 0x03) or (op == 0 and (w & 63) in (0x08, 0x09)):
+            vals, hi = {}, {}
+    return {r: v for r, v in vals.items() if 4 <= r <= 7 and v is not None}
+
+
+def find_pad_static(elf, libs):
+    """(31/12, rule 26) the pad lines from the executable when the game reads its own pad (PS2X_NO_NATIVE=pad): the
+    calls to scePadRead (its address from the engine's start lines) with port 0, slot 0 and a fixed buffer.
+    [(call, buffer)]."""
+    target = libs.get('scePadRead')
+    if target is None:
+        return []
+    words = elf_text(elf)
+    out = []
+    for call in sorted(calls_to(words).get(target, [])):
+        v = constant_args(words, call)
+        if v.get(4, 0) == 0 and v.get(5, 0) == 0 and 6 in v:
+            out.append((call, v[6]))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('run', help='a follow\'s folder (its port.log) or a port.log')

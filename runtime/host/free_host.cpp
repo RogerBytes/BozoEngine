@@ -36,6 +36,34 @@ namespace bozo::bench_iop
 #include <thread>
 #include <utility>
 
+namespace
+{
+    // (31/12, rule 26: the pad's buffer and the read's call found by hand, 15/12) the game's own scePadRead (left to
+    // its code by PS2X_NO_NATIVE=pad): each new (call, buffer) of port 0 slot 0 logged once, then its own code run
+    void padReadWatch(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+    {
+        const uint32_t address = ctx->pc;
+        static uint64_t seen[8] = {};
+        const uint64_t key = (static_cast<uint64_t>(ctx->r[31].uw[0]) << 32) | ctx->r[6].uw[0];
+        if (ctx->r[4].uw[0] == 0u && ctx->r[5].uw[0] == 0u)
+            for (uint64_t &k : seen)
+            {
+                if (k == key)
+                    break;
+                if (k == 0)
+                {
+                    k = key;
+                    std::fprintf(stderr, "[bench] padread call %#x buffer %#x bytes 8 frame %llu\n", ctx->r[31].uw[0] - 8u,
+                                 ctx->r[6].uw[0], static_cast<unsigned long long>(bozo::g_benchFrame));
+                    break;
+                }
+            }
+        if (RecompiledFunction own = rt->functions.generated(address))
+            own(rdram, ctx, rt);
+    }
+}
+
+
 namespace bozo::host
 {
     namespace
@@ -571,14 +599,17 @@ namespace bozo::host
                 static const uint32_t skip = noNativeLibraries();
                 if (skip & static_cast<uint32_t>(f->library))
                 {
-                    std::fprintf(stderr, "[bench] %s left to the game's own code (PS2X_NO_NATIVE)\n", name.c_str());
+                    std::fprintf(stderr, "[bench] %s left to the game's own code (PS2X_NO_NATIVE) at %#x\n", name.c_str(), a);
+                    // (31/12, rule 26) the game's own scePadRead watched: its callers and buffers, for autostate.py
+                    if (name == "scePadRead" && std::getenv("PS2X_KERNEL_LOG"))
+                        d.runtime().functions.setOverride(a, &padReadWatch);
                     continue;
                 }
                 d.bindLibrary(a);
                 nativeAt_[a] = f;
                 if (std::getenv("PS2X_NO_NATIVE"))
-                    std::fprintf(stderr, "[bench] %s answered natively (library %s)\n", name.c_str(),
-                                 libs::libraryName(f->library));
+                    std::fprintf(stderr, "[bench] %s answered natively (library %s) at %#x\n", name.c_str(),
+                                 libs::libraryName(f->library), a);
             }
         }
         uint32_t entry = 0;
