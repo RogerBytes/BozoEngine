@@ -655,6 +655,7 @@ namespace bozo::ee
     void Kernel::irq(bool dmac, uint32_t cause)
     {
         const uint32_t bit = 1u << (cause & 31u);
+        ++(dmac ? benchDmacRaised : benchIntcRaised)[cause & 31u];
         const bool enabled = ((dmac ? dmacMask_ : intcMask_) & bit) != 0;
         emit(kOpIrq, {dmac ? 1u : 0u, cause, enabled ? 1u : 0u});
         if (!enabled)
@@ -1115,6 +1116,18 @@ namespace bozo::ee
                     n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %zx:%u", k, benchKernelCalls[k]);
             std::fprintf(stderr, "%s\n", line);
             benchKernelCalls.fill(0);
+            // (31/12) the field's INTC and DMAC causes raised, as PCSX2's bench lines "act" (the follow's activity)
+            n = std::snprintf(line, sizeof line, "[bench] act vsync %llu intc", static_cast<unsigned long long>(vblankCount_ + 1));
+            for (size_t k = 0; k < 32; ++k)
+                if (benchIntcRaised[k])
+                    n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %zu:%u", k, benchIntcRaised[k]);
+            n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " dmac");
+            for (size_t k = 0; k < 32; ++k)
+                if (benchDmacRaised[k])
+                    n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %zu:%u", k, benchDmacRaised[k]);
+            std::fprintf(stderr, "%s\n", line);
+            benchIntcRaised.fill(0);
+            benchDmacRaised.fill(0);
         }
         if (hsyncOn_) // the field's fractions of a line added at its vertical blank's start
             hsync_.vsyncStart(nextStart_ + bootClock_);

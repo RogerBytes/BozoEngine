@@ -20,6 +20,10 @@ R27 What the game plays is checked, not only what it shows: a disc file never re
     the port's frames frozen while its vblanks go on, a second with sound on one side only, a call to the IOP the
     port does not make again: each is a difference (FILE ..., FROZEN, SOUND MISSING, RPC MISSING), whatever the
     screen word and the counter show.
+R28 Every difference is followed to its origin by the bench, not only said: the devices' activity (every INTC and
+    DMAC cause raised, field by field on both sides) gives the first device one side drives and the other does not
+    (ACTIVITY ORIGIN), and the engine's file that answers it; a kind of difference the bench cannot yet follow to a
+    device is a hole in the bench, filled before the difference is worked on by hand.
 # Working rules
 W1  Never stop to wait: tests and fixes go on alone, present or not.
 W2  Reminders: only the kind that needs no click; never create, change or cancel a scheduled task with a tool

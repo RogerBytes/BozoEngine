@@ -3810,6 +3810,100 @@ def compare_disc_sectors(events, port_log, upto_vsync, offset, shown=6, namer=No
     return out
 
 
+# (31/12, rule 13: the follow-up to the origin, every kind of difference) the console's devices by their interrupt
+# causes: what each INTC and DMAC cause is, and where the engine answers it (the origin to look into)
+INTC_CAUSES = {0: ('GS', 'runtime/render (the GS)'), 1: ('SBUS', 'runtime/bench_iop (the IOP)'),
+               2: ('vblank start', 'runtime/ee/kernel.cpp (vblankStart)'), 3: ('vblank end', 'runtime/ee/kernel.cpp (vblankEnd)'),
+               4: ('VIF0', 'runtime/libs/io.cpp (VIF0)'), 5: ('VIF1', 'runtime/libs/io.cpp (VIF1)'),
+               6: ('VU0', 'runtime (VU0)'), 7: ('VU1', 'runtime (VU1)'), 8: ('IPU', 'runtime/bench_ipu (the IPU)'),
+               9: ('timer 0', 'runtime/libs/io.cpp (timers)'), 10: ('timer 1', 'runtime/libs/io.cpp (timers)'),
+               11: ('timer 2', 'runtime/libs/io.cpp (timers)'), 12: ('timer 3', 'runtime/libs/io.cpp (timers)'),
+               13: ('SFIFO', 'runtime/libs/sif.cpp'), 14: ('VU0 watchdog', 'runtime (VU0)')}
+DMAC_CAUSES = {0: ('VIF0', 'runtime/libs/io.cpp (DMA 0)'), 1: ('VIF1', 'runtime/libs/io.cpp (DMA 1)'),
+               2: ('GIF', 'runtime/libs/io.cpp (DMA 2, the GS)'), 3: ('from IPU', 'runtime/bench_ipu (DMA 3)'),
+               4: ('to IPU', 'runtime/bench_ipu (DMA 4)'), 5: ('SIF0 (IOP to EE)', 'runtime/libs/sif.cpp, runtime/bench_iop (DMA 5)'),
+               6: ('SIF1 (EE to IOP)', 'runtime/libs/sif.cpp, runtime/bench_iop (DMA 6)'), 7: ('SIF2', 'runtime/libs/sif.cpp (DMA 7)'),
+               8: ('from SPR', 'runtime/libs/io.cpp (DMA 8)'), 9: ('to SPR', 'runtime/libs/io.cpp (DMA 9)'),
+               13: ('MFIFO empty', 'runtime/libs/io.cpp (MFIFO)'), 15: ('DMAC stall', 'runtime/libs/io.cpp')}
+
+
+def _act_counts(text):
+    """{('intc'|'dmac', cause): count} of an act line's tail ("intc 2:1 3:1 dmac 5:12")."""
+    out, kind = {}, None
+    for w in text.split():
+        if w in ('intc', 'dmac'):
+            kind = w
+        elif kind and ':' in w:
+            c, n = w.split(':')
+            out[(kind, int(c))] = int(n)
+    return out
+
+
+def compare_activity(events, port_log, upto_vsync, offset, window=10, start=200, shown=4):
+    """(31/12, rule 13, Harry: "remonter automatiquement jusqu'à l'origine") the follow-up to the origin of any
+    difference: the console's devices' activity, every INTC and DMAC cause raised, field by field on both sides
+    (PCSX2's "act" lines, the port's "[bench] act" lines, the port's vblank + offset against PCSX2's vsync), summed
+    over windows of `window` fields from `start` to the difference. The first device a side raises and the other
+    never does in a window, then the first window whose counts differ, are the origin: the device named, with the
+    engine's file that answers it (A973-A976: the IPU's DMA 3/4 a film never got, found by hand)."""
+    pc, po = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
+    with open(events, encoding='utf-8', errors='replace') as fh:
+        for line in fh:
+            if ' act intc' in line:
+                p = line.split(' act ', 1)
+                v = int(p[0].split()[1])
+                if v > upto_vsync:
+                    break
+                if v >= start:
+                    pc[(v - start) // window].update(_act_counts(p[1]))
+    for line in open(port_log, encoding='utf-8', errors='replace'):
+        if line.startswith('[bench] act vsync '):
+            p = line.split()
+            v = int(p[3]) + offset
+            if v > upto_vsync:
+                break
+            if v >= start:
+                po[(v - start) // window].update(_act_counts(' '.join(p[4:])))
+    if not pc:
+        return ['ACTIVITY: not compared (no act lines in PCSX2\'s reference: a bench PCSX2 from 31/12 on)']
+    if not po:
+        return ['ACTIVITY: not compared (no act lines in the port\'s log: an engine from 31/12 on, PS2X_KERNEL_LOG)']
+    def name(k):
+        table = INTC_CAUSES if k[0] == 'intc' else DMAC_CAUSES
+        what, where = table.get(k[1], (f'cause {k[1]}', 'runtime'))
+        return f'{k[0].upper()} {k[1]} ({what})', where
+    out, absent, apart = [], None, None
+    ws = sorted(set(pc) | set(po))
+    keys = sorted({k for w in ws for k in list(pc.get(w, {})) + list(po.get(w, {}))})
+    persist = 3  # a device raised on one side only for 3 windows in a row (a field's jitter moves single events)
+    for i, w in enumerate(ws):
+        a, b = pc.get(w, collections.Counter()), po.get(w, collections.Counter())
+        lo = start + w * window
+        for k in keys:
+            if apart is None and a.get(k, 0) != b.get(k, 0):
+                apart = (lo, k, a.get(k, 0), b.get(k, 0))
+            if absent is None and i + persist <= len(ws):
+                run = [(pc.get(x, {}).get(k, 0), po.get(x, {}).get(k, 0)) for x in ws[i:i + persist]]
+                if all(x > 0 and y == 0 for x, y in run) or all(x == 0 and y > 0 for x, y in run):
+                    absent = (lo, k, sum(x for x, _ in run), sum(y for _, y in run))
+        if absent:
+            break
+    if absent:
+        lo, k, x, y = absent
+        n_, where = name(k)
+        out.append(f'ACTIVITY ORIGIN from PCSX2 vsync {lo} ({persist * window} fields): {n_} raised {x} time(s) in PCSX2, {y} in the '
+                   f'port: {"the port never raises it there" if y == 0 else "PCSX2 never raises it there"}; '
+                   f'look in {where}')
+    if apart and (not absent or apart[0] < absent[0]):
+        lo, k, x, y = apart
+        n_, where = name(k)
+        out.append(f'ACTIVITY first apart at PCSX2 vsyncs {lo}-{lo + window - 1}: {n_} PCSX2 {x}, the port {y} ({where})')
+    if not out:
+        out.append(f'ACTIVITY: every INTC and DMAC cause raised as often on both sides, {window} fields at a time, '
+                   f'from vsync {start} to {upto_vsync}')
+    return out
+
+
 def compare_disc_files(events, port_log, upto_vsync, offset, namer, late=30):
     """(31/12, A969-A973, Harry: "que les films, que les sons se lancent bien") the disc's files read on each side, by
     name (the film's MOVIE.AFS, a stage's pack...), each with its first read: a file PCSX2 reads and the port never does
@@ -4528,6 +4622,12 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                                               v - port_vblanks[k_] if port_vblanks else 0, namer=disc_namer(game)))
             lines.extend(compare_disc_files(os.path.join(out, 'pcsx2_events.txt'), log, v,
                                             v - port_vblanks[k_] if port_vblanks else 0, disc_namer(game)))
+            # (31/12, rule 13) the devices' activity: the origin of a difference the disc, the sound or the RPC
+            # calls show, said first when found
+            act_ = compare_activity(os.path.join(out, 'pcsx2_events.txt'), log, v,
+                                    v - port_vblanks[k_] if port_vblanks else 0)
+            lines[:0] = [x for x in act_ if x.startswith('ACTIVITY ORIGIN')]
+            lines.extend(x for x in act_ if not x.startswith('ACTIVITY ORIGIN'))
         except Exception as e:  # noqa: BLE001
             lines.append(f'disc sectors: not compared ({e})')
     if any(i.startswith('PS2X_BENCH_IOP_SIFLOG=') for i in items):
@@ -6377,7 +6477,7 @@ def reduce_events(ev_path, lines):
     # (A783: a log already reduced, 231 MB, read again at each run) a mark beside it once reduced
     if not os.path.isfile(ev_path) or os.path.getsize(ev_path) < 200 * 1024 * 1024 or os.path.isfile(ev_path + '.reduced'):
         return
-    keep = re.compile(r'frame \d+ (vsync |cdread|cdseek |adma |intc |syscall 0x1[0-9a-b] |padcmd |keyo)')
+    keep = re.compile(r'frame \d+ (vsync |cdread|cdseek |adma |intc |syscall 0x1[0-9a-b] |padcmd |keyo|act )')
     before = os.path.getsize(ev_path)
     # (31/12, A948: the kernel's lines dropped here before measured) the kernel calls' times measured on the whole
     # log first, kept beside it (kernel_times.txt, read by iop_timing_env)
@@ -6421,7 +6521,7 @@ def pcsx2_reference(args, game, lines, window=None):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2 kernel3 iop cdsector cddma cdready'  # (29/12) watched words, PCSX2's states and pictures
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2 kernel3 iop cdsector cddma cdready act'  # (29/12) watched words, PCSX2's states and pictures
     # (30/12, A840) the game's other watched words ([anchors] extra: a film player's state...) in the reference too
     extra_words = [int(w) for w in game['anchors'].get('extra', [])]
     if extra_words:
