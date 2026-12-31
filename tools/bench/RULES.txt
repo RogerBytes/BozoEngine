@@ -17,8 +17,8 @@ R24 A fix for the bench in the bench or the engine, never in the port; R25 the e
 R26 Every kind of state.txt line comes with its finder in autostate.py (found by the bench, checked each run);
     a new kind is added to both at once, never to state.txt alone.
 R27 What the game plays is checked, not only what it shows: a disc file never read, read late or whose reads stop,
-    the port's frames frozen while its vblanks go on, a second with sound on one side only: each is a difference
-    a call to the IOP the port does not make again (FILE ..., FROZEN, SOUND MISSING, RPC MISSING), whatever the
+    the port's frames frozen while its vblanks go on, a second with sound on one side only, a call to the IOP the
+    port does not make again: each is a difference (FILE ..., FROZEN, SOUND MISSING, RPC MISSING), whatever the
     screen word and the counter show.
 # Working rules
 W1  Never stop to wait: tests and fixes go on alone, present or not.
