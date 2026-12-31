@@ -182,6 +182,44 @@ def bench_image_pins(cross):
 
 
 
+def pack_check(every):
+    """(31/12, Harry: PyPy for the packs) the port's texture pack script run in the build image on one leaf in EVERY
+    (spread over the disc), once with Python and once with PyPy, all processors each: the two times, and the two packs
+    and keys files compared byte for byte. Needs a Docker build before (the disc's files in cross/build/disc)."""
+    bench = os.path.dirname(os.path.abspath(__file__))
+    cross = os.path.join(bench, 'cross')
+    _, image = bench_image_tags(os.path.join(bench, 'cross'))
+    if subprocess.run(['docker', 'image', 'inspect', image], capture_output=True).returncode != 0:
+        subprocess.run(['docker', 'pull', '-q', image], check=True)
+    script = r"""
+set -euo pipefail
+cd /cross/src/game
+export BOZO_ENGINE_TOOLS=/cross/src/engine/tools
+ONLY=$(python3 -c '
+import sys; sys.path.insert(0, "scripts"); sys.path.insert(0, "/cross/src/engine/tools")
+from sc3_texture_pack import olk_leaves
+with open("/cross/build/disc/ROOT.OLK", "rb") as f:
+    leaves = [p for p, o, s in olk_leaves(f) if s]
+print(",".join(leaves[::%d]))
+print(len(leaves[::%d]), "of", len(leaves), "leaves", file=sys.stderr)')
+rm -rf /tmp/pc && mkdir -p /tmp/pc
+for py in python3 pypy3; do
+    start=$(date +%%s.%%N)
+    $py -I scripts/sc3_texture_pack.py /cross/build/disc /tmp/pc/$py.pack --only "$ONLY" > /tmp/pc/$py.log 2>&1 || { tail -20 /tmp/pc/$py.log; exit 1; }
+    end=$(date +%%s.%%N)
+    echo "$py ($($py --version 2>&1 | tr '\n' ' ')): $(python3 -c "print(round($end - $start, 1))") s; $(tail -1 /tmp/pc/$py.log)"
+done
+for f in pack keys; do
+    if cmp -s /tmp/pc/python3.$f /tmp/pc/pypy3.$f; then echo "the $f files: the same, byte for byte ($(stat -c %%s /tmp/pc/python3.$f) bytes)"
+    else echo "the $f files: APART"; fi
+done
+""" % (every, every)
+    done = subprocess.run(['docker', 'run', '--rm', '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'HOME=/tmp',
+                           '-v', f'{cross}:/cross', image, 'bash', '-c', script])
+    raise SystemExit(done.returncode)
+
+
+
 def docker_build(game, build, install_only=False, no_install=False):
     """(31/12, the build without the VM, decided 29/12) the port built on the host in the cross compiler's container
     (cross/Dockerfile.cross: mingw-w64 GCC for the UCRT, no Wine), every processor used, from the trees of
@@ -440,6 +478,8 @@ def main():
                         'to <bench>/cross/kit2 for the Wine build, nothing built')
     parser.add_argument('--wine', action='store_true', help="(31/12) the build on the host under Wine with the VM's kit "
                         'even when [build] wine is not set')
+    parser.add_argument('--pack-check', type=int, default=0, metavar='EVERY',
+                        help='(31/12) the texture pack with Python and with PyPy in the build image, on one leaf in EVERY: times, the same bytes')
     parser.add_argument('--docker', action='store_true', help='(31/12) the Docker build even when [build] docker is not set')
     parser.add_argument('--docker-wine', action='store_true',
                         help='(31/12) the build in the bench\'s Docker image (cross/Dockerfile: Wine and the kit made from '
@@ -450,6 +490,8 @@ def main():
                              'compiler image): nothing built')
     bench_game.add_argument(parser)
     args = parser.parse_args()
+    if args.pack_check:
+        pack_check(args.pack_check)
     if args.host_check:
         host_check()
         return
