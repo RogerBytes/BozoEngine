@@ -5613,9 +5613,10 @@ def compare_rpc_calls(events, port_log, upto_vsync, shown=8, upto_counter=None):
         return [f'RPC calls: the same counts by client and function on both sides ({sum(pc.values())} to vsync {upto_vsync})']
     out = []
     # (31/12, A974: the film's second stream request 0x579090/1, PCSX2's vsync 1250, never made by the port: found by
-    # hand) a rare call (20 or fewer in PCSX2) the port makes fewer times: its first call missing, said first
-    missing = sorted((first[k][po[k]], k) for k in diff if k in first and pc[k] <= 20 and po[k] < pc[k]
-                     and first[k][po[k]] >= 200)  # the boot left out (PCSX2's BIOS calls)
+    # hand) a call the port makes fewer times: its first call missing, said first
+    # (a call missing long before the pass's end: the per-frame calls' last few, cut by the pass's end, left out)
+    missing = sorted((first[k][po[k]], k) for k in diff if k in first and po[k] < pc[k]
+                     and 200 <= first[k][po[k]] < upto_vsync - 300)  # the boot left out (PCSX2's BIOS calls)
     if missing:
         v_, k_ = missing[0]
         out.append(f'RPC MISSING at PCSX2 vsync {v_}: client {k_[0]:#x} function {k_[1]:#x}, call {po[k_] + 1} of {pc[k_]} '
