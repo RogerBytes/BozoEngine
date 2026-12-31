@@ -140,9 +140,18 @@ def step_ffmpeg(out, pins, downloads, work, jobs):
         os.chmod(os.path.join(wrappers, tool), 0o755)
     env = dict(os.environ, PATH=wrappers + ':' + os.environ['PATH'], WINEDEBUG='-all')
     flags = [x for x in pins['FFMPEG_CONFIGURE']] + ['--enable-cross-compile']
+    # (31/12, A986: "gcc is unable to create an executable file") configure on Linux takes the host's system: without the
+    # target named it looks for the test program without the .exe the MinGW compiler gives it
+    if not any(f.startswith('--target-os') for f in flags):
+        flags += ['--target-os=mingw32']
+    if not any(f.startswith('--arch') for f in flags):
+        flags += ['--arch=x86_64']
     done = subprocess.run(['sh', './configure'] + flags, cwd=src, env=env, capture_output=True, text=True)
     if done.returncode != 0:
-        raise SystemExit('FFmpeg configure failed:\n' + done.stdout[-2000:] + done.stderr[-2000:])
+        log = os.path.join(src, 'ffbuild', 'config.log')
+        tail = open(log, errors='replace').read()[-4000:] if os.path.isfile(log) else '(no config.log)'
+        raise SystemExit('FFmpeg configure failed:\n' + done.stdout[-2000:] + done.stderr[-2000:]
+                         + '\nconfig.log, its end:\n' + tail)
     if 'LGPL' not in done.stdout:
         raise SystemExit('FFmpeg configure did not report an LGPL build')
     subprocess.run(['make', '-j', str(jobs)] + [f'lib{lib}/lib{lib}.a' for lib in pins['FFMPEG_LIBS']],
