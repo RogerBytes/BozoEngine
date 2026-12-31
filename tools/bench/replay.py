@@ -3879,12 +3879,17 @@ def compare_activity(events, port_log, upto_vsync, offset, window=10, start=200,
                     break
                 if v >= start:
                     pc[(v - start) // window].update(_act_counts(p[1]))
+    handled = 0  # (31/12) the DMAC causes the game handles at some point (the port's "enabled" mask)
     for line in open(port_log, encoding='utf-8', errors='replace'):
         if line.startswith(('[bench] act vsync ', '[bench-iop] act vblank ')):
             p = line.split()
             v = int(p[3]) + offset
             if v > upto_vsync:
                 break
+            if 'enabled' in p:
+                tail_ = p[p.index('enabled') + 1:]
+                handled |= int(tail_[0], 16) if tail_ else 0
+                p = p[:p.index('enabled')]
             if v >= start:
                 po[(v - start) // window].update(_act_counts(' '.join(p[4:])))
     if not pc:
@@ -3901,12 +3906,19 @@ def compare_activity(events, port_log, upto_vsync, offset, window=10, start=200,
     # (31/12, A981: DMAC 1 raised 90 times in 30 fields by PCSX2, never by the port) a device the engine retires by
     # design is counted apart and said (rule 6), not taken for an origin: a port's native renderer draws without the
     # VIF0, VIF1 and GIF transfers (io.cpp: "do not manufacture CHCR, D_STAT, or CPCOND0 state for a retired device")
-    design = [k for k in keys if k in ACTIVITY_BY_DESIGN]
+    # (31/12, Harry: "are we not hiding something?") set aside only while the game handles none of these causes: a
+    # cause the game enables a handler on is compared as any other (the native renderer's missing transfers then the
+    # origin, its file named)
+    used = [k for k in keys if k in ACTIVITY_BY_DESIGN and handled >> k[1] & 1]
+    if used:
+        out.append('ACTIVITY by design NOT taken: the game handles ' + ', '.join(name(k)[0] for k in used)
+                   + ' (its handler enabled): compared (the native renderer, runtime/render and libs/io.cpp)')
+    design = [k for k in keys if k in ACTIVITY_BY_DESIGN and not handled >> k[1] & 1]
     if design:
         tot = lambda side, k: sum(side[w].get(k, 0) for w in side)
         out.append('ACTIVITY by design (the native renderer, not compared): ' + ', '.join(
             f'{name(k)[0]} PCSX2 {tot(pc, k)}, the port {tot(po, k)}' for k in design))
-        keys = [k for k in keys if k not in ACTIVITY_BY_DESIGN]
+        keys = [k for k in keys if k not in design]
     persist = 3  # a device raised on one side only for 3 windows in a row (a field's jitter moves single events)
     for i, w in enumerate(ws):
         a, b = pc.get(w, collections.Counter()), po.get(w, collections.Counter())
