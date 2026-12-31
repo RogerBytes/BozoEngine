@@ -5611,7 +5611,17 @@ def compare_rpc_calls(events, port_log, upto_vsync, shown=8, upto_counter=None):
     diff = [k for k in sorted(set(pc) | set(po)) if pc[k] != po[k]]
     if not diff:
         return [f'RPC calls: the same counts by client and function on both sides ({sum(pc.values())} to vsync {upto_vsync})']
-    out = [f'RPC calls: {len(diff)} client/function pair(s) counted differently (PCSX2 to vsync {upto_vsync}):']
+    out = []
+    # (31/12, A974: the film's second stream request 0x579090/1, PCSX2's vsync 1250, never made by the port: found by
+    # hand) a rare call (20 or fewer in PCSX2) the port makes fewer times: its first call missing, said first
+    missing = sorted((first[k][po[k]], k) for k in diff if k in first and pc[k] <= 20 and po[k] < pc[k]
+                     and first[k][po[k]] >= 200)  # the boot left out (PCSX2's BIOS calls)
+    if missing:
+        v_, k_ = missing[0]
+        out.append(f'RPC MISSING at PCSX2 vsync {v_}: client {k_[0]:#x} function {k_[1]:#x}, call {po[k_] + 1} of {pc[k_]} '
+                   f'in PCSX2, the port made {po[k_]}'
+                   + (f'; also ' + ', '.join(f'{k[0]:#x}/{k[1]:#x} at {v}' for v, k in missing[1:5]) if len(missing) > 1 else ''))
+    out.append(f'RPC calls: {len(diff)} client/function pair(s) counted differently (PCSX2 to vsync {upto_vsync}):')
     for k in diff[:shown]:
         out.append(f'  client {k[0]:#x} function {k[1]:#x}: PCSX2 {pc[k]}, the port {po[k]}'
                    + (f' (PCSX2 at vsyncs {", ".join(map(str, first[k][:6]))})' if k in first else ''))
