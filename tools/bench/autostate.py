@@ -420,7 +420,7 @@ def find_skip(elf):
 
 
 
-def find_words_by_window(ram_dir, groups, vblanks, limit=64):
+def find_words_by_window(ram_dir, groups, vblanks, limit=None):
     """(31/12, rule 26) each window of consecutive frames alone (the intro's, the menus', a fight's), from the game's
     memory: [(kind, address, size, window)]:
     - timer: a word or a halfword moved at every frame by time rather than by the game's logic: by the vblanks between
@@ -469,7 +469,7 @@ def find_words_by_window(ram_dir, groups, vblanks, limit=64):
     return out
 
 
-def find_decided(ram_a, ram_b, frames, limit=32):
+def find_decided(ram_a, ram_b, frames, limit=None):
     """(31/12, rule 26) what the game drew and keeps, from two passes given different seeds: the words held through
     `frames` in both passes (the same value at each frame of a pass) whose value differs between the passes, small
     (under 0x10000: a number, an index, a choice); those less than 16 bytes apart joined. [(address, size)]."""
@@ -571,3 +571,22 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
+def explain(kind, address, size, ram_a, ram_b, groups):
+    """(31/12, A9801: lines of the hand-made state.txt the finders missed) a line's words in every window frame of the
+    first pass and in the last window of the second pass (another seed): what a finder would have had to see. Lines."""
+    import numpy as np
+    out = []
+    words = max(1, min(size // 4, 4))
+    def at(d, f):
+        path = os.path.join(d, f'ram_{f}.bin')
+        if not os.path.isfile(path):
+            return None
+        m = np.fromfile(path, dtype='<u4', count=(address // 4) + words)
+        return ' '.join(f'{int(x):08x}' for x in m[address // 4:address // 4 + words])
+    for gi, frames in enumerate(groups):
+        out.append(f'      window {gi} pass 1: ' + ' | '.join(f'{f}: {at(ram_a, f)}' for f in frames[:6]))
+    if ram_b:
+        out.append(f'      window {len(groups) - 1} pass 2: ' + ' | '.join(f'{f}: {at(ram_b, f)}' for f in groups[-1][:6]))
+    return out
