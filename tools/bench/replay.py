@@ -7000,6 +7000,26 @@ def auto_time_words(args, game, folder, port_log, window=8):
         out_ += [f'    not found: {k} 0x{a:x} 0x{n:x}' for k, a, n in theirs if (k, a, n) not in hit][:10]
         out_ += [f'    AUTO new: {k} 0x{a:x} 0x{n:x} auto (window {w})' for k, a, n, w in new][:10]
     out_ += extra_lines_
+    # (31/12, Harry: a complete working state.txt made by the bench for any port) every line the finders give, in the
+    # loaders' formats: state.auto.txt beside state.txt (the whole file the bench would use on its own), and each kind
+    # the file has no line of written into it
+    try:
+        gen = generated_state_lines(game, port_log, found, rnd_ if 'rnd_' in locals() else [], free_ if 'free_' in locals() else None)
+        auto_path = os.path.join(os.path.dirname(state_path), 'state.auto.txt')
+        with open(auto_path, 'w', encoding='utf-8') as fh:
+            fh.write('# Made by the bench (autostate.py, replay.py --autostate): every line found, nothing written by hand\n')
+            fh.writelines(l + '\n' for l in gen)
+        have_kinds = {l.split()[0] for l in (open(state_path, encoding='utf-8') if os.path.isfile(state_path) else [])
+                      if l.strip() and not l.startswith('#')}
+        added = [l for l in gen if not l.startswith('#') and l.split()[0] not in have_kinds]
+        if added:
+            with open(state_path, 'a', encoding='utf-8') as fh:
+                fh.write('# (found by the bench, autostate: kinds the file had none of)\n')
+                fh.writelines(l + '\n' for l in added)
+        out_.append(f'AUTO STATE file: {len(gen)} line(s) in {auto_path}; {len(added)} written to state.txt '
+                    f'(kinds it had none of: {", ".join(sorted({l.split()[0] for l in added})) or "none"})')
+    except Exception as e:  # noqa: BLE001
+        out_.append(f'AUTO STATE file: not made ({e})')
     # (31/12) padtick (off by default, the commented line): the game's frame counter, a vblank word found above
     tick_ = next((l.split()[2] for l in (open(state_path, encoding='utf-8') if os.path.isfile(state_path) else [])
                   if l.startswith('# padtick ')), None)
@@ -7009,6 +7029,67 @@ def auto_time_words(args, game, folder, port_log, window=8):
                     + ('found among the vblank words' if int(tick_, 16) in vbw_ else 'NOT found among the vblank words')
                     + f' ({len(vbw_)} found)')
     return out_
+
+
+def generated_state_lines(game, port_log, found, rnd_by_seeds=(), free=None):
+    """(31/12) the state.txt lines the bench finds, every kind, in the formats the loaders read: from the executable and
+    the port's log (seed, trace, random, skip, pad, padread, padkey) and from the memory windows (`found`: vblank,
+    timer, clock, phase, check, loaded, decided), the objects' ranges as check lines, their span as resync and
+    phasestate, the vblank words as vblank, padhold (the first) and padlogic (the second), padtable from the pad read,
+    the clock and the stirring function's body or the free area."""
+    import autostate
+    import ps2_disc
+    lines = []
+    iso = os.path.expanduser(game.get('pcsx2', {}).get('iso', ''))
+    elf = ps2_disc.boot_elf(iso)[1] if os.path.isfile(iso) else None
+    if elf:
+        l_, _ = autostate.find_seed(elf, autostate.clock_reads(port_log))
+        if l_:
+            lines.append(l_)
+        l_, _ = autostate.find_trace(elf, autostate.clock_writes(port_log))
+        if l_:
+            lines.append(l_)
+        rnd = autostate.find_random(elf)
+        lines += [l for l, _ in rnd]
+        if not rnd:
+            lines += [f'random 0x{a:x} {n} by-two-seeds auto' for a, n in rnd_by_seeds]
+        lines += [l for l, _ in autostate.find_skip(elf)]
+    vbw = [a for k, a, n, w in found if k == 'vblank']
+    vbw = list(dict.fromkeys(vbw))
+    if vbw:
+        lines.append('vblank ' + ' '.join(f'0x{a:x}' for a in vbw[:4]) + ' vertical-blanks auto')
+        lines.append(f'padhold 0x{vbw[0]:x} frame-number auto')
+        if len(vbw) > 1:
+            lines.append(f'padlogic 0x{vbw[1]:x} auto')
+    seen = set()
+    for k, a, n, w in found:
+        if k == 'timer' and (a, n) not in seen:
+            seen.add((a, n))
+            lines.append(f'timer 0x{a:x} 0x{n:x} auto')
+    clocks = [(a, n) for k, a, n, w in found if k == 'clock']
+    if clocks:
+        lines.append(f'clock 0x{clocks[0][0]:x} {clocks[0][1]} fighters-frame-count auto')
+    lines += [f'phase 0x{a:x} 0x{n:x} auto' for k, a, n, w in found if k == 'phase']
+    lines += [f'loaded 0x{a:x} 0x{n:x} auto' for k, a, n, w in found if k == 'loaded']
+    lines += [f'decided 0x{a:x} {n} auto' for k, a, n, w in found if k == 'decided']
+    last_w = max((w for k, a, n, w in found if k == 'check'), default=None)
+    objs = sorted((a, n) for k, a, n, w in found if k == 'check' and w == last_w)
+    lines += [f'check 0x{a:x} 0x{n:x} auto' for a, n in objs]
+    if objs:
+        lo, hi = objs[0][0], max(a + n for a, n in objs)
+        lines.append(f'resync 0x{lo:x} 0x{hi - lo:x} objects auto')
+        lines.append(f'phasestate 0x{lo:x} 0x{hi - lo:x} objects auto')
+    if elf:
+        pad = autostate.find_pad(elf, autostate.pad_reads(port_log), [l for l in lines if l.startswith('skip ')],
+                                 clocks[0][0] if clocks else None)
+        lines += [l for l, _ in pad if l]
+        if clocks and not any(l.startswith('padtable ') for l in lines) and free is not None:
+            rd = autostate.pad_reads(port_log)
+            if rd:
+                c, b, n_, _ = rd[-1]
+                lines.append(f'padtable 0x{c:x} 0x{b:x} {n_} 0x{clocks[0][0]:x} 0x{free + 0x100:x} 0x{free:x} '
+                             f'pad-by-clock auto')
+    return lines
 
 
 def load_seeds_text(text):
