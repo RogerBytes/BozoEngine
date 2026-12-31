@@ -619,9 +619,19 @@ def measure_module_start(path, piece=0, files=None):
 
 
 TRIAL = False  # (31/12) --trial: the measured files not written
+RECORDING = None  # (31/12) the recording this run follows (measured_file)
 # (31/12) the engine's rules still on trial (off by default, outside PS2X_PCSX2_LIKE): any of them given makes a trial
 TRIAL_RULES = {'PS2X_KERNEL_TIMED', 'PS2X_IOP_MULDIV_CYCLES', 'PS2X_IOP_BLOCK_INTERRUPTS', 'PS2X_CD_SECTOR_RESTART'}
 
+
+
+def measured_file(game, args, name):
+    """(31/12, A984/A997: the recording a983rec given partie20's boot phase and clock, its boot 50 vsyncs shorter in
+    PCSX2) a file the bench measures on a recording's reference (boot_phase.txt, boot_clock.txt): one per recording,
+    runs/<game>/measured/<recording>/<name>."""
+    folder = os.path.join(game['runs'], 'measured', getattr(args, 'name', None) or RECORDING or 'default')
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, name)
 
 def iop_timing_env(args, game, lines):
     """(29/12) the IOP rules' values (PS2X_CD_IOP_*, PS2X_CD_MODULE_*) given to the port, measured, never set by hand:
@@ -718,14 +728,14 @@ def iop_timing_env(args, game, lines):
     if table:
         values['PS2X_CD_MODULE_START'] = ','.join(f'{k}:{v}' for k, v in sorted(table.items()))
     # (29/12, A781) the port's first vblank, measured by follow_steps on the last run (rule 1)
-    phase_path = os.path.join(game['runs'], 'boot_phase.txt')
+    phase_path = measured_file(game, args, 'boot_phase.txt')
     if os.path.isfile(phase_path):
         for line in open(phase_path, encoding='utf-8'):
             k, _, v = line.strip().partition('=')
             if k == 'PS2X_BOOT_VBLANK_PHASE' and v.isdigit():
                 values[k] = v
     # (30/12, A920-A922) the console's clocks at the game's start, measured by compare_seeds on the last run (rule 1)
-    clock_path = os.path.join(game['runs'], 'boot_clock.txt')
+    clock_path = measured_file(game, args, 'boot_clock.txt')
     if os.path.isfile(clock_path):
         for line in open(clock_path, encoding='utf-8'):
             k, _, v = line.strip().partition('=')
@@ -5589,7 +5599,7 @@ def compare_seeds(game, out, port_log):
                 port_t3 = int(m.group(1), 16)
                 break
         if pc_t3 is not None and port_t3 is not None:
-            boot_path = os.path.join(game['runs'], 'boot_clock.txt')
+            boot_path = measured_file(game, None, 'boot_clock.txt')
             old_ = {}
             if os.path.isfile(boot_path):
                 for l in open(boot_path):
@@ -6305,7 +6315,7 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
     follow_steps(os.path.join(getattr(args, '_reference_out', ''), 'pcsx2_events.txt'),
                  fieldmap['follow_log'] if start_state and fieldmap.get('follow_log') else os.path.join(port_run, 'port.log'),
                  gap + 2, tdir, lines, port_until_field=gap + 2 - d,
-                 phase_file=os.path.join(game['runs'], 'boot_phase.txt'),
+                 phase_file=measured_file(game, args, 'boot_phase.txt'),
                  phase_now=next((int(e.split('=', 1)[1]) for e in (args.port_env or [])
                                  if e.startswith('PS2X_BOOT_VBLANK_PHASE=')), None))
     with open(os.path.join(tdir, 'timing.txt'), 'w', encoding='utf-8') as fh:
@@ -7288,8 +7298,9 @@ def main():
         sf_ = os.environ['BENCH_STATE_FILE']
         if getattr(args, 'autostate', False) and not (os.path.isfile(sf_) and os.path.getsize(sf_) > 0):
             args.follow_run_on = True
-    global TRIAL
+    global TRIAL, RECORDING
     TRIAL = bool(getattr(args, 'trial', False))
+    RECORDING = getattr(args, 'name', None)
     # (31/12) the rules in front of every result: printed first in each test's output
     rules_ = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'RULES.txt')
     if os.path.isfile(rules_):
