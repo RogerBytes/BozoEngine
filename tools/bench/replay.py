@@ -5703,6 +5703,14 @@ def compare_random_states(game, out, dumps, found):
         ee_p = os.path.join(dumps, f'ee_v{n}.bin')
         if not os.path.isfile(ee_p):
             continue
+        if first is not None:
+            # (A981: 600 s silent reading every state) past the first state apart nothing more is read; the dump goes
+            try:
+                os.remove(ee_p)
+            except OSError:
+                pass
+            continue
+        print(f'  random state: PCSX2 vsync {n}', flush=True)
         q = open(ee_p, 'rb').read()
         with zipfile.ZipFile(os.path.join(out, 'states', f'vsync_{n}.p2s')) as z:
             a = z.read('eeMemory.bin')
