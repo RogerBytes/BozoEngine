@@ -12,6 +12,7 @@
 
 namespace bozo::ee
 {
+#if BOZO_BENCH
     class HsyncTimeline
     {
       public:
@@ -31,4 +32,16 @@ namespace bozo::ee
         uint64_t start_ = 0, delta_ = 0, count_ = 0;
         uint64_t render_ = 0, blankLen_ = 0, error_ = 0;
     };
+#else
+    // (31/12, the bench's seam) a player's build: no line count kept (hsync.cpp is the bench's only)
+    class HsyncTimeline
+    {
+      public:
+        void setMode(uint64_t, double, uint32_t, bool) {}
+        void vsyncStart(uint64_t) {}
+        uint64_t hblanks(uint64_t) { return 0; }
+        uint64_t nextHblank(uint64_t at) { return at; }
+        bool started() const { return false; }
+    };
+#endif
 }

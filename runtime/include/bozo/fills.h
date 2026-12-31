@@ -10,6 +10,7 @@
 
 namespace bozo::fills
 {
+#if BOZO_BENCH
     // Whether a device in this run writes the EE's RAM later than the call that asked for it (the bench's IOP).
     // False: whatever a call reads is in memory when it returns (BozoEngine's own libraries).
     bool deviceWrites();
@@ -19,4 +20,11 @@ namespace bozo::fills
     void watch(uint32_t address, uint32_t bytes, std::function<void()> done);
     // A device's write of the EE's RAM (the bench's IOP: each SIF0 transfer).
     void wrote(uint32_t address, uint32_t bytes);
+#else
+    // (31/12, the bench's seam) a player's build: no device writes later than its call (fills.cpp is the bench's only)
+    inline bool deviceWrites() { return false; }
+    inline void setDeviceWrites(bool) {}
+    inline void watch(uint32_t, uint32_t, std::function<void()>) {}
+    inline void wrote(uint32_t, uint32_t) {}
+#endif
 }
