@@ -6936,9 +6936,9 @@ def auto_time_words(args, game, folder, port_log, window=8):
     # the file's kinds each finder answers
     family = {'timer': 'time', 'vblank': 'time', 'clock': 'time', 'padhold': 'time', 'padlogic': 'time',
               'phase': 'phase', 'check': 'object', 'observe': 'object', 'phasestate': 'object', 'resync': 'object',
-              'loaded': 'object', 'decided': 'decided'}
+              'loaded': 'loaded', 'decided': 'decided'}
     fam_found = {'vblank': 'time', 'timer': 'time', 'clock': 'time', 'phase': 'phase', 'check': 'object',
-                 'decided': 'decided'}
+                 'decided': 'decided', 'loaded': 'loaded'}
     lines = []
     for l in open(state_path, encoding='utf-8') if os.path.isfile(state_path) else []:
         p_ = l.split()
@@ -6955,7 +6955,7 @@ def auto_time_words(args, game, folder, port_log, window=8):
         lines.append((p_[0], int(p_[1], 16), size))
     out_ = [f'AUTO STATE memory words: windows at frames ' + ', '.join(f'{g[0]}-{g[-1]}' for g in groups)
             + f': {len(found)} found']
-    for fam in ('time', 'phase', 'object', 'decided'):
+    for fam in ('time', 'phase', 'object', 'loaded', 'decided'):
         mine = [x for x in found if fam_found[x[0]] == fam]
         theirs = [x for x in lines if family[x[0]] == fam]
         hit = [x for x in theirs if any(a < x[1] + x[2] and x[1] < a + n for _, a, n, _ in mine)]

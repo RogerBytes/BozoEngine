@@ -513,6 +513,7 @@ def find_words_by_window(ram_dir, groups, vblanks, limit=64):
       none of the counters above (the objects the game moves: fighters, camera)."""
     import numpy as np
     out, held = [], []
+    loaded_masks, zero_masks = [], []
     for gi, frames in enumerate(groups):
         mats = []
         for f in frames:
@@ -551,6 +552,8 @@ def find_words_by_window(ram_dir, groups, vblanks, limit=64):
         for i in np.nonzero(hclock)[0][:limit]:
             out.append(('clock', int(i) * 2, 2, gi))
         const = (d == 0).all(axis=0) & (m[0] >= 1) & (m[0] <= 0xff)
+        loaded_masks.append(((d == 0).all(axis=0), m[0]))
+        zero_masks.append((m == 0).all(axis=0))
         held.append({int(i) * 4: int(m[0][i]) for i in np.nonzero(const)[0]})
         ch = moved.copy()
         for a in counters:
@@ -565,6 +568,15 @@ def find_words_by_window(ram_dir, groups, vblanks, limit=64):
         for lo, hi in blocks:
             if hi - lo > 0x80:
                 out.append(('check', lo, hi - lo, gi))
+    # (31/12) the loaded flags: held at 0 in every window but the last, held at a small non-zero value through the last
+    # (a fight's characters loaded: state.txt's loaded lines)
+    if loaded_masks:
+        last_held, last_vals = loaded_masks[-1]
+        ok = last_held & (last_vals >= 1) & (last_vals <= 0xff)
+        for hz, _ in [(z, None) for z in zero_masks[:-1]]:
+            ok &= hz
+        for i in np.nonzero(ok)[0][:limit]:
+            out.append(('loaded', int(i) * 4, 4, len(groups) - 1))
     # the phase words: held through each window, another value in each later window
     if len(held) >= 2:
         common = set(held[0])
