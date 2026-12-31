@@ -68,7 +68,7 @@ namespace bozo::bench
     void countKernelCall(uint32_t number) { ++g_kernelCalls[number & 0xFFu]; }
     void countInterrupt(bool dmac, uint32_t cause) { ++(dmac ? g_dmac : g_intc)[cause & 31u]; }
 
-    void fieldStart(uint64_t vblank)
+    void fieldStart(uint64_t vblank, uint32_t dmacEnabled)
     {
         if (countsOn())
         {
@@ -86,6 +86,9 @@ namespace bozo::bench
             for (size_t k = 0; k < 32; ++k)
                 if (g_dmac[k])
                     n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %zu:%u", k, g_dmac[k]);
+            // (31/12, Harry: the VIF and GIF set aside only while the game does not use them) the DMAC causes the game
+            // has enabled (its handlers run on them)
+            n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " enabled 0x%x", dmacEnabled);
             std::fprintf(stderr, "%s\n", line);
         }
         g_kernelCalls.fill(0);
