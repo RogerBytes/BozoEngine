@@ -4656,7 +4656,7 @@ def bench_iop_env(game, items):
     return ['PS2X_BENCH_IOP_CARD=Z:' + os.path.abspath(path).replace('/', '\\')]
 
 def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=(), load_state=None,
-                    card=None, save_state_at=None):
+                    card=None, save_state_at=None, extra_env=()):
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name,
                '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path']]
     if not GAME_RAND:  # (25/12) the game's own rand (PS2X_NO_NATIVE with libc): its state is in its memory, as PCSX2's
@@ -4693,6 +4693,8 @@ def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=
     if getattr(args, 'field_per_frame', False):
         command.append('--field-per-frame')
     for item in list(getattr(args, 'port_env', None) or []) + bench_iop_env(game, getattr(args, 'port_env', None) or []):
+        command += ['--env', item]
+    for item in extra_env:  # (31/12) a pass's own settings (autostate's other seed)
         command += ['--env', item]
     if getattr(args, '_vblank_limit', None):  # (31/12) a pass of a follow stops at the follow's last vblank too
         command += ['--env', f'PS2X_QUIT_AFTER_VBLANKS={args._vblank_limit}']
@@ -6908,6 +6910,23 @@ def auto_time_words(args, game, folder, port_log, window=8):
     pass_log = os.path.join(run, 'port.log')
     vbl2 = autostate.frame_vblanks(pass_log) if os.path.isfile(pass_log) else vbl
     found = autostate.find_words_by_window(os.path.join(run, 'ram'), groups, vbl2)
+    # (31/12, rule 26: the opponent's numbers found by hand by changing rand, 13/12) decided: a second pass with
+    # another seed given to the game's seeding function; the words held through the last window in both passes, each
+    # pass its own value: what the game drew and keeps (state.txt's decided lines)
+    seeds_ = load_seeds(state_path_ := os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    decided_ = []
+    if seeds_:
+        fn_ = seeds_[0][2]
+        other = f'PS2X_ARG_SET={fn_:x}:{0x5a5:x}'
+        run2, _ = port_replay_run(args, game, os.path.join(folder, 'pad_script.txt'), max(groups[-1]) + 2, [],
+                                  f'follow-{args.name}-autostate-seed2', ram=groups[-1], extra_env=[other])
+        decided_ = autostate.find_decided(os.path.join(run, 'ram'), os.path.join(run2, 'ram'), groups[-1])
+        for f in groups[-1]:
+            try:
+                os.remove(os.path.join(run2, 'ram', f'ram_{f}.bin'))
+            except OSError:
+                pass
+        found += [('decided', a, n, len(groups) - 1) for a, n in decided_]
     for f in frames:
         try:
             os.remove(os.path.join(run, 'ram', f'ram_{f}.bin'))
@@ -6917,8 +6936,9 @@ def auto_time_words(args, game, folder, port_log, window=8):
     # the file's kinds each finder answers
     family = {'timer': 'time', 'vblank': 'time', 'clock': 'time', 'padhold': 'time', 'padlogic': 'time',
               'phase': 'phase', 'check': 'object', 'observe': 'object', 'phasestate': 'object', 'resync': 'object',
-              'loaded': 'object'}
-    fam_found = {'vblank': 'time', 'timer': 'time', 'clock': 'time', 'phase': 'phase', 'check': 'object'}
+              'loaded': 'object', 'decided': 'decided'}
+    fam_found = {'vblank': 'time', 'timer': 'time', 'clock': 'time', 'phase': 'phase', 'check': 'object',
+                 'decided': 'decided'}
     lines = []
     for l in open(state_path, encoding='utf-8') if os.path.isfile(state_path) else []:
         p_ = l.split()
@@ -6935,7 +6955,7 @@ def auto_time_words(args, game, folder, port_log, window=8):
         lines.append((p_[0], int(p_[1], 16), size))
     out_ = [f'AUTO STATE memory words: windows at frames ' + ', '.join(f'{g[0]}-{g[-1]}' for g in groups)
             + f': {len(found)} found']
-    for fam in ('time', 'phase', 'object'):
+    for fam in ('time', 'phase', 'object', 'decided'):
         mine = [x for x in found if fam_found[x[0]] == fam]
         theirs = [x for x in lines if family[x[0]] == fam]
         hit = [x for x in theirs if any(a < x[1] + x[2] and x[1] < a + n for _, a, n, _ in mine)]

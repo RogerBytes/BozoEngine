@@ -574,6 +574,33 @@ def find_words_by_window(ram_dir, groups, vblanks, limit=64):
     return out
 
 
+def find_decided(ram_a, ram_b, frames, limit=32):
+    """(31/12, rule 26) what the game drew and keeps, from two passes given different seeds: the words held through
+    `frames` in both passes (the same value at each frame of a pass) whose value differs between the passes, small
+    (under 0x10000: a number, an index, a choice); those less than 16 bytes apart joined. [(address, size)]."""
+    import numpy as np
+    def held(d):
+        mats = [np.fromfile(os.path.join(d, f'ram_{f}.bin'), dtype='<u4') for f in frames
+                if os.path.isfile(os.path.join(d, f'ram_{f}.bin'))]
+        if len(mats) < 2:
+            return None, None
+        m = np.stack(mats)
+        return m[0], (m == m[0]).all(axis=0)
+    a, ha = held(ram_a)
+    b, hb = held(ram_b)
+    if a is None or b is None:
+        return []
+    mask = ha & hb & (a != b) & (a < 0x10000) & (b < 0x10000)
+    spans = []
+    for i in np.nonzero(mask)[0]:
+        x = int(i) * 4
+        if spans and x - spans[-1][1] < 16:
+            spans[-1][1] = x + 4
+        else:
+            spans.append([x, x + 4])
+    return [(lo, hi - lo) for lo, hi in spans[:limit]]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('run', help='a follow\'s folder (its port.log) or a port.log')
