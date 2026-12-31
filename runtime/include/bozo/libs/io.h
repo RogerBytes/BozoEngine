@@ -100,7 +100,12 @@ namespace bozo::libs
     // the IPU and its channels 3/4), given the engine's host link on its first use; nullptr in a player's game
 #if BOZO_BENCH
     bench::Device *benchDevice(Libraries &l, uint32_t address);
+    // a timer's count on the line clock (PS2X_HSYNC_PCSX2), its reads logged (PS2X_CLOCK_READ_LOG)
+    uint32_t benchTimerCount(Libraries &l, int n, const IoState::Timer &t, uint64_t cycle, uint32_t count);
+    void benchTimerRead(int n, const IoState::Timer &t, uint64_t cycle, uint32_t count);
 #else
     inline bench::Device *benchDevice(Libraries &, uint32_t) { return nullptr; }
+    inline uint32_t benchTimerCount(Libraries &, int, const IoState::Timer &, uint64_t, uint32_t count) { return count; }
+    inline void benchTimerRead(int, const IoState::Timer &, uint64_t, uint32_t) {}
 #endif
 }

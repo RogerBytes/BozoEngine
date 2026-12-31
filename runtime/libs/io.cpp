@@ -148,34 +148,12 @@ namespace bozo::libs
                 const uint64_t period = timerPeriod(l, t.mode);
                 const uint32_t start = t.start;
                 uint32_t count = static_cast<uint32_t>((start + (cycle - t.base) / period) & 0xFFFFu);
-                // (30/12, bench: PS2X_HSYNC_PCSX2=1) on the horizontal blank's clock, the blanks the reference's line
-                // count gives between the count's base and now (the console's lines since power-on); T3 never written by
-                // the game counts from where the BIOS started it (PS2X_BOOT_T3_LINES, measured by the bench)
-                if ((t.mode & 3u) == 3u && l.dispatcher() && l.dispatcher()->kernel().hsyncTimeline())
-                {
-                    ee::Kernel &k = l.dispatcher()->kernel();
-                    const uint64_t boot = k.bootClock();
-                    const uint64_t now = cycle >= boot ? cycle - boot : 0, base = t.base >= boot ? t.base - boot : 0;
-                    const uint64_t from = (n == 3 && t.base == 0 && t.start == 0) ? k.bootT3Lines() : k.hblanksAt(base);
-                    count = static_cast<uint32_t>((start + k.hblanksAt(now) - from) & 0xFFFFu);
-                }
+                count = benchTimerCount(l, n, t, cycle, count); // the bench's line clock (io_bench.cpp)
                 if (count == t.lastRead)
                     timerPending = static_cast<uint32_t>(period);
                 t.lastRead = count;
                 v = count;
-                // (30/12, bench: PS2X_CLOCK_READ_LOG=<n>) a timer's count read, as the EE's clocks are (dispatcher.cpp)
-                static long budget[4] = {-1, -1, -1, -1}; // each timer's own n reads (T0's polls do not use up T3's)
-                if (budget[n] < 0)
-                {
-                    const char *e = bench::env("PS2X_CLOCK_READ_LOG");
-                    budget[n] = e && *e ? std::atol(e) : 0L;
-                }
-                if (budget[n] > 0)
-                {
-                    --budget[n];
-                    std::fprintf(stderr, "[bench] clock read T%d value 0x%x cycle %llu mode 0x%x base %llu start 0x%x\n", n, count,
-                                 static_cast<unsigned long long>(cycle), t.mode, static_cast<unsigned long long>(t.base), t.start);
-                }
+                benchTimerRead(n, t, cycle, count); // PS2X_CLOCK_READ_LOG (io_bench.cpp)
             }
             else
                 v = reg == 1 ? t.mode : t.comp;
