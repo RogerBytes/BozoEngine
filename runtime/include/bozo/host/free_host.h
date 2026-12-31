@@ -111,6 +111,14 @@ namespace bozo::host
         virtual void loaded() = 0;
     };
 
+    // (31/12, the bench's seam) the libraries PS2X_NO_NATIVE leaves to the game's own code, as a mask; none in a
+    // player's build
+#if BOZO_BENCH
+    uint32_t benchNoNativeLibraries();
+#else
+    inline uint32_t benchNoNativeLibraries() { return 0; }
+#endif
+
     class FreeHost final : public ee::Host, public ee::KernelObserver, public port::Host
     {
     public:
@@ -278,7 +286,21 @@ namespace bozo::host
         bool writing_ = false;
         std::string endReason_;
         libs::ScriptInput padScript_;
-        void padClockSample(); // (29/12) PS2X_PAD_CLOCK: the game word the pad script follows, read at a frame's end
+        // (31/12, the bench's seam) the bench's part of the host (free_host_bench.cpp, built with BOZO_BENCH only; empty
+        // in a player's build): its settings at the start, its IOP, its pad clock, its saves and watches at a frame's end
+#if BOZO_BENCH
+        void benchSetUp();
+        void benchAttachIop(ee::Dispatcher &d);
+        void padClockSample(); // PS2X_PAD_CLOCK: the game word the pad script follows, read at a frame's end
+        void benchFrameSave();
+        void benchEndOfFrame();
+#else
+        void benchSetUp() {}
+        void benchAttachIop(ee::Dispatcher &) {}
+        void padClockSample() {}
+        void benchFrameSave() {}
+        void benchEndOfFrame() {}
+#endif
         state::Sections sections_;
         std::mutex stateMutex_;
         std::string saveTo_, loadFrom_;

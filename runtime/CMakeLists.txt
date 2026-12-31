@@ -173,6 +173,7 @@ add_library(bozo_host STATIC
   host/free_host.cpp)
 target_link_libraries(bozo_host PUBLIC bozo_port bozo_render bozo_libs bozo_runtime_core bozo_recomp_lib)
 if(BOZO_BENCH)
+  target_sources(bozo_host PRIVATE host/free_host_bench.cpp) # the bench's part of the host (the seam)
   target_link_libraries(bozo_host PUBLIC bozo_bench_iop)
 endif()
 target_compile_options(bozo_host PRIVATE -Wall -Wextra)
