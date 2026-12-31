@@ -94,12 +94,12 @@ namespace bozo::bench
     // each kernel call and each INTC / DMAC cause raised, counted here and printed at each vertical blank's start
     void countKernelCall(uint32_t number);
     void countInterrupt(bool dmac, uint32_t cause);
-    void fieldStart(uint64_t vblank);
+    void fieldStart(uint64_t vblank, uint32_t dmacEnabled); // dmacEnabled: the DMAC causes the game enabled
 #else
     inline std::optional<IopAttached> attachIop(ee::Dispatcher &, IopHost) { return std::nullopt; }
     inline void countKernelCall(uint32_t) {}
     inline void countInterrupt(bool, uint32_t) {}
-    inline void fieldStart(uint64_t) {}
+    inline void fieldStart(uint64_t, uint32_t) {}
     inline bool wanted() { return false; }
     inline void attach(HostLink) {}
     inline bool attached() { return false; }

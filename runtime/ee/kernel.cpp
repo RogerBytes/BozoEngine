@@ -960,7 +960,16 @@ namespace bozo::ee
     {
         benchVblanksBegun.store(vblankCount_ + 1, std::memory_order_relaxed);
         benchLogVsync(); // (kernel_bench.cpp)
-        bench::fieldStart(vblankCount_ + 1); // (31/12) the bench's activity lines (bozo/bench_seam.h)
+#if BOZO_BENCH
+        bench::fieldStart(vblankCount_ + 1, [this] { // the DMAC causes the game handles: enabled, with a handler on
+            uint32_t m = 0;
+            for (uint32_t c = 0; c < 16; ++c)
+                for (const InterruptHandler &h : dmac_[c])
+                    if (h.enabled && (dmacMask_ >> c & 1u))
+                        m |= 1u << c;
+            return m;
+        }()); // (31/12) the bench's activity lines (bozo/bench_seam.h)
+#endif
         if (hsyncOn_) // the field's fractions of a line added at its vertical blank's start
             hsync_.vsyncStart(nextStart_ + bootClock_);
         ++vblankCount_;
