@@ -61,10 +61,21 @@ namespace bozo::bench_iop
         }
 
         bool busy(int channel) const { return (ch_[static_cast<size_t>(channel)].chcr & kStart) != 0; }
+        // (31/12, bench: PS2X_SIF_DMA_TIMED, in PS2X_PCSX2_LIKE) the SIF channels' ends some IOP cycles after their
+        // data moved, as on the console (the bus moves a word a cycle one way, four the other), not at once: the
+        // channel busy and its interrupt raised then. The cycle given by `clock`, the ends by advance().
+        bool timed = false;
+        const uint64_t *clock = nullptr;
+        std::function<void()> scheduled; // a later end set: the devices' next event computed again
+        void advance(uint64_t cycle);
+        uint64_t nextEvent() const;
         size_t sif1Queued() const { return sif1Fifo_.size(); }
         FILE *log = stderr;
 
         static constexpr uint32_t kStart = 0x01000000u; // CHCR's start/busy bit
+        std::array<uint64_t, 14> due_{};  // (31/12) a channel's timed end (0: none)
+        uint64_t sifWords_[2] = {};       // (31/12) the words SIF0 and SIF1 moved since their start
+        void finishLater(int n, uint64_t cycles);
 
         struct Channel
         {

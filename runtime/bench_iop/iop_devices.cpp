@@ -4,6 +4,7 @@
 // registers (0x1d000000-0x1d000070), from the public PS2 and PS1 hardware notes. Everything else in the register
 // space is kept as storage and logged once.
 #include "iop_devices.h"
+#include <cstdlib>
 
 #include <algorithm>
 #include <x86intrin.h>
@@ -14,6 +15,9 @@ namespace bozo::bench_iop
         : dma(bus, [this] { raise(kDma); }), cdvd(bus, dma, [this] { raise(kCdvd); }),
           spu2(bus, dma, [this] { raise(kSpu); }), sio2(bus, dma, [this] { raise(kSio2); }), bus_(bus)
     {
+        dma.clock = &now_;
+        dma.scheduled = [this] { nextDue = 0; };
+        dma.timed = [] { const char *e = std::getenv("PS2X_SIF_DMA_TIMED"); return e && *e == '1'; }();
         dma.deviceStarted = [this](int channel) {
             if (channel == 3)
                 cdvd.dmaStarted();
@@ -77,6 +81,7 @@ namespace bozo::bench_iop
             spu2.advance(cycle);
             sio2.advance(cycle);
         }
+        dma.advance(cycle);
         const uint64_t countersFrom = profile ? __rdtsc() : 0;
         for (size_t n = 0; n < counters_.size(); ++n)
         {
@@ -132,7 +137,7 @@ namespace bozo::bench_iop
 
     uint64_t Devices::nextEvent() const
     {
-        uint64_t next = std::min({cdvd.nextEvent(), spu2.nextEvent(), sio2.nextEvent()});
+        uint64_t next = std::min({cdvd.nextEvent(), spu2.nextEvent(), sio2.nextEvent(), dma.nextEvent()});
         // a counter's interrupt: the cycle its count reaches its target or wraps, when that interrupt is on and armed
         for (size_t n = 0; n < counters_.size(); ++n)
         {

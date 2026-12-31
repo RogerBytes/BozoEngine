@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The bench's IOP DMA controller: see iop_dma.h.
 #include "iop_dma.h"
+#include <algorithm>
 
 namespace bozo::bench_iop
 {
@@ -169,8 +170,8 @@ namespace bozo::bench_iop
     {
         // not re-entered: the EE's side, called back from inside a transfer, may arm its channel again (the loop
         // below then goes on by itself)
-        if (sif0Running_)
-            return;
+        if (sif0Running_ || due_[9])
+            return; // (31/12) a timed end still to come: the chain already sent
         struct Running
         {
             bool &flag;
@@ -191,6 +192,7 @@ namespace bozo::bench_iop
             for (uint32_t i = 0; i < count; ++i)
                 out[i] = bus_.read32((c.madr + 4u * i) & 0x00FFFFFFu);
             c.madr = (c.madr + 4u * count) & 0x00FFFFFFu;
+            sifWords_[0] += count;
             if (eeReceive)
                 eeReceive(eeLo, eeHi, std::move(out));
             else if (log && noted_.insert(200).second)
@@ -198,7 +200,41 @@ namespace bozo::bench_iop
             if (data & 0xC0000000u) // the last transfer (bit 31) or its interrupt (bit 30) ends the chain
                 break;
         }
-        finish(9);
+        // (31/12) a word a cycle; a long chain (over 1000 words) two a cycle
+        const uint64_t words = sifWords_[0];
+        sifWords_[0] = 0;
+        finishLater(9, words > 1000 ? words / 2 : words);
+    }
+
+    void Dma::finishLater(int n, uint64_t cycles)
+    {
+        if (!timed || !clock)
+        {
+            finish(n);
+            return;
+        }
+        due_[static_cast<size_t>(n)] = *clock + std::max<uint64_t>(cycles, 1);
+        if (scheduled)
+            scheduled();
+    }
+
+    void Dma::advance(uint64_t cycle)
+    {
+        for (size_t n = 0; n < due_.size(); ++n)
+            if (due_[n] && cycle >= due_[n])
+            {
+                due_[n] = 0;
+                finish(static_cast<int>(n));
+            }
+    }
+
+    uint64_t Dma::nextEvent() const
+    {
+        uint64_t next = ~0ull;
+        for (uint64_t d : due_)
+            if (d && d < next)
+                next = d;
+        return next;
     }
 
     void Dma::eeSend(const uint32_t *words, size_t count)
@@ -210,8 +246,8 @@ namespace bozo::bench_iop
 
     void Dma::sif1()
     {
-        if (sif1Running_)
-            return;
+        if (sif1Running_ || due_[10])
+            return; // (31/12) a timed end still to come: the next data waits in the FIFO
         struct Running
         {
             bool &flag;
@@ -237,6 +273,7 @@ namespace bozo::bench_iop
             while (sif1Left_ && !sif1Fifo_.empty())
             {
                 ++sif1Words;
+                ++sifWords_[1];
                 bus_.write32(c.madr, sif1Fifo_.front());
                 sif1Fifo_.pop_front();
                 c.madr = (c.madr + 4u) & 0x00FFFFFFu;
@@ -246,7 +283,14 @@ namespace bozo::bench_iop
                 return; // the rest of the data is still to come
             sif1InTransfer_ = false;
             if (sif1Last_)
-                finish(10);
+            {
+                // (31/12) four words a cycle
+                const uint64_t words = sifWords_[1];
+                sifWords_[1] = 0;
+                finishLater(10, words / 4);
+                if (timed && clock)
+                    return; // busy until its end: nothing more taken from the FIFO before
+            }
         }
     }
 }
