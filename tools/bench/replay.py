@@ -204,8 +204,9 @@ def prune_runs(runs):
     before = shutil.disk_usage(runs).free
     gone = 0
     gone_new = []
-    folders = [os.path.join(runs, f) for f in os.listdir(runs) if f not in ('checkpoints', 'port_states', 'reference',
-                                                                            'follow')]
+    # (31/12, B020: the bench's own folders (measured/, newgame5/...) deleted as old runs, the boot's measures with them,
+    # partie20 apart at vsync 19334) only the runs' folders, named by their time (20261231-221958-...), are pruned here
+    folders = [os.path.join(runs, f) for f in os.listdir(runs) if re.match(r'\d{8}-\d{6}-', f)]
     # (29/12, the new circuit's folders) PCSX2's references: only the one of the bench's PCSX2 now, per recording (a
     # reference of an older PCSX2 is never read again); the follows' tracing memories (about 2 GB) past RAM_MINUTES
     ref_root = os.path.join(runs, 'reference')
