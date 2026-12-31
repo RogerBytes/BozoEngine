@@ -521,16 +521,33 @@ def main():
                        f"&& v=$(grep -o '[0-9][0-9]*[.][0-9][0-9]*[.][0-9][0-9]*' cmake/bozo_engine.json | head -1) && mkdir -p build "
                        f"&& curl -sSfL -o build/BozoEngine-$v.tar.gz "
                        f"https://github.com/TheBozos/BozoEngine/releases/download/v$v/BozoEngine-$v.tar.gz "
+                       # (31/12, the PyPy pull request) a branch whose kit carries PyPy: added to the VM's kit once
+                       f"&& (! grep -q 'def step_pypy' scripts/make_build_kit.py || test -f /c/sc3/kit2/pypy/pypy3.exe "
+                       f"|| python scripts/make_build_kit.py --out C:/sc3/kit2 --only pypy) "
                        f"&& python scripts/sc3_build.py --kit C:/sc3/kit2 "
                        f"--disc '{build.get('pr_disc', '')}' --out C:/sc3/build-pr-check"
-                       + (" --engine C:/sc3/pr-engine" if args.engine_branch else ''))
+                       + (" --engine C:/sc3/pr-engine" if args.engine_branch else '')
+                       # the packs' times (Ninja's log) and digests, for a pull request on the build
+                       + " && echo PACKS: && (find . -name .ninja_log | xargs grep -h -E 'packs/sc3_[a-z0-9_]+[.]pack$' "
+                       "| awk '{print ($2-$1)/1000, $4}' | sort -u) && sha256sum /c/sc3/build-pr-check/SC3/packs/*")
             args.no_install = not args.try_it
         if '"' in command:
             raise SystemExit('[build] command: no double quotes (it goes through the VM\'s command prompt)')
         print(f'building in the VM (about 20 minutes for a full build); the log: {log}', flush=True)
         started = time.monotonic()
-        code, _ = ssh(host, f'set MSYSTEM={system}&& set CHERE_INVOKING=1&& "{msys2}\\usr\\bin\\bash.exe" -lc "{command}"',
-                      log=log)
+        # (31/12, B016: a build silent 25 minutes stopped by the queue as stalled) a line every 4 minutes meanwhile
+        import threading
+        done_ = threading.Event()
+
+        def keepalive_():
+            while not done_.wait(240):
+                print(f'  still building ({(time.monotonic() - started) / 60:.0f} min)', flush=True)
+        threading.Thread(target=keepalive_, daemon=True).start()
+        try:
+            code, _ = ssh(host, f'set MSYSTEM={system}&& set CHERE_INVOKING=1&& "{msys2}\\usr\\bin\\bash.exe" -lc "{command}"',
+                          log=log)
+        finally:
+            done_.set()
         minutes = (time.monotonic() - started) / 60
         if code != 0:
             raise SystemExit(f'the build failed after {minutes:.0f} min (code {code}): see {log}')
