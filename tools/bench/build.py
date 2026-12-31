@@ -89,6 +89,90 @@ def host_check():
                           timeout=300)
     print((done.stdout + done.stderr).strip(), flush=True)
 
+
+def docker_build(game, build, install_only=False, no_install=False):
+    """(31/12, the build without the VM, decided 29/12) the port built on the host in the cross compiler's container
+    (CROSS_IMAGE, pinned at its first pull: runs/<game>/cross_image.txt), every processor used, from the trees of
+    [build] sources (their branches, brought up to date here with git), then installed as the VM's build was: the files
+    of the output that differ copied into the game folder, nothing deleted. Everything in <bench>/cross; nothing
+    installed on the system."""
+    bench = os.path.dirname(os.path.abspath(__file__))
+    cross = os.path.join(bench, 'cross')
+    for d in ('src', 'build', 'out', 'home'):
+        os.makedirs(os.path.join(cross, d), exist_ok=True)
+    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+    run = os.path.join(game['runs'], f'{stamp}-build')
+    os.makedirs(run)
+    log = os.path.join(run, 'build.log')
+    if not install_only:
+        # the trees: "URL BRANCH KEY" lines, game first then engine (KEY commit / engine_commit)
+        trees = {}
+        for line in build.get('sources', []):
+            url, branch, key = line.split()
+            trees['engine' if key == 'engine_commit' else 'game'] = (url, branch)
+        for name, (url, branch) in trees.items():
+            where = os.path.join(cross, 'src', name)
+            if not os.path.isdir(os.path.join(where, '.git')):
+                subprocess.run(['git', 'init', '-q', where], check=True)
+            subprocess.run(['git', '-C', where, 'fetch', '-q', url, branch], check=True)
+            subprocess.run(['git', '-C', where, 'checkout', '-qf', 'FETCH_HEAD'], check=True)
+            subprocess.run(['git', '-C', where, 'clean', '-fdq'], check=True)
+        # the image, pinned by its digest at the first pull (the same compiler for every build after)
+        pin = os.path.join(game['runs'], 'cross_image.txt')
+        image = open(pin).read().strip() if os.path.isfile(pin) else ''
+        if not image:
+            subprocess.run(['docker', 'pull', '-q', CROSS_IMAGE], check=True, capture_output=True)
+            done = subprocess.run(['docker', 'image', 'inspect', '--format', '{{index .RepoDigests 0}}', CROSS_IMAGE],
+                                  capture_output=True, text=True, check=True)
+            image = done.stdout.strip()
+            with open(pin, 'w') as fh:
+                fh.write(image + '\n')
+        iso = os.path.expanduser(game.get('pcsx2', {}).get('iso', ''))
+        if not os.path.isfile(iso):
+            raise SystemExit(f'the disc image is not there: {iso}')
+        command = ['docker', 'run', '--rm', '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'HOME=/cross/home',
+                   '-v', f'{cross}:/cross', '-v', f'{os.path.dirname(iso)}:/disc:ro', '-v', f'{bench}:/bench:ro',
+                   image, 'bash', '/bench/cross_build.sh', os.path.basename(iso)]
+        print(f'building on the host ({os.cpu_count()} processors, {image}); the log: {log}', flush=True)
+        started = time.monotonic()
+        with open(log, 'w', encoding='utf-8', errors='replace') as out:
+            out.write(' '.join(command) + '\n')
+            out.flush()
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+            for line in process.stdout:
+                out.write(line)
+                out.flush()
+                print(line, end='', flush=True)
+            code = process.wait()
+        minutes = (time.monotonic() - started) / 60
+        if code != 0:
+            raise SystemExit(f'the build failed after {minutes:.1f} min (code {code}): see {log}')
+        print(f'built in {minutes:.1f} min', flush=True)
+        if no_install:
+            return
+    port = game['port']
+    _, _, _, config = port_run.find_game(port.get('lutris_game') or None, port['program'])
+    target = port_run.game_folder(port, config)
+    output = os.path.join(cross, 'out', 'SC3')
+    skip = set(build.get('skip', []))
+    changed = 0
+    for base, _, files in os.walk(output):
+        for name in files:
+            src = os.path.join(base, name)
+            rel = os.path.relpath(src, output)
+            if rel in skip or name in skip:
+                continue
+            dest = os.path.join(target, rel)
+            if os.path.isfile(dest) and os.path.getsize(dest) == os.path.getsize(src) and \
+                    abs(os.path.getmtime(dest) - os.path.getmtime(src)) < 2.5:
+                continue
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copy2(src, dest + '.part')
+            os.replace(dest + '.part', dest)
+            changed += 1
+            print(f'  installed {rel}', flush=True)
+    print(f'installed into {target}: {changed} file(s) changed', flush=True)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--no-install', action='store_true', help='build only')
@@ -104,6 +188,7 @@ def main():
     parser.add_argument('--quiet', action='store_true', help='a build line now and then, not all of them')
     parser.add_argument('--get', metavar='PATH', help="a file of the VM (path in MSYS2's form, /c/...) copied to "
                                                     'runs/<game>/<date>-get/, nothing built (to read the VM\'s sources)')
+    parser.add_argument('--vm', action='store_true', help='(31/12) the VM\'s build even when [build] docker is set')
     parser.add_argument('--host-check', action='store_true',
                         help='(31/12) what the host offers a build without the VM (its tools, Docker and a cross '
                              'compiler image): nothing built')
@@ -118,6 +203,10 @@ def main():
     build = game.get('build')
     if not build:
         raise SystemExit(f'{game["path"]}: no [build] section')
+    # (31/12) the build on the host, in the cross compiler's container ([build] docker = true): no VM
+    if build.get('docker') and not args.vm and not args.branch and not args.get and not args.check:
+        docker_build(game, build, install_only=args.install, no_install=args.no_install)
+        return
     host, msys2 = build.get('ssh_host', 'winboat'), build.get('msys2', 'C:\\msys64')
 
     code, out = ssh(host, 'ver', timeout=20)

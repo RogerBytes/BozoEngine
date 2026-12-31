@@ -80,6 +80,9 @@ skip = ["disc.iso", "SCES_533.12", "Play SC3.cmd"]
 # and replay.py check the installed game against each branch's last commit before testing, and build it again when behind.
 # (29/12) the VM stopped after each build: its ~8 GB of memory given back to the host between builds
 stop_vm_after = true
+# (31/12) the build on the host, in the cross compiler's Docker container (build.py docker_build, cross_build.sh): no
+# VM; build.py --vm for the VM's
+docker = true
 sources = ["https://github.com/RogerBytes/soulcaliburiii_recomp bench commit",
            "https://github.com/RogerBytes/BozoEngine bench engine_commit"]   # never copied (the disc and ELF are there already)
 

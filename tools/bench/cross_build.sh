@@ -1,0 +1,120 @@
+#!/bin/bash
+# (31/12, the build without the VM, decided 29/12) The bench's port built on the host, in a Docker container of the
+# cross compiler to Windows (LLVM's MinGW: build.py CROSS_IMAGE), every processor used: the same Windows program the
+# VM made (sc3.exe and its packs), from the same trees (the fork's bench branch, the engine's bench branch).
+# Run by build.py --docker, never by hand: /cross is the host's <bench>/cross (sources, builds, FFmpeg, output),
+# /disc the disc image's folder (read only). Arguments: the disc image's file name in /disc.
+#   /cross/src/game, /cross/src/engine   the two trees, brought up to date by build.py on the host
+#   /cross/ffmpeg                        a static FFmpeg for Windows, built once (the build kit's own configuration)
+#   /cross/build/tools                   the recompiler and the externals writer, built for this machine
+#   /cross/build/game                    the game's cross build (CMake, Ninja)
+#   /cross/out/SC3                       the game folder to install (sc3.exe, packs/, built_from.ini, sc3_build.json)
+set -euo pipefail
+ISO="/disc/$1"
+JOBS=$(nproc)
+GAME=/cross/src/game
+ENGINE=/cross/src/engine
+cd /cross
+
+# ---- FFmpeg 9.0.2, static for Windows: the build kit's configuration (scripts/make_build_kit.py FFMPEG_CONFIGURE), the
+# cross compiler's tools in place of MSYS2's
+FF_VERSION=9.0.2
+FF_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
+if [ ! -f /cross/ffmpeg/lib/libavcodec.a ]; then
+    echo "FFmpeg $FF_VERSION for Windows: built once ($JOBS jobs)"
+    mkdir -p /cross/work
+    tarball=/cross/work/ffmpeg-$FF_VERSION.tar.xz
+    if [ ! -f "$tarball" ]; then
+        curl -sSfL -o "$tarball" "https://ffmpeg.org/releases/ffmpeg-$FF_VERSION.tar.xz" ||
+            curl -sSfL -o "$tarball" "https://github.com/TheBozos/TMB_Recomp/releases/download/build-deps/ffmpeg-$FF_VERSION.tar.xz"
+    fi
+    echo "$FF_SHA256  $tarball" | sha256sum -c -
+    rm -rf /cross/work/ffmpeg-$FF_VERSION
+    tar -xf "$tarball" -C /cross/work
+    (cd /cross/work/ffmpeg-$FF_VERSION &&
+        ./configure --prefix=/cross/ffmpeg --arch=x86_64 --target-os=mingw32 --enable-cross-compile \
+            --cc=x86_64-w64-mingw32-clang --cxx=x86_64-w64-mingw32-clang++ --ar=llvm-ar --nm=llvm-nm \
+            --ranlib=llvm-ranlib --strip=llvm-strip --windres=x86_64-w64-mingw32-windres --pkg-config=false \
+            --enable-static --disable-shared --disable-programs --disable-doc --disable-debug \
+            --disable-everything --disable-autodetect --disable-network --disable-avdevice --disable-avfilter \
+            --enable-avcodec --enable-avutil --enable-avformat --enable-swresample --enable-swscale \
+            --enable-decoder=mpeg1video --enable-decoder=mpeg2video --enable-decoder=adpcm_adx \
+            --enable-parser=mpegvideo --enable-parser=adx --enable-parser=ac3 \
+            --enable-demuxer=mpegps --enable-demuxer=mpegvideo --enable-demuxer=adx --enable-demuxer=ac3 \
+            --enable-decoder=h264 --enable-parser=h264 --enable-demuxer=mov \
+            --enable-w32threads --disable-x86asm > /cross/work/ffmpeg-configure.log 2>&1 &&
+        grep -q "^License: LGPL" /cross/work/ffmpeg-configure.log &&
+        make -j"$JOBS" > /cross/work/ffmpeg-make.log 2>&1 && make install > /cross/work/ffmpeg-install.log 2>&1) ||
+        { tail -30 /cross/work/ffmpeg-*.log; exit 1; }
+fi
+
+# ---- the recompiler and the externals writer, for this machine (the cross build's SC3_HOST_TOOLS)
+echo "tools: bozo-recomp, bozo-externals ($JOBS jobs)"
+cmake -S "$ENGINE" -B /cross/build/tools -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOZO_BUILD_TOOLS=OFF -DBUILD_TESTING=OFF \
+    -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ > /cross/build/tools-configure.log 2>&1
+cmake --build /cross/build/tools --target bozo-recomp bozo-externals -j"$JOBS" > /cross/build/tools-build.log 2>&1
+mkdir -p /cross/build/host-tools
+cp -p /cross/build/tools/recompiler/bozo-recomp /cross/build/tools/tools/externals/bozo-externals /cross/build/host-tools/
+
+# ---- the disc's files the build reads: the boot ELF, ROOT.OLK, the three sound modules (as sc3_build.py's extract)
+DISC=/cross/build/disc
+mkdir -p "$DISC/IRX"
+python3 - "$ISO" "$DISC" "$ENGINE" <<'PY'
+import os, sys
+iso, out, engine = sys.argv[1:4]
+sys.path.insert(0, os.path.join(engine, 'tools', 'native_pack'))
+import ps2_disc
+want = {'SCES_533.12', 'ROOT.OLK', 'IRX/CRI_ADXI.IRX', 'IRX/NUSOUND.IRX', 'IRX/SDRDRV.IRX'}
+disc = ps2_disc.Disc(iso)
+try:
+    for e in disc.entries():
+        rel = e.path.replace('\\', '/').split(';')[0]
+        if e.is_dir or rel.upper() not in want:
+            continue
+        dest = os.path.join(out, rel.upper())
+        if os.path.isfile(dest) and os.path.getsize(dest) == e.size:
+            continue
+        with open(dest + '.part', 'wb') as f:
+            for chunk in disc.image.read_extent(e.lba, e.size):
+                f.write(chunk)
+        os.replace(dest + '.part', dest)
+        print(f'  {rel}: {e.size} bytes')
+finally:
+    disc.close()
+missing = [w for w in want if not os.path.isfile(os.path.join(out, w))]
+if missing:
+    raise SystemExit(f'not on the disc: {missing}')
+PY
+
+# ---- the game, cross built (the VM's configuration: sc3_build.py configure, the bench's)
+echo "the game ($JOBS jobs)"
+cmake -S "$GAME" -B /cross/build/game -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 \
+    -DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-clang++ \
+    -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres \
+    -DBOZO_ENGINE_DIR="$ENGINE" -DSC3_HOST_TOOLS=/cross/build/host-tools \
+    -DSC3_WINDOW=ON -DSC3_NATIVE_SOUND=ON -DSC3_INPUT_ASSIST=ON \
+    -DSC3_ELF="$DISC/SCES_533.12" -DSC3_DISC_DIR="$DISC" -DSC3_IRX_DIR="$DISC/IRX" -DSC3_ISO= \
+    -DBOZO_BUILD_TOOLS=OFF -DBUILD_TESTING=OFF -DSC3_GUI_SUBSYSTEM=ON -DBOZO_BENCH=ON \
+    -DPython3_EXECUTABLE="$(command -v python3)" -DBOZO_FFMPEG_ROOT=/cross/ffmpeg > /cross/build/game-configure.log 2>&1 ||
+    { tail -40 /cross/build/game-configure.log; exit 1; }
+cmake --build /cross/build/game --target sc3 sc3_packs -j"$JOBS" > /cross/build/game-build.log 2>&1 ||
+    { grep -m20 -E "error|Error" /cross/build/game-build.log; tail -20 /cross/build/game-build.log; exit 1; }
+
+# ---- the game folder: sc3.exe (debug information left out, as the VM's), the packs, the build's stamps
+OUT=/cross/out/SC3
+mkdir -p "$OUT/packs"
+llvm-strip --strip-debug -o "$OUT/sc3.exe.part" /cross/build/game/sc3.exe
+mv "$OUT/sc3.exe.part" "$OUT/sc3.exe"
+for p in sc3_textures.pack sc3_textures.keys sc3_meshes.pack sc3_meshes.leaves sc3_2d.pack sc3_2d.leaves sc3_2d_textures.pack; do
+    if ! cmp -s "/cross/build/game/packs/$p" "$OUT/packs/$p"; then cp -p "/cross/build/game/packs/$p" "$OUT/packs/$p"; fi
+done
+commit=$(git -C "$GAME" rev-parse HEAD)
+engine_commit=$(git -C "$ENGINE" rev-parse HEAD)
+for f in built_from.ini built_dev.ini; do
+    printf '# The SoulCaliburIII_Recomp code this game folder was built from (the bench'"'"'s Docker build).\nversion = dev\ncommit = %s\nengine_commit = %s\n' \
+        "$commit" "$engine_commit" > "$OUT/$f"
+done
+printf '{\n "built": "%s",\n "engine": "BozoEngine",\n "build_type": "Release",\n "debug_info": "no",\n "toolchain": "docker %s",\n "exe": "sc3.exe",\n "files": [\n  "sc3.exe"\n ]\n}' \
+    "$(date '+%Y-%m-%d %H:%M:%S')" "$(x86_64-w64-mingw32-clang --version | head -1)" > "$OUT/sc3_build.json"
+echo "built: $OUT ($(du -h "$OUT/sc3.exe" | cut -f1))"
