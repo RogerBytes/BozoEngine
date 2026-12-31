@@ -481,6 +481,7 @@ namespace bozo::ee
             return std::pair<uint64_t, uint64_t>{a, b};
         }();
         const uint64_t at = now(ctx);
+        ++kernel_.benchKernelCalls[number < 0 ? static_cast<uint8_t>(-number) : static_cast<uint8_t>(number)];
         if (at >= window.first && at <= window.second)
             std::fprintf(stderr, "[bench] ksys 0x%x ra 0x%x cycle %llu\n",
                          number < 0 ? static_cast<uint8_t>(-number) : static_cast<uint8_t>(number), ctx->r[31].uw[0],

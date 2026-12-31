@@ -5803,7 +5803,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             command += ['--env', 'PS2X_CLOCK_READ_LOG=64']  # (30/12) the clocks the seed reads (compare_seeds)
             # (31/12, rule 5: the kernel calls compared by hand, A950-A951) the port's kernel calls of its first
             # fields (the seed's window, PCSX2's kernel lines of vsyncs 100-199), compared by trace_seed_time
-            command += ['--env', 'PS2X_KERNEL_LOG=0-900000000']
+            command += ['--env', 'PS2X_KERNEL_LOG=counts']  # (A963: each call's line slowed the port to a stop) counts by vsync
         if at_:
             command += ['--env', f'PS2X_CAPTURE_AT_WORD={frame_word:x}:' + ','.join(f'{c:x}' for c in at_),
                         '--env', 'PS2X_CAPTURE_AT_DIR=Z:' + os.path.abspath(shots_dir).replace('/', '\\')]
@@ -6423,6 +6423,7 @@ def trace_seed_time(out, port_log, limit=40):
     # ---- the commands: sending -> answer, IOP cycles
     pc, cur = {}, None
     pc_kernel, pc_seek, pc_sector = [], [], []
+    pc_first10 = None
     rx_seek = re.compile(r'cdseek lsn (\d+) from (\d+) delta (\d+) seeking (\d) spinning (\d) buffered (\d+) readtime (\d+) '
                          r'rot (\d+).*?action (-?\d+) iop (\d+)( served)?')
     with open(ev_path, errors='replace') as fh:
@@ -6431,6 +6432,8 @@ def trace_seed_time(out, port_log, limit=40):
                 m = re.search(r' 00000005 2064b240 ([0-9a-f]{8}) .*cyc \d+ iop (\d+)', l)
                 if m:
                     cur = int(m.group(1), 16)
+                    if cur == 0x10 and pc_first10 is None:
+                        pc_first10 = int(l.split()[1])
                     pc.setdefault(cur, [int(m.group(2)), None])
             elif ' dma sif0 addr 0x0064af40 size 64 ' in l:
                 m = re.search(r' iop (\d+)', l)
@@ -6450,6 +6453,7 @@ def trace_seed_time(out, port_log, limit=40):
                     pc_sector.append(tuple(int(x) for x in m.groups()))
     po, cur = {}, None
     po_kernel, po_seek, po_sector = [], [], []
+    port_vsync_now, po_first10 = 0, None
     with open(port_log, errors='replace') as fh:
         for l in fh:
             if 'sif EE->IOP ' in l:
@@ -6461,10 +6465,18 @@ def trace_seed_time(out, port_log, limit=40):
                 m = re.search(r'iop cycle (\d+)', l)
                 if m and cur is not None and po[cur][1] is None:
                     po[cur][1] = int(m.group(1))
-            elif l.startswith('[bench] ksys '):
-                m = re.match(r'\[bench\] ksys 0x([0-9a-f]+) ra 0x([0-9a-f]+) cycle (\d+)', l)
+            elif l.startswith('[bench] ksys counts vsync '):
+                parts = l.split()
+                v_ = int(parts[4])
+                for kv in parts[5:]:
+                    k_, _, c_ = kv.partition(':')
+                    po_kernel.append((v_, int(k_, 16), int(c_)))
+            elif l.startswith('[bench] vsync '):
+                m = re.match(r'\[bench\] vsync (\d+) cycle', l)
                 if m:
-                    po_kernel.append(int(m.group(1), 16))
+                    port_vsync_now = int(m.group(1))
+            elif 'sif EE->IOP ' in l and ' 2064b240 00000010 ' in l and po_first10 is None:
+                po_first10 = port_vsync_now
             elif 'cdseek ' in l:
                 m = rx_seek.search(l)
                 if m:
@@ -6483,17 +6495,23 @@ def trace_seed_time(out, port_log, limit=40):
             lines.append(f'  RPC 0x{k:x}: PCSX2 {a_}, the port {b_} ({b_ - a_:+d})')
     else:
         lines.append('RPC TIMES: not compared (no IOP cycles on one side: a reference older than 31/12?)')
-    # ---- the kernel calls
-    if pc_kernel and po_kernel:
+    # ---- the kernel calls: by number over the same vsyncs, the two sides set side by side by the first RPC 0x10
+    if pc_kernel and po_kernel and pc_first10 is not None and po_first10 is not None:
         import collections
+        off = pc_first10 - po_first10
+        lo, hi = pc_kernel[0][0], pc_kernel[-1][0]
         cp = collections.Counter(c for _, c in pc_kernel)
-        cq = collections.Counter(po_kernel)
+        cq = collections.Counter()
+        for v_, k_, c_ in po_kernel:
+            if lo <= v_ + off <= hi:
+                cq[k_] += c_
         diff = sorted(((k, cp[k], cq[k]) for k in set(cp) | set(cq) if cp[k] != cq[k]), key=lambda x: -abs(x[1] - x[2]))
-        lines.append(f'KERNEL CALLS: PCSX2 {len(pc_kernel)} (its vsyncs {pc_kernel[0][0]}-{pc_kernel[-1][0]}), the port '
-                     f'{len(po_kernel)} logged; by number apart: '
-                     + (', '.join(f'0x{k:x} {a}/{b}' for k, a, b in diff[:10]) or 'none'))
+        lines.append(f'KERNEL CALLS: PCSX2 vsyncs {lo}-{hi} against the port\'s {lo - off}-{hi - off} (paired by the first '
+                     f'RPC 0x10: {off} vsyncs apart): PCSX2 {sum(cp.values())}, the port {sum(cq.values())}; by number apart '
+                     '(PCSX2/the port): ' + (', '.join(f'0x{k:x} {a}/{b}' for k, a, b in diff[:10]) or 'none'))
     else:
-        lines.append('KERNEL CALLS: not compared (' + ('no PCSX2 kernel lines' if not pc_kernel else 'no port kernel log') + ')')
+        lines.append('KERNEL CALLS: not compared (' + ('no PCSX2 kernel lines' if not pc_kernel else
+                                                      'no port kernel counts' if not po_kernel else 'no RPC 0x10 on a side') + ')')
     # ---- the drive: the seeks paired by sector, in order
     if pc_seek and po_seek:
         j, first = 0, None

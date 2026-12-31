@@ -1,6 +1,7 @@
 // BozoEngine's EE kernel. See bozo/ee/kernel.h and docs/specs/kernel.md.
 #include "bozo/ops_mem.h"
 #include "bozo/ee/kernel.h"
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include "bozo/runtime.h"
@@ -1100,6 +1101,17 @@ namespace bozo::ee
                          static_cast<unsigned long long>(vblankCount_ + 1), static_cast<unsigned long long>(lastCycle_),
                          static_cast<unsigned long long>(benchIdleCycles));
             benchIdleCycles = 0;
+        }
+        static const bool kernelCounts = [] { const char *e = std::getenv("PS2X_KERNEL_LOG"); return e && std::strcmp(e, "counts") == 0; }();
+        if (kernelCounts)
+        {
+            char line[2048];
+            int n = std::snprintf(line, sizeof line, "[bench] ksys counts vsync %llu", static_cast<unsigned long long>(vblankCount_ + 1));
+            for (size_t k = 0; k < benchKernelCalls.size() && n < static_cast<int>(sizeof line) - 24; ++k)
+                if (benchKernelCalls[k])
+                    n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %zx:%u", k, benchKernelCalls[k]);
+            std::fprintf(stderr, "%s\n", line);
+            benchKernelCalls.fill(0);
         }
         if (hsyncOn_) // the field's fractions of a line added at its vertical blank's start
             hsync_.vsyncStart(nextStart_ + bootClock_);
