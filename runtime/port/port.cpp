@@ -1,5 +1,6 @@
 // The port API. See bozo/port.h and docs/specs/kernel.md section 3b.
 #include "bozo/port.h"
+#include <cstdio>
 #include <cstdlib>
 
 #include "bozo/ee/dispatcher.h"
@@ -94,6 +95,26 @@ namespace bozo::port
             p = *end == ',' ? end + 1 : end;
         }
         return std::nullopt;
+    }
+
+    void seedHook(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+    {
+        const uint32_t address = ctx->pc; // an override is reached with ctx->pc at its address
+        static bool done = false;
+        if (!done)
+        {
+            done = true;
+            const char *logged = std::getenv("PS2X_SEED_LOG");
+            if (const auto given = givenArgument(address))
+            {
+                std::fprintf(stderr, "[bench] seed %#x given %#x (the game's own %#x)\n", address, *given, getRegU32(ctx, 4));
+                setRegU32(ctx, 4, *given);
+            }
+            if (logged && std::strtoul(logged, nullptr, 16) == address)
+                std::fprintf(stderr, "[bench] seed %#x a0 %#x\n", address, getRegU32(ctx, 4));
+        }
+        if (RecompiledFunction own = rt->functions.generated(address))
+            own(rdram, ctx, rt);
     }
 
     uint64_t lineTimer(Runtime *rt) { return kernel(rt).hblanksAt(readClock(rt)) - kernel(rt).bootT3Lines(); }

@@ -147,6 +147,11 @@ namespace bozo::port
     // function, for a port's bench hook on it to use (the game's seed: the recording's own, measured by the bench on
     // the side the recording was made in and given to the other). Empty when not given for that function.
     std::optional<uint32_t> givenArgument(uint32_t function);
+    // (31/12, bench) the game's seeding function, wrapped by the engine for every port: registered by a port at that
+    // function's address (one line: registerFunction(address, bozo::port::seedHook), the build's list of overrides
+    // needing the address), it logs the seed the game passes at its first call ("[bench] seed <address> a0 <value>",
+    // PS2X_SEED_LOG=<address>), sets the one the bench gives (givenArgument, PS2X_ARG_SET) and runs the game's own.
+    void seedHook(uint8_t *rdram, R5900Context *ctx, Runtime *rt);
     uint64_t lineTimer(Runtime *rt);
     uint64_t cyclesToNextHblank(Runtime *rt);
     constexpr uint64_t kEeClockHz = 294912000ull;
