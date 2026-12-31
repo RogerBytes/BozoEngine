@@ -366,7 +366,26 @@ namespace bozo::ee
         // the line count at which the BIOS started timer 3 (PS2X_BOOT_T3_LINES, measured by the bench): its count as the
         // game finds it is the lines since
         uint64_t bootT3Lines() const { return bootT3Lines_; }
+        // (31/12, the bench's seam) the kernel's bench part (kernel_bench.cpp, BOZO_BENCH builds only)
+#if BOZO_BENCH
         uint64_t vblankLength() const; // a vblank's cycles (PS2X_VBLANK_PCSX2: PCSX2's per mode)
+        void benchBootRules();
+        void benchBootPhase();
+        void benchBootClocks();
+        void benchLogIntcTaken(bool dmac, uint32_t cause);
+        void benchLogHandlerAdded(bool dmac, uint32_t cause, uint32_t pc);
+        void benchLogIntcSwitch(bool dmac, uint32_t cause, bool on);
+        void benchLogVsync();
+#else
+        uint64_t vblankLength() const { return 147'456ull; }
+        void benchBootRules() {}
+        void benchBootPhase() {}
+        void benchBootClocks() {}
+        void benchLogIntcTaken(bool, uint32_t) {}
+        void benchLogHandlerAdded(bool, uint32_t, uint32_t) {}
+        void benchLogIntcSwitch(bool, uint32_t, bool) {}
+        void benchLogVsync() {}
+#endif
         // The next scheduler event's cycle.
         uint64_t nextEvent() const;
         // Native callbacks in the scheduler clock domain. A key owns at most
