@@ -206,6 +206,216 @@ def find_time_words(ram_dir, groups, vblanks, limit=64):
     return out
 
 
+# (31/12, rule 26) the random generators by their constants: C's rand() (newlib's 64-bit multiplier 0x5851f42d4c957f2d),
+# the Mersenne twister (its tempering mask 0x9d2c5680) and the TT800 (its tempering mask 0x2b5b2500).
+RANDOM_CONSTANTS = {'newlib-rand': (0x5851, 0xf42d, 0x4c95, 0x7f2d), 'mt19937': (0x9d2c, 0x5680), 'tt800': (0x2b5b, 0x2500)}
+
+
+def elf_text(elf):
+    """{address: word} of the executable's loaded segments."""
+    import struct
+    phoff = struct.unpack_from('<I', elf, 0x1C)[0]
+    phentsize, phnum = struct.unpack_from('<HH', elf, 0x2A)
+    out = {}
+    for i in range(phnum):
+        kind, offset, vaddr, _, filesz, _ = struct.unpack_from('<IIIIII', elf, phoff + i * phentsize)
+        if kind == 1:
+            for j in range(0, filesz - 3, 4):
+                out[vaddr + j] = struct.unpack_from('<I', elf, offset + j)[0]
+    return out
+
+
+def _s16(x):
+    return x - 0x10000 if x & 0x8000 else x
+
+
+WIDTH = {0x20: 1, 0x24: 1, 0x28: 1, 0x21: 2, 0x25: 2, 0x29: 2, 0x37: 8, 0x3f: 8, 0x1e: 16, 0x1f: 16}
+
+
+def globals_in(words, start, end):
+    """{(kind, address): times} of the fixed addresses a function makes (lui then addiu/ori) or loads and stores at
+    (lui then a load/store from that register), kind 'addr', 'load' or 'store'; also ('loadoff', base, offset) for a
+    load from a register just loaded from a fixed word (a structure reached through a pointer)."""
+    hi, ptr, base, out = {}, {}, {}, collections.Counter()
+    loads = (0x20, 0x21, 0x23, 0x24, 0x25, 0x27, 0x37, 0x1e, 0x31, 0x35)
+    stores = (0x28, 0x29, 0x2b, 0x3f, 0x1f, 0x39, 0x3d)
+    for a in range(start, end, 4):
+        w = words.get(a, 0)
+        op, rs, rt, imm = w >> 26, (w >> 21) & 31, (w >> 16) & 31, w & 0xffff
+        if op == 0x0f:
+            hi[rt] = imm << 16
+            ptr.pop(rt, None)
+            base.pop(rt, None)
+            continue
+        if rs in hi and op in (0x09, 0x0d):
+            made = (hi[rs] + (_s16(imm) if op == 0x09 else imm)) & 0xffffffff
+            out[('addr', made)] += 1
+            if rt != rs:
+                hi.pop(rt, None)
+            base[rt] = made
+        elif op in (0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x18, 0x19) or (op == 0 and (w & 63) not in (0x08, 0x09)):
+            # any other write of a register ends what it held (a pointer moved along a table is not the table)
+            dest = rt if op else (w >> 11) & 31
+            base.pop(dest, None)
+            hi.pop(dest, None)
+            ptr.pop(dest, None)
+        elif rs in base and (op in loads or op in stores):
+            # (A: the library's variables reached through a register holding their block's address)
+            at = (base[rs] + _s16(imm)) & 0xffffffff
+            out[('load' if op in loads else 'store', at)] += 1
+            out[('end', at + WIDTH.get(op, 4))] += 1
+            if op in loads:
+                base.pop(rt, None)
+        elif rs in hi and (op in loads or op in stores):
+            at = (hi[rs] + _s16(imm)) & 0xffffffff
+            out[('load' if op in loads else 'store', at)] += 1
+            out[('end', at + WIDTH.get(op, 4))] += 1
+            if op == 0x23:
+                ptr[rt] = at
+            if op in loads:
+                hi.pop(rt, None)
+        elif rs in ptr and op in loads:
+            out[('loadoff', ptr[rs], imm)] += 1
+    return out
+
+
+def find_random(elf, data_lo=0x100000, data_hi=0x2000000):
+    """The state.txt random lines: the functions holding each generator's constants, and the fixed words they use:
+    rand()'s state through the C library's reentrancy pointer (*pointer+offset, 8 bytes), the generators' tables
+    (the words their functions address, joined when under 16 bytes apart, sized to the next word the library uses
+    or 8 bytes) and the library's own variables (the words its neighbouring functions load and store).
+    [(line, reason)]."""
+    words = elf_text(elf)
+    funcs = collections.defaultdict(set)
+    for a, w in words.items():
+        if w >> 26 in (0x0f, 0x0d, 0x09):
+            for name, consts in RANDOM_CONSTANTS.items():
+                if (w & 0xffff) in consts and a < data_lo * 8:
+                    funcs[name].add(function_around(elf, a))
+    out = []
+    refs = {}            # generator: Counter of the data addresses its functions make
+    variables, ends = set(), set()
+    for name, spans in sorted(funcs.items()):
+        refs[name] = collections.Counter()
+        for s, e in spans:
+            g = globals_in(words, s, e)
+            if name == 'newlib-rand':
+                for (k, *rest), n in g.items():
+                    if k == 'loadoff':
+                        out.append((f'random *0x{rest[0]:x}+0x{rest[1]:x} 8 newlib-rand auto',
+                                    f'rand() at 0x{s:x} loads its state from *0x{rest[0]:x}+0x{rest[1]:x}'))
+                continue
+            for (k, *rest), n in g.items():
+                x = rest[0]
+                if not (data_lo <= x < data_hi) or x & 0xffff in (0, 0xffff) or x & 0xffffff == 0x7fffff:
+                    continue  # a register's upper half alone, or a mask
+                if k == 'addr':
+                    refs[name][x] += n
+                elif k == 'end':
+                    ends.add(x)
+                else:
+                    variables.add(x)
+    # the library's neighbours: the functions next to the generators' that use words near the same variables
+    starts = sorted(s for spans in funcs.values() for s, _ in spans)
+    if variables and starts:
+        for direction in (1, -1):
+            at, miss = starts[0] if direction == -1 else starts[-1], 0
+            while miss <= 4:
+                s, e = function_around(elf, at)
+                g_ = globals_in(words, s, e)
+                near = {x for (k, x, *_) in g_ if k in ('load', 'store')
+                        and isinstance(x, int) and x & 0xffff not in (0, 0xffff)
+                        and any(abs(x - v) < 0x100 for v in variables)}
+                miss = 0 if near else miss + 1
+                variables |= near
+                ends |= {x for (k, x, *_) in g_ if k == 'end' and any(abs(x - v) < 0x100 for v in variables)}
+                at = e + 8 if direction == 1 else s - 12
+                while direction == 1 and words.get(at, 1) == 0:
+                    at += 4
+    # the variables: the largest group of words less than 0x100 apart (other groups: a table's own pointers)
+    if variables:
+        groups_ = []
+        for x in sorted(variables):
+            if groups_ and x - groups_[-1][-1] < 0x100:
+                groups_[-1].append(x)
+            else:
+                groups_.append([x])
+        variables = set(max(groups_, key=len))
+        ends = {x for x in ends if min(variables) < x <= max(variables) + 16}
+    if variables:
+        lo = min(variables)
+        hi = max([x for x in ends if x > lo and x - lo < 0x1000] + [max(variables) + 4])
+        out.append((f'random 0x{lo:x} {hi - lo} random-library-variables auto',
+                    f'{len(variables)} word(s) the library loads and stores'))
+    # each generator's table: the data address its functions make most, away from the variables, sized by the
+    # generator (the twister 624 words, the TT800 25 words and its index); tables less than 16 bytes apart joined
+    sizes = {'mt19937': 624 * 4, 'tt800': 25 * 4 + 4}
+    tables = []
+    for name, c in refs.items():
+        cand = [(n, x) for x, n in c.items() if not any(abs(x - v) < 0x100 for v in variables)]
+        if cand and name in sizes:
+            x = max(cand)[1]
+            tables.append([x, x + sizes[name], name])
+    tables.sort()
+    joined = []
+    for lo, hi, name in tables:
+        if joined and lo - joined[-1][1] < 16:
+            joined[-1][1] = max(joined[-1][1], hi)
+            joined[-1][2] += '-and-' + name
+        else:
+            joined.append([lo, hi, name])
+    for lo, hi, name in joined:
+        out.append((f'random 0x{lo:x} {hi - lo} {name} auto', f'the table its functions address most'))
+    return out
+
+
+def calls_to(words):
+    """{target: [call addresses]} of the executable's jal."""
+    out = collections.defaultdict(list)
+    for a, w in words.items():
+        if w >> 26 == 3:
+            out[((a + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)].append(a)
+    return out
+
+
+def in_loop(words, at, reach=64):
+    """A backward branch within `reach` instructions after `at` going back to `at` or before (the call in a loop)."""
+    for k in range(1, reach):
+        w = words.get(at + 4 * k, 0)
+        op = w >> 26
+        if op in (0x01, 0x04, 0x05, 0x06, 0x07, 0x14, 0x15, 0x16, 0x17):
+            target = at + 4 * k + 4 + 4 * _s16(w & 0xffff)
+            if target <= at:
+                return True
+        elif op == 0x02:
+            target = ((at + 4 * k + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
+            if target <= at:
+                return True
+        elif op == 0 and (w & 63) == 0x08 and ((w >> 21) & 31) == 31:
+            return False  # the function returns first
+    return False
+
+
+def find_skip(elf):
+    """(31/12, rule 26) the skip line: the function that stirs the random generators while the game waits: it calls
+    rand() more than once (it reseeds and draws), and every call to it sits in a loop (the game's wait loops call it as
+    long as they wait, as many times as the machine's speed allows: no frame-exact replay can match that).
+    [(line, reason)]."""
+    words = elf_text(elf)
+    calls = calls_to(words)
+    rands = [s for spans in [{function_around(elf, a) for a, w in words.items()
+                              if w >> 26 == 0x0d and (w & 0xffff) == 0xf42d}] for s, _ in spans]
+    out = []
+    for r in rands:
+        callers = collections.Counter(function_around(elf, c)[0] for c in calls.get(r, []))
+        for f, n in sorted(callers.items()):
+            sites = calls.get(f, [])
+            if n >= 2 and sites and all(in_loop(words, c) for c in sites):
+                out.append((f'skip 0x{f:x} random-stirring-while-waiting auto',
+                            f'calls rand() {n} times; its {len(sites)} caller(s) call it in a loop'))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('run', help='a follow\'s folder (its port.log) or a port.log')
@@ -217,6 +427,8 @@ def main():
     print(line or 'seed: not found', '|', why)
     line, why = find_trace(elf, clock_writes(log))
     print(line or 'trace: not found', '|', why)
+    for line, why in find_random(elf) + find_skip(elf):
+        print(line, '|', why)
 
 
 if __name__ == '__main__':

@@ -6813,6 +6813,60 @@ def auto_state(game, port_log):
             with open(state_path, 'a', encoding='utf-8') as fh:
                 fh.write(f'# (found by the bench, autostate.py find_{kind})\n{line}\n')
             out_.append(f'AUTO STATE {kind}: written to state.txt ({line}; {why})')
+    # (31/12, rule 26) the kinds found in the executable alone: random (by the generators' constants), skip (the
+    # stirring while waiting); each line the same as one of the file's, inside one (part of it), or apart
+    out_.extend(check_auto_lines(state_path, text_, autostate.find_random(elf) + autostate.find_skip(elf)))
+    return out_
+
+
+def _range_of(line):
+    """(kind, address, size, pointer) of a state.txt line with an address and a size, or None."""
+    p = line.split()
+    if len(p) < 2:
+        return None
+    m = re.match(r'(\*)?0x([0-9a-f]+)(?:\+0x([0-9a-f]+))?$', p[1])
+    if not m:
+        return None
+    size = 4
+    if len(p) > 2:
+        try:
+            size = int(p[2], 0)
+        except ValueError:
+            size = 4
+    return p[0], int(m.group(2), 16) + (int(m.group(3), 16) if m.group(3) else 0), size, bool(m.group(1))
+
+
+def check_auto_lines(state_path, text_, found):
+    """Each line a finder gave against state.txt's lines of its kind: the same (address and size), covered by one
+    (inside it), covering one (wider), or apart; a kind the file has none of written there."""
+    out_ = []
+    have = [l.strip() for l in text_.splitlines() if l.strip() and not l.startswith('#')]
+    for line, why in found:
+        kind = line.split()[0]
+        r = _range_of(line)
+        mine = [h for h in have if h.split()[0] == kind]
+        if not mine:
+            with open(state_path, 'a', encoding='utf-8') as fh:
+                fh.write(f'# (found by the bench, autostate.py)\n{line}\n')
+            out_.append(f'AUTO STATE {kind}: written to state.txt ({line}; {why})')
+            continue
+        verdict = 'APART from'
+        for h in mine:
+            q = _range_of(h)
+            if r is None or q is None:
+                if h.split()[:2] == line.split()[:2]:
+                    verdict = 'the same as'
+                continue
+            if q[3] != r[3]:
+                continue
+            if (q[1], q[2]) == (r[1], r[2]):
+                verdict = 'the same as'
+                break
+            if q[1] <= r[1] and r[1] + r[2] <= q[1] + q[2]:
+                verdict = f'INSIDE ({r[2]} of {q[2]} bytes)'
+            elif r[1] <= q[1] and q[1] + q[2] <= r[1] + r[2] and verdict == 'APART from':
+                verdict = 'WIDER than'
+        out_.append(f'AUTO STATE {kind}: {verdict} state.txt\'s ({line}; {why})')
     return out_
 
 
