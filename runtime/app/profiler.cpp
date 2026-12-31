@@ -44,7 +44,6 @@
 #define BOZO_PROFILER_LINUX 1
 #endif
 
-#include "bozo/bench_env.h"
 
 namespace bozo::app::profiler
 {
@@ -671,11 +670,11 @@ namespace bozo::app::profiler
                 std::fprintf(stderr, "[profiler] PS2X_PROFILE=%s: <from>:<to>[:<file>] frames expected\n", e);
             return r;
         }();
-        // (30/12, bench) PS2X_PROFILE_SECONDS=<from>:<to>[:<file>]: the same by the host's seconds since the first
+        // (30/12) PS2X_PROFILE_SECONDS=<from>:<to>[:<file>]: the same by the host's seconds since the first
         // picture (a film held the game's frames still: no frame-keyed range there)
         static Range bySeconds = [] {
             Range r;
-            const char *e = bench::env("PS2X_PROFILE_SECONDS");
+            const char *e = std::getenv("PS2X_PROFILE_SECONDS");
             if (!e || !*e)
                 return r;
             char *end = nullptr;

@@ -41,7 +41,7 @@
 #include <sstream>
 #include <thread>
 #include <vector>
-#include "bozo/bench_env.h"
+#include "bozo/app/window_bench.h"
 
 namespace bozo::app
 {
@@ -265,9 +265,7 @@ namespace bozo::app
 
     int runWindow(const WindowOptions &options, const Game &game, DevicePad *pad)
     {
-        // PS2X_LOCKSTEP=1 (the bench, 15/12): lockstep without a host asking for it, so each --capture-frames picture is
-        // named by its own frame (unpaced, a frame's picture published before it ended came out under the frame before).
-        const bool lockstep = options.lockstep || [] { const char *v = bench::env("PS2X_LOCKSTEP"); return v && *v == '1'; }();
+        const bool lockstep = options.lockstep || benchwin::lockstep(); // the bench's (window_bench.cpp)
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
         {
             std::fprintf(stderr, "[window] SDL_Init: %s\n", SDL_GetError());
@@ -324,9 +322,7 @@ namespace bozo::app
                 presenter.start(window, reinterpret_cast<const char *>(g.GetString(render::gl::kRenderer)));
         }
         render::Renderer &renderer = render::Renderer::instance();
-        // PS2X_LOCKSTEP_HOLD=1 (the bench, E16): in lockstep, the game's next frame waits for the window's present of the
-        // one before (Renderer::setPresentHold): a capture of a frame is that frame's own picture, never the next one's.
-        const bool presentHold = lockstep && [] { const char *v = bench::env("PS2X_LOCKSTEP_HOLD"); return v && *v == '1'; }();
+        const bool presentHold = lockstep && benchwin::presentHold(); // the bench's (window_bench.cpp)
         renderer.setPresentHold(presentHold);
         if (videoSettings)
             video::applyAtStartup(window);
@@ -470,21 +466,7 @@ namespace bozo::app
         std::vector<uint64_t> captureFrames = options.captureFrames;
         std::sort(captureFrames.begin(), captureFrames.end());
         size_t nextCapture = 0;
-        // (30/12, bench, A873: the films' pictures black in the sheets, the game's frame count still during a film)
-        // PS2X_CAPTURE_PUBLISHES=<n,...>: the first picture presented once the renderer's publishes reach each n
-        // (publish_<n>.png in the capture folder): a moment the game side counts (each vblank's line says its count)
-        std::vector<uint64_t> capturePublishes;
-        if (const char *e = bench::env("PS2X_CAPTURE_PUBLISHES"))
-            for (const char *p = e; *p;)
-            {
-                char *end = nullptr;
-                const unsigned long long n = std::strtoull(p, &end, 10);
-                if (end == p)
-                    break;
-                capturePublishes.push_back(n);
-                p = *end == ',' ? end + 1 : end;
-            }
-        std::sort(capturePublishes.begin(), capturePublishes.end());
+        std::vector<uint64_t> capturePublishes = benchwin::capturePublishes(); // the bench's (window_bench.cpp)
         if (!capturePublishes.empty())
             ensureDir(captureDir);
         size_t nextPublishCapture = 0;
@@ -983,28 +965,14 @@ namespace bozo::app
                 if (options.onCaptured)
                     options.onCaptured(captureAt);
             }
-            if (captureAsked)
-            {
-                static const std::string askDir = [] {
-                    const char *e = bench::env("PS2X_CAPTURE_AT_DIR");
-                    return std::string(e ? e : ".");
-                }();
-                ensureDir(askDir);
-                writer.capture(askDir + "/" + renderer.benchCaptureName, pw, ph);
-                renderer.benchCaptureMade.store(captureAsk, std::memory_order_release);
-            }
-            while (nextPublishCapture < capturePublishes.size() && seen >= capturePublishes[nextPublishCapture])
-            {
-                char name[64];
-                std::snprintf(name, sizeof(name), "publish_%06llu.png",
-                              static_cast<unsigned long long>(capturePublishes[nextPublishCapture]));
-                writer.capture(captureDir + "/" + name, pw, ph);
-                if (seen != capturePublishes[nextPublishCapture])
-                    std::fprintf(stderr, "[bench] capture: the picture of publish %llu presented with %llu published\n",
-                                 static_cast<unsigned long long>(capturePublishes[nextPublishCapture]),
-                                 static_cast<unsigned long long>(seen));
-                ++nextPublishCapture;
-            }
+            // the bench's captures at a moment the game side counts (window_bench.cpp; none in a player's build)
+            benchwin::captures(renderer, captureAsk, captureAsked, seen, capturePublishes, nextPublishCapture, captureDir,
+                               [&](const std::string &path) {
+                                   const size_t slash = path.find_last_of('/');
+                                   if (slash != std::string::npos)
+                                       ensureDir(path.substr(0, slash));
+                                   writer.capture(path, pw, ph);
+                               });
             while (nextScreenshotAt < screenshotAt.size() && elapsed >= screenshotAt[nextScreenshotAt])
             {
                 ++nextScreenshotAt;
@@ -1301,13 +1269,7 @@ namespace bozo::app
             }
             if (options.quitAfterFrames && frames >= options.quitAfterFrames)
                 quit = true;
-            // (31/12, bench: PS2X_QUIT_AFTER_VBLANKS, A969-A972: a pass waiting for a frame the game never ends during a
-            // film, stopped only by its timeout) closed once this many vblanks have begun, frames or not
-            static const uint64_t quitAfterVblanks = [] {
-                const char *e = bench::env("PS2X_QUIT_AFTER_VBLANKS");
-                return e ? std::strtoull(e, nullptr, 10) : 0ull;
-            }();
-            if (quitAfterVblanks && ee::benchVblanksBegun.load(std::memory_order_relaxed) >= quitAfterVblanks)
+            if (benchwin::quitNow()) // PS2X_QUIT_AFTER_VBLANKS (window_bench.cpp)
                 quit = true;
         }
         if (runFirst != Clock::time_point{})
