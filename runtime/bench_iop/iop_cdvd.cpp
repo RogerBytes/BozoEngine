@@ -266,9 +266,13 @@ namespace bozo::bench_iop
     {
         for (;;)
         {
+            // (31/12, PS2X_CD_WAIT_PCSX2, A966) two events due at the same cycle: the sector read ahead first, then the
+            // read's step (PCSX2's order: the first sector of a read handed over at the very cycle the seek ends)
+            static const bool readyFirst = [] { const char *e = std::getenv("PS2X_CD_WAIT_PCSX2"); return e && *e == '1'; }();
             int next = -1;
             for (int e = 0; e < kEvents; ++e)
-                if (due_[e] && due_[e] <= cycle && (next < 0 || due_[e] < due_[next]))
+                if (due_[e] && due_[e] <= cycle &&
+                    (next < 0 || due_[e] < due_[next] || (readyFirst && due_[e] == due_[next] && e == kSectorReady)))
                     next = e;
             if (next < 0)
                 break;
