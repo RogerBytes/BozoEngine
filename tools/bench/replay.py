@@ -5466,6 +5466,12 @@ def compare_disc_sectors(events, port_log, upto_vsync, offset, shown=6, namer=No
         n_ = namer(l) if namer else None
         return f'{l} {n_}' if n_ else f'{l}'
     if only_a:
+        # (31/12, A969-A973: the intro film's stream never read by the port, its frames frozen from vblank 1116, with the
+        # screen and the counter the same up to vsync 3356: unseen for days) a read the port never makes is a
+        # difference (rule 6), said first
+        v0, l0, n0 = only_a[0]
+        out.insert(0, f'DISC DIFFERENCE at PCSX2 vsync {v0}: the port never read sector {named(l0)} ({n0} sectors) '
+                      f'nor any of {len(only_a)} read(s) PCSX2 made from there')
         out.append('  only in PCSX2: ' + ', '.join(f'{named(l)} ({n}) at {v}' for v, l, n in only_a[:shown]))
     if only_b:
         out.append('  only in the port: ' + ', '.join(f'{named(l)} ({n}) at {v}' for v, l, n in only_b[:shown]))
@@ -6043,6 +6049,20 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                      f'first value both show; values shown by one side only: '
                      + (', '.join(f'{w} {c} for {n}' for w, c, n in boot_skipped) or 'none'))
     lines.append(difference or f'the same over {done_i} counter values ({v} vsyncs)')
+    # (31/12, A969-A973) the port's frames frozen while its vblanks go on (a game stuck in a load or a film whose data
+    # never comes), whatever the screen word shows: said beside the result
+    try:
+        import autostate
+        fv_ = autostate.frame_vblanks(log)
+        if fv_:
+            last_f_, last_vb_ = max(fv_.items(), key=lambda kv: kv[0])
+            all_vb_ = max((int(m_.group(1)) for m_ in (re.match(r'\[bench\] vsync (\d+) cycle', l_)
+                                                          for l_ in open(log, errors='replace')) if m_), default=0)
+            if all_vb_ - last_vb_ > 100:
+                lines.append(f'FROZEN: the port ended no frame after its frame {last_f_} (vblank {last_vb_}); its vblanks went '
+                             f'on to {all_vb_} ({all_vb_ - last_vb_} vblanks without a frame)')
+    except Exception as e:  # noqa: BLE001
+        lines.append(f'FROZEN: not checked ({e})')
     # (30/12, A840, rule 5: a film's preparation and end read by hand in the port's log) the extra words' changes
     # compared, each at the game's counter it came in on both sides
     if extra_words:
