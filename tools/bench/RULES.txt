@@ -14,6 +14,8 @@ R17 The shortest test that answers the question.
 R20 A result is shown with its pictures, never a number alone.
 R21 The validated roadmap's order, never changed on one's own.
 R24 A fix for the bench in the bench or the engine, never in the port; R25 the engine first, every port gains.
+R26 Every kind of state.txt line comes with its finder in autostate.py (found by the bench, checked each run);
+    a new kind is added to both at once, never to state.txt alone.
 # Working rules
 W1  Never stop to wait: tests and fixes go on alone, present or not.
 W2  Reminders: only the kind that needs no click; never create, change or cancel a scheduled task with a tool
