@@ -486,7 +486,12 @@ namespace bozo::host
         // PS2X_BENCH_IOP=<BIOS image> (the bench only, through its seam: bozo/bench_seam.h; nothing in a player's build):
         // the game's SIF talks to an IOP booted from that BIOS
         bench::IopHost iopHost;
-        iopHost.dmacStatus = [this](uint32_t channel) { libs_.io.stat |= 1u << channel; };
+        // a SIF channel's end: its D_STAT bit, and the bench's count of DMAC causes raised (A982-A985: PCSX2 counts
+        // every raise of a cause, masked or not; the SIF's were never counted here, taken for the activity's origin)
+        iopHost.dmacStatus = [this](uint32_t channel) {
+            libs_.io.stat |= 1u << channel;
+            bench::countInterrupt(true, channel);
+        };
         iopHost.disc = [this] {
             bench::IopDisc disc;
             std::string error;
