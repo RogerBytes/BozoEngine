@@ -6996,6 +6996,14 @@ def auto_time_words(args, game, folder, port_log, window=8):
         out_ += [f'    not found: {k} 0x{a:x} 0x{n:x}' for k, a, n in theirs if (k, a, n) not in hit][:10]
         out_ += [f'    AUTO new: {k} 0x{a:x} 0x{n:x} auto (window {w})' for k, a, n, w in new][:10]
     out_ += extra_lines_
+    # (31/12) padtick (off by default, the commented line): the game's frame counter, a vblank word found above
+    tick_ = next((l.split()[2] for l in (open(state_path, encoding='utf-8') if os.path.isfile(state_path) else [])
+                  if l.startswith('# padtick ')), None)
+    vbw_ = [x[1] for x in found if x[0] == 'vblank']
+    if tick_:
+        out_.append(f'AUTO STATE padtick (off by default): the file\'s {tick_} '
+                    + ('found among the vblank words' if int(tick_, 16) in vbw_ else 'NOT found among the vblank words')
+                    + f' ({len(vbw_)} found)')
     return out_
 
 
