@@ -134,9 +134,19 @@ def step_ffmpeg(out, pins, downloads, work, jobs):
     src = os.path.join(src_root, 'ffmpeg-' + f['version'])
     wrappers = os.path.join(work, 'wrappers')
     os.makedirs(wrappers, exist_ok=True)
+    # (31/12, A990: "gcc -c -o /tmp/ffconf.../test.o /tmp/ffconf.../test.c" failed with no message) a Windows program
+    # reads /tmp/x as C:\\tmp\\x: each absolute path given to the kit's tools (alone, or after an option: -o/x, -I/x)
+    # passed as Wine's Z: drive
     for tool in ('gcc', 'g++', 'ar', 'nm', 'ranlib', 'strip', 'windres'):
         with open(os.path.join(wrappers, tool), 'w') as fh:
-            fh.write(f'#!/bin/sh\nexec wine {out}/ucrt64/bin/{tool}.exe "$@"\n')
+            fh.write('#!/usr/bin/env python3\n'
+                     'import re, subprocess, sys\n'
+                     'def fix(a):\n'
+                     '    if a.startswith("/"):\n'
+                     '        return "Z:" + a\n'
+                     '    m = re.match(r"^(-[A-Za-z]{1,2}|--?[A-Za-z][\\w-]*=)(/.*)$", a)\n'
+                     '    return m.group(1) + "Z:" + m.group(2) if m else a\n'
+                     f'sys.exit(subprocess.call(["wine", "{out}/ucrt64/bin/{tool}.exe"] + [fix(a) for a in sys.argv[1:]]))\n')
         os.chmod(os.path.join(wrappers, tool), 0o755)
     env = dict(os.environ, PATH=wrappers + ':' + os.environ['PATH'], WINEDEBUG='-all')
     flags = [x for x in pins['FFMPEG_CONFIGURE']] + ['--enable-cross-compile']
