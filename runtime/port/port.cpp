@@ -1,5 +1,6 @@
 // The port API. See bozo/port.h and docs/specs/kernel.md section 3b.
 #include "bozo/port.h"
+#include <cstdlib>
 
 #include "bozo/ee/dispatcher.h"
 #include "bozo/libs/libraries.h"
@@ -78,6 +79,23 @@ namespace bozo::port
     {
         return dispatcher(rt).now() + dispatcher(rt).clockOffset() - kernel(rt).bootClock();
     }
+    std::optional<uint32_t> givenArgument(uint32_t function)
+    {
+        const char *list = std::getenv("PS2X_ARG_SET");
+        for (const char *p = list; p && *p;)
+        {
+            char *end = nullptr;
+            const unsigned long f = std::strtoul(p, &end, 16);
+            if (end == p || *end != ':')
+                break;
+            const unsigned long v = std::strtoul(end + 1, &end, 16);
+            if (f == function)
+                return static_cast<uint32_t>(v);
+            p = *end == ',' ? end + 1 : end;
+        }
+        return std::nullopt;
+    }
+
     uint64_t lineTimer(Runtime *rt) { return kernel(rt).hblanksAt(readClock(rt)) - kernel(rt).bootT3Lines(); }
     uint64_t cyclesToNextHblank(Runtime *rt)
     {

@@ -5801,6 +5801,13 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         for _, _, fn_, _ in load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')):
             command += ['--env', f'PS2X_SEED_LOG={fn_:x}']
             command += ['--env', 'PS2X_CLOCK_READ_LOG=64']  # (30/12) the clocks the seed reads (compare_seeds)
+            # (31/12, with Harry: the seed given from the side the recording was made in to the other; this recording
+            # made in PCSX2) PCSX2's own seed, read from its reference's trace, given to the port's seeding function
+            # (the engine's givenArgument); --own-seed keeps the port's own (the clocks' brick measured alone)
+            given_ = None if getattr(args, 'own_seed', False) else pcsx2_seed(game, out)
+            if given_:
+                command += ['--env', f'PS2X_ARG_SET={given_[0]:x}:{given_[1]:x}']
+                lines.append(f'the seed: PCSX2\'s 0x{given_[1]:x} given to the port (the recording made in PCSX2)')
             # (31/12, rule 5: the kernel calls compared by hand, A950-A951) the port's kernel calls of its first
             # fields (the seed's window, PCSX2's kernel lines of vsyncs 100-199), compared by trace_seed_time
             command += ['--env', 'PS2X_KERNEL_LOG=counts']  # (A963: each call's line slowed the port to a stop) counts by vsync
@@ -6475,6 +6482,7 @@ def trace_seed_time(out, port_log, limit=40, window=None):
                     cur = int(m.group(1), 16)
                     if cur == 0x10 and pc_first10 is None:
                         pc_first10 = int(l.split()[1])
+                    pc_frame.setdefault(cur, int(l.split()[1]))
                     pc.setdefault(cur, [int(m.group(2)), None])
             elif ' dma sif0 addr 0x0064af40 size 64 ' in l:
                 m = re.search(r' iop (\d+)', l)
@@ -6624,6 +6632,25 @@ def trace_seed_time(out, port_log, limit=40, window=None):
     except Exception as e:  # noqa: BLE001
         lines.append(f'DRIVE timeline: not made ({e})')
     return lines[:limit]
+
+
+def pcsx2_seed(game, out):
+    """(31/12) (function, value): the game's seed as PCSX2 made it in the reference (its trace of the seed's
+    instruction, as compare_seeds reads it), for the port; None when not traced."""
+    seeds_ = load_seeds(os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt'))
+    path = os.path.join(out, 'seed_trace.txt')
+    if not seeds_ or not os.path.isfile(path):
+        return None
+    ins_, _, fn_, _ = seeds_[0]
+    for l in open(path, errors='replace'):
+        if f' pc {ins_:08x} ' in l:
+            m = re.search(r' f (\d+) pc [0-9a-f]+ code ([0-9a-f]{8}) rs ([0-9a-f]{16}) rt ([0-9a-f]{16}).* cyc (\d+)', ' ' + l)
+            if m:
+                code = int(m.group(2), 16)
+                rs = int(m.group(3), 16) & 0xFFFFFFFF
+                return fn_, (rs & (code & 0xFFFF) if (code >> 26) == 0x0C else rs)
+            return None
+    return None
 
 
 def compare_seeds(game, out, port_log):
@@ -11685,6 +11712,9 @@ def main():
     parser.add_argument('--pcsx2-set', action='append', metavar='SECTION/KEY=VALUE',
                         help="one of PCSX2's settings for this run only (PCSX2.ini; put back after), e.g. "
                              "EmuCore/CPU/VU0.Roundmode=0")
+    parser.add_argument('--own-seed', action='store_true',
+                        help="(31/12) the port keeps its own seed (by default it is given the recording's: PCSX2's when "
+                             'the recording was made in PCSX2)')
     parser.add_argument('--trial', action='store_true',
                         help="(31/12, A949-A954: trials of a rule rewrote boot_clock.txt and boot_phase.txt) a trial: "
                              'the measured files (boot clock, boot phase) read, never written')

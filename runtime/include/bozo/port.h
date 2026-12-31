@@ -14,6 +14,7 @@
 #include "bozo/state.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -142,6 +143,10 @@ namespace bozo::port
     // what a port's own answer to the game's line reads takes. False from hsyncLines when the count is not kept (the
     // port's own division of the clock then).
     bool hsyncLines(Runtime *rt);
+    // (31/12, bench: PS2X_ARG_SET="<function>:<value>[,...]", hex) a value given for the first argument of a game's
+    // function, for a port's bench hook on it to use (the game's seed: the recording's own, measured by the bench on
+    // the side the recording was made in and given to the other). Empty when not given for that function.
+    std::optional<uint32_t> givenArgument(uint32_t function);
     uint64_t lineTimer(Runtime *rt);
     uint64_t cyclesToNextHblank(Runtime *rt);
     constexpr uint64_t kEeClockHz = 294912000ull;
