@@ -6092,6 +6092,13 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             lines.extend(auto_state(game, log))
         except Exception as e:  # noqa: BLE001
             lines.append(f'AUTO STATE: not found ({e})')
+        # (31/12, rule 26) --autostate: the time words (vblank, timer) found from the game's memory on consecutive
+        # frames of a pass of the follow's own script, set beside state.txt's
+        if getattr(args, 'autostate', False):
+            try:
+                lines.extend(auto_time_words(args, game, folder, log))
+            except Exception as e:  # noqa: BLE001
+                lines.append(f'AUTO STATE time words: not found ({e})')
         try:
             lines.extend(compare_seeds(game, out, log))
         except Exception as e:  # noqa: BLE001
@@ -6668,6 +6675,46 @@ def auto_state(game, port_log):
             with open(state_path, 'a', encoding='utf-8') as fh:
                 fh.write(f'# (found by the bench, autostate.py find_{kind})\n{line}\n')
             out_.append(f'AUTO STATE {kind}: written to state.txt ({line}; {why})')
+    return out_
+
+
+def auto_time_words(args, game, folder, port_log, window=8):
+    """(31/12, rule 26) a pass of the follow's script with the game's memory on two windows of consecutive frames
+    (at 40 % and 80 % of the follow), its words that count time (autostate.find_time_words) against state.txt's
+    timer / vblank / clock lines: each found word inside one of the file's ranges or not."""
+    import autostate
+    vbl = autostate.frame_vblanks(port_log)
+    if not vbl:
+        return ['AUTO STATE time words: no frame-vblank lines in the follow']
+    last = max(vbl)
+    groups = [list(range(int(last * q), int(last * q) + window)) for q in (0.4, 0.8)]
+    frames = [f for g in groups for f in g]
+    run, _ = port_replay_run(args, game, os.path.join(folder, 'pad_script.txt'), max(frames) + 2, [],
+                             f'follow-{args.name}-autostate', ram=frames)
+    pass_log = os.path.join(run, 'port.log')
+    vbl2 = autostate.frame_vblanks(pass_log) if os.path.isfile(pass_log) else vbl
+    found = autostate.find_time_words(os.path.join(run, 'ram'), groups, vbl2)
+    for f in frames:
+        try:
+            os.remove(os.path.join(run, 'ram', f'ram_{f}.bin'))
+        except OSError:
+            pass
+    state_path = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+    ranges = []
+    for l in open(state_path, encoding='utf-8') if os.path.isfile(state_path) else []:
+        m = re.match(r'(timer|vblank|clock)\s+0x([0-9a-fA-F]+)\s+(0x[0-9a-fA-F]+|\d+)', l)
+        if m:
+            size = int(m.group(3), 0)
+            size = size if m.group(1) != 'vblank' else 4
+            ranges.append((m.group(1), int(m.group(2), 16), size))
+    inside = [x for x in found if any(a <= x[1] < a + n for _, a, n in ranges)]
+    outside = [x for x in found if x not in inside]
+    missed = [(k, a) for k, a, n in ranges if not any(a <= x[1] < a + n for x in found)]
+    out_ = [f'AUTO STATE time words: {len(found)} found on frames {groups[0][0]}-{groups[0][-1]} and '
+            f'{groups[1][0]}-{groups[1][-1]}; {len(inside)} inside state.txt\'s timer/vblank/clock lines, '
+            f'{len(outside)} outside, {len(missed)} of its lines not found']
+    out_ += [f'  AUTO new: {x[2]}' for x in outside[:12]]
+    out_ += [f'  AUTO not found: {k} 0x{a:x}' for k, a in missed[:12]]
     return out_
 
 
@@ -11755,6 +11802,9 @@ def main():
     parser.add_argument('--pcsx2-set', action='append', metavar='SECTION/KEY=VALUE',
                         help="one of PCSX2's settings for this run only (PCSX2.ini; put back after), e.g. "
                              "EmuCore/CPU/VU0.Roundmode=0")
+    parser.add_argument('--autostate', action='store_true',
+                        help="(31/12, rule 26) the follow also finds state.txt's time words (a pass with the game's "
+                             'memory on consecutive frames)')
     parser.add_argument('--own-seed', action='store_true',
                         help="(31/12) the port keeps its own seed (by default it is given the recording's: PCSX2's when "
                              'the recording was made in PCSX2)')

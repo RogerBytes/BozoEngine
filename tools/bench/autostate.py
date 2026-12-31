@@ -156,6 +156,48 @@ def find_trace(elf, writes):
     return f'trace 0x{lo:x} 0x{hi:x} performance-counters-set-and-stop auto', f'{len(pcs)} PCCR write(s) in {len(set(spans))} routine(s)'
 
 
+def frame_vblanks(port_log):
+    """{the game's frame: the vblank it ended at} from the port's log ("[bench] vblank V frame F")."""
+    out = {}
+    for l in open(port_log, errors='replace'):
+        m = re.match(r'\[bench\] vblank (\d+) frame (\d+) ', l)
+        if m:
+            out.setdefault(int(m.group(2)), int(m.group(1)))
+    return out
+
+
+def find_time_words(ram_dir, groups, vblanks, limit=64):
+    """The words that count time rather than the game's logic, from the game's memory on consecutive frames
+    (ram_dir/ram_N.bin, groups: [[frames]] of consecutive frames in a few screens) and each frame's vblank:
+    - vblank: a word that grows by the vblanks between two frames, in every group (the game's count of fields);
+    - timer: a word that grows by the same step at every frame in every group, that step under 0x10000 (a frame
+      counter, a clock's copy).
+    [(kind, address, line)]: the first `limit` of each kind, by address."""
+    import numpy as np
+    vb_ok = None
+    tm_ok = None
+    for frames in groups:
+        mats = []
+        for f in frames:
+            path = os.path.join(ram_dir, f'ram_{f}.bin')
+            if not os.path.isfile(path) or vblanks.get(f) is None:
+                return []
+            mats.append(np.fromfile(path, dtype='<u4'))
+        m = np.stack(mats)                                 # frames x words
+        d = (m[1:].astype(np.int64) - m[:-1].astype(np.int64)) & 0xFFFFFFFF
+        dvb = np.array([vblanks[b] - vblanks[a] for a, b in zip(frames, frames[1:])], dtype=np.int64)[:, None]
+        moved = (d != 0).all(axis=0)
+        vb = moved & (d == dvb).all(axis=0)
+        tm = moved & (d == d[0]).all(axis=0) & (d[0] < 0x10000) & ~vb
+        vb_ok = vb if vb_ok is None else vb_ok & vb
+        tm_ok = tm if tm_ok is None else tm_ok & tm
+    out = []
+    for kind, mask in (('vblank', vb_ok), ('timer', tm_ok)):
+        for i in np.nonzero(mask)[0][:limit]:
+            out.append((kind, int(i) * 4, f'{kind} 0x{int(i) * 4:x} 0x4 auto'))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('run', help='a follow\'s folder (its port.log) or a port.log')
