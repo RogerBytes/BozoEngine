@@ -12496,6 +12496,11 @@ def main():
     args = parser.parse_args()
     if args.state_file:  # (31/12) this run's state.txt, for its port.py passes too
         os.environ['BENCH_STATE_FILE'] = os.path.abspath(os.path.expanduser(args.state_file))
+        # (31/12, a new game's first run: its state made by autostate) the port run to the end, not stopped at the
+        # first difference (without a state, the game's draws differ early), so its windows reach the fights
+        sf_ = os.environ['BENCH_STATE_FILE']
+        if getattr(args, 'autostate', False) and not (os.path.isfile(sf_) and os.path.getsize(sf_) > 0):
+            args.follow_run_on = True
     global TRIAL
     TRIAL = bool(getattr(args, 'trial', False))
     # (31/12) the rules in front of every result: printed first in each test's output
