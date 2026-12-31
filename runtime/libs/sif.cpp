@@ -2,19 +2,14 @@
 // DMA, with no IOP. What TMB calls: sceSifInitRpc, sceSifBindRpc, sceSifCallRpc, sceSifCheckStatRpc, sceSifGetSreg,
 // sceSifSetSreg, sceSifInitIopHeap, sceSifAllocIopHeap, sceSifFreeIopHeap, sceSifLoadModule, sceSifRebootIop,
 // sceSifSyncIop (and, inside port overrides only, sceSifSetDma and sceSifDmaStat).
-#include "bozo/libs/cd.h"
 #include "bozo/libs/libraries.h"
 #include <stdexcept>
 #include "bozo/ee/dispatcher.h"
-#include "bozo/ops_mem.h"
 
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
-#include "bozo/bench_env.h"
 
 namespace bozo::libs
 {
@@ -146,44 +141,13 @@ namespace bozo::libs
         {
             const uint32_t client = g.arg(0), fno = g.arg(1), mode = g.arg(2), send = g.arg(3);
             const uint32_t ssize = g.arg(4), recv = g.arg(5), rsize = g.arg(6);
-            // PS2X_EVENT_LOG=1 (the bench, 20/12, A1e): each request to the IOP logged with its frame, set beside the
-            // RPC calls PCSX2's SIF1 carried (its fork's event log)
-            static const bool eventLog = [] { const char *v = bench::env("PS2X_EVENT_LOG"); return v && (*v == '1' || *v == 'c'); }();
-            if (eventLog)
-            {
-                const auto b = l.sif.bound.find(client);
-                std::fprintf(stderr, "[bench] event rpc sid 0x%x fno %u ssize %u frame %llu ee %llu\n",
-                             b != l.sif.bound.end() ? b->second : 0u, fno, ssize, static_cast<unsigned long long>(bozo::g_benchFrame),
-                             static_cast<unsigned long long>(l.now(g)));
-            }
-            {
-                // (28/12, bench: PS2X_SOFDEC_PREP) CRI's ADX IOP driver (its RPC server 0x90000200): its request 0x40c
-                // starts its output to SPU2, the AutoDMA blocks' grid (cd.cpp sofdecEndTicks)
-                const auto b = l.sif.bound.find(client);
-                if (fno == 0x40cu && b != l.sif.bound.end() && b->second == 0x90000200u && sofdecPreparation())
-                    sofdecNoteSoundStart(l.now(g));
-            }
             g.write32(client + 0x0C, mode);
             g.write32(client + 0x10, fno);
             const auto binding=l.sif.bound.find(client);
             if (binding!=l.sif.bound.end()) {
                 const auto provider=l.sif.servers.find(binding->second);
                 if (provider!=l.sif.servers.end()) {
-                    l.sif.lastServeIop = 0;
                     provider->second(l,g,NativeRpcRequest{fno,send,ssize,recv,rsize});
-                    // (29/12, bench: PS2X_IOP_RPC_TIMED=1) PCSX2's sound driver (0x81000201, request 0 of 4096 bytes at
-                    // its boot) answers 46,700 IOP cycles after the call (its key-offs, its waits), the port's compiled
-                    // module at once: a waiting call (mode without SIF_RPC_M_NOWAIT) blocks its thread for the IOP
-                    // cycles the compiled handler took by its own clock
-                    static const bool timed = [] { const char *e = bench::env("PS2X_IOP_RPC_TIMED"); return e && *e == '1'; }();
-                    if (eventLog)
-                        std::fprintf(stderr, "[bench] event rpcserved sid 0x%x fno %u iop %llu mode %u\n", binding->second, fno,
-                                     static_cast<unsigned long long>(l.sif.lastServeIop), mode);
-                    if (timed && !(mode & 1u) && l.sif.lastServeIop)
-                    {
-                        g.ret(0);
-                        blockForCycles(l, g, l.sif.lastServeIop * 8, 0);
-                    }
                     if (const uint32_t callback=g.arg(7)) {
                         ee::QueuedHandler handler;
                         handler.kind=ee::kInvokeRpcCallback; handler.pc=callback;
@@ -286,14 +250,7 @@ namespace bozo::libs
                         i += static_cast<uint32_t>(argument.size()) + 1;
                     }
                 }
-                const std::string path = g.string(g.arg(0));
-                const int32_t id = l.sif.moduleLoaderWithArguments(path, arguments);
-                g.ret(id);
-                // (29/12, bench: PS2X_CD_MODULE_TIMED) the caller waits for the IOP's loader to read the module from the disc
-                const uint64_t now = l.now(g);
-                const uint64_t end = cdModuleReadEnd(l, now, path);
-                if (end > now)
-                    blockForCycles(l, g, end - now, id);
+                g.ret(l.sif.moduleLoaderWithArguments(g.string(g.arg(0)), arguments));
                 return;
             }
             if (l.sif.moduleLoader) { g.ret(l.sif.moduleLoader(g.string(g.arg(0)))); return; }
