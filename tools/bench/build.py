@@ -182,6 +182,40 @@ def bench_image_pins(cross):
 
 
 
+def pack_sums():
+    """(31/12, B019: the Docker build's 7 pack files installed as changed over the Wine build's) each pack file's SHA-256
+    in the bench's pack folders (the Docker build, the Wine build with the VM's kit, the Clang build, the installed
+    game), and for a text file (.leaves) the same once its line ends are made one ("\r\n" as "\n")."""
+    import hashlib
+    bench = os.path.dirname(os.path.abspath(__file__))
+    folders = {'docker': os.path.join(bench, 'cross', 'build', 'game-gcc', 'packs'),
+               'wine (the VM\'s kit)': os.path.join(bench, 'cross', 'wine-out', 'SC3', 'packs'),
+               'clang': os.path.join(bench, 'cross', 'build', 'game', 'packs')}
+    names = sorted({n for d in folders.values() if os.path.isdir(d) for n in os.listdir(d)})
+    for n in names:
+        sums = {}
+        for k, d in folders.items():
+            f = os.path.join(d, n)
+            if not os.path.isfile(f):
+                continue
+            h, h2 = hashlib.sha256(), hashlib.sha256()
+            with open(f, 'rb') as fh:
+                for chunk in iter(lambda: fh.read(1 << 22), b''):
+                    h.update(chunk)
+                    if n.endswith('.leaves'):
+                        h2.update(chunk.replace(b'\r\n', b'\n'))
+            sums[k] = (h.hexdigest()[:16], h2.hexdigest()[:16] if n.endswith('.leaves') else None, os.path.getsize(f))
+        groups = {}
+        for k, (a, _, _) in sums.items():
+            groups.setdefault(a, []).append(k)
+        line = f'{n}: ' + '; '.join(f'{" = ".join(ks)} {a} ({sums[ks[0]][2]} bytes)' for a, ks in groups.items())
+        if n.endswith('.leaves') and len(groups) > 1:
+            same = len({b for _, b, _ in sums.values()}) == 1
+            line += ' -- with one line end: ' + ('the same' if same else 'still apart')
+        print(line, flush=True)
+
+
+
 def pack_check(every):
     """(31/12, Harry: PyPy for the packs) the port's texture pack script run in the build image on one leaf in EVERY
     (spread over the disc), once with Python and once with PyPy, all processors each: the two times, and the two packs
@@ -478,6 +512,7 @@ def main():
                         'to <bench>/cross/kit2 for the Wine build, nothing built')
     parser.add_argument('--wine', action='store_true', help="(31/12) the build on the host under Wine with the VM's kit "
                         'even when [build] wine is not set')
+    parser.add_argument('--pack-sums', action='store_true', help='(31/12) the pack files of the Docker, Wine and Clang builds compared')
     parser.add_argument('--pack-check', type=int, default=0, metavar='EVERY',
                         help='(31/12) the texture pack with Python and with PyPy in the build image, on one leaf in EVERY: times, the same bytes')
     parser.add_argument('--docker', action='store_true', help='(31/12) the Docker build even when [build] docker is not set')
@@ -490,6 +525,9 @@ def main():
                              'compiler image): nothing built')
     bench_game.add_argument(parser)
     args = parser.parse_args()
+    if args.pack_sums:
+        pack_sums()
+        return
     if args.pack_check:
         pack_check(args.pack_check)
     if args.host_check:
