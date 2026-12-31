@@ -427,6 +427,10 @@ namespace bozo::bench_iop
             static const bool restart = [] { const char *e = std::getenv("PS2X_CD_SECTOR_RESTART"); return e && *e == '1'; }();
             if (restart || !due_[kSectorReady])
                 schedule(kSectorReady, readTime_);
+            if (log && cdLogOn()) // (31/12) each sector handed over, beside PCSX2's "cdsector" lines
+                std::fprintf(log, "[bench-iop] cdsector lsn %u iop %llu buffered %u next %llu\n", seekTo_,
+                             static_cast<unsigned long long>(now_), buffered_,
+                             static_cast<unsigned long long>(remaining(kSectorReady)));
             ++current_;
             ++seekTo_;
             if (--sectorCount_ == 0)
