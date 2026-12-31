@@ -3871,6 +3871,9 @@ def compare_sound_presence(ref_out, folder, port_log, upto_v, offset, block=50, 
     vsync 200: a second where one side plays sound (rms over `loud`) and the other is silent (rms under `quiet`) is a
     sound that did not start, or did not stop (rule 6). PCSX2's vsync v against the port's vblank v - offset."""
     pc_file, port_file = os.path.join(ref_out, 'sound.raw'), os.path.join(folder, 'port_sound.raw')
+    # (31/12, A979: "no sound file") compare_sound, run first, keeps the follow's sound as port_sound_follow.raw
+    if os.path.isfile(os.path.join(folder, 'port_sound_follow.raw')):
+        port_file = os.path.join(folder, 'port_sound_follow.raw')
     if not (os.path.isfile(pc_file) and os.path.isfile(port_file)):
         return ['sound presence: not checked (no sound file)']
     pc_snd, port_snd = {}, {}
