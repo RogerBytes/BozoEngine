@@ -127,6 +127,10 @@ cmake -S "$GAME" -B /cross/build/game-gcc -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DBOZO_BUILD_TOOLS=OFF -DBUILD_TESTING=OFF -DSC3_GUI_SUBSYSTEM=ON -DBOZO_BENCH=ON \
     -DPython3_EXECUTABLE="$(command -v python3)" -DBOZO_FFMPEG_ROOT="$FFW" "${FETCH[@]}" > /cross/build/game-gcc-configure.log 2>&1 ||
     { tail -40 /cross/build/game-gcc-configure.log; exit 1; }
+# (31/12, B016: the queue stopped the build as stalled, the texture pack 24 minutes without a line) a line every 4 minutes
+( while sleep 240; do echo "  still building ($(date +%H:%M); the packs take the longest)"; done ) &
+keepalive=$!
+trap 'kill $keepalive 2>/dev/null' EXIT
 cmake --build /cross/build/game-gcc --target sc3 sc3_packs -j"$JOBS" > /cross/build/game-gcc-build.log 2>&1 ||
     { grep -m20 -E "error|Error" /cross/build/game-gcc-build.log; tail -20 /cross/build/game-gcc-build.log; exit 1; }
 
