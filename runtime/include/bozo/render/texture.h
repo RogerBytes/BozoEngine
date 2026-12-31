@@ -26,6 +26,9 @@ namespace bozo::render
         // Decoded from the game's own texture data (a pack, the disc), not a picture made at run time: texture upscaling may
         // scale it (bozo/render/texture_upscale.h).
         bool asset = false;
+        // Pcsx2Name::key of the name PCSX2 gives this texture (bozo/render/pcsx2_names.h), set by a port that has the GS's
+        // data at hand; 0: not known. A replacement pack made for PCSX2 is found by it (texture_replace.h).
+        uint64_t pcsx2 = 0;
         // A compressed copy (a texture replacement read from a DDS file, bozo/render/texture_replace.h): its GL internal
         // format (0: none, rgba and levels hold the texels) and its blocks level by level, level 0 first, each level
         // max(1, width >> n) x max(1, height >> n) down to 1 x 1. rgba and levels stay empty.

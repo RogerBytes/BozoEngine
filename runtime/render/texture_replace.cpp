@@ -5,6 +5,8 @@
 #include "bozo/render/texture_replace.h"
 
 #include "bozo/hash.h"
+#include "bozo/render/block_decode.h"
+#include "bozo/render/pcsx2_names.h"
 #include "bozo/render/png_read.h"
 #include "bozo/render/texture_dump.h"
 #include "bozo/render/texture_upscale.h"
@@ -62,10 +64,21 @@ namespace bozo::render
             return out;
         }
 
-        bool identityName(const std::filesystem::path &file, uint64_t &identity)
+        // The number a replacement file is looked up by: the identity its name is, or a PCSX2 name's key (`pcsx2` set).
+        bool fileName(const std::filesystem::path &file, uint64_t &identity, bool &pcsx2)
         {
-            const std::string stem = file.stem().string(), ext = file.extension().string();
-            if (stem.size() != 16u || (ext != ".png" && ext != ".PNG" && ext != ".dds" && ext != ".DDS"))
+            const std::u8string wide = file.stem().u8string(), wideExt = file.extension().u8string(); // string() may throw
+            const std::string stem(wide.begin(), wide.end()), ext(wideExt.begin(), wideExt.end());
+            pcsx2 = false;
+            if (ext != ".png" && ext != ".PNG" && ext != ".dds" && ext != ".DDS")
+                return false;
+            if (Pcsx2Name name; stem.size() != 16u && Pcsx2Name::parse(stem, name))
+            {
+                identity = name.key();
+                pcsx2 = true;
+                return true;
+            }
+            if (stem.size() != 16u)
                 return false;
             identity = 0;
             for (char c : stem)
@@ -139,15 +152,16 @@ namespace bozo::render
             return path.size() >= 4u && (path.compare(path.size() - 4u, 4u, ".dds") == 0 || path.compare(path.size() - 4u, 4u, ".DDS") == 0);
         }
 
-        // A DDS file of BC7 blocks (the DX10 header's DXGI_FORMAT_BC7_UNORM, 98, or _SRGB, 99, read as UNORM: the texels
-        // are the game's, as its PNG would hold them) with its whole mip chain, level 0 down to 1 x 1: the GPU takes the
-        // blocks as they are (no decode) and cannot make levels for a compressed texture. Anything else is refused.
+        // A DDS file. BC7 blocks (the DX10 header's DXGI_FORMAT_BC7_UNORM, 98, or _SRGB, 99, read as UNORM: the texels are
+        // the game's, as its PNG would hold them) with the whole mip chain, level 0 down to 1 x 1, stay `blocks`: the GPU
+        // takes them as they are (no decode) and cannot make levels for a compressed texture. BC7 without its chain, BC1 to
+        // BC3 and 32-bit colours (PCSX2's packs have them) come out as level 0's texels, `rgba`. Anything else is refused.
         bool readDds(const std::string &path, uint32_t &width, uint32_t &height, std::vector<std::vector<uint8_t>> &blocks,
-                     std::string &why)
+                     std::vector<uint32_t> &rgba, std::string &why)
         {
             std::ifstream in(path, std::ios::binary);
-            uint8_t head[148];
-            if (!in.read(reinterpret_cast<char *>(head), sizeof(head)))
+            uint8_t head[148] = {};
+            if (!in.read(reinterpret_cast<char *>(head), 128))
             {
                 why = "not a DDS file (too short)";
                 return false;
@@ -158,10 +172,50 @@ namespace bozo::render
                 why = "not a DDS file";
                 return false;
             }
-            constexpr uint32_t kFourCc = 0x4u, kDx10 = 0x30315844u; // DDPF_FOURCC, "DX10"
-            if (!(word(80) & kFourCc) || word(84) != kDx10 || (word(128) != 98u && word(128) != 99u) || word(132) != 3u || word(140) != 1u)
+            constexpr uint32_t kFourCc = 0x4u, kRgb = 0x40u; // DDPF_FOURCC, DDPF_RGB
+            const auto fourCc = [](const char *s) { uint32_t v; std::memcpy(&v, s, 4); return v; };
+            BlockFormat format = BlockFormat::Bc7;
+            bool blocked = true, bgra = false, opaque = false;
+            const uint32_t kind = word(84);
+            if (word(80) & kFourCc)
             {
-                why = "not BC7 (a DX10 header with DXGI_FORMAT_BC7_UNORM, one 2D image)";
+                if (kind == fourCc("DXT1"))
+                    format = BlockFormat::Bc1;
+                else if (kind == fourCc("DXT2") || kind == fourCc("DXT3"))
+                    format = BlockFormat::Bc2;
+                else if (kind == fourCc("DXT4") || kind == fourCc("DXT5"))
+                    format = BlockFormat::Bc3;
+                else
+                {
+                    if (kind != fourCc("DX10") || !in.read(reinterpret_cast<char *>(head) + 128, 20) || word(132) != 3u || word(140) != 1u)
+                    {
+                        why = "not a format this reads (BC1, BC2, BC3, BC7 or 32-bit colours, one 2D image)";
+                        return false;
+                    }
+                    switch (word(128)) // the DXGI_FORMATs, UNORM and _SRGB
+                    {
+                    case 71: case 72: format = BlockFormat::Bc1; break;
+                    case 74: case 75: format = BlockFormat::Bc2; break;
+                    case 77: case 78: format = BlockFormat::Bc3; break;
+                    case 98: case 99: break;
+                    case 28: case 29: blocked = false; break;
+                    case 87: case 91: blocked = false, bgra = true; break;
+                    default:
+                        why = "DXGI format " + std::to_string(word(128)) + " (this reads BC1, BC2, BC3, BC7 and 32-bit colours)";
+                        return false;
+                    }
+                }
+            }
+            else if ((word(80) & kRgb) && word(88) == 32u && word(96) == 0x0000ff00u &&
+                     ((word(92) == 0x00ff0000u && word(100) == 0x000000ffu) || (word(92) == 0x000000ffu && word(100) == 0x00ff0000u)))
+            {
+                blocked = false;
+                bgra = word(92) == 0x00ff0000u;
+                opaque = !(word(80) & 1u); // DDPF_ALPHAPIXELS
+            }
+            else
+            {
+                why = "not a format this reads (BC1, BC2, BC3, BC7 or 32-bit colours, one 2D image)";
                 return false;
             }
             height = word(12);
@@ -177,12 +231,33 @@ namespace bozo::render
             uint32_t chain = 1;
             for (uint32_t side = std::max(width, height); side > 1u; side >>= 1)
                 ++chain;
-            if (width == 0u || height == 0u || count != chain)
+            if (width == 0u || height == 0u)
             {
-                char text[120];
-                std::snprintf(text, sizeof(text), "%ux%u with %u mip levels (it needs its whole chain, %u, down to 1x1)", width, height, count, chain);
-                why = text;
+                why = "an empty picture";
                 return false;
+            }
+            constexpr const char *kShort = "cut short (fewer bytes than its picture needs)";
+            if (!blocked)
+            {
+                rgba.resize(static_cast<size_t>(width) * height);
+                if (!in.read(reinterpret_cast<char *>(rgba.data()), static_cast<std::streamsize>(rgba.size() * 4u)))
+                {
+                    why = kShort;
+                    return false;
+                }
+                for (uint32_t &c : rgba)
+                    c = (bgra ? (c & 0xff00ff00u) | (c >> 16 & 0xffu) | (c & 0xffu) << 16 : c) | (opaque ? 0xff000000u : 0u);
+                return true;
+            }
+            if (format != BlockFormat::Bc7 || count != chain)
+            {
+                std::vector<uint8_t> level(blocksSize(format, width, height));
+                if (!in.read(reinterpret_cast<char *>(level.data()), static_cast<std::streamsize>(level.size())))
+                {
+                    why = kShort;
+                    return false;
+                }
+                return decodeBlocks(format, level.data(), level.size(), width, height, rgba);
             }
             blocks.assign(count, {});
             for (uint32_t n = 0; n < count; ++n)
@@ -204,6 +279,7 @@ namespace bozo::render
         struct File
         {
             std::string path;
+            int depth = 0; // folders below the pack's
             std::filesystem::file_time_type time{};
             uintmax_t size = 0;
         };
@@ -226,6 +302,7 @@ namespace bozo::render
             uint64_t generation = 0;
             std::string path;
             std::shared_ptr<const Texture> source;
+            bool ownLevels = false; // a PCSX2 pack's: every level its own picture's, none the texture's
         };
         struct Known
         {
@@ -237,6 +314,7 @@ namespace bozo::render
         std::condition_variable wake, idle;
         std::string folder;
         std::unordered_map<uint64_t, File> files;
+        size_t pcsx2 = 0; // of the files, named as PCSX2 names them
         std::unordered_map<uint64_t, Entry> entries;
         std::list<uint64_t> recent; // ready copies, most recent first
         std::unordered_map<const Texture *, Known> known;
@@ -287,23 +365,42 @@ namespace bozo::render
                 drop(recent.back());
         }
 
-        // The folder's <identity>.png / .dds files (a DDS over a PNG); true when the list differs from the one before (entries of changed files
-        // dropped).
+        // The folder's <identity>.png / .dds files and PCSX2's names, its subfolders' too (texture_replace.h; a DDS over a
+        // PNG in the same folder); true when the list differs from the one before (entries of changed files dropped).
         bool list()
         {
             std::unordered_map<uint64_t, File> now;
+            pcsx2 = 0;
             std::error_code ec;
             if (!folder.empty())
-                for (std::filesystem::directory_iterator it(std::filesystem::path(folder), ec), end; !ec && it != end; it.increment(ec))
+                for (std::filesystem::recursive_directory_iterator it(std::filesystem::path(folder), std::filesystem::directory_options::skip_permission_denied, ec), end;
+                     !ec && it != end; it.increment(ec))
                 {
-                    uint64_t identity = 0;
-                    if (!identityName(it->path(), identity))
-                        continue;
                     std::error_code fe;
-                    File f{it->path().string(), it->last_write_time(fe), it->file_size(fe)};
+                    if (it->is_directory(fe))
+                    {
+                        const std::u8string name = it->path().filename().u8string();
+                        if (name == u8"dumps" || it.depth() >= 8)
+                            it.disable_recursion_pending();
+                        continue;
+                    }
+                    uint64_t identity = 0;
+                    bool byPcsx2 = false;
+                    if (!fileName(it->path(), identity, byPcsx2))
+                        continue;
+                    File f{{}, it.depth(), it->last_write_time(fe), it->file_size(fe)};
+                    try
+                    {
+                        f.path = it->path().string();
+                    }
+                    catch (const std::exception &) // a folder's name this system's encoding cannot hold
+                    {
+                        continue;
+                    }
+                    pcsx2 += byPcsx2 ? 1u : 0u;
                     // A DDS file over a PNG of the same texture (made from it: the GPU takes its blocks as they are).
                     const auto [at, added] = now.emplace(identity, f);
-                    if (!added && isDds(f.path) && !isDds(at->second.path))
+                    if (!added && (f.depth < at->second.depth || (f.depth == at->second.depth && isDds(f.path) && !isDds(at->second.path))))
                         at->second = std::move(f);
                 }
             bool changed = now.size() != files.size();
@@ -329,9 +426,9 @@ namespace bozo::render
             uint32_t width = 0, height = 0;
             std::vector<uint32_t> rgba;
             std::vector<std::vector<uint8_t>> blocks;
-            const bool dds = isDds(job.path);
-            if (dds ? !readDds(job.path, width, height, blocks, why) : !readPng(job.path, width, height, rgba, &why))
+            if (isDds(job.path) ? !readDds(job.path, width, height, blocks, rgba, why) : !readPng(job.path, width, height, rgba, &why))
                 return nullptr;
+            const bool dds = !blocks.empty();
             const Texture &source = *job.source;
             const uint32_t factor = source.width ? width / source.width : 0u;
             if (factor == 0u || (factor & (factor - 1u)) != 0u || factor > 8u || width != source.width * factor ||
@@ -358,7 +455,22 @@ namespace bozo::render
             }
             restoreFlatAlpha(rgba, source.rgba);
             restoreFaintAlpha(rgba, width, height, source);
-            if (factor == 1u)
+            if (job.ownLevels)
+            {
+                size_t count = source.levels.size();
+                for (uint32_t f = factor; f > 1u; f >>= 1)
+                    ++count;
+                copy->levels.reserve(count);
+                uint32_t w = width, h = height;
+                for (const std::vector<uint32_t> *last = &rgba; copy->levels.size() < count; last = &copy->levels.back())
+                {
+                    uint32_t nw = 0, nh = 0;
+                    copy->levels.push_back(halve(*last, w, h, nw, nh));
+                    w = nw;
+                    h = nh;
+                }
+            }
+            else if (factor == 1u)
                 copy->levels = source.levels;
             else
             {
@@ -453,7 +565,7 @@ namespace bozo::render
         s.list();
         ++s.generation;
         if (!folder.empty())
-            std::fprintf(stderr, "[render] texture replacements: %zu in %s\n", s.files.size(), folder.c_str());
+            std::fprintf(stderr, "[render] texture replacements: %zu in %s (%zu named as PCSX2 names them)\n", s.files.size(), folder.c_str(), s.pcsx2);
     }
 
     std::string TextureReplacements::folder() const
@@ -495,8 +607,11 @@ namespace bozo::render
         std::unique_lock<std::mutex> lock(s.mutex);
         if (s.files.empty() || !source || !source->asset || source->width == 0u)
             return nullptr;
-        const uint64_t identity = s.identityOf(source);
-        const auto file = s.files.find(identity);
+        uint64_t identity = s.identityOf(source);
+        auto file = s.files.find(identity);
+        if (file == s.files.end() && s.pcsx2 != 0u && source->pcsx2 != 0u)
+            if (file = s.files.find(source->pcsx2); file != s.files.end())
+                identity = source->pcsx2;
         if (file == s.files.end())
         {
             const auto derived = s.derived;
@@ -533,7 +648,7 @@ namespace bozo::render
             return nullptr;
         }
         s.entries[identity].status = State::Status::Queued;
-        s.jobs.push_back(State::Job{identity, s.generation, file->second.path, source});
+        s.jobs.push_back(State::Job{identity, s.generation, file->second.path, source, identity == source->pcsx2});
         if (s.workers.empty())
         {
             const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
