@@ -5392,12 +5392,27 @@ def auto_time_words(args, game, folder, port_log, window=8):
         extra_lines_ += [f'    not found: {l}' for l, r in theirs_ if l not in hit_]
         extra_lines_ += [f'    AUTO new: random 0x{a:x} {n} by-two-seeds auto' for a, n in rnd_
                          if not any(r and a < r[0] + r[1] and r[0] < a + n for _, r in theirs_)][:8]
-        for f in sorted(set(groups[-1] + early)):
-            try:
-                os.remove(os.path.join(run2, 'ram', f'ram_{f}.bin'))
-            except OSError:
-                pass
         found += [('decided', a, n, len(groups) - 1) for a, n in decided_]
+    # (31/12, A9801: decided 0 of 4, timer 5 of 10, loaded 0 of 1 against the game's own file) the lines of the game's
+    # hand-made state.txt (games/<game>/state.txt, when the run makes its own from nothing) the finders miss, each with
+    # its words in the windows of both passes (rule 5: what was looked at by hand, said by the bench)
+    hand_ = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+    if os.path.isfile(hand_):
+        for l in open(hand_, encoding='utf-8'):
+            p_ = l.split('#')[0].split()
+            if len(p_) < 3 or p_[0] not in ('timer', 'loaded', 'decided') or not p_[1].startswith('0x'):
+                continue
+            a_, n_ = int(p_[1], 16), int(p_[2], 0)
+            if any(fa < a_ + n_ and a_ < fa + fn for fk, fa, fn, _ in found):
+                continue
+            extra_lines_.append(f'AUTO STATE missed (the game\'s own file): {l.strip()}')
+            extra_lines_ += autostate.explain(p_[0], a_, n_, os.path.join(run, 'ram'),
+                                              os.path.join(run2, 'ram') if 'run2' in locals() else None, groups)
+    for f in sorted(set(frames) | set(groups[-1])):
+        try:
+            os.remove(os.path.join(run2, 'ram', f'ram_{f}.bin')) if 'run2' in locals() else None
+        except OSError:
+            pass
     for f in frames:
         try:
             os.remove(os.path.join(run, 'ram', f'ram_{f}.bin'))
