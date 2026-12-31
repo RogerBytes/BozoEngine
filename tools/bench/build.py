@@ -144,7 +144,7 @@ def host_check():
 
 def docker_build(game, build, install_only=False, no_install=False):
     """(31/12, the build without the VM, decided 29/12) the port built on the host in the cross compiler's container
-    (CROSS_IMAGE, pinned at its first pull: runs/<game>/cross_image.txt), every processor used, from the trees of
+    (cross/Dockerfile.cross: mingw-w64 GCC for the UCRT, no Wine), every processor used, from the trees of
     [build] sources (their branches, brought up to date here with git), then installed as the VM's build was: the files
     of the output that differ copied into the game folder, nothing deleted. Everything in <bench>/cross; nothing
     installed on the system."""
@@ -158,16 +158,18 @@ def docker_build(game, build, install_only=False, no_install=False):
     log = os.path.join(run, 'build.log')
     if not install_only:
         update_trees(build, cross)
-        # the image, pinned by its digest at the first pull (the same compiler for every build after)
-        pin = os.path.join(game['runs'], 'cross_image.txt')
-        image = open(pin).read().strip() if os.path.isfile(pin) else ''
-        if not image:
-            subprocess.run(['docker', 'pull', '-q', CROSS_IMAGE], check=True, capture_output=True)
-            done = subprocess.run(['docker', 'image', 'inspect', '--format', '{{index .RepoDigests 0}}', CROSS_IMAGE],
-                                  capture_output=True, text=True, check=True)
-            image = done.stdout.strip()
-            with open(pin, 'w') as fh:
-                fh.write(image + '\n')
+        # (31/12, with Harry: no Wine) the image made here from cross/Dockerfile.cross (mingw-w64 GCC for the UCRT),
+        # once per version of that file: its tag a hash of it
+        import hashlib
+        dockerfile = os.path.join(cross_dir_ := os.path.join(bench, 'cross'), 'Dockerfile.cross')
+        image = 'sc3-bench-cross:' + hashlib.sha256(open(dockerfile, 'rb').read()).hexdigest()[:12]
+        if subprocess.run(['docker', 'image', 'inspect', image], capture_output=True).returncode != 0:
+            print(f'making the build image {image} (Debian and its mingw-w64 GCC: once)', flush=True)
+            ctx = os.path.join(cross, 'docker-cross-ctx')  # the Dockerfile alone (cross/ holds gigabytes)
+            shutil.rmtree(ctx, ignore_errors=True)
+            os.makedirs(ctx)
+            shutil.copy2(dockerfile, os.path.join(ctx, 'Dockerfile'))
+            subprocess.run(['docker', 'build', '-t', image, ctx], check=True)
         iso = os.path.expanduser(game.get('pcsx2', {}).get('iso', ''))
         if not os.path.isfile(iso):
             raise SystemExit(f'the disc image is not there: {iso}')

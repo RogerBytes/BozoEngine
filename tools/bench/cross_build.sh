@@ -1,13 +1,14 @@
 #!/bin/bash
 # (31/12, the build without the VM, decided 29/12) The bench's port built on the host, in a Docker container of the
-# cross compiler to Windows (LLVM's MinGW: build.py CROSS_IMAGE), every processor used: the same Windows program the
-# VM made (sc3.exe and its packs), from the same trees (the fork's bench branch, the engine's bench branch).
+# cross compiler to Windows (31/12: mingw-w64 GCC for the UCRT, cross/Dockerfile.cross, the port's own cross route
+# cmake/mingw-cross.cmake; LLVM's MinGW gave other cycles, A942, and the port says Clang does not work), every processor
+# used: the same Windows program the VM made (sc3.exe and its packs), from the same trees, no Wine.
 # Run by build.py --docker, never by hand: /cross is the host's <bench>/cross (sources, builds, FFmpeg, output),
 # /disc the disc image's folder (read only). Arguments: the disc image's file name in /disc.
 #   /cross/src/game, /cross/src/engine   the two trees, brought up to date by build.py on the host
 #   /cross/ffmpeg                        a static FFmpeg for Windows, built once (the build kit's own configuration)
 #   /cross/build/tools                   the recompiler and the externals writer, built for this machine
-#   /cross/build/game                    the game's cross build (CMake, Ninja)
+#   /cross/build/game-gcc                    the game's cross build (CMake, Ninja)
 #   /cross/out/SC3                       the game folder to install (sc3.exe, packs/, built_from.ini, sc3_build.json)
 set -euo pipefail
 ISO="/disc/$1"
@@ -20,7 +21,7 @@ cd /cross
 # cross compiler's tools in place of MSYS2's
 FF_VERSION=9.0.2
 FF_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
-if [ ! -f /cross/ffmpeg/lib/libavcodec.a ]; then
+if [ ! -f /cross/ffmpeg-gcc/lib/libavcodec.a ]; then
     echo "FFmpeg $FF_VERSION for Windows: built once ($JOBS jobs)"
     mkdir -p /cross/work
     tarball=/cross/work/ffmpeg-$FF_VERSION.tar.xz
@@ -32,9 +33,8 @@ if [ ! -f /cross/ffmpeg/lib/libavcodec.a ]; then
     rm -rf /cross/work/ffmpeg-$FF_VERSION
     tar -xf "$tarball" -C /cross/work
     (cd /cross/work/ffmpeg-$FF_VERSION &&
-        ./configure --prefix=/cross/ffmpeg --arch=x86_64 --target-os=mingw32 --enable-cross-compile \
-            --cc=x86_64-w64-mingw32-clang --cxx=x86_64-w64-mingw32-clang++ --ar=llvm-ar --nm=llvm-nm \
-            --ranlib=llvm-ranlib --strip=llvm-strip --windres=x86_64-w64-mingw32-windres --pkg-config=false \
+        ./configure --prefix=/cross/ffmpeg-gcc --arch=x86_64 --target-os=mingw32 --enable-cross-compile \
+            --cross-prefix="$MINGW_ROOT/bin/x86_64-w64-mingw32-" --pkg-config=false \
             --enable-static --disable-shared --disable-programs --disable-doc --disable-debug \
             --disable-everything --disable-autodetect --disable-network --disable-avdevice --disable-avfilter \
             --enable-avcodec --enable-avutil --enable-avformat --enable-swresample --enable-swscale \
@@ -109,27 +109,25 @@ if missing:
 PY
 
 # ---- the game, cross built (the VM's configuration: sc3_build.py configure, the bench's)
-echo "the game ($JOBS jobs)"
-cmake -S "$GAME" -B /cross/build/game -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 \
-    -DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-clang++ \
-    -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres \
+echo "the game ($JOBS jobs; $("$MINGW_ROOT/bin/x86_64-w64-mingw32-g++" --version | head -1))"
+cmake -S "$GAME" -B /cross/build/game-gcc -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    --toolchain "$GAME/cmake/mingw-cross.cmake" \
     -DBOZO_ENGINE_DIR="$ENGINE" -DSC3_HOST_TOOLS=/cross/build/host-tools \
     -DSC3_WINDOW=ON -DSC3_NATIVE_SOUND=ON -DSC3_INPUT_ASSIST=ON \
     -DSC3_ELF="$DISC/SCES_533.12" -DSC3_DISC_DIR="$DISC" -DSC3_IRX_DIR="$DISC/IRX" -DSC3_ISO= \
     -DBOZO_BUILD_TOOLS=OFF -DBUILD_TESTING=OFF -DSC3_GUI_SUBSYSTEM=ON -DBOZO_BENCH=ON \
-    -DPython3_EXECUTABLE="$(command -v python3)" -DBOZO_FFMPEG_ROOT=/cross/ffmpeg > /cross/build/game-configure.log 2>&1 ||
-    { tail -40 /cross/build/game-configure.log; exit 1; }
-cmake --build /cross/build/game --target sc3 sc3_packs -j"$JOBS" > /cross/build/game-build.log 2>&1 ||
-    { grep -m20 -E "error|Error" /cross/build/game-build.log; tail -20 /cross/build/game-build.log; exit 1; }
+    -DPython3_EXECUTABLE="$(command -v python3)" -DBOZO_FFMPEG_ROOT=/cross/ffmpeg-gcc > /cross/build/game-gcc-configure.log 2>&1 ||
+    { tail -40 /cross/build/game-gcc-configure.log; exit 1; }
+cmake --build /cross/build/game-gcc --target sc3 sc3_packs -j"$JOBS" > /cross/build/game-gcc-build.log 2>&1 ||
+    { grep -m20 -E "error|Error" /cross/build/game-gcc-build.log; tail -20 /cross/build/game-gcc-build.log; exit 1; }
 
 # ---- the game folder: sc3.exe (debug information left out, as the VM's), the packs, the build's stamps
 OUT=/cross/out/SC3
 mkdir -p "$OUT/packs"
-llvm-strip --strip-debug -o "$OUT/sc3.exe.part" /cross/build/game/sc3.exe
+"$MINGW_ROOT/bin/x86_64-w64-mingw32-strip" --strip-debug -o "$OUT/sc3.exe.part" /cross/build/game-gcc/sc3.exe
 mv "$OUT/sc3.exe.part" "$OUT/sc3.exe"
 for p in sc3_textures.pack sc3_textures.keys sc3_meshes.pack sc3_meshes.leaves sc3_2d.pack sc3_2d.leaves sc3_2d_textures.pack; do
-    if ! cmp -s "/cross/build/game/packs/$p" "$OUT/packs/$p"; then cp -p "/cross/build/game/packs/$p" "$OUT/packs/$p"; fi
+    if ! cmp -s "/cross/build/game-gcc/packs/$p" "$OUT/packs/$p"; then cp -p "/cross/build/game-gcc/packs/$p" "$OUT/packs/$p"; fi
 done
 commit=$(git -C "$GAME" rev-parse HEAD)
 engine_commit=$(git -C "$ENGINE" rev-parse HEAD)
@@ -138,5 +136,5 @@ for f in built_from.ini built_dev.ini; do
         "$commit" "$engine_commit" > "$OUT/$f"
 done
 printf '{\n "built": "%s",\n "engine": "BozoEngine",\n "build_type": "Release",\n "debug_info": "no",\n "toolchain": "docker %s",\n "exe": "sc3.exe",\n "files": [\n  "sc3.exe"\n ]\n}' \
-    "$(date '+%Y-%m-%d %H:%M:%S')" "$(x86_64-w64-mingw32-clang --version | head -1)" > "$OUT/sc3_build.json"
+    "$(date '+%Y-%m-%d %H:%M:%S')" "$("$MINGW_ROOT/bin/x86_64-w64-mingw32-g++" --version | head -1)" > "$OUT/sc3_build.json"
 echo "built: $OUT ($(du -h "$OUT/sc3.exe" | cut -f1))"

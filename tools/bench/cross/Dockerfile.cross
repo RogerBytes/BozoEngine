@@ -1,0 +1,25 @@
+# (31/12, Harry: the build in Docker, no Wine) SoulCaliburIII_Recomp's Windows build made on Linux with a cross compiler:
+# the port's own cross route (cmake/mingw-cross.cmake: mingw-w64 GCC targeting the UCRT, the family of MSYS2 UCRT64's
+# compiler; Clang does not work there), the recompiler and its FFmpeg built natively (SC3_HOST_TOOLS). Nothing installed
+# on the host but Docker. tools/bench/cross_build.sh runs in it (build.py --docker).
+FROM debian:trixie-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      g++-mingw-w64-ucrt64 gcc-mingw-w64-ucrt64 binutils-mingw-w64-ucrt64 \
+      g++ gcc cmake ninja-build make pkg-config python3 git curl ca-certificates xz-utils nasm \
+ && rm -rf /var/lib/apt/lists/*
+
+# cmake/mingw-cross.cmake names x86_64-w64-mingw32-<tool> under $MINGW_ROOT/bin: Debian's UCRT compilers (their POSIX
+# threads build, std::thread) under those names
+RUN mkdir -p /opt/mingw/bin \
+ && for t in gcc g++ windres ar ranlib strip nm ld; do \
+      src=$(command -v x86_64-w64-mingw32ucrt-$t-posix || command -v x86_64-w64-mingw32ucrt-$t); \
+      ln -s "$src" /opt/mingw/bin/x86_64-w64-mingw32-$t; \
+    done \
+ && /opt/mingw/bin/x86_64-w64-mingw32-g++ --version
+
+ENV MINGW_ROOT=/opt/mingw
+
