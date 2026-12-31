@@ -412,12 +412,13 @@ def main():
     if not build:
         raise SystemExit(f'{game["path"]}: no [build] section')
     # (31/12, with Harry) the build in the bench's Docker image ([build] docker_wine = true, --docker-wine)
-    if (build.get('docker_wine') or args.docker_wine) and not args.vm and not args.branch and not args.get \
+    # (31/12, B007: --docker built under Wine, the game's [build] wine = true went first) --docker before the game's settings
+    if (build.get('docker_wine') or args.docker_wine) and not args.docker and not args.vm and not args.branch and not args.get \
             and not args.check and not args.fetch_kit and not args.compare_gen:
         wine_build(game, build, install_only=args.install, no_install=args.no_install, docker=True)
         return
     # (31/12) the build on the host under Wine with the VM's kit ([build] wine = true): no VM, the VM's programs
-    if (build.get('wine') or args.wine) and not args.vm and not args.branch and not args.get and not args.check \
+    if (build.get('wine') or args.wine) and not args.docker and not args.vm and not args.branch and not args.get and not args.check \
             and not args.fetch_kit and not args.compare_gen:
         wine_build(game, build, install_only=args.install, no_install=args.no_install)
         return
