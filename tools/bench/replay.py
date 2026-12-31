@@ -6086,6 +6086,12 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             lines.extend(compare_sound(out, folder, log, ref, port, port_vblanks, v))
         except Exception as e:  # noqa: BLE001
             lines.append(f'SOUND: not compared ({e})')
+        # (31/12, with Harry: state.txt's lines found by the bench, for every port) the seed line found on its own and
+        # set beside state.txt's; written there (marked auto) when state.txt has none
+        try:
+            lines.extend(auto_state(game, log))
+        except Exception as e:  # noqa: BLE001
+            lines.append(f'AUTO STATE: not found ({e})')
         try:
             lines.extend(compare_seeds(game, out, log))
         except Exception as e:  # noqa: BLE001
@@ -6632,6 +6638,35 @@ def trace_seed_time(out, port_log, limit=40, window=None):
     except Exception as e:  # noqa: BLE001
         lines.append(f'DRIVE timeline: not made ({e})')
     return lines[:limit]
+
+
+def auto_state(game, port_log):
+    """(31/12) the state.txt lines the bench finds itself (autostate.py), checked against the file: the same, apart,
+    or written there (marked auto) when it has none of that kind."""
+    import autostate
+    import ps2_disc
+    iso = os.path.expanduser(game.get('pcsx2', {}).get('iso', ''))
+    if not os.path.isfile(iso):
+        return ['AUTO STATE: no disc image']
+    _, elf = ps2_disc.boot_elf(iso)
+    state_path = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'state.txt')
+    line, why = autostate.find_seed(elf, autostate.clock_reads(port_log))
+    if not line:
+        return [f'AUTO STATE seed: not found ({why})']
+    found = load_seeds_text(line)
+    have = load_seeds(state_path)
+    if have:
+        same = found and found[0][:3] == have[0][:3]
+        return [f'AUTO STATE seed: {"the same as" if same else "APART from"} state.txt\'s ({line}; {why})']
+    with open(state_path, 'a', encoding='utf-8') as fh:
+        fh.write('# (found by the bench, autostate.py: the clock reads made once followed to the call they feed)\n' + line + '\n')
+    return [f'AUTO STATE seed: written to state.txt ({line}; {why})']
+
+
+def load_seeds_text(text):
+    """load_seeds' reading of one line."""
+    m = re.match(r'seed\s+0x([0-9a-fA-F]+)\s+\$?([a-z0-9]+)\s+0x([0-9a-fA-F]+)\s*([^#]*)', text)
+    return [(int(m.group(1), 16), m.group(2), int(m.group(3), 16), m.group(4).strip())] if m else []
 
 
 def pcsx2_seed(game, out):

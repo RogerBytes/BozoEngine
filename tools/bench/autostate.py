@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""(31/12) What a game's games/<game>/state.txt needs, found by the bench itself rather than read by hand in the game's
+code, for every port of the engine. Each finder reads the port's own log of a follow (port.log) and the game's
+executable (from the disc), and gives state.txt lines marked "auto" (the reasons beside them).
+
+  python3 autostate.py <run folder with port.log> [--elf <executable>] [--write]
+
+seed: the game's random seed made from the console's clocks at its boot. The engine logs each read of the clocks the
+      game makes (PS2X_CLOCK_READ_LOG: the CPU's count and performance counters, the timers) with the instruction's
+      address; the reads made once only are followed forward in the executable's code (the value's registers through
+      its arithmetic) to the first call whose first argument holds them: that function seeds, the instruction that
+      last wrote the argument makes the seed ("seed <instruction> a0 <function>").
+"""
+import argparse
+import collections
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import ps2_disc  # noqa: E402
+
+REG = ['zero', 'at', 'v0', 'v1', 'a0', 'a1', 'a2', 'a3', 't0', 't1', 't2', 't3', 't4', 't5', 't6', 't7',
+       's0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 't8', 't9', 'k0', 'k1', 'gp', 'sp', 'fp', 'ra']
+
+
+def clock_reads(port_log):
+    """{instruction address: (clock, times read)} of the game's clock reads in a port log (writes left out)."""
+    seen = collections.OrderedDict()
+    for l in open(port_log, errors='replace'):
+        m = re.match(r'\[bench\] clock read (\w+) pc 0x([0-9a-f]+) ', l)
+        if m and m.group(1) != 'write':
+            pc = int(m.group(2), 16)
+            clock, n = seen.get(pc, (m.group(1), 0))
+            seen[pc] = (clock, n + 1)
+    return seen
+
+
+def _dest_of_read(word):
+    """The register a clock read writes: mfc0/mfpc (COP0, its rt) or a load (its rt)."""
+    op = word >> 26
+    if op == 0x10 or (op >= 0x20 and op <= 0x27) or op == 0x37:
+        return (word >> 16) & 31
+    return None
+
+
+def follow(elf, pc, tainted, limit=48):
+    """Forward from the instruction after `pc`, the registers holding a clock's value followed through the code's
+    arithmetic (straight on, a branch's fall-through), to the first call: (call address, its target, the argument's
+    last writer, the tainted registers then) or None."""
+    writer = {}
+    pending_call = None
+    at = pc + 4
+    for _ in range(limit):
+        words = ps2_disc.elf_words(elf, at, 1)
+        if not words:
+            return None
+        w = words[0]
+        op, rs, rt, rd, funct = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31, w & 63
+        dest, srcs = None, []
+        if op == 0 and funct in (0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f):
+            dest, srcs = rd, [rs, rt]
+        elif op == 0 and funct in (0x00, 0x02, 0x03, 0x38, 0x3a, 0x3b, 0x3c, 0x3e, 0x3f):
+            dest, srcs = rd, [rt]
+        elif op in (0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x18, 0x19):
+            dest, srcs = rt, [rs]
+        elif op == 0x0f:
+            dest, srcs = rt, []
+        elif (op >= 0x20 and op <= 0x27) or op == 0x37:
+            dest, srcs = rt, []  # a load: a value from memory (its address may hold a clock's, not the value)
+        elif op == 0x10 and rs in (0, 0x00) and (w & 0x7FF) in (0, 1, 3):
+            dest, srcs = rt, []
+        if dest:
+            if any(s in tainted for s in srcs):
+                tainted.add(dest)
+            else:
+                tainted.discard(dest)
+            writer[dest] = at
+        if pending_call is not None:  # the call's delay slot has run
+            target, call_at = pending_call
+            if 4 in tainted:
+                return call_at, target, writer.get(4), sorted(REG[r] for r in tainted)
+            return None
+        if op == 0x03:  # jal
+            pending_call = (((at + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2), at)
+        elif op == 0 and funct in (0x08, 0x09):  # jr / jalr: the code leaves straight lines
+            return None
+        at += 4
+    return None
+
+
+def find_seed(elf, reads):
+    """The state.txt seed line: from the clock reads made once only, the first call whose first argument holds them;
+    the one most clocks feed. ('seed 0x.. a0 0x.. auto ...', reason) or (None, reason)."""
+    once = [(pc, clock) for pc, (clock, n) in reads.items() if n == 1]
+    found = collections.defaultdict(set)
+    for pc, clock in once:
+        words = ps2_disc.elf_words(elf, pc, 1)
+        dest = _dest_of_read(words[0]) if words else None
+        if dest is None:
+            continue
+        r = follow(elf, pc, {dest})
+        if r:
+            call_at, target, maker, _ = r
+            found[(maker, target)].add(f'{clock}@0x{pc:x}')
+    if not found:
+        return None, f'no call takes a clock read once ({len(once)} read once)'
+    (maker, target), clocks = max(found.items(), key=lambda kv: len(kv[1]))
+    return (f'seed 0x{maker:x} a0 0x{target:x} auto (made from {", ".join(sorted(clocks))})',
+            f'{len(found)} candidate(s); kept the one {len(clocks)} clock read(s) feed')
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('run', help='a follow\'s folder (its port.log) or a port.log')
+    ap.add_argument('--elf', required=True, help='the game\'s executable')
+    args = ap.parse_args()
+    log = args.run if os.path.isfile(args.run) else os.path.join(args.run, 'port.log')
+    elf = open(args.elf, 'rb').read()
+    line, why = find_seed(elf, clock_reads(log))
+    print(line or 'seed: not found', '|', why)
+
+
+if __name__ == '__main__':
+    main()
