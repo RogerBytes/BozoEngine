@@ -2,6 +2,46 @@
 
 Documentation du banc de comparaison avec PCSX2 (`tools/bench`), reprise de la doc « 14 - À faire » du fork du portage SC3 (le 26/12/2026). Les exemples viennent de SC3 (R-AE 0.3 PAL), premier jeu passé au banc ; le journal propre à SC3 reste dans le fork du portage (« 18 - Banc, journal SC3 »).
 
+## Installation et fonctionnement actuels (mis à jour le 1er janv. 2027)
+
+Cette section décrit le banc tel qu'il est aujourd'hui. Les sections datées qui suivent sont l'historique de sa
+construction : la compilation dans une VM Windows (WinBoat, SSH, MSYS2), le portage lancé par Lutris et PCSX2 pris
+dans `~/AppImages` ou `~/.config/PCSX2` y sont décrits, mais ne sont plus utilisés.
+
+**Ce que le système doit fournir** (vérifié à chaque lancement par `deps.py`, seulement signalé, jamais installé) :
+Python 3.11 ou plus, Docker (son service joignable par l'utilisateur), Git, `pactl` (PipeWire ou PulseAudio),
+`/dev/uinput` accessible (la manette virtuelle). Le banc signale aussi un pilote NVIDIA mis à jour sans redémarrage
+(le module chargé n'est pas celui installé : OpenGL refusé jusqu'au redémarrage). X11 ou Wayland.
+
+**Ce que l'utilisateur fournit** : l'image du disque du jeu, un BIOS à lui (dossier `bios/` du banc), la sauvegarde
+de réglages du jeu (`[bench] card`, dans `cards/`).
+
+**Ce que le banc télécharge, fixe et vérifie lui-même** (rien d'installé sur le système, tout dans son dossier) :
+- **La compilation** : l'outil du moteur `docker-windows-build` (`tools/docker-windows-build` de l'arbre du moteur) et
+  son image Docker, aux versions que fixe le moteur (compilateur GCC pour Windows, FFmpeg, SDL3, Dear ImGui, wyrmyon,
+  PyPy), téléchargée toute faite. Rien n'est écrit pour un jeu : l'outil lit le disque et les fichiers CMake du
+  portage. Le banc y ajoute seulement ses points de mesure (`-DBOZO_BENCH=ON`). Dossier de compilation :
+  `cross/work` ; première compilation depuis rien environ 6 min, ensuite seulement ce qui a changé.
+- **Le lancement du portage** (`runtime.py`) : GE-Proton et umu-launcher à des versions fixées, et le runtime Steam
+  d'umu (steamrt4) à une version fixée, vérifiés par leur SHA-256, dans `runtime/`. Le préfixe Wine est celui du banc
+  (`runtime/prefix`), chaque jeu dans `drive_c/Games/<clé du jeu>`. Les réglages de chaque passe sont globaux, les
+  mêmes pour tous les portages (`GLOBAL_ENV` : `GAMEID=umu-5`, `WINEDEBUG=-all`, `LC_ALL=` vide,
+  `UMU_RUNTIME_UPDATE=0`) : rien de Proton dans le fichier d'un jeu. Plus de Lutris.
+- **PCSX2** : celui du banc seulement (`pcsx2/pcsx2-bench.AppImage`, publié par le dépôt `RogerBytes/pcsx2-bench`),
+  ses réglages dans `pcsx2/config` (écrits depuis `pcsx2_default.ini`, les mêmes pour tous ; dossier du BIOS =
+  `bios/` du banc). Aujourd'hui le banc prend la dernière version publiée ; prévu (feuille de route, M2) : une version
+  fixée, changée seulement par décision, avec une non-régression.
+- **La langue de la console** (`language.py`) : anglais par défaut, `--language fr` pour un nouvel enregistrement ;
+  chaque enregistrement garde la sienne (`records/NOM/language.txt`). Le banc écrit la langue dans le NVM du BIOS,
+  lu par PCSX2 et par l'IOP du portage, et la passe au portage par `{language}` dans `[port.env]`.
+
+**La file de tests** : les demandes sont des fichiers `queue/*.cmd` (une commande du banc par fichier, noms
+A001…A999 puis B001…), exécutées l'une après l'autre ; le résultat dans `.out`, la fin dans `.done`. Un fichier
+`queue/stop` arrête le test en cours.
+
+**La non-régression partie20** (commande complète, à reprendre telle quelle, sans `--until`) : voir la doc 18 du fork
+du portage, journal du 1er janv. 2027.
+
 ## Banc d'essai contre PCSX2 : étape 1, la sonde (11/12)
 
 - Sur le PC (Linux) : `~/sc3-bench` (`pine.py`, `probe.py`), PCSX2 2.8.2 en AppImage (`~/AppImages/pcsx2.appimage`,

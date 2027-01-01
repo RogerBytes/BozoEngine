@@ -2,6 +2,13 @@
 
 Documentation du banc de comparaison avec PCSX2 (`tools/bench`), reprise de la doc « 14 - À faire » du fork du portage SC3 (le 26/12/2026). Les exemples viennent de SC3 (R-AE 0.3 PAL), premier jeu passé au banc ; le journal propre à SC3 reste dans le fork du portage (« 18 - Banc, journal SC3 »).
 
+Aujourd'hui (1er janv. 2027) : le PCSX2 du banc est dans son propre dépôt, `RogerBytes/pcsx2-bench` (branche
+`bench-pine`), qui publie une AppImage ; le banc télécharge la dernière publiée (`fetch_pcsx2.py`). Prévu (feuille de
+route, M2) : nos ajouts rangés dans leurs propres fichiers, avec des prises d'une ligne à notre nom dans le code de
+PCSX2 (pour limiter les conflits) ; un workflow qui les réapplique sur chaque nouvelle version de PCSX2 et publie une
+release tout seul ; le banc sur une release fixée, changée seulement par décision, avec une non-régression. Les
+sections qui suivent sont l'historique.
+
 ### PCSX2 du banc (fork RogerBytes/pcsx2, branche `bench-pine`) — à faire
 
 Fait (20/12) : PINE 0x20-0x2D (0x28-0x2B : avancer jusqu'à ce qu'un mot vaille X, plusieurs plages lues et écrites par un fichier ; 0x2C-0x2D : écritures surveillées dans PCSX2, journalisées dans un fichier sans pause, par les points d'arrêt mémoire de son recompilateur ; états non compressés et son coupé par réglages) ; avant : 0x20-0x27 (mémoire entière vers un fichier et retour, avance d'exactement N frames, compteur de

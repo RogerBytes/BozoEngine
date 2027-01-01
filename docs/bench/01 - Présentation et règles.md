@@ -26,10 +26,10 @@ But : faire jouer le même jeu sur PCSX2 et sur le portage, sans personne, toute
     clés (Perfect, KO, menus) : un silence d'un côté et un son de l'autre est signalé (le bip du Perfect l'aurait été) ;
   - l'état du jeu : quelques valeurs de la mémoire (vie, scène, chrono) : un écart de logique se voit.
   - Limite : le calage n'est jamais parfait (une marge de temps, des fausses alertes à trier le matin).
-- **Sur le PC de Harry, sous Linux** : le banc en script natif ; PCSX2 natif (l'AppImage de préférence : le Flatpak
-  range son point PINE et ses fichiers dans son bac à sable, ça marche aussi avec plus de réglages) ; le portage,
-  l'exécutable Windows dans son préfixe Wine/Proton, qui écrit captures, son et relevés dans son dossier utilisateur
-  lus depuis Linux. Rien à installer sur le système.
+- **Sous Linux (X11 ou Wayland)** : le banc en script natif ; PCSX2, l'AppImage du banc ; le portage, l'exécutable
+  Windows lancé par le Proton et l'umu du banc dans le préfixe du banc, qui écrit captures, son et relevés dans son
+  dossier utilisateur lus depuis Linux. Rien à installer sur le système hormis Docker, Git, Python et `pactl` (voir
+  « 02 - Fonctionnement de l'outil », installation actuelle).
 - **Pour tous les jeux** : le cœur générique, à proposer à BozoEngine (`tools/`) une fois qu'il a trouvé de vrais bugs
   sur SC3 ; chaque portage ne fournit qu'un petit fichier (où sont le compteur d'images, la scène, les valeurs à
   surveiller, ses briques). Utile ensuite à Way of the Samurai 1 et 2 sur BozoEngine.
