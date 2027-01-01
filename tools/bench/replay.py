@@ -1466,7 +1466,8 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
     saved = list(getattr(args, 'port_env', None) or [])
     try:
         args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4']
-        port_run, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-spr')
+        port_run, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-spr',
+                                      state_before=frame)  # (M2c point 4) its stores during frame FRAME only
     except (SystemExit, OSError) as e:
         lines.append(f'SPR: the port\'s watched pass failed ({str(e)[:120]})')
         return
@@ -1628,7 +1629,8 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
     port_st = []
     try:
         args.port_env = saved + [f'PS2X_WRITE_WATCH={addr:x}:4', 'PS2X_WRITE_WATCH_REGS=1']
-        run_r, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-regs')
+        run_r, _ = port_replay_run(args, game, script_path, frame + 1, [], f'replay-{args.name}-regs',
+                                   state_before=frame)  # (M2c point 4) its stores during frame FRAME only
     except (SystemExit, OSError) as e:
         lines.append(f'REGS: the port\'s watched pass failed ({str(e)[:120]})')
         return
@@ -3125,7 +3127,14 @@ def bench_iop_env(game, items):
     return ['PS2X_BENCH_IOP_CARD=Z:' + os.path.abspath(path).replace('/', '\\')]
 
 def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=(), watch_frames=(), load_state=None,
-                    card=None, save_state_at=None, extra_env=()):
+                    card=None, save_state_at=None, extra_env=(), state_before=None):
+    """One pass of the port. state_before=F (01/01/2027, M2c point 4: a cause search's pass looking only at frame F and
+    after): in a follow, from the follow's latest state before F, as the cause's own passes already are; from the boot
+    when there is none."""
+    if load_state is None and state_before and getattr(args, '_follow_folder', None):
+        load_state = follow_state_before(args, args._follow_folder, state_before, [], 'PASS')
+        if load_state:
+            print(f'{name}: from the follow\'s state {os.path.basename(load_state)}', flush=True)
     command = [sys.executable, os.path.join(HERE, 'port.py'), '--frames', str(frames), '--name', name,
                '--pad-script', script_path, '--shots', ','.join(str(f) for f in shots), '--game', game['path']]
     if not GAME_RAND:  # (25/12) the game's own rand (PS2X_NO_NATIVE with libc): its state is in its memory, as PCSX2's
@@ -6066,8 +6075,11 @@ def state_search(args, game, out, folder, ref, lo, hi, frame_of, steps=(100, 1),
         try:
             # its frames: up to the port's first frame with PCSX2's counter at the last vsync asked, and a few more
             last_f = frame_of.get(ref[min(vs[-1] + 1, len(ref) - 1)][0]) or max(frame_of.values() or [0])
+            # (M2c point 4) from the follow's latest state before the first vsync asked (its dumps go by the game's
+            # counter: the same from a state as from the boot)
+            first_f = frame_of.get(ref[max(0, min(vs[0] - 1, len(ref) - 1))][0])
             port_replay_run(args, game, os.path.join(folder, 'pad_script.txt'), last_f + 5, [],
-                            f'follow-{args.name}-state')
+                            f'follow-{args.name}-state', state_before=first_f)
         except SystemExit as e:
             res.append(f'STATE SEARCH: the port\'s pass not made ({str(e)[:200]})')
             return res
