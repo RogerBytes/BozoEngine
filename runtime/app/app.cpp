@@ -543,6 +543,33 @@ namespace bozo::app
         if (!log.file && log.originalFd[0] < 0 && log.originalFd[1] < 0)
             return;
 
+        // (01/01/2027, the bench's speed, M2c) PS2X_LOG_DIRECT=1 with a log file: stdout and stderr written straight
+        // into it, without the pipes and their readers (no copy to a console, no last lines kept for a crash report).
+        // Under Wine each write to a pipe is a call into its server: a bench pass writes about 100 MB of lines.
+        if (const char *direct = std::getenv("PS2X_LOG_DIRECT"); direct && *direct == '1' && log.file)
+        {
+            std::fflush(log.file);
+            for (int i = 0; i < 2; ++i)
+            {
+                std::fflush(streams[i]);
+#if defined(_WIN32)
+                _dup2(_fileno(log.file), _fileno(streams[i]));
+                SetStdHandle(stdIds[i], reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(streams[i]))));
+#else
+                dup2(fileno(log.file), fileno(streams[i]));
+#endif
+            }
+            std::setvbuf(stderr, nullptr, _IONBF, 0);
+            log.started = true;
+            const std::string header = displayName() + " log, " + timeStamp("%Y-%m-%d %H:%M:%S") + ", " +
+                                       executableDirectory().string() + "\n" +
+                                       (userDirectory().empty() ? std::string() : "data folder: " + userDirectory().string() + "\n") +
+                                       g_userDirectoryProblem;
+            std::lock_guard<std::timed_mutex> lock(log.mutex);
+            rawWrite(fileno(log.file), header.data(), header.size());
+            return;
+        }
+
         for (int i = 0; i < 2; ++i)
         {
             int fds[2];
