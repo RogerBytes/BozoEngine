@@ -14,6 +14,7 @@
 #include "bozo/context.h"
 #include "bozo/context_words.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -530,5 +531,36 @@ namespace bozo::ee
             std::array<uint32_t, 3> nativeArgs{};
         };
         std::map<uint32_t, Deadline> deadlines_;
+        // (01/01/2027, M2c) the earliest deadline's cycle, found again only after deadlines_ changed (nextEvent() is asked
+        // before every event: the bench's IOP alone adds a deadline every 2 048 cycles)
+        // (01/01/2027, M2c) the node of the deadline last run, used again by the next new key (the bench's IOP sets its
+        // deadline again from inside the one that ran: no allocation and free each time)
+        std::map<uint32_t, Deadline>::node_type spareDeadline_;
+        Deadline &deadlineSlot(uint32_t key)
+        {
+            if (const auto it = deadlines_.find(key); it != deadlines_.end())
+                return it->second;
+            if (!spareDeadline_.empty())
+            {
+                spareDeadline_.key() = key;
+                spareDeadline_.mapped() = Deadline{};
+                return deadlines_.insert(std::move(spareDeadline_)).position->second;
+            }
+            return deadlines_[key];
+        }
+        mutable uint64_t earliestDeadline_ = ~0ull;
+        mutable bool earliestKnown_ = false;
+        uint64_t earliestDeadline() const
+        {
+            if (!earliestKnown_)
+            {
+                uint64_t next = ~0ull;
+                for (const auto &[key, deadline] : deadlines_)
+                    next = std::min(next, deadline.cycle);
+                earliestDeadline_ = next;
+                earliestKnown_ = true;
+            }
+            return earliestDeadline_;
+        }
     };
 }

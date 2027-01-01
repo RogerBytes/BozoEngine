@@ -1016,10 +1016,7 @@ namespace bozo::ee
 
     uint64_t Kernel::nextEvent() const
     {
-        uint64_t next=std::min(nextStart_,nextEnd_);
-        for(const auto &[key,deadline]:deadlines_)
-            next=std::min(next,deadline.cycle);
-        return next;
+        return std::min({nextStart_,nextEnd_,earliestDeadline()});
     }
 
     void Kernel::scheduleDeadline(uint32_t key,uint64_t cycle,const QueuedHandler &h)
@@ -1028,19 +1025,22 @@ namespace bozo::ee
             throw std::invalid_argument("native deadline requires a finite cycle and callback");
         emit(kOpDeadlineSet,{key,h.kind,h.pc,h.a[0],h.a[1],h.a[2],h.a[3],h.gp,h.sp,h.ra,
                             h.completion?1u:0u,static_cast<uint32_t>(h.tag),static_cast<uint32_t>(h.tag>>32)},cycle);
-        deadlines_[key]={cycle,h,{}};
+        deadlineSlot(key)={cycle,h,{}};
+        earliestKnown_=false;
     }
 
     void Kernel::scheduleNative(uint32_t key,uint64_t cycle,std::function<void(uint64_t)> fn)
     {
         if(cycle==~0ull || !fn)
             throw std::invalid_argument("native deadline requires a finite cycle and callback");
-        deadlines_[key]={cycle,{},std::move(fn)};
+        deadlineSlot(key)={cycle,{},std::move(fn)};
+        earliestKnown_=false;
     }
 
     bool Kernel::cancelDeadline(uint32_t key)
     {
         emit(kOpDeadlineCancel,{key});
+        earliestKnown_=false;
         return deadlines_.erase(key)!=0;
     }
 
@@ -1084,17 +1084,18 @@ namespace bozo::ee
 
     void Kernel::processNextEvent()
     {
-        auto first=deadlines_.end();
-        for(auto it=deadlines_.begin();it!=deadlines_.end();++it)
-            if(first==deadlines_.end() || it->second.cycle<first->second.cycle)
-                first=it;
         // Existing field events win equal-cycle ties; callback ties use key order.
-        if(first!=deadlines_.end() && first->second.cycle<std::min(nextStart_,nextEnd_))
+        if(earliestDeadline()<std::min(nextStart_,nextEnd_))
         {
+            auto first=deadlines_.end();
+            for(auto it=deadlines_.begin();it!=deadlines_.end();++it)
+                if(first==deadlines_.end() || it->second.cycle<first->second.cycle)
+                    first=it;
             const uint64_t due=first->second.cycle;
             const auto handler=first->second.handler;
-            const auto native=first->second.native;
-            deadlines_.erase(first);
+            const auto native=std::move(first->second.native); // (M2c) moved out, not copied: the entry goes
+            spareDeadline_=deadlines_.extract(first); // (M2c) its node kept for the next new key (deadlineSlot)
+            earliestKnown_=false;
             Nested n(*this);
             if(native)
                 native(due);
@@ -1130,9 +1131,17 @@ namespace bozo::ee
     void Kernel::scheduleNative(uint32_t key, uint64_t cycle, uint32_t kind, std::array<uint32_t, 3> args,
                                 std::function<void(uint64_t)> fn)
     {
-        scheduleNative(key, cycle, std::move(fn));
-        deadlines_[key].nativeKind = kind;
-        deadlines_[key].nativeArgs = args;
+        // (01/01/2027, M2c) one look-up, the entry's node kept when the key is there (the bench's IOP sets its deadline
+        // again at every run of it): no allocation
+        if (cycle == ~0ull || !fn)
+            throw std::invalid_argument("native deadline requires a finite cycle and callback");
+        Deadline &d = deadlineSlot(key);
+        d.cycle = cycle;
+        d.handler = {};
+        d.native = std::move(fn);
+        d.nativeKind = kind;
+        d.nativeArgs = args;
+        earliestKnown_ = false;
     }
 
     // ---- Save states ----
@@ -1190,6 +1199,7 @@ namespace bozo::ee
         else
         {
             deadlines_.clear();
+            earliestKnown_=false;
             for (uint64_t i = 0; i < n; ++i)
             {
                 uint32_t key = 0;
@@ -1204,6 +1214,7 @@ namespace bozo::ee
                         throw state::Error("save state: unknown native deadline kind " + std::to_string(d.nativeKind));
                 }
                 deadlines_[key] = std::move(d);
+                earliestKnown_=false;
             }
         }
         if (fieldPerFrame_) // PS2X_FIELD_PER_FRAME's state, in its states only (a reload the same as the run it came from)
