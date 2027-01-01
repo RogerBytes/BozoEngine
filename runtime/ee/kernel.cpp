@@ -99,22 +99,18 @@ namespace bozo::ee
     {
         const int32_t head = firstReady();
         // (01/01/2027, M2c, B068: the scheduler 17 % of a bench pass) one look-up of the running thread, not three
-        if (running_ > 0)
-            if (const auto it = threads_.find(running_); it != threads_.end() && it->second->state == ThreadState::Running)
-            {
-                const Thread *r = it->second.get();
-                if (!head || threads_.at(head)->priority >= r->priority)
-                    return running_;
-            }
+        if (const Thread *r = runningThread(); r && r->state == ThreadState::Running)
+            if (!head || threads_.at(head)->priority >= r->priority)
+                return running_;
         return head;
     }
 
     bool Kernel::sliceContender() const
     {
-        auto it = threads_.find(running_);
-        if (running_ <= 0 || it == threads_.end() || it->second->state != ThreadState::Running)
+        const Thread *r = runningThread();
+        if (!r || r->state != ThreadState::Running)
             return false;
-        const uint32_t p = it->second->priority % kPriorities; // any non-empty queue at p or below
+        const uint32_t p = r->priority % kPriorities; // any non-empty queue at p or below
         if (p < 64)
             return (readyMask_[0] & (p == 63 ? ~0ull : (2ull << p) - 1u)) != 0;
         return readyMask_[0] != 0 || (readyMask_[1] & (p == 127 ? ~0ull : (2ull << (p - 64)) - 1u)) != 0;
@@ -158,6 +154,7 @@ namespace bozo::ee
         t->frames.push_back(std::move(f));
         running_ = 1;
         threads_[1] = std::move(t);
+        threadsChanged();
     }
 
     void Kernel::makeReady(Thread &t)
@@ -230,6 +227,7 @@ namespace bozo::ee
         t->option = option;
         t->frames.push_back(std::make_unique<Frame>());
         threads_[id] = std::move(t);
+        threadsChanged();
         return id;
     }
 
@@ -304,6 +302,7 @@ namespace bozo::ee
             return;
         retiredThreads_.push_back(std::move(it->second));
         threads_.erase(it);
+        threadsChanged();
     }
 
     void Kernel::dropHandlers(Thread &t)
@@ -794,6 +793,7 @@ namespace bozo::ee
         t->frames.push_back(std::make_unique<Frame>());
         Thread &r = *t;
         threads_[r.id] = std::move(t);
+        threadsChanged();
         return r;
     }
 
@@ -1026,7 +1026,7 @@ namespace bozo::ee
         emit(kOpDeadlineSet,{key,h.kind,h.pc,h.a[0],h.a[1],h.a[2],h.a[3],h.gp,h.sp,h.ra,
                             h.completion?1u:0u,static_cast<uint32_t>(h.tag),static_cast<uint32_t>(h.tag>>32)},cycle);
         deadlineSlot(key)={cycle,h,{}};
-        earliestKnown_=false;
+        deadlineSet(key,cycle);
     }
 
     void Kernel::scheduleNative(uint32_t key,uint64_t cycle,std::function<void(uint64_t)> fn)
@@ -1034,13 +1034,13 @@ namespace bozo::ee
         if(cycle==~0ull || !fn)
             throw std::invalid_argument("native deadline requires a finite cycle and callback");
         deadlineSlot(key)={cycle,{},std::move(fn)};
-        earliestKnown_=false;
+        deadlineSet(key,cycle);
     }
 
     bool Kernel::cancelDeadline(uint32_t key)
     {
         emit(kOpDeadlineCancel,{key});
-        earliestKnown_=false;
+        deadlineGone(key);
         return deadlines_.erase(key)!=0;
     }
 
@@ -1087,10 +1087,7 @@ namespace bozo::ee
         // Existing field events win equal-cycle ties; callback ties use key order.
         if(earliestDeadline()<std::min(nextStart_,nextEnd_))
         {
-            auto first=deadlines_.end();
-            for(auto it=deadlines_.begin();it!=deadlines_.end();++it)
-                if(first==deadlines_.end() || it->second.cycle<first->second.cycle)
-                    first=it;
+            auto first=deadlines_.find(earliestKey_); // (M2c) kept with the earliest cycle: no walk over them all
             const uint64_t due=first->second.cycle;
             const auto handler=first->second.handler;
             const auto native=std::move(first->second.native); // (M2c) moved out, not copied: the entry goes
@@ -1141,7 +1138,7 @@ namespace bozo::ee
         d.native = std::move(fn);
         d.nativeKind = kind;
         d.nativeArgs = args;
-        earliestKnown_ = false;
+        deadlineSet(key, cycle);
     }
 
     // ---- Save states ----
@@ -1183,6 +1180,7 @@ namespace bozo::ee
 
     void Kernel::serialize(state::Archive &a)
     {
+        threadsChanged();
         a.begin("kernel");
         state::fields(a, vblankHandler_, origin_, originCall_, threads_, ready_, readyMask_, running_, switchRequested_,
                       picks_, nextPseudo_, handlerSlots_, ownedHandlerStacks_, nextThreadId_, nextSemaId_,

@@ -473,6 +473,23 @@ namespace bozo::ee
         uint32_t depth_ = 0;
 
         std::map<int32_t, std::unique_ptr<Thread>> threads_;
+        // (01/01/2027, M2c) the running thread found once per change of running_ (best() and sliceContender() asked the
+        // map at every pick); forgotten whenever threads_ changes
+        mutable int32_t runningCacheId_ = 0;
+        mutable const Thread *runningCache_ = nullptr;
+        const Thread *runningThread() const
+        {
+            if (running_ <= 0)
+                return nullptr;
+            if (runningCacheId_ != running_)
+            {
+                const auto it = threads_.find(running_);
+                runningCache_ = it == threads_.end() ? nullptr : it->second.get();
+                runningCacheId_ = running_;
+            }
+            return runningCache_;
+        }
+        void threadsChanged() { runningCacheId_ = 0; }
         std::vector<std::unique_ptr<Thread>> retiredThreads_;
         std::vector<std::unique_ptr<Frame>> retiredFrames_;
         std::array<std::deque<int32_t>, kPriorities> ready_;
@@ -549,18 +566,48 @@ namespace bozo::ee
             return deadlines_[key];
         }
         mutable uint64_t earliestDeadline_ = ~0ull;
+        mutable uint32_t earliestKey_ = 0; // the earliest deadline's key (the first in key order at its cycle)
         mutable bool earliestKnown_ = false;
         uint64_t earliestDeadline() const
         {
             if (!earliestKnown_)
             {
                 uint64_t next = ~0ull;
+                uint32_t at = 0;
                 for (const auto &[key, deadline] : deadlines_)
-                    next = std::min(next, deadline.cycle);
+                    if (deadline.cycle < next)
+                    {
+                        next = deadline.cycle;
+                        at = key;
+                    }
                 earliestDeadline_ = next;
+                earliestKey_ = at;
                 earliestKnown_ = true;
             }
             return earliestDeadline_;
+        }
+        // (M2c) the earliest kept up to date when a deadline is set (found again only when the earliest one moves later)
+        void deadlineSet(uint32_t key, uint64_t cycle)
+        {
+            if (!earliestKnown_)
+                return;
+            if (key == earliestKey_)
+            {
+                if (cycle <= earliestDeadline_)
+                    earliestDeadline_ = cycle;
+                else
+                    earliestKnown_ = false;
+            }
+            else if (cycle < earliestDeadline_ || (cycle == earliestDeadline_ && key < earliestKey_))
+            {
+                earliestDeadline_ = cycle;
+                earliestKey_ = key;
+            }
+        }
+        void deadlineGone(uint32_t key)
+        {
+            if (earliestKnown_ && key == earliestKey_)
+                earliestKnown_ = false;
         }
     };
 }
