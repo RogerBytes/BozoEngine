@@ -287,6 +287,19 @@ namespace bozo::host
         std::map<uint32_t, uint64_t> perOverride_;
         uint32_t insideDepth_ = 0;
         FreeStats stats_;
+        // (01/01/2027, M2c) profileIo's last site: a guest polling a register counts at it again without a map look-up
+        // (stats_.ioSites only grows: its entries stay where they are)
+        std::pair<uint32_t, uint32_t> lastIoSite_{~0u, ~0u};
+        std::array<uint64_t, 2> *lastIoCounts_ = nullptr;
+        void countIoSite(uint32_t pc, uint32_t address, int kind)
+        {
+            if (!lastIoCounts_ || lastIoSite_.first != pc || lastIoSite_.second != address)
+            {
+                lastIoSite_ = {pc, address};
+                lastIoCounts_ = &stats_.ioSites[lastIoSite_];
+            }
+            ++(*lastIoCounts_)[kind];
+        }
         reference::Writer writer_;
         bool writing_ = false;
         std::string endReason_;

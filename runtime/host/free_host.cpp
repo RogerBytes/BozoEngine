@@ -560,7 +560,7 @@ namespace bozo::host
                 return;
         }
         ++stats_.ioAccesses;
-        if (opt_.profileIo) ++stats_.ioSites[{ctx->pc, address}][0];
+        if (opt_.profileIo) countIoSite(ctx->pc, address, 0);
         watchdog(ctx);
         value[0] = value[1] = 0;
         if (!libs::ioKnown(address, size, false))
@@ -593,7 +593,7 @@ namespace bozo::host
                 return;
         }
         ++stats_.ioAccesses;
-        if (opt_.profileIo) ++stats_.ioSites[{ctx->pc, address}][1];
+        if (opt_.profileIo) countIoSite(ctx->pc, address, 1);
         if (!libs::ioKnown(address, size, true))
         {
             ++stats_.ioUnknown;
@@ -611,7 +611,7 @@ namespace bozo::host
         if (nativeGraphics())
             fault(*d_, ctx, "native graphics reached the retired DMA completion condition");
         watchdog(ctx);
-        if (opt_.profileIo) ++stats_.ioSites[{ctx->pc, kCop0ConditionSite}][0];
+        if (opt_.profileIo) countIoSite(ctx->pc, kCop0ConditionSite, 0);
         return transfersAlwaysDone_ || libs_.io.cpcond0();
     }
 
