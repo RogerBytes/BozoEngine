@@ -1991,6 +1991,11 @@ namespace bozo::native::irx
             // only while actual host I/O and the bounded destination copy run.
             if(n==11){ret(!discRequests.empty());return;}
             if(n==8){ret(discError);return;}
+            // sceCdGetReadPos (44, ps2sdk cdvdman exports.tab): the bytes the active read command has moved, 0 outside
+            // one, as the EE library's sceCdGetReadPos answers. A request here lives only while its synchronous copy
+            // runs and no linked code runs inside it (completions are queued), so a module always sees 0; never a
+            // sector number or a partial count the copy did not produce.
+            if(n==44){ret(0);return;}
             // Drive commands with nothing to move complete at once; the asynchronous ones notify with their
             // SCECdFunc code (seek 4, standby 5, stop 6, pause 7) as the read does with 1.
             auto commandDone=[&](uint32_t code)

@@ -19,6 +19,10 @@ disk ready (13, ready), tray request (14, never moved), stop (15), clock (24, th
 paused), pause (38), break (39) and media mode (75). Seek, standby, stop and pause complete at once and notify the
 callback with their `SCECdFunc` code (4, 5, 6, 7) as a read does with 1,
 using the [official SDK ordinal table](https://github.com/ps2dev/ps2sdk/blob/master/iop/cdvd/cdvdman/include/cdvdman.h).
+Read position (44, `sceCdGetReadPos` in the SDK's
+[`exports.tab`](https://github.com/ps2dev/ps2sdk/blob/master/iop/cdvd/cdvdman/src/exports.tab)) follows the EE
+library's rule: the bytes the active read command has moved, 0 outside one. A request lives only while its
+synchronous copy runs and no linked code runs inside it, so a module always sees 0, never a sector number.
 Zero/oversized requests, non-data sector formats and invalid mapped destinations
 reject. Missing images, host read failures and requests past EOF return failure
 with a read error and preserve the destination. Other imports remain unsupported;
