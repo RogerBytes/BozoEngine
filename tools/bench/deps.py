@@ -32,6 +32,18 @@ def missing():
         out.append('Git')
     if not shutil.which('pactl'):
         out.append('pactl (PipeWire\'s pipewire-pulse or PulseAudio: the game\'s sound is recorded)')
+    # (01/01/2027, B037-B042: the NVIDIA driver updated on the disk, the PC not restarted: the kernel's 620.73.04 and the
+    # system's libraries 620.85.02, every OpenGL context refused outside Flatpak) the driver loaded and the one installed
+    try:
+        import re
+        loaded = re.search(r'Kernel Module\D*?(\d+\.\d+(?:\.\d+)?)', open('/proc/driver/nvidia/version').read()).group(1)
+        installed = subprocess.run(['modinfo', '-F', 'version', 'nvidia'], capture_output=True, text=True,
+                                   timeout=30).stdout.strip()
+        if loaded and installed and loaded != installed:
+            out.append(f'the PC restarted: its NVIDIA driver was updated to {installed} but {loaded} is still the one '
+                       'loaded (OpenGL refused until then)')
+    except (OSError, AttributeError, subprocess.SubprocessError):
+        pass
     return out
 
 
