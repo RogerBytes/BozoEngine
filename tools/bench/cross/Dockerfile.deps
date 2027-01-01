@@ -6,7 +6,7 @@
 #   /opt/src/sdl3      SDL3 3.4.20's sources        (BozoEngine runtime/CMakeLists.txt pins it, FETCHCONTENT_SOURCE_DIR_SDL3)
 #   /opt/src/imgui     Dear ImGui b1bcb12's sources (the same file, FETCHCONTENT_SOURCE_DIR_IMGUI)
 #   /opt/src/wyrmyon   wyrmyon 0.11.0 for Windows   (the same file, FETCHCONTENT_SOURCE_DIR_WYRMYON)
-#   pypy3              Debian's PyPy, for the pack scripts
+#   /opt/pypy          PyPy, the release BozoEngine pins (BOZO_PYPY_DIR), for the build scripts
 # Each version and SHA-256 below is the one the port or the engine pins; build.py --docker checks them against the trees
 # before each build (bench_image_pins) and says which one changed. Published by .github/workflows/bench-image.yml as
 # ghcr.io/<owner>/sc3-bench-build:<the first 12 hex digits of the SHA-256 of Dockerfile.cross then Dockerfile.deps>.
@@ -22,9 +22,16 @@ ARG IMGUI_SHA256=123926eb22d4990dea06bec0739d92f7790c8ee505b3d903fe2de7e5940f2c2
 ARG WYRMYON_URL=https://github.com/TheBozos/BozoEngine/releases/download/wyrmyon-v0.11.0/wyrmyon-link-udp-v0.11.0-windows-x64.tar.gz
 ARG WYRMYON_SHA256=b31bd1edfd463653ca9095e97c205960f5c042b82db6b0c9f245a64afaeff942
 
-# (31/12, Harry) PyPy: the port's pack scripts (scripts/sc3_*_pack.py, pure Python, the standard library only) run
-# with it when it gives the same packs, byte for byte (cross_build.sh checks it), several times faster
-RUN apt-get update && apt-get install -y --no-install-recommends pypy3 && rm -rf /var/lib/apt/lists/* && pypy3 --version
+# (01/01, Harry) PyPy, the very release BozoEngine pins (cmake/build_python.cmake: bozo_pypy_version, the linux64
+# SHA-256), in /opt/pypy: given to the engine as BOZO_PYPY_DIR (nothing fetched in the container), the packs' scripts
+# run with it (the same packs byte for byte, several times quicker)
+ARG PYPY_VERSION=3.12-v8.1.1
+ARG PYPY_SHA256=19c877d8afcdf15bd7a05cb757ed7a8ad78a2f974cbbef942c3fc7b1c8586b99
+RUN curl -sSfL -o /tmp/pypy.tar.gz "https://downloads.python.org/pypy/pypy${PYPY_VERSION}-linux64.tar.gz" \
+ && echo "${PYPY_SHA256}  /tmp/pypy.tar.gz" | sha256sum -c - \
+ && mkdir -p /opt/pypy && tar -xzf /tmp/pypy.tar.gz -C /opt/pypy --strip-components=1 && rm /tmp/pypy.tar.gz \
+ && ln -s /opt/pypy/bin/pypy3 /usr/local/bin/pypy3 \
+ && pypy3 -I -c "import sys, multiprocessing, struct, zlib, array; multiprocessing.Pool(1).close(); print(sys.version)"
 
 WORKDIR /tmp/deps
 # (ffmpeg.org drops some runners' connections: the port's kit has the same file on TheBozos' build-deps release)

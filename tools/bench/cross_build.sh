@@ -31,9 +31,10 @@ if [ -n "${BENCH_IMAGE_DEPS:-}" ]; then
     echo "FFmpeg, SDL3, ImGui and wyrmyon: the image's"
     # (31/12, Harry; B017: the texture pack 13 times quicker, the same bytes) PyPy for the port's build scripts (the
     # packs, the engine overlay), checked below: each pack compared with the one before when it was made again
-    if command -v pypy3 > /dev/null; then
-        FETCH+=(-DPython3_EXECUTABLE="$(command -v pypy3)" "-DPython3_FIND_IMPLEMENTATIONS=PyPy;CPython")
-        echo "the build scripts: $(pypy3 --version 2>&1 | tail -1)"
+    # (01/01) the image's PyPy is the release the engine pins: given to it (BOZO_PYPY_DIR), it makes it the port's Python
+    if [ -x /opt/pypy/bin/pypy3 ]; then
+        FETCH+=(-DBOZO_PYPY_DIR=/opt/pypy)
+        echo "the build scripts: $(/opt/pypy/bin/pypy3 --version 2>&1 | tail -1)"
     fi
 fi
 if [ -z "${BENCH_IMAGE_DEPS:-}" ] && [ ! -f /cross/ffmpeg-gcc/lib/libavcodec.a ]; then

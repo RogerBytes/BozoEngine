@@ -175,10 +175,17 @@ def bench_image_pins(cross):
         m = re.search(url_re, cm_)
         if not m or (m.group(1), m.group(2)) != (arg.get(name + '_URL'), arg.get(name + '_SHA256')):
             apart.append(f'{name}: the engine {m.group(1) if m else "not found"}, the image {arg.get(name + "_URL")}')
+    # (01/01, Harry) PyPy: the release the engine pins (cmake/build_python.cmake) for Linux x86-64
+    bp = os.path.join(cross, 'src', 'engine', 'cmake', 'build_python.cmake')
+    bp_ = open(bp, encoding='utf-8').read() if os.path.isfile(bp) else ''
+    v = re.search(r'set\(bozo_pypy_version "([^"]+)"\)', bp_)
+    h = re.search(r'set\(bozo_pypy_file "linux64\.tar\.gz"\)\s+set\(bozo_pypy_sha256 ([0-9a-f]+)\)', bp_)
+    if not v or not h or (v.group(1), h.group(1)) != (arg.get('PYPY_VERSION'), arg.get('PYPY_SHA256')):
+        apart.append(f'PyPy: the engine {v.group(1) if v else "not found"}, the image {arg.get("PYPY_VERSION")}')
     if apart:
         raise SystemExit('the build image is behind the trees (cross/Dockerfile.deps to bring up to date, published '
                          'again by bench-image.yml): ' + '; '.join(apart))
-    print('the build image\'s versions: the same as the trees\' (FFmpeg, SDL3, ImGui, wyrmyon)', flush=True)
+    print('the build image\'s versions: the same as the trees\' (FFmpeg, SDL3, ImGui, wyrmyon, PyPy)', flush=True)
 
 
 
