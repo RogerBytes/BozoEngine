@@ -582,11 +582,23 @@ namespace bozo::ee
         // work is the port's (drawn natively when its transfer starts), so a game polling for either sees them idle.
         if (reg == 29)
             return 0;
+        // FBRST: the D and T enable bits as last written; the force-break and reset bits read 0 (their action is done).
+        if (reg == 28)
+            return vuFbrst_;
         host_.fault(*this, ctx, std::format("cfc2 {} at 0x{:x}", reg, ctx->pc));
         return 0;
     }
-    void Dispatcher::vu0ControlWrite(R5900Context *ctx, Runtime *, uint32_t reg, uint32_t)
+    void Dispatcher::vu0ControlWrite(R5900Context *ctx, Runtime *, uint32_t reg, uint32_t value)
     {
+        // FBRST (libgraph's sceGsResetPath resets VU1 here; games set TE1 before a VIF1 chain): no VU is ever running
+        // (VPU-STAT above), so a force break or a reset (bits 0, 1, 8, 9) is complete at once and leaves nothing to
+        // change. DE0/TE0/DE1/TE1 (bits 2, 3, 10, 11) are kept: a game reads them back to restore them. No D or T stop
+        // is ever raised, so they change nothing either.
+        if (reg == 28)
+        {
+            vuFbrst_ = value & kVuFbrstEnables;
+            return;
+        }
         host_.fault(*this, ctx, std::format("ctc2 {} at 0x{:x}", reg, ctx->pc));
     }
 
@@ -1460,6 +1472,11 @@ namespace bozo::ee
                       framesCompleted_, checkpoints_, sliceStart_, timerPending_, outcallCheckpoints_, recentPcs_,
                       recentNext_, lastThread_, lastDepth_, lastHandlerEnded_, started_, deferredPc_, dispatches, stops,
                       handlersRun, jumps);
+        // (after the fields above: states saved before FBRST was kept load with it cleared)
+        if (!a.loading() || a.sectionLeft() > 0)
+            state::fields(a, vuFbrst_);
+        else
+            vuFbrst_ = 0;
         a.end();
         kernel_.serialize(a);
     }

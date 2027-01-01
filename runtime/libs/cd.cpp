@@ -54,6 +54,72 @@ namespace bozo::libs
             for (const auto &part : parts) path += "/" + part;
             return path;
         }
+
+        std::FILE *openHost(const std::filesystem::path &path)
+        {
+#ifdef _WIN32
+            return _wfopen(path.c_str(), L"rb");
+#else
+            return std::fopen(path.c_str(), "rb");
+#endif
+        }
+
+        // `want` bytes of a host file from `at` into `out`; what the file no longer has stays as it is (zeros).
+        bool readHost(const std::filesystem::path &path, uint64_t at, size_t want, uint8_t *out)
+        {
+            std::FILE *f = openHost(path);
+            if (!f)
+                return false;
+            bool ok = seek(f, at);
+            if (ok)
+            {
+                std::fread(out, 1, want, f);
+                ok = !std::ferror(f);
+            }
+            std::fclose(f);
+            return ok;
+        }
+
+        struct FolderFile { std::string path; std::filesystem::path host; uint32_t bytes = 0; };
+
+        // A folder's regular files, by their paths relative to it ('/' between the parts), in path order.
+        bool listFolder(const std::filesystem::path &folder, std::vector<FolderFile> &files, std::string &error)
+        {
+            namespace fs = std::filesystem;
+            try
+            {
+                if (!fs::is_directory(folder))
+                {
+                    error = "the disc overlay folder " + folder.string() + " is not a folder";
+                    return false;
+                }
+                for (const auto &entry : fs::recursive_directory_iterator(folder))
+                {
+                    if (!entry.is_regular_file())
+                        continue;
+                    std::string path;
+                    for (const auto &part : entry.path().lexically_relative(folder))
+                    {
+                        const auto name = part.u8string();
+                        path += "/" + std::string(name.begin(), name.end());
+                    }
+                    const uintmax_t bytes = entry.file_size();
+                    if (bytes > UINT32_MAX)
+                    {
+                        error = "the disc overlay file " + entry.path().string() + " is over 4 GiB";
+                        return false;
+                    }
+                    files.push_back({path, entry.path(), static_cast<uint32_t>(bytes)});
+                }
+            }
+            catch (const fs::filesystem_error &e)
+            {
+                error = std::string("the disc overlay folder cannot be listed: ") + e.what();
+                return false;
+            }
+            std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) { return a.path < b.path; });
+            return true;
+        }
     }
 
     static uint64_t fileBytes(std::FILE *file)
@@ -97,6 +163,13 @@ namespace bozo::libs
             error = path + " is not an ISO 9660 image (no primary volume descriptor at sector 16)";
             if (f_)
                 std::fclose(f_);
+            f_ = nullptr;
+            open_ = false;
+            return false;
+        }
+        if (!layFolders(error))
+        {
+            std::fclose(f_);
             f_ = nullptr;
             open_ = false;
             return false;
@@ -169,7 +242,12 @@ namespace bozo::libs
             uint8_t *to = out + (first - lbn) * kSectorBytes;
             const uint64_t from = (first - laid->first) * kSectorBytes;
             const size_t n = static_cast<size_t>(last - first);
-            if (laid->path.empty())
+            if (!laid->host.empty())
+            {
+                if (!readHost(laid->host, from, n * kSectorBytes, to))
+                    return false;
+            }
+            else if (laid->path.empty())
                 std::memcpy(to, laid->bytes.data() + from, n * kSectorBytes);
             else if (!readFile(laid->file, laid->path, from, static_cast<uint32_t>(n), to))
                 return false;
@@ -215,6 +293,47 @@ namespace bozo::libs
         overlaySectors_ += laid.count;
         laid_.push_back(std::move(laid));
         return laid_.back().first;
+    }
+
+    bool DiscImage::overlayFolder(const std::filesystem::path &folder, std::string &error)
+    {
+        folders_.push_back(folder);
+        if (!open_)
+        {
+            // Kept for open(); a folder that is not there is refused now rather than then.
+            std::error_code ec;
+            if (std::filesystem::is_directory(folder, ec))
+                return true;
+            error = "the disc overlay folder " + folder.string() + " is not a folder";
+        }
+        else if (layFolders(error))
+            return true;
+        folders_.pop_back();
+        return false;
+    }
+
+    bool DiscImage::layFolders(std::string &error)
+    {
+        for (; foldersLaid_ < folders_.size(); ++foldersLaid_)
+        {
+            std::vector<FolderFile> files;
+            if (!listFolder(folders_[foldersLaid_], files, error))
+                return false;
+            for (const auto &file : files)
+            {
+                const auto parts = pathParts(file.path);
+                if (parts.empty())
+                    continue;
+                Laid laid;
+                laid.first = sectors_ + overlaySectors_;
+                laid.count = static_cast<uint32_t>(std::max<uint64_t>(1, (uint64_t(file.bytes) + kSectorBytes - 1) / kSectorBytes));
+                laid.host = file.host;
+                overlaySectors_ += laid.count;
+                replaced_[joined(parts)] = {laid.first, file.bytes};
+                laid_.push_back(std::move(laid));
+            }
+        }
+        return true;
     }
 
     bool DiscImage::replaceFile(const std::string &path, const std::vector<uint8_t> &bytes)

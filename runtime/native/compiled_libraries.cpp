@@ -1986,11 +1986,20 @@ namespace bozo::native::irx
         }
         if (lib == "cdvdman" && nativeDiscFiles)
         {
+            // Where a read or stream from `lbn` meets the end: the image's last sector, or, for one that starts in
+            // what a port laid over it (DiscImage::overlayFolder, replaceFile), the overlay's.
+            const auto discEnd=[](const libs::DiscImage &disc,uint64_t lbn)->uint64_t
+            {return lbn<disc.sectors()?disc.sectors():uint64_t(disc.sectors())+disc.overlaySectors();};
             // SDK ordinals: ps2dev/ps2sdk iop/cdvd/cdvdman/include/cdvdman.h.
             // This is a synchronous native file backend. The request exists
             // only while actual host I/O and the bounded destination copy run.
             if(n==11){ret(!discRequests.empty());return;}
             if(n==8){ret(discError);return;}
+            // sceCdGetReadPos (44, ps2sdk cdvdman exports.tab): the bytes the active read command has moved, 0 outside
+            // one, as the EE library's sceCdGetReadPos answers. A request here lives only while its synchronous copy
+            // runs and no linked code runs inside it (completions are queued), so a module always sees 0; never a
+            // sector number or a partial count the copy did not produce.
+            if(n==44){ret(0);return;}
             // Drive commands with nothing to move complete at once; the asynchronous ones notify with their
             // SCECdFunc code (seek 4, standby 5, stop 6, pause 7) as the read does with 1.
             auto commandDone=[&](uint32_t code)
@@ -2072,9 +2081,10 @@ namespace bozo::native::irx
                 if(a0>memory.size()/libs::kSectorBytes)
                     throw std::runtime_error("native disc stream read count outside buffer bounds");
                 auto &disc=libraries.cd.disc;std::string error;
-                if((!disc.isOpen() && !disc.open(libraries.cd.imagePath,error)) || cdStream.position>=disc.sectors())
+                if((!disc.isOpen() && !disc.open(libraries.cd.imagePath,error)) ||
+                   cdStream.position>=discEnd(disc,cdStream.position))
                 {if(a3)write(a3,0x30);ret(0);return;}
-                const uint32_t sectors=uint32_t(std::min<uint64_t>(a0,disc.sectors()-cdStream.position));
+                const uint32_t sectors=uint32_t(std::min<uint64_t>(a0,discEnd(disc,cdStream.position)-cdStream.position));
                 const uint32_t bytes=sectors*libs::kSectorBytes;
                 const auto destination=physical(a1,bytes);
                 std::vector<uint8_t> data(bytes);
@@ -2096,7 +2106,7 @@ namespace bozo::native::irx
                 struct Scope {std::set<uint64_t> &requests;uint64_t id;~Scope(){requests.erase(id);}} scope{discRequests,request};
                 auto &disc=libraries.cd.disc;std::string error;
                 if((!disc.isOpen() && !disc.open(libraries.cd.imagePath,error)) ||
-                   uint64_t(a0)+a1>disc.sectors())
+                   uint64_t(a0)+a1>discEnd(disc,a0))
                 {discError=0x30;ret(0);return;}
                 std::vector<uint8_t> data(bytes);
                 if(!disc.read(a0,a1,data.data())){discError=0x30;ret(0);return;}

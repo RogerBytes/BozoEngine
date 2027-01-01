@@ -860,10 +860,11 @@ namespace bozo::app
             // in lockstep go by the presented picture's own frame (the renderer's, set when it was published), not by the
             // frames ended at this present
             const uint64_t captureAt = lockstep && renderer.waitedPictureFrame() ? renderer.waitedPictureFrame() : framesBefore;
-            int pw = 0, ph = 0;
+            // A hidden window's picture at its own size, not the desktop's scale of it (presentSize).
+            int lw = 0, lh = 0, pw = 0, ph = 0;
+            SDL_GetWindowSize(window, &lw, &lh);
             SDL_GetWindowSizeInPixels(window, &pw, &ph);
-            pw = std::max(pw, 1);
-            ph = std::max(ph, 1);
+            presentSize(options.hidden, lw, lh, pw, ph, pw, ph);
             if (offscreen && (offFbo == 0 || offWidth != pw || offHeight != ph))
             {
                 if (offFbo == 0)

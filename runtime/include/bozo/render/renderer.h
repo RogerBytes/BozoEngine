@@ -558,6 +558,16 @@ namespace bozo::render
         // edges stay sharp. Within Material::uvBounds when the draw has them. Live.
         void setSharpPixels(bool on) { m_sharpPixels.store(on, std::memory_order_relaxed); }
         bool sharpPixels() const { return m_sharpPixels.load(std::memory_order_relaxed); }
+        // Pixelated textures (a PC option, off by default): the 3D's textures drawn unfiltered, each texel a hard-edged
+        // square, where the game asks for bilinear filtering. Only the draws pixelated() names: the 2D, light effects,
+        // and passes over the frame keep the game's filtering. With texture smoothing on, distant (minified) textures
+        // keep its levels; off, they are point sampled too. These draws take no upscaled copies (setTextureUpscale). Live.
+        void setPixelTextures(bool on) { m_pixelTextures.store(on, std::memory_order_relaxed); }
+        bool pixelTextures() const { return m_pixelTextures.load(std::memory_order_relaxed); }
+        // Whether setPixelTextures concerns a draw of this material: a texture of its own (not the frame, an image or a
+        // depth) on something in the scene (it tests or writes depth) that does not add to or subtract from the picture
+        // (a flame or a glow is a soft gradient, which would show as squares).
+        static bool pixelated(const Material &m);
         // GS colour arithmetic (a port's choice, off by default): scene draws compute in bytes and truncate where the GS
         // does: the filtered texel, the interpolated vertex colour, texel x colour / 128 and the fog
         // ((F x C + (255 - F) x FOG) / 256). Image passes (frame copies, filters, levels, chains) store their result
@@ -670,6 +680,7 @@ namespace bozo::render
         std::atomic<uint32_t> m_textureUpscale{1u};
         std::atomic<int> m_textureSmoothing{0};
         std::atomic<bool> m_sharpPixels{false};
+        std::atomic<bool> m_pixelTextures{false};
         std::atomic<bool> m_gsArithmetic{false};
         std::atomic<bool> m_gsAdditiveArithmetic{false};
         std::atomic<bool> m_gsAlphaArithmetic{false};

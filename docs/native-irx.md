@@ -19,6 +19,10 @@ disk ready (13, ready), tray request (14, never moved), stop (15), clock (24, th
 paused), pause (38), break (39) and media mode (75). Seek, standby, stop and pause complete at once and notify the
 callback with their `SCECdFunc` code (4, 5, 6, 7) as a read does with 1,
 using the [official SDK ordinal table](https://github.com/ps2dev/ps2sdk/blob/master/iop/cdvd/cdvdman/include/cdvdman.h).
+Read position (44, `sceCdGetReadPos` in the SDK's
+[`exports.tab`](https://github.com/ps2dev/ps2sdk/blob/master/iop/cdvd/cdvdman/src/exports.tab)) follows the EE
+library's rule: the bytes the active read command has moved, 0 outside one. A request lives only while its
+synchronous copy runs and no linked code runs inside it, so a module always sees 0, never a sector number.
 Zero/oversized requests, non-data sector formats and invalid mapped destinations
 reject. Missing images, host read failures and requests past EOF return failure
 with a read error and preserve the destination. Other imports remain unsupported;
@@ -30,6 +34,11 @@ exclusion scopes, and use isolated native call contexts. A callback may issue
 another read without recursive notification delivery. Reset clears request,
 error and callback ownership. `library_disc_files` tests actual synthetic ISO
 bytes, failures, callback ordering/exclusion/reentry, isolation and reset.
+
+Reads, searches, `ioman` files and the stream also reach what a port laid over the
+image (`DiscImage::overlayFolder`, `replaceFile`; `docs/specs/libraries.md` section 8):
+a read or stream that starts on the image ends at the image's last sector, one that
+starts on laid data at the overlay's. `disc_overlay` tests them on generated folders.
 
 ## Offline pipeline
 

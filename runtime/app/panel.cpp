@@ -1410,6 +1410,9 @@ namespace bozo::app
         }
         ui::toggleRow("Sharp pixels", withEnv("The HUD's and menus' pixels all one size, their edges sharp.", "PS2X_SHARP_PIXELS").c_str(),
                       &edited.sharpPixels);
+        ui::toggleRow("Pixelated textures",
+                      withEnv("The 3D's textures unfiltered, their pixels showing. Not upscaled while this is on.", "PS2X_PIXEL_TEXTURES").c_str(),
+                      &edited.pixelTextures);
         if (video::widescreenOffered() && (video::widescreen16x10Offered() || video::widescreenUltrawideOffered()))
         {
             // Off, 16:9, (16:10), (21:9, 32:9, 48:9): the shapes the port offers

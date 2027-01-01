@@ -335,6 +335,8 @@ namespace bozo::ee
         std::map<uint32_t, KernelCall> kernelCalls_;
         uint64_t cycle_ = 0;
         uint32_t pccr_ = 0;
+        static constexpr uint32_t kVuFbrstEnables = 0x0C0Cu; // FBRST's DE0, TE0, DE1, TE1
+        uint32_t vuFbrst_ = 0;                                // FBRST (VU control register 28) as read back
 #if BOZO_BENCH
         uint32_t clockRead(const R5900Context *ctx, const char *what, uint32_t value) const; // PS2X_CLOCK_READ_LOG
 #else

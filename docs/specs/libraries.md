@@ -497,6 +497,17 @@ translation.h` (the format is in its header). The `translation` suite checks bot
 `DiscImage::addImage` lays another image (another region's disc, for its voices) the same way, read from its file on
 demand instead of being kept in memory.
 
+A port can also lay host folders over the disc, for mods (`DiscImage::overlayFolder`): every regular file under a
+folder, by its path relative to it (any case), shadows the disc's file of that path or adds one, as `replaceFile`
+does, but its bytes stay on the host and are read when its sectors are. Folders laid later win; files are laid in
+path order, so the sectors are the same each run. A folder given before the image opens is kept and laid when it
+opens (the open fails if the folder can no longer be listed); one given after is laid at once. A compiled IRX sees
+them too (`docs/native-irx.md`): `ioman` opens and reads them, and `cdvdman`'s read and stream reach their sectors.
+There, a read or stream that starts on the image still ends at the image's last sector; one that starts on laid data
+ends at the overlay's. Only paths are shadowed: a game that reads a directory's sectors itself, or that keeps sector
+numbers in its own tables, still sees the disc's. The `disc_overlay` suite checks the image, the EE file calls
+(`sceOpen`, `sceRead`, `sceLseek`, `sceGetstat`, `sceCdSearchFile`) and the compiled imports on generated folders.
+
 ### 8.1 What each call answers (settled on the records)
 
 | Function | Native answer |

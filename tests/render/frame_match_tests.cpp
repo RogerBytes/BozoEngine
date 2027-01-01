@@ -44,6 +44,34 @@ namespace bozo::render
             }
             return f;
         }
+        // The same with the objects' parts in the world and the view in the camera's part, the camera at (eyeX, 0).
+        static Renderer::Frame worldFrame(uint64_t serial, float degrees, const std::vector<Object> &objects, float eyeX = 0.0f)
+        {
+            Renderer::Frame f = frame(serial, degrees, objects);
+            const float a = degrees * 3.14159265f / 180.0f, c = std::cos(a), s = std::sin(a);
+            const float view[16] = {c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0, -c * eyeX, 0, -s * eyeX, 1};
+            for (size_t o = 0; o < objects.size(); ++o)
+            {
+                Renderer::Batch &b = f.batches[o];
+                const float object[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, objects[o].x, 0, objects[o].z, 1};
+                float camera[16] = {}, matrix[16] = {};
+                for (int i = 0; i < 4; ++i)
+                    for (int k = 0; k < 4; ++k)
+                        for (int j = 0; j < 4; ++j)
+                            camera[i * 4 + k] += b.camera[j * 4 + k] * view[i * 4 + j];
+                for (int i = 0; i < 4; ++i)
+                    for (int k = 0; k < 4; ++k)
+                        for (int j = 0; j < 4; ++j)
+                            matrix[i * 4 + k] += camera[j * 4 + k] * object[i * 4 + j];
+                for (int i = 0; i < 16; ++i)
+                {
+                    b.object[i] = object[i];
+                    b.camera[i] = camera[i];
+                    b.matrix[i] = matrix[i];
+                }
+            }
+            return f;
+        }
         static int32_t matched(size_t i)
         {
             const auto &m = Renderer::instance().m_match;
@@ -148,6 +176,20 @@ namespace bozo::render
             match(frame(1, 0, with({a, b})), frame(2, 60, with({a, b})));
             for (size_t i = 0; i < 8; ++i)
                 expect("a cut", matched(i), -1);
+
+            // The view in the camera's part, the objects in the world (they stand still whatever the camera does).
+            for (const float degrees : {8.0f, 16.0f})
+            {
+                match(worldFrame(1, 0, scenery), worldFrame(2, degrees, scenery));
+                for (size_t i = 0; i < 6; ++i)
+                    expect("a fast turn, objects in the world", matched(i), static_cast<int32_t>(i));
+            }
+            match(worldFrame(1, 0, scenery), worldFrame(2, 125, scenery));
+            for (size_t i = 0; i < 6; ++i)
+                expect("a cut to the other way, objects in the world", matched(i), -1);
+            match(worldFrame(1, 0, scenery), worldFrame(2, 0, scenery, 600));
+            for (size_t i = 0; i < 6; ++i)
+                expect("a cut to the side, objects in the world", matched(i), -1);
             return failures;
         }
     };

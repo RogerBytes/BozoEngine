@@ -17,7 +17,8 @@
 // - texture_upscale (off, 2x or 4x) and texture_filter (edge or smooth): the texture assets drawn from scaled copies
 //   (Renderer::setTextureUpscale, live); off by default. Not the render scale: that one is the 3D's resolution.
 //
-// Everything here runs on the window's thread, except shared() and post() (any thread: a game's own menu).
+// Everything here runs on the window's thread, except shared() and post() (any thread: a game's own menu), and the
+// file's format (readConfigFile, writeConfigFile and the parse / name functions: no window, any thread).
 #pragma once
 
 #include "bozo/render/texture_upscale.h"
@@ -74,6 +75,8 @@ namespace bozo::app::video
         // edges, instead of the window's pixels each taking the nearest texel (some texels a pixel wider than others at
         // a scale that is not whole). Off by default (sampled as the console does).
         bool sharpPixels = false;
+        // Pixelated textures (Renderer::setPixelTextures, live): the 3D's textures unfiltered. Off by default.
+        bool pixelTextures = false;
         // Anti-aliasing (Renderer::setAntiAliasing, live): 0 off (the default), 2, 4 or 8 samples a pixel (MSAA).
         int antiAliasing = 0;
         // Texture replacements (bozo/render/texture_replace.h): a folder of <identity>.png files; "" the user folder's
@@ -183,6 +186,20 @@ namespace bozo::app::video
     // An ultrawide shape's name and aspect (1-3: 21:9 64/27, 32:9, 48:9; nullptr / 0 for others).
     const char *ultrawideName(int ultrawide);
     float ultrawideAspect(int ultrawide);
+
+    // video.ini's format without the window or the renderer (runtime/app/video_config.cpp, with the parse and name
+    // functions above: a port's own launcher compiles it, with render/texture_upscale.cpp and render/worker_priority.cpp,
+    // to edit the file the Video tab edits; configPath is the window's). readConfigFile: the file's keys over `settings` (false: it could not be opened; the environment is
+    // not read). writeConfigFile: `settings` as save() writes them (save() first turns RecompLauncher's Big Picture
+    // borderless back into windowed). sanitize: every value into its range, as loading does after the environment.
+    bool readConfigFile(const std::string &path, Settings &settings);
+    bool writeConfigFile(const std::string &path, const Settings &settings);
+    void sanitize(Settings &settings);
+    // mode: windowed, fullscreen or borderless. A switch: on / off (also 1 / 0, true / false, yes / no). size: <w>x<h>,
+    // at least 160 x 120. False for anything else (the value left as it was).
+    bool parseWindowMode(std::string_view text, WindowMode &mode);
+    bool parseSwitch(std::string_view text, bool &on);
+    bool parseWindowSize(const char *text, int &width, int &height);
 
     // Before the window opens: the file then the environment over the defaults (the port's window size). The port may
     // then change edited() (its command line) before the window opens.

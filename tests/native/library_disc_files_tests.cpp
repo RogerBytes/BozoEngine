@@ -11,7 +11,7 @@ namespace {
 void check(bool v,const char *what){if(!v)throw std::runtime_error(std::string("native disc files: ")+what);}
 template<class F>void rejects(F f,const char *message){bool yes=false;try{f();}catch(const std::runtime_error &e){yes=std::strstr(e.what(),message)!=nullptr;}check(yes,message);}
 constexpr uint32_t entry=0xe000,callback=0xe100,readCall=0xe800,syncCall=0xe808,errorCall=0xe810,callbackCall=0xe818,
-    suspendCall=0xe820,resumeCall=0xe828,mode=0x30000,buffer=0x31000,token=0x33000;
+    suspendCall=0xe820,resumeCall=0xe828,readPosCall=0xe830,mode=0x30000,buffer=0x31000,token=0x33000;
 void unused(Env &){throw std::runtime_error("unbound fixture entry");}
 const Entry entries[]={{entry,unused},{callback,unused}};
 const Registration registration("native-disc-files",1,0xe000,0x1000,entries,2);
@@ -37,18 +37,20 @@ struct Fixture {
         libraries.cd.imagePath=iso.path.string();libraries.cd.readEnd=0x12345678;libraries.cd.readBytes=99;
         Image image{"native-disc-files",1,0xe000,entry,0x12340,std::vector<uint8_t>(0x1000)};
         image.imports={{readCall,"cdvdman",6},{syncCall,"cdvdman",11},{errorCall,"cdvdman",8},{callbackCall,"cdvdman",37},
-            {suspendCall,"intrman",17},{resumeCall,"intrman",18}};
+            {readPosCall,"cdvdman",44},{suspendCall,"intrman",17},{resumeCall,"intrman",18}};
         host.addImage(std::move(image));if(enabled)host.useNativeDiscFiles();
         host.bindNative(callback,[this](Env &e){const auto ret=e.cpu.gpr[31];
             check(e.cpu.gpr[4]==1 && e.cpu.gpr[28]==0x12340 && e.cpu.gpr[29]!=parentStack,"isolated native completion context");
             for(unsigned i=0;i<2048;++i)check(e.r8(buffer+i)==iso.bytes[20*2048+i],"callback follows actual byte copy");
             check(call(e,syncCall,1)==0,"completed actual read has no outstanding request");
+            check(call(e,readPosCall)==0,"completion sees no active read position");
             if(reentrant && ++notifications==1)check(call(e,readCall,21,1,buffer+2048,mode)==1,"reentrant actual read");
             else if(!reentrant)++notifications;
             e.cpu.pc=ret;
         });
         host.bindNative(entry,[this](Env &e){const auto ret=e.cpu.gpr[31];parentStack=e.cpu.gpr[29];
             check(call(e,syncCall,0)==0 && call(e,syncCall,0x11)==0,"initial owned request set is empty");
+            check(call(e,readPosCall)==0,"no read position before a read");
             check(call(e,callbackCall,callback)==0,"install native completion");
             e.w8(mode,0);e.w8(mode+1,1);e.w8(mode+2,0);
             if(excluded)check(call(e,suspendCall,token)==0,"exclude callbacks");
@@ -59,9 +61,11 @@ struct Fixture {
             check(notifications==(reentrant?2u:1u),"actual completion count");
             for(unsigned i=0;i<4096;++i)check(e.r8(buffer+i)==iso.bytes[20*2048+i],"exact native file contents");
             check(call(e,errorCall)==0,"read succeeded");
+            check(call(e,readPosCall)==0,"completed read leaves no position (not a sector number)");
             const auto count=notifications;
             check(call(e,readCall,31,2,buffer,mode)==0 && call(e,errorCall)==0x30 && call(e,syncCall,0)==0,"real EOF failure completes without fabricated data");
             check(notifications==count,"rejected read has no completion");
+            check(call(e,readPosCall)==0,"failed read leaves no position");
             for(unsigned i=0;i<4096;++i)check(e.r8(buffer+i)==iso.bytes[20*2048+i],"failed read preserves destination");
             rejects([&]{call(e,readCall,20,0,buffer,mode);},"count outside");
             e.w8(mode+2,1);rejects([&]{call(e,readCall,20,1,buffer,mode);},"sector format");e.w8(mode+2,0);
@@ -100,5 +104,5 @@ int main(){try{
         check(e.r32(buffer)==0x5a5a5a5a && call(e,errorCall)==0x30 && call(e,syncCall)==0 && !truncated.notifications,"short read preserves bytes and owns no pending notification");
         e.cpu.gpr[2]=1;e.cpu.pc=ret;
     });truncated.run();
-    std::puts("actual native ISO bytes, sync/error/EOF, callbacks/exclusions/reentrancy, reset, isolation and default rejection passed");return 0;
+    std::puts("actual native ISO bytes, sync/error/EOF/read position, callbacks/exclusions/reentrancy, reset, isolation and default rejection passed");return 0;
 }catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}}

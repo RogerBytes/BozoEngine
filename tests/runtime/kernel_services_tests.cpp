@@ -119,5 +119,28 @@ int main()
         return 9;
     if (d.cop0Read(&ctx, &d.runtime(), 9) != static_cast<uint32_t>(d.cycle()))
         return 16;
+    {
+        // VU FBRST (control register 28): the enable bits read back, the reset and force-break bits act at once.
+        auto &rt = d.runtime();
+        if (d.vu0ControlRead(&ctx, &rt, 28) != 0)
+            return 17;
+        d.vu0ControlWrite(&ctx, &rt, 28, 0x0303u); // reset and break both VUs
+        if (d.vu0ControlRead(&ctx, &rt, 28) != 0 || d.vu0ControlRead(&ctx, &rt, 29) != 0)
+            return 18;
+        d.vu0ControlWrite(&ctx, &rt, 28, 0x0A00u); // TE1 with RS1 (VU1 reset)
+        if (d.vu0ControlRead(&ctx, &rt, 28) != 0x0800u)
+            return 19;
+        d.vu0ControlWrite(&ctx, &rt, 28, d.vu0ControlRead(&ctx, &rt, 28) | 0x0Cu);
+        if (d.vu0ControlRead(&ctx, &rt, 28) != 0x080Cu)
+            return 20;
+        try
+        {
+            d.vu0ControlRead(&ctx, &rt, 27); // another control register still faults
+            return 21;
+        }
+        catch (const std::runtime_error &)
+        {
+        }
+    }
     return 0;
 }

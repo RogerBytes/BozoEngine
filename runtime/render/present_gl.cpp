@@ -869,6 +869,38 @@ void main()
         int maxSamples = 1; // the GPU's (init)
         int msRefused = 0;  // samples the GPU refused at this size: not tried again until either changes
         gl::GLuint drawFbo() const { return msSamples ? msFbo : fbo; }
+        // Anti-aliasing turned off: the frame's depth has only taken blits from the multisampled one until now, and would be
+        // drawn into from the next frame on. A driver keeps a coarse depth beside it to refuse whole tiles early; on one
+        // player's GPU that stayed wrong after the switch, and walls let what is behind them through in 8-pixel tiles
+        // (Shinobido's issue #80), although the depth is cleared every frame. So a depth of its own, never blitted into,
+        // made before the old one is freed: neither its name nor its memory comes back.
+        void renewDepth()
+        {
+            if (fbo == 0 || depth == 0)
+                return;
+            const gl::Api &g = gl::api();
+            gl::GLuint fresh = 0;
+            g.GenRenderbuffers(1, &fresh);
+            g.BindRenderbuffer(gl::kRenderbuffer, fresh);
+            g.RenderbufferStorage(gl::kRenderbuffer, gl::kDepth24Stencil8, targetWidth, targetHeight);
+            g.BindFramebuffer(gl::kFramebuffer, fbo);
+            g.FramebufferRenderbuffer(gl::kFramebuffer, gl::kDepthStencilAttachment, gl::kRenderbuffer, fresh);
+            const bool complete = g.CheckFramebufferStatus(gl::kFramebuffer) == gl::kFramebufferComplete;
+            if (!complete)
+                g.FramebufferRenderbuffer(gl::kFramebuffer, gl::kDepthStencilAttachment, gl::kRenderbuffer, depth);
+            g.BindFramebuffer(gl::kFramebuffer, presentTo);
+            if (!complete)
+            {
+                g.DeleteRenderbuffers(1, &fresh); // no memory for it: the old one, as it is
+                return;
+            }
+            // The auxiliary targets that share the frame's depth take the new one at their next use.
+            for (auto &t : auxiliary)
+                if (t.attachedDepth == depth)
+                    t.attachedDepth = 0;
+            g.DeleteRenderbuffers(1, &depth);
+            depth = fresh;
+        }
         // The multisampled target for `samples` (clamped to the GPU's; under 2: none) at the target's size; false when the
         // GPU refuses it (then none).
         bool multisample(int samples)
@@ -893,6 +925,7 @@ void main()
                 }
                 msFbo = msColour = msDepth = 0;
                 msWidth = msHeight = 0;
+                renewDepth();
                 return true;
             }
             if (msFbo == 0)
@@ -1545,16 +1578,18 @@ void main()
             slot.anisotropy = anisotropy;
         }
 
-        void sampleLevels(uint64_t key, const Material &m, const DrawProgram &program)
+        // nearest: the draw's texels point sampled (Material::nearest, or Renderer::setPixelTextures: pixels).
+        void sampleLevels(uint64_t key, const Material &m, const DrawProgram &program, bool pixels)
         {
             const gl::Api &g = gl::api();
             const Material::Mipmap &mip = m.mipmap;
+            const bool nearest = m.nearest || pixels;
             GpuTexture &slot = textures[key];
             // Texture smoothing (Renderer::setTextureSmoothing): a draw without levels of its own samples generated ones,
             // trilinear by the screen footprint, with anisotropic filtering past 1 (a nearest draw: smoothFar's, where
             // the texture is minified; the magnification filter stays point).
             const int smoothing = Renderer::instance().textureSmoothing();
-            if (mip.levels == 0u && smoothing > 0 && (!m.nearest || m.smoothFar) && slot.source)
+            if (mip.levels == 0u && smoothing > 0 && (!m.nearest || m.smoothFar) && slot.source) // (pixels: its magnification stays point)
             {
                 generateLevels(slot);
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMaxLevel, slot.levels);
@@ -1572,14 +1607,14 @@ void main()
                 // own size, so a minified draw samples what it did and a magnified one gets the detail (the larger level
                 // alone would alias and cost bandwidth where the texture is far).
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMaxLevel, slot.shift);
-                g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, m.nearest ? gl::kNearestMipmapNearest : gl::kLinearMipmapLinear);
+                g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, nearest ? gl::kNearestMipmapNearest : gl::kLinearMipmapLinear);
                 g.TexParameterf(gl::kTexture2D, gl::kTextureLodBias, 0.0f);
                 g.Uniform1i(program.locLodMode, 0);
                 return;
             }
             if (mip.levels == 0u)
             {
-                g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, m.nearest ? gl::kNearest : gl::kLinear);
+                g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, nearest ? gl::kNearest : gl::kLinear);
                 g.Uniform1i(program.locLodMode, 0);
                 return;
             }
@@ -1587,7 +1622,7 @@ void main()
             g.TexParameteri(gl::kTexture2D, gl::kTextureMaxLevel, std::min<int>(mip.levels + slot.shift, slot.levels));
             static constexpr gl::GLenum kFilters[2][2] = {{gl::kNearestMipmapNearest, gl::kNearestMipmapLinear},
                                                          {gl::kLinearMipmapNearest, gl::kLinearMipmapLinear}};
-            g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, kFilters[mip.linearTexel][mip.linearLevels]);
+            g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, kFilters[mip.linearTexel && !(pixels && smoothing == 0)][mip.linearLevels]);
             g.TexParameterf(gl::kTexture2D, gl::kTextureLodBias, mip.lod == Material::Mipmap::Lod::Screen ? mip.bias : 0.0f);
             g.Uniform1i(program.locLodMode, static_cast<int>(mip.lod));
             g.Uniform1f(program.locLodScale, static_cast<float>(1u << mip.shift));
@@ -2345,9 +2380,31 @@ void main()
         // its distance (a respawn, the next of several alike objects). A cut: in a view (a split screen's: its clip),
         // 60% or more of the matched objects teleported or moved over 7.5% of the width (the camera cut away).
         const float jumpPixels = 0.3f * to.screen.width, cutPixels = 0.075f * to.screen.width;
+        // Where the camera's part has the view in it (the objects are in the world), the camera's turn is known: a turn of
+        // over 30 degrees in a frame is a cut, whatever the objects tell (of the other way's scenery most is behind one
+        // camera or the other, and tells nothing), and what a smaller one moves is none.
         struct View
         {
-            uint32_t matched = 0, moved = 0, teleported = 0;
+            uint32_t matched = 0, moved = 0, teleported = 0, parts = 0, seen = 0, turned = 0;
+        };
+        // A projection alone looks down its z axis, from the origin.
+        const auto hasView = [](const float *camera) { return camera[3] != 0.0f || camera[7] != 0.0f || camera[12] != 0.0f || camera[13] != 0.0f; };
+        // How far the camera's turn moves the picture, in pixels (1.5 times its middle's: more at its sides); negative for
+        // a turn of over 30 degrees.
+        const auto cameraTurn = [](const float *older, const float *newer) -> float
+        {
+            const float dot = older[3] * newer[3] + older[7] * newer[7] + older[11] * newer[11];
+            const float a = older[3] * older[3] + older[7] * older[7] + older[11] * older[11];
+            const float b = newer[3] * newer[3] + newer[7] * newer[7] + newer[11] * newer[11];
+            if (!(a > 0.0f) || !(b > 0.0f))
+                return 0.0f; // no perspective
+            const float cosine = std::min(dot / std::sqrt(a * b), 1.0f);
+            if (cosine < 0.866f)
+                return -1.0f;
+            // The focal length in pixels: the x row's part across the view direction, over the w row.
+            const float along = (newer[0] * newer[3] + newer[4] * newer[7] + newer[8] * newer[11]) / b;
+            const float x = newer[0] - along * newer[3], y = newer[4] - along * newer[7], z = newer[8] - along * newer[11];
+            return 1.5f * std::sqrt((x * x + y * y + z * z) / b) * std::sqrt(1.0f - cosine * cosine) / cosine;
         };
         std::unordered_map<uint64_t, View> views;
         std::unordered_map<uint32_t, bool> used; // the older frame's objects (first batches) taken
@@ -2450,8 +2507,13 @@ void main()
             m.kind[i] = kind;
             View &view = views[viewOf(b.clip)];
             view.matched += moved >= 0.0f ? 1u : 0u; // negative: nothing of it on the screen to tell by
-            view.moved += teleport || moved > cutPixels ? 1u : 0u;
+            const bool seen = parts && (hasView(p.camera) || hasView(b.camera));
+            const float turn = seen ? cameraTurn(p.camera, b.camera) : 0.0f;
+            view.moved += teleport || moved > cutPixels + std::max(turn, 0.0f) ? 1u : 0u;
             view.teleported += teleport ? 1u : 0u;
+            view.parts += parts ? 1u : 0u;
+            view.seen += seen ? 1u : 0u;
+            view.turned += turn < 0.0f ? 1u : 0u;
         };
         // First the objects alone of their kind in their view (a split screen's: its clip): matched as they are. The
         // alike ones (the same model placed several times, no instance of its own) wait for the camera's move.
@@ -2730,13 +2792,16 @@ void main()
                     m.kind[i] = m.kind[own];
                 }
         for (const auto &[id, view] : views)
-            if (view.matched >= 6u && view.moved * 10u >= view.matched * 6u)
+            if (view.parts >= 6u && view.turned * 10u >= view.parts * 6u)
+                m.cutViews[id] = true;
+            else if (view.matched >= 6u && view.moved * 10u >= view.matched * 6u)
             {
                 // A fast turn moves everything on the screen as a cut does. Told apart by the camera's move, where it is
-                // known: a turn of less than 15 degrees that leaves the objects near their places is no cut.
+                // known: a turn of less than 15 degrees that leaves the objects near their places is no cut. (Not told by
+                // objects in the world, which a cut leaves where they are: there the turn is out of their moves already.)
                 const auto found = moves.find(id);
                 const float *d = found != moves.end() && found->second.known ? found->second.d : nullptr;
-                const bool turn = d && (d[0] + d[5] + d[10] - 1.0f) * 0.5f > 0.966f && view.teleported * 10u < view.matched * 6u;
+                const bool turn = d && view.seen * 2u < view.parts && (d[0] + d[5] + d[10] - 1.0f) * 0.5f > 0.966f && view.teleported * 10u < view.matched * 6u;
                 if (!turn)
                     m.cutViews[id] = true;
             }
@@ -2939,6 +3004,33 @@ void main()
             if (m_match.from != previous->serial || m_match.to != frame->serial)
                 matchFrames(*previous, *frame); // once per pair of frames
             const size_t n = frame->batches.size();
+            // The cameras of the newer frame and where each was in the older, from the matched objects (a few a frame:
+            // the scene's, a split screen's, a sky's). An object with no match of its own (new, teleported, one of several
+            // alike that cannot be told apart) is still seen through its camera between the two: left at the newer camera
+            // it ran up to a game frame ahead of the scenery around it, and fell back with each new game frame. Only
+            // where the camera's part has the view in it; a projection alone does not move.
+            struct Camera
+            {
+                const float *newer, *older;
+            };
+            std::vector<Camera> cameras;
+            const auto olderCamera = [&cameras](const float *newer) -> const float *
+            {
+                for (const Camera &c : cameras)
+                    if (std::memcmp(c.newer, newer, 16u * sizeof(float)) == 0)
+                        return c.older;
+                return nullptr;
+            };
+            constexpr size_t kCameras = 32u;
+            for (size_t i = 0; i < n && cameras.size() < kCameras; ++i)
+            {
+                const Batch &b = frame->batches[i];
+                if (b.key == 0u || !b.hasParts || m_match.previous[i] < 0 || m_match.kind[i] == kTeleport || m_match.cut[i])
+                    continue;
+                const Batch &p = previous->batches[static_cast<size_t>(m_match.previous[i])];
+                if (p.hasParts && !olderCamera(b.camera))
+                    cameras.push_back({b.camera, p.camera});
+            }
             size_t last = SIZE_MAX;
             for (size_t i = 0; i < n; ++i)
             {
@@ -2948,8 +3040,19 @@ void main()
                 ++info.keyedBatches;
                 const int32_t from = m_match.previous[i];
                 const uint8_t kind = m_match.kind[i];
-                if (from < 0 || kind == kTeleport || m_match.cut[i])
+                if (m_match.cut[i])
                     continue;
+                if (from < 0 || kind == kTeleport)
+                {
+                    if (const float *older = b.hasParts ? olderCamera(b.camera) : nullptr; older && std::memcmp(older, b.camera, 16u * sizeof(float)) != 0)
+                    {
+                        float camera[16];
+                        lerpMatrix(older, b.camera, alpha, camera);
+                        multiply(camera, b.object, s_lerped[i].matrix);
+                        s_lerped[i].use = true;
+                    }
+                    continue;
+                }
                 if (last != SIZE_MAX && frame->batches[last].key == b.key && m_match.previous[last] == from) // the object's next batch
                 {
                     s_lerped[i] = s_lerped[last];
@@ -3311,8 +3414,9 @@ void main()
                                                  : m.blend == Material::Blend::Alpha || m.blend == Material::Blend::Additive;
             const bool bounded = m.smoothFar && m.uvBounds[2] > m.uvBounds[0] && m.uvBounds[3] > m.uvBounds[1] &&
                                  Renderer::instance().textureSmoothing() > 0;
+            const bool pixels = Renderer::instance().pixelTextures() && Renderer::pixelated(m);
             const bool weighted = m.alphaWeightedFilter && m.textured && batch.texture &&
-                                  m.textureAlpha && !m.nearest && blendsByAlpha && !m.imageProcessing;
+                                  m.textureAlpha && !m.nearest && !pixels && blendsByAlpha && !m.imageProcessing;
             const bool sharp = m.nearest && !m.fromFrame && m.textured && batch.texture && Renderer::instance().sharpPixels();
             // Renderer::setGsAdditiveArithmetic: the additive term truncated in the shader, added as it is (ONE, ONE).
             const bool truncatedAdd = additiveOverOne || (Renderer::instance().gsAdditiveArithmetic() && !shaderBlend && !m.gsBlend &&
@@ -3690,14 +3794,14 @@ void main()
                 g.Uniform1i(program.locTarget, 0);
                 if (textured)
                 {
-                    const TextureUpscale upscale = texture->asset ? textureUpscale() : TextureUpscale{};
+                    const TextureUpscale upscale = texture->asset && !pixels ? textureUpscale() : TextureUpscale{};
                     uint64_t key = m.tex0 ^ (m.texa * 0x9e3779b97f4a7c15ull) ^ (m.region * 0xc2b2ae3d27d4eb4full);
                     if (upscale.on())
                         key ^= (m.clampU ? 0u : 0x5bd1e995ull << 32) ^ (m.clampV ? 0u : 0x27d4eb2full << 32);
                     const gl::GLuint id = gpu.texture(key, texture, upscale, !m.clampU, !m.clampV);
                     g.BindTexture(gl::kTexture2D, id);
-                    gpu.sampleLevels(key, m, program);
-                    g.TexParameteri(gl::kTexture2D,gl::kTextureMagFilter,m.nearest ? gl::kNearest : gl::kLinear);
+                    gpu.sampleLevels(key, m, program, pixels);
+                    g.TexParameteri(gl::kTexture2D,gl::kTextureMagFilter,m.nearest || pixels ? gl::kNearest : gl::kLinear);
                     // Sharp pixels: a point-sampled texture without levels or a larger copy (those sample levels), its
                     // texels read at their centres by the shader; weighted by alpha where the draw blends by it (a
                     // transparent texel's colour, often black, would darken the edges it blends into).
