@@ -520,6 +520,10 @@ def port_module_sectors(runs_dir):
 def port_pad_calls(runs_dir):
     """(29/12, A787) the port's native libpad calls of its boot (its newest timing pass's "event padcall" lines): the
     calls that send a request to padman on the console, in order."""
+    # (01/01/2027, B079: the timing passes now start from a state near the difference, with no boot in their logs; once
+    # the newest three were such passes the calls were lost and PS2X_PAD_RPC_TIMES left out) the calls last found kept
+    # in runs/<game>/port_pad_calls.txt, used when no newer log has them
+    kept = os.path.join(runs_dir, 'port_pad_calls.txt')
     logs = sorted(glob.glob(os.path.join(runs_dir, '*-timing', 'port.log')), key=os.path.getmtime, reverse=True)
     for log in logs[:3]:
         calls = []
@@ -530,7 +534,14 @@ def port_pad_calls(runs_dir):
             elif calls and 'event padcall' in l:
                 break  # the boot's sequence ends at the first other call
         if calls:
+            try:
+                with open(kept, 'w', encoding='utf-8') as fh:
+                    fh.write('\n'.join(calls) + '\n')
+            except OSError:
+                pass
             return calls
+    if os.path.isfile(kept):
+        return [l.strip() for l in open(kept, encoding='utf-8') if l.strip() in ('scePadInit', 'scePadPortOpen')]
     return []
 
 
