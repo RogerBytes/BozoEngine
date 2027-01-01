@@ -116,7 +116,7 @@ def docker_build(game, build, install_only=False, no_install=False):
         try:
             engine_tool(cross).main(['--source', os.path.join(cross, 'src', 'game'),
                                      '--engine', os.path.join(cross, 'src', 'engine'), '--disc', iso, '--work', work,
-                                     '--cmake-arg', '-DBOZO_BENCH=ON', '--registry', REGISTRY])
+                                     '--cmake-arg=-DBOZO_BENCH=ON', '--registry', REGISTRY])
         except SystemExit as e:
             raise SystemExit(f'the build failed after {(time.monotonic() - started) / 60:.1f} min: {e}')
         print(f'built in {(time.monotonic() - started) / 60:.1f} min', flush=True)
