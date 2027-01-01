@@ -696,16 +696,25 @@ def main():
     runner_version = config.get('wine.version') or read_yaml(os.path.join(data, 'runners', 'wine.yml')).get('wine.version', '')
     runner = os.path.join(data, 'runners', 'wine', runner_version)
     umu = os.path.join(data, 'runtime', 'umu', 'umu-run')
+    # (01/01/2027, Harry) the bench's own Proton and umu ([port] runtime = "bench", the default): the pinned releases in
+    # <bench>/runtime (runtime.py), run on the host, not Lutris's runner and umu in its Flatpak; "lutris": as before
+    runtime_env = {}
+    if port.get('runtime', 'bench') == 'bench':
+        import runtime as bench_runtime
+        runner, umu, runtime_env = bench_runtime.proton_and_umu()
+        runner_version = os.path.basename(runner)
+        flatpak = False
     for path, what in ((os.path.join(game_dir, program), 'the port'),
                        (os.path.join(game_dir, elf) if elf else game_dir, "the game's ELF"),
                        (os.path.join(game_dir, disc) if disc else game_dir, "the game's disc"), (prefix, 'the prefix'),
                        (os.path.join(runner, 'proton'), f'the runner {runner_version} (a Proton build)'),
-                       (umu, 'umu (Lutris installs it with its runtime)')):
+                       (umu, 'umu (the bench\'s runtime/, or Lutris\'s)')):
         if not os.path.exists(path):
             raise SystemExit(f'not found: {what}: {path}')
 
     base_env = {k[len('system.env.'):]: v for k, v in config.items() if k.startswith('system.env.')}
     base_env.update({'WINEPREFIX': prefix, 'PROTONPATH': runner, 'GAMEID': base_env.get('GAMEID', 'umu-default')})
+    base_env.update(runtime_env)
     base_env.update(SETTINGS)
     base_env.update({k: str(v) for k, v in port.get('env', {}).items()})
     if args.real_time:

@@ -1,0 +1,95 @@
+"""(01/01/2027, Harry) The bench's own Proton and umu: the releases the bench pins, fetched once into <bench>/runtime/
+and checked by their SHA-256, so a run needs neither Lutris's runner nor its umu. Nothing is installed on the system;
+umu keeps its Steam Linux Runtime under <bench>/runtime/umu-data (UMU_FOLDERS_PATH).
+
+  GE-Proton11-12 (x86-64)  https://github.com/GloriousEggroll/proton-ge-custom  the version every run so far used
+  umu-launcher 1.4.4        https://github.com/Open-Wine-Components/umu-launcher  the zipapp Lutris installed (same bytes)
+"""
+import hashlib
+import os
+import shutil
+import sys
+import tarfile
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, 'runtime')
+
+PINS = {
+    'proton': {
+        'name': 'GE-Proton11-12-x86_64',
+        'url': 'https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-12/GE-Proton11-12-x86_64.tar.gz',
+        'sha256': '0595159e417c3dbbfb7cc3ae0d3ed15a617cc607aa23ef756ea79029d7af5d70',
+        'licence': 'Proton: BSD-3-Clause; Wine: LGPL-2.1-or-later; its other parts their own (see its LICENSE files)',
+    },
+    'umu': {
+        'name': 'umu-launcher-1.4.4',
+        'url': 'https://github.com/Open-Wine-Components/umu-launcher/releases/download/1.4.4/umu-launcher-1.4.4-zipapp.tar',
+        'sha256': 'eb590691841f7fad3fc3ad8fd5db4ccb87849fe7948e62b28ece7a4ee48cc851',
+        'licence': 'GPL-3.0',
+    },
+}
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 22), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fetch(kind):
+    """The pinned release's folder in <bench>/runtime/, fetched and checked the first time."""
+    pin = PINS[kind]
+    dest = os.path.join(ROOT, pin['name'])
+    if os.path.isfile(os.path.join(dest, '.sha256')) and open(os.path.join(dest, '.sha256')).read().strip() == pin['sha256']:
+        return dest
+    downloads = os.path.join(ROOT, 'downloads')
+    os.makedirs(downloads, exist_ok=True)
+    archive = os.path.join(downloads, pin['url'].rsplit('/', 1)[1])
+    if not (os.path.isfile(archive) and sha256_file(archive) == pin['sha256']):
+        print(f'the bench\'s runtime: fetching {pin["name"]} ({pin["url"]})', flush=True)
+        part = archive + '.part'
+        with urllib.request.urlopen(pin['url'], timeout=600) as r, open(part, 'wb') as f:
+            shutil.copyfileobj(r, f, 1 << 22)
+        got = sha256_file(part)
+        if got != pin['sha256']:
+            os.remove(part)
+            raise SystemExit(f'{pin["name"]}: SHA-256 {got}, not the pinned {pin["sha256"]}')
+        os.replace(part, archive)
+    part = dest + '.part'
+    shutil.rmtree(part, ignore_errors=True)
+    os.makedirs(part)
+    with tarfile.open(archive) as t:
+        try:
+            t.extractall(part, filter='tar')
+        except TypeError:  # a Python without extraction filters
+            t.extractall(part)
+    tops = os.listdir(part)
+    if len(tops) != 1:
+        raise SystemExit(f'{pin["name"]}: one top folder expected in its archive, found {tops}')
+    shutil.rmtree(dest, ignore_errors=True)
+    os.replace(os.path.join(part, tops[0]), dest)
+    shutil.rmtree(part, ignore_errors=True)
+    with open(os.path.join(dest, '.sha256'), 'w') as f:
+        f.write(pin['sha256'] + '\n')
+    with open(os.path.join(dest, '.licence'), 'w') as f:
+        f.write(f'{pin["name"]}: {pin["licence"]}\nsource: {pin["url"].rsplit("/releases/", 1)[0]}\n')
+    return dest
+
+
+def proton_and_umu():
+    """(the runner folder, umu-run, the environment umu needs to keep everything in <bench>/runtime)."""
+    proton = fetch('proton')
+    umu = os.path.join(fetch('umu'), 'umu-run')
+    env = {'UMU_FOLDERS_PATH': os.path.join(ROOT, 'umu-data'), 'XDG_CACHE_HOME': os.path.join(ROOT, 'cache')}
+    for d in env.values():
+        os.makedirs(d, exist_ok=True)
+    return proton, umu, env
+
+
+if __name__ == '__main__':
+    p, u, e = proton_and_umu()
+    print(p, u, e, sep='\n')
+    sys.exit(0)
