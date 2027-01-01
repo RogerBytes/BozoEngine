@@ -6,7 +6,7 @@ name: windows-build-image
 
 on:
   push:
-    branches: [master]
+    branches: [master, bench]   # (the engine fork: its bench branch publishes too)
     paths:
       - tools/docker-windows-build/Dockerfile.toolchain
       - tools/docker-windows-build/Dockerfile.deps
