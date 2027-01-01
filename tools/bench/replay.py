@@ -7349,7 +7349,7 @@ def main():
     parser.add_argument('--no-keep-going', dest='keep_going', action='store_false',
                         help='stop at the first difference (by default: noted, the port\'s values given, the run goes on)')
     parser.add_argument('--pcsx2-version', metavar='SHA',
-                        help="with --bench-pcsx2: the bench PCSX2 of that commit (its release bench-<commit>), not the newest")
+                        help="the bench PCSX2 of that release (a tag, or an old bench-pine commit), for this test only, not the pinned one (pcsx2_version.txt)")
     parser.add_argument('--cause-twin', metavar='ADDR',
                         help="--cause: PCSX2's own address of the word (its heap laid out otherwise; given by the step "
                              "before)")

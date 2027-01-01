@@ -1,0 +1,2 @@
+# the PCSX2 release the bench uses (fetch_pcsx2.py --list, --use TAG)
+bench-4dd485507
