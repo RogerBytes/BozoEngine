@@ -78,6 +78,31 @@ ctest --test-dir build
 checkers (`bozo-run`, `bozo-replay`) need zlib; `-DBOZO_BUILD_TOOLS=OFF` leaves them out.
 `tools/bench_lock.sh` shares one machine between game runs, builds and benchmarks.
 
+A port runs its build scripts (its packs: pure Python on the standard library) as build steps made with
+`bozo_add_build_script(OUTPUT <files> SCRIPT <script.py> [ARGS ...] [DEPENDS ...] [COMMENT ...])`
+(`cmake/build_python.cmake`), not with Python itself: the engine runs them with PyPy by default, a pinned release fetched
+on the first configure as SDL3 is (`-DBOZO_PYPY_DIR=<folder>`: one already there, a build kit's), else an installed
+`pypy3`, else the build's Python 3, with `BOZO_ENGINE_TOOLS` naming its `tools/`. The packs come out the same byte for
+byte, several times quicker (SC3's packs on Windows: 17 minutes with CPython, under 3 with PyPy).
+`-DBOZO_BUILD_PYTHON=<interpreter>` names one; `-DBOZO_PYPY=OFF` keeps Python 3. The fetch is said on the configure's
+output (what, how big, how to turn it off), and `-DBOZO_PYPY_URL=<url>` fetches the same archive from elsewhere (a mirror,
+a `file://` copy), by CMake's download then the system's curl when it fails (`-DBOZO_PYPY_FETCH=curl`: curl only);
+any archive whose SHA-256 is not the pinned one is refused, Python 3 then taken. The port's own
+`find_package(Python3)` after `add_subdirectory(BozoEngine)` gets the same PyPy, unless the user or the port chose:
+`Python3_EXECUTABLE` (`-DPython3_EXECUTABLE=<path>`, the port's presets, or a variable the port sets before
+`add_subdirectory(BozoEngine)`), `Python3_ROOT_DIR` or `Python3_ROOT` (variable or environment),
+`Python3_FIND_IMPLEMENTATIONS`, `Python3_FIND_STRATEGY`, `Python3_FIND_VIRTUALENV`, or an active virtual or conda
+environment; that choice is never replaced.
+Turning PyPy off later (`-DBOZO_PYPY=OFF`, `-DBOZO_BUILD_PYTHON=OFF` or another interpreter) in a build folder already
+configured takes the engine's entries back from the cache in that same configure: the engine's scripts and the port
+find their own Python 3 again. (One case CMake cannot tell apart: `-DPython3_EXECUTABLE=` naming the very PyPy the engine
+had put there is taken back with it when PyPy is turned off; to keep PyPy for the port, leave `BOZO_PYPY` on.) A failed fetch (no
+network) is tried again at the next configure, announced only the first time.
+The test `build_python_same_bytes` runs a pack-like script (zlib, struct, floats, math functions, dict and set
+iteration, a pool of processes with results in any order) under the chosen interpreter and the host's CPython and
+compares the bytes: a new port can run its own scripts the same way to check they give the same packs. When the two are
+the same interpreter (PyPy not fetched), the configure says the test is not registered.
+
 For faster mesh pack checksums on supported CPUs, configure with `-DBOZO_USE_LIBDEFLATE=ON`.
 CMake looks for an installed libdeflate CMake package and prefers its static library. If only a shared
 library is available, ship it with the port or install it on the target system. The default build and
