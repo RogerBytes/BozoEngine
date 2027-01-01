@@ -130,15 +130,17 @@ def bench_image_tags(cross_dir):
     return base + hashlib.sha256(a).hexdigest()[:12], base + hashlib.sha256(a + b).hexdigest()[:12]
 
 
-def bench_image_pins(cross):
+def bench_image_pins(cross, game_dir=None, engine_dir=None):
     """(31/12, Harry: the image must follow the port's versions, checked by the bench) each version Dockerfile.deps puts
     in the image against the one the trees pin (the port's scripts/make_build_kit.py for FFmpeg, the engine's
     runtime/CMakeLists.txt for SDL3, ImGui and wyrmyon): any one apart stops the build and says which."""
     bench = os.path.dirname(os.path.abspath(__file__))
     deps = open(os.path.join(bench, 'cross', 'Dockerfile.deps'), encoding='utf-8').read()
     arg = dict(re.findall(r'^ARG (\w+)=(\S+)', deps, re.M))
-    kit = os.path.join(cross, 'src', 'game', 'scripts', 'make_build_kit.py')
-    cm = os.path.join(cross, 'src', 'engine', 'runtime', 'CMakeLists.txt')
+    game_dir = game_dir or os.path.join(cross, 'src', 'game')
+    engine_dir = engine_dir or os.path.join(cross, 'src', 'engine')
+    kit = os.path.join(game_dir, 'scripts', 'make_build_kit.py')
+    cm = os.path.join(engine_dir, 'runtime', 'CMakeLists.txt')
     kit_ = open(kit, encoding='utf-8').read() if os.path.isfile(kit) else ''
     cm_ = open(cm, encoding='utf-8').read() if os.path.isfile(cm) else ''
     apart = []
@@ -153,11 +155,12 @@ def bench_image_pins(cross):
         if not m or (m.group(1), m.group(2)) != (arg.get(name + '_URL'), arg.get(name + '_SHA256')):
             apart.append(f'{name}: the engine {m.group(1) if m else "not found"}, the image {arg.get(name + "_URL")}')
     # (01/01, Harry) PyPy: the release the engine pins (cmake/build_python.cmake) for Linux x86-64
-    bp = os.path.join(cross, 'src', 'engine', 'cmake', 'build_python.cmake')
+    bp = os.path.join(engine_dir, 'cmake', 'build_python.cmake')
     bp_ = open(bp, encoding='utf-8').read() if os.path.isfile(bp) else ''
     v = re.search(r'set\(bozo_pypy_version "([^"]+)"\)', bp_)
     h = re.search(r'set\(bozo_pypy_file "linux64\.tar\.gz"\)\s+set\(bozo_pypy_sha256 ([0-9a-f]+)\)', bp_)
-    if not v or not h or (v.group(1), h.group(1)) != (arg.get('PYPY_VERSION'), arg.get('PYPY_SHA256')):
+    # (an engine older than its PyPy pin: nothing to check, the image's PyPy runs the build scripts as a plain Python 3)
+    if bp_ and (not v or not h or (v.group(1), h.group(1)) != (arg.get('PYPY_VERSION'), arg.get('PYPY_SHA256'))):
         apart.append(f'PyPy: the engine {v.group(1) if v else "not found"}, the image {arg.get("PYPY_VERSION")}')
     if apart:
         raise SystemExit('the build image is behind the trees (cross/Dockerfile.deps to bring up to date, published '
@@ -282,6 +285,35 @@ done
 
 
 
+def build_image(cross, game_dir=None, engine_dir=None):
+    """(01/01/2027) the build image, its versions checked against the trees: pulled from GHCR, made here when it is not
+    there (the toolchain first, then FFmpeg, the sources and PyPy). Its tag."""
+    bench = os.path.dirname(os.path.abspath(__file__))
+    # (31/12, Harry) two files: the toolchain (Dockerfile.cross, GCC 16.2: about an hour) and on top of it what the
+    # build used to make or download here (Dockerfile.deps: FFmpeg, SDL3, ImGui, wyrmyon); published ready-made by
+    # the engine fork's workflow (bench-image.yml) and pulled; made here only when it is not there
+    bench_image_pins(cross, game_dir, engine_dir)
+    tool_tag, image = bench_image_tags(os.path.join(bench, 'cross'))
+    if subprocess.run(['docker', 'image', 'inspect', image], capture_output=True).returncode != 0 and \
+            subprocess.run(['docker', 'pull', '-q', image], capture_output=True).returncode == 0:
+        print(f'the build image {image}: downloaded', flush=True)
+    if subprocess.run(['docker', 'image', 'inspect', image], capture_output=True).returncode != 0:
+        ctx = os.path.join(cross, 'docker-cross-ctx')  # the Dockerfile alone (cross/ holds gigabytes)
+        if subprocess.run(['docker', 'image', 'inspect', tool_tag], capture_output=True).returncode != 0 and \
+                subprocess.run(['docker', 'pull', '-q', tool_tag], capture_output=True).returncode != 0:
+            print(f'making the toolchain image {tool_tag} here (GCC 16.2 for Windows built: once, about an hour)', flush=True)
+            shutil.rmtree(ctx, ignore_errors=True)
+            os.makedirs(ctx)
+            shutil.copy2(os.path.join(bench, 'cross', 'Dockerfile.cross'), os.path.join(ctx, 'Dockerfile'))
+            subprocess.run(['docker', 'build', '-t', tool_tag, ctx], check=True)
+        print(f'making the build image {image} here (FFmpeg, SDL3, ImGui, wyrmyon)', flush=True)
+        shutil.rmtree(ctx, ignore_errors=True)
+        os.makedirs(ctx)
+        shutil.copy2(os.path.join(bench, 'cross', 'Dockerfile.deps'), os.path.join(ctx, 'Dockerfile'))
+        subprocess.run(['docker', 'build', '--build-arg', f'TOOLCHAIN={tool_tag}', '-t', image, ctx], check=True)
+    return image
+
+
 def docker_build(game, build, install_only=False, no_install=False):
     """(31/12, the build without the VM, decided 29/12) the port built on the host in the cross compiler's container
     (cross/Dockerfile.cross: mingw-w64 GCC for the UCRT, no Wine), every processor used, from the trees of
@@ -301,28 +333,7 @@ def docker_build(game, build, install_only=False, no_install=False):
         # (31/12, with Harry: no Wine) the image made here from cross/Dockerfile.cross (mingw-w64 GCC for the UCRT),
         # once per version of that file: its tag a hash of it
         import hashlib
-        # (31/12, Harry) two files: the toolchain (Dockerfile.cross, GCC 16.2: about an hour) and on top of it what the
-        # build used to make or download here (Dockerfile.deps: FFmpeg, SDL3, ImGui, wyrmyon); published ready-made by
-        # the engine fork's workflow (bench-image.yml) and pulled; made here only when it is not there
-        bench_image_pins(cross)
-        tool_tag, image = bench_image_tags(os.path.join(bench, 'cross'))
-        if subprocess.run(['docker', 'image', 'inspect', image], capture_output=True).returncode != 0 and \
-                subprocess.run(['docker', 'pull', '-q', image], capture_output=True).returncode == 0:
-            print(f'the build image {image}: downloaded', flush=True)
-        if subprocess.run(['docker', 'image', 'inspect', image], capture_output=True).returncode != 0:
-            ctx = os.path.join(cross, 'docker-cross-ctx')  # the Dockerfile alone (cross/ holds gigabytes)
-            if subprocess.run(['docker', 'image', 'inspect', tool_tag], capture_output=True).returncode != 0 and \
-                    subprocess.run(['docker', 'pull', '-q', tool_tag], capture_output=True).returncode != 0:
-                print(f'making the toolchain image {tool_tag} here (GCC 16.2 for Windows built: once, about an hour)', flush=True)
-                shutil.rmtree(ctx, ignore_errors=True)
-                os.makedirs(ctx)
-                shutil.copy2(os.path.join(bench, 'cross', 'Dockerfile.cross'), os.path.join(ctx, 'Dockerfile'))
-                subprocess.run(['docker', 'build', '-t', tool_tag, ctx], check=True)
-            print(f'making the build image {image} here (FFmpeg, SDL3, ImGui, wyrmyon)', flush=True)
-            shutil.rmtree(ctx, ignore_errors=True)
-            os.makedirs(ctx)
-            shutil.copy2(os.path.join(bench, 'cross', 'Dockerfile.deps'), os.path.join(ctx, 'Dockerfile'))
-            subprocess.run(['docker', 'build', '--build-arg', f'TOOLCHAIN={tool_tag}', '-t', image, ctx], check=True)
+        image = build_image(cross)
         iso = os.path.expanduser(game.get('pcsx2', {}).get('iso', ''))
         if not os.path.isfile(iso):
             raise SystemExit(f'the disc image is not there: {iso}')

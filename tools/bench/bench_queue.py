@@ -24,7 +24,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 QUEUE = os.path.join(HERE, 'queue')
 STALL_MINUTES = 25  # (24/12) a request silent that long is stopped (the lockstep's own wait is 15 minutes)
 PARALLEL = 2  # (29/12) the port's own runs at a time (port.py); everything else alone
-ALLOWED = {'port.py', 'replay.py', 'build.py', 'discover.py', 'probe.py', 'capture_test.py', 'exact_test.py', 'retime.py'}
+ALLOWED = {'port.py', 'replay.py', 'build.py', 'discover.py', 'probe.py', 'capture_test.py', 'exact_test.py', 'retime.py',
+           'docker_windows_build.py'}
 POLL = 1.0
 
 

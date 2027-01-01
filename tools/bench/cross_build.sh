@@ -15,6 +15,8 @@ ISO="/disc/$1"
 JOBS=$(nproc)
 GAME=/cross/src/game
 ENGINE=/cross/src/engine
+# (01/01/2027) BENCH=OFF (docker_windows_build.py): the game as it is played, without the bench's seam
+BENCH=${BENCH:-ON}
 cd /cross
 
 # ---- FFmpeg 9.0.2, static for Windows: the build kit's configuration (scripts/make_build_kit.py FFMPEG_CONFIGURE), the
@@ -140,7 +142,7 @@ cmake -S "$GAME" -B /cross/build/game-gcc -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DBOZO_ENGINE_DIR="$ENGINE" -DSC3_HOST_TOOLS=/cross/build/host-tools \
     -DSC3_WINDOW=ON -DSC3_NATIVE_SOUND=ON -DSC3_INPUT_ASSIST=ON \
     -DSC3_ELF="$DISC/SCES_533.12" -DSC3_DISC_DIR="$DISC" -DSC3_IRX_DIR="$DISC/IRX" -DSC3_ISO= \
-    -DBOZO_BUILD_TOOLS=OFF -DBUILD_TESTING=OFF -DSC3_GUI_SUBSYSTEM=ON -DBOZO_BENCH=ON \
+    -DBOZO_BUILD_TOOLS=OFF -DBUILD_TESTING=OFF -DSC3_GUI_SUBSYSTEM=ON -DBOZO_BENCH="$BENCH" \
     -DPython3_EXECUTABLE="$(command -v python3)" -DBOZO_FFMPEG_ROOT="$FFW" "${FETCH[@]}" > /cross/build/game-gcc-configure.log 2>&1 ||
     { tail -40 /cross/build/game-gcc-configure.log; exit 1; }
 # the packs' digests before the build, compared after it (a pack made again by another interpreter must be the same)
@@ -172,10 +174,10 @@ mv "$OUT/sc3.exe.part" "$OUT/sc3.exe"
 for p in sc3_textures.pack sc3_textures.keys sc3_meshes.pack sc3_meshes.leaves sc3_2d.pack sc3_2d.leaves sc3_2d_textures.pack; do
     if ! cmp -s "/cross/build/game-gcc/packs/$p" "$OUT/packs/$p"; then cp -p "/cross/build/game-gcc/packs/$p" "$OUT/packs/$p"; fi
 done
-commit=$(git -C "$GAME" rev-parse HEAD)
-engine_commit=$(git -C "$ENGINE" rev-parse HEAD)
+commit=$(git -C "$GAME" rev-parse HEAD 2>/dev/null || echo "${GAME_COMMIT:-unknown}")
+engine_commit=$(git -C "$ENGINE" rev-parse HEAD 2>/dev/null || echo "${ENGINE_COMMIT:-unknown}")
 for f in built_from.ini built_dev.ini; do
-    printf '# The SoulCaliburIII_Recomp code this game folder was built from (the bench'"'"'s Docker build).\nversion = dev\ncommit = %s\nengine_commit = %s\n' \
+    printf '# The SoulCaliburIII_Recomp code this game folder was built from (the Docker build for Windows).\nversion = dev\ncommit = %s\nengine_commit = %s\n' \
         "$commit" "$engine_commit" > "$OUT/$f"
 done
 printf '{\n "built": "%s",\n "engine": "BozoEngine",\n "build_type": "Release",\n "debug_info": "no",\n "toolchain": "docker %s",\n "exe": "sc3.exe",\n "files": [\n  "sc3.exe"\n ]\n}' \
