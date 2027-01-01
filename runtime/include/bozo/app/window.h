@@ -122,6 +122,19 @@ namespace bozo::app
     void setPictureAspect(float aspect);
     float pictureAspect();
 
+    // The size, in pixels, of the picture the window presents into and captures from. A shown window: its pixels
+    // (pixelWidth x pixelHeight, the desktop's scale included). A hidden one (WindowOptions::hidden, a test run): its
+    // own size (width x height), whatever the scale. A hidden window is on no screen, and the compositor still gives it
+    // a scale that can change from one run to the next (KDE on Wayland: a 640x480 test window read 800x600 at 125 %
+    // and 640x480 at 100 %, the same session), so captures compared by their sums failed for no change in the game.
+    inline void presentSize(bool hidden, int width, int height, int pixelWidth, int pixelHeight, int &w, int &h)
+    {
+        w = hidden ? width : pixelWidth;
+        h = hidden ? height : pixelHeight;
+        w = w < 1 ? 1 : w;
+        h = h < 1 ? 1 : h;
+    }
+
     // Opens the window, runs the game on its own thread (a 256 MB stack: recompiled code nests deeply), presents until
     // the window closes or the game ends, then ends the game and closes. Returns the game's exit code (3 when the
     // window or its context could not be made).
