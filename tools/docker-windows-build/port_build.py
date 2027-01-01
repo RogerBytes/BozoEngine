@@ -9,13 +9,15 @@ that port. Everything the build needs is found, not given:
                                  looks for them by default)
      <X>_HOST_TOOLS   PATH       the engine's host tools built for the container (a cross build needs them)
      <X>_GUI_SUBSYSTEM option    ON (a player's game: no console window)
-   Everything else keeps the port's own default. Then the port's Windows configure, with the engine's cross toolchain.
+   each found by its name or, when a port names it otherwise, by its type and its description (the disc's
+   executable; built for this machine; without a console window). Everything else keeps the port's own default;
+   what one gives with --cmake-arg comes last and wins. Then the port's Windows configure, with the engine's cross toolchain.
 3. The build: the port's default targets, and each custom target it declares for packs (a name with "pack").
 4. The game folder ($BOZO_OUT): each program at the top of the build (.exe, debug information left out), the packs'
    folder, the files the game reads next to itself that the port names (<X>_SYMBOL_MAP, the boot program), and
    built_from.ini (the port's and the engine's commits).
 
-When a port declares no <X>_ELF, or something else this cannot find, it says which, and stops.
+When it cannot find the disc program's variable, it says so and how to give it (--cmake-arg), and stops.
 """
 import glob
 import os
@@ -72,7 +74,7 @@ def extract_disc(iso):
 
 
 def cache_variables():
-    """The cache variables and options the port declares in its CMake files: {name: type}."""
+    """The cache variables and options the port declares in its CMake files: {name: (type, its description)}."""
     found = {}
     files = [os.path.join(SOURCE, 'CMakeLists.txt')] + glob.glob(os.path.join(SOURCE, 'cmake', '*.cmake'))
     for path in files:
@@ -80,11 +82,30 @@ def cache_variables():
             text = open(path, encoding='utf-8', errors='replace').read()
         except OSError:
             continue
-        for m in re.finditer(r'\bset\(\s*(\w+)\s+(?:"[^"]*"|\S+)\s+CACHE\s+(\w+)', text):
-            found.setdefault(m.group(1), m.group(2).upper())
-        for m in re.finditer(r'\boption\(\s*(\w+)', text):
-            found.setdefault(m.group(1), 'BOOL')
+        for m in re.finditer(r'\bset\(\s*(\w+)\s+(?:"[^"]*"|\S+)\s+CACHE\s+(\w+)\s*(?:"([^"]*)")?', text):
+            if m.group(1) not in found or not found[m.group(1)][1]:
+                found[m.group(1)] = (m.group(2).upper(), m.group(3) or '')
+        for m in re.finditer(r'\boption\(\s*(\w+)\s*(?:"([^"]*)")?', text):
+            found.setdefault(m.group(1), ('BOOL', m.group(2) or ''))
     return found
+
+
+# What each variable is, by its name or, when a port names it otherwise, by its type and its description
+def is_elf(name, kind, doc):
+    if kind != 'FILEPATH' or name.startswith(('BOZO_', 'CMAKE_')):
+        return False
+    return name.endswith('_ELF') or (re.search(r'\b(ELF|executable|boot (program|file))\b', doc, re.I) is not None
+                                     and re.search(r'\bdisc\b', doc, re.I) is not None)
+
+
+def is_host_tools(name, kind, doc):
+    if kind != 'PATH':
+        return False
+    return name.endswith('_HOST_TOOLS') or re.search(r'built for this machine|host tools|bozo-recomp', doc, re.I) is not None
+
+
+def is_gui(name, kind, doc):
+    return kind == 'BOOL' and (name.endswith('_GUI_SUBSYSTEM') or re.search(r'without a console window', doc, re.I) is not None)
 
 
 def main():
@@ -92,16 +113,19 @@ def main():
     elf = extract_disc(iso)
     declared = cache_variables()
     args = []
-    elf_vars = [n for n, t in declared.items() if n.endswith('_ELF') and t == 'FILEPATH' and not n.startswith('BOZO_')]
-    tool_vars = [n for n, t in declared.items() if n.endswith('_HOST_TOOLS')]
-    if not elf_vars:
-        raise SystemExit("the port declares no <X>_ELF FILEPATH cache variable: where its disc's program goes is not known")
+    given = ' '.join(os.environ.get('BOZO_CMAKE_ARGS', '').split())
+    elf_vars = [n for n, (t, d) in declared.items() if is_elf(n, t, d)]
+    tool_vars = [n for n, (t, d) in declared.items() if is_host_tools(n, t, d)]
+    if not elf_vars and '_ELF=' not in given:
+        raise SystemExit("the port declares no cache variable for the disc's program (a FILEPATH named <X>_ELF or "
+                         "described as the disc's executable): give it with --cmake-arg=-D<ITS NAME>=<path> "
+                         "(the disc's files are in the build's folder, disc/)")
     for n in elf_vars:
         args.append(f'-D{n}={elf}')
     for n in tool_vars:
         args.append(f'-D{n}={os.environ["BOZO_HOST_TOOLS"]}')
-    for n, t in declared.items():
-        if n.endswith('_GUI_SUBSYSTEM') and t == 'BOOL':
+    for n, (t, d) in declared.items():
+        if is_gui(n, t, d):
             args.append(f'-D{n}=ON')
     say('the port asks for: ' + ', '.join(a.split('=')[0][2:] for a in args) + ' (the rest: its own defaults)')
     toolchain = os.path.join(WORK, 'bozo-mingw.cmake')

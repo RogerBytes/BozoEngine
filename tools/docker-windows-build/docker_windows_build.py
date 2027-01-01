@@ -2,13 +2,14 @@
 """docker-windows-build: a port's Windows game built on Linux, with no Windows machine and nothing installed but
 Docker, Git and Python 3.11: in BozoEngine's Windows build image (Dockerfile.toolchain and Dockerfile.deps: GCC,
 binutils and mingw-w64 at the versions tools/release/toolchain.sha256 pins, FFmpeg, SDL3, Dear ImGui, wyrmyon and PyPy
-at the engine's pins), pulled ready-made (ghcr.io/thebozos/bozo-windows-build), made locally only when it is not
+at the engine's pins), at the versions this engine pins, read where the engine already pins them (pins.py: no version
+written in the Dockerfiles), pulled ready-made (ghcr.io/thebozos/bozo-windows-build), made locally only when it is not
 published.
 
   python3 <BozoEngine>/tools/docker-windows-build/docker_windows_build.py --source <port> --disc <game.iso> --out <folder>
 
-The engine is the tree this tool is in (--engine for another). Nothing is written for a port: the image's versions
-checked against the engine's pins, the engine's host tools built (inside.sh), then what the port needs found by reading
+The engine is the tree this tool is in (--engine for another). Nothing is written for a port: the image for the
+engine's versions, the engine's host tools built (inside.sh), then what the port needs found by reading
 its CMake files and the disc (port_build.py: the disc's boot program for its <X>_ELF, the host tools for its
 <X>_HOST_TOOLS, everything else its own defaults), its game and packs built, and the game folder put together. The build and its caches are kept in
 ~/.cache/docker-windows-build/<the port's folder name> (--work for another), so the next build does only what changed.
@@ -16,9 +17,7 @@ its CMake files and the disc (port_build.py: the disc's boot program for its <X>
 natively.
 """
 import argparse
-import hashlib
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -28,57 +27,16 @@ REGISTRY = os.environ.get('BOZO_WINDOWS_BUILD_REGISTRY', 'ghcr.io/thebozos')
 NAME = os.environ.get('BOZO_WINDOWS_BUILD_NAME', 'bozo-windows-build')   # the package's name on the registry
 
 
-def tags(registry=REGISTRY):
-    """(the toolchain image, the build image): their tags the first 12 hex digits of the SHA-256 of
-    Dockerfile.toolchain, and of Dockerfile.toolchain then Dockerfile.deps (as windows-build-image.yml publishes)."""
-    a = open(os.path.join(HERE, 'Dockerfile.toolchain'), 'rb').read()
-    b = open(os.path.join(HERE, 'Dockerfile.deps'), 'rb').read()
-    base = f'{registry}/{NAME}:'
-    return base + 'toolchain-' + hashlib.sha256(a).hexdigest()[:12], base + hashlib.sha256(a + b).hexdigest()[:12]
-
-
-def read(path):
-    return open(path, encoding='utf-8').read() if os.path.isfile(path) else ''
-
-
-def pins(engine):
-    """Each version the image carries against the one the engine pins: the toolchain (tools/release/toolchain.sha256),
-    SDL3, Dear ImGui and wyrmyon (runtime/CMakeLists.txt), PyPy (cmake/build_python.cmake, when the engine has it).
-    Any one apart stops the build and says which; a line otherwise."""
-    tool = dict(re.findall(r'^ARG (\w+)=(\S+)', read(os.path.join(HERE, 'Dockerfile.toolchain')), re.M))
-    arg = dict(re.findall(r'^ARG (\w+)=(\S+)', read(os.path.join(HERE, 'Dockerfile.deps')), re.M))
-    apart = []
-    chain = read(os.path.join(engine, 'tools', 'release', 'toolchain.sha256'))
-    for name, pkg, key in (('GCC', r'mingw-w64-ucrt-x86_64-gcc-([\d.]+)-', 'GCC_VERSION'),
-                           ('binutils', r'mingw-w64-ucrt-x86_64-binutils-([\d.]+)-', 'BINUTILS_VERSION'),
-                           ('mingw-w64', r'mingw-w64-ucrt-x86_64-crt-[\d.]+\.r\d+\.g([0-9a-f]+)-', 'MINGW_COMMIT')):
-        m = re.search(pkg, chain)
-        if chain and (not m or m.group(1) != tool.get(key)):
-            apart.append(f'{name}: the engine {m.group(1) if m else "not found"}, the image {tool.get(key)}')
-    cm = read(os.path.join(engine, 'runtime', 'CMakeLists.txt'))
-    for name, url_re in (('SDL3', r'FetchContent_Declare\(SDL3\s+URL (\S+)\s+URL_HASH SHA256=([0-9a-f]+)'),
-                         ('IMGUI', r'FetchContent_Declare\(imgui\s+URL (\S+)\s+URL_HASH SHA256=([0-9a-f]+)'),
-                         ('WYRMYON', r'windows-x64\)\s+set\(bozo_wyrmyon_lib \S+\)\s+set\(bozo_wyrmyon_url (\S+)\)\s+'
-                                     r'set\(bozo_wyrmyon_sha256 ([0-9a-f]+)\)')):
-        m = re.search(url_re, cm)
-        if not m or (m.group(1), m.group(2)) != (arg.get(name + '_URL'), arg.get(name + '_SHA256')):
-            apart.append(f'{name}: the engine {m.group(1) if m else "not found"}, the image {arg.get(name + "_URL")}')
-    bp = read(os.path.join(engine, 'cmake', 'build_python.cmake'))
-    v = re.search(r'set\(bozo_pypy_version "([^"]+)"\)', bp)
-    h = re.search(r'set\(bozo_pypy_file "linux64\.tar\.gz"\)\s+set\(bozo_pypy_sha256 ([0-9a-f]+)\)', bp)
-    if bp and (not v or not h or (v.group(1), h.group(1)) != (arg.get('PYPY_VERSION'), arg.get('PYPY_SHA256'))):
-        apart.append(f'PyPy: the engine {v.group(1) if v else "not found"}, the image {arg.get("PYPY_VERSION")}')
-    if apart:
-        raise SystemExit('the Windows build image is behind the engine (tools/docker-windows-build/Dockerfile.* to '
-                         'bring up to date): ' + '; '.join(apart))
-    print('the image\'s versions: the engine\'s (toolchain, SDL3, ImGui, wyrmyon' + (', PyPy)' if bp else ')'), flush=True)
-
-
 def image(engine, registry=REGISTRY):
-    """The build image: its versions checked, pulled, else made here (the toolchain first when it is not published:
-    GCC built, about an hour, once)."""
-    pins(engine)
-    tool, full = tags(registry)
+    """The build image at the versions this engine pins (pins.py reads them where the engine already pins them; the
+    tag changes with any of them): there already, pulled, else made here (the toolchain first when it is not
+    published: GCC built, about half an hour, once)."""
+    sys.path.insert(0, HERE)
+    import pins
+    tool, full, v = pins.tags(engine, registry, NAME)
+    print(f"the image for this engine's versions: GCC {v['GCC_VERSION']}, binutils {v['BINUTILS_VERSION']}, "
+          f"SDL3, ImGui, wyrmyon" + (f", PyPy {v['PYPY_VERSION']}" if v['PYPY_VERSION'] else ' (no PyPy pinned)'),
+          flush=True)
 
     def have(tag):
         return subprocess.run(['docker', 'image', 'inspect', tag], capture_output=True).returncode == 0
@@ -92,16 +50,19 @@ def image(engine, registry=REGISTRY):
         return full
     ctx = os.path.join(os.path.expanduser('~/.cache/docker-windows-build'), 'image-context')
     if not have(tool) and not pull(tool):
-        print(f'making the toolchain image {tool} here (GCC for Windows built: once, about an hour)', flush=True)
+        print(f'making the toolchain image {tool} here (GCC for Windows built: once, about half an hour)', flush=True)
         shutil.rmtree(ctx, ignore_errors=True)
         os.makedirs(ctx)
         shutil.copy2(os.path.join(HERE, 'Dockerfile.toolchain'), os.path.join(ctx, 'Dockerfile'))
-        subprocess.run(['docker', 'build', '-t', tool, ctx], check=True)
+        subprocess.run(['docker', 'build'] + [x for k in pins.TOOLCHAIN_ARGS for x in ('--build-arg', f'{k}={v[k]}')]
+                       + ['-t', tool, ctx], check=True)
     print(f'making the build image {full} here (FFmpeg, SDL3, ImGui, wyrmyon, PyPy)', flush=True)
     shutil.rmtree(ctx, ignore_errors=True)
     os.makedirs(ctx)
     shutil.copy2(os.path.join(HERE, 'Dockerfile.deps'), os.path.join(ctx, 'Dockerfile'))
-    subprocess.run(['docker', 'build', '--build-arg', f'TOOLCHAIN={tool}', '-t', full, ctx], check=True)
+    subprocess.run(['docker', 'build', '--build-arg', f'TOOLCHAIN={tool}']
+                   + [x for k in pins.TOOLCHAIN_ARGS + pins.DEPS_ARGS for x in ('--build-arg', f'{k}={v[k]}')]
+                   + ['-t', full, ctx], check=True)
     return full
 
 

@@ -1,7 +1,10 @@
-# BozoEngine's Windows build image (tools/docker-windows-build), built and published here so nobody builds GCC:
-# ghcr.io/<owner>/bozo-windows-build:toolchain-<12 hex digits of Dockerfile.toolchain's SHA-256> (the cross compiler,
-# about an hour to build, only when that file changes) and :<12 hex digits of Dockerfile.toolchain then Dockerfile.deps>
-# (FFmpeg, SDL3, Dear ImGui, wyrmyon, PyPy and their sources on top). docker_windows_build.py pulls the second.
+# BozoEngine's Windows build image (tools/docker-windows-build), built and published here so nobody builds GCC, at the
+# versions the engine pins: pins.py reads them where the engine already pins them (tools/release/toolchain.sha256,
+# runtime/CMakeLists.txt, cmake/build_python.cmake) and makes the tags from them, so a change of any of those files
+# publishes the matching image by itself, with nothing to edit by hand:
+# ghcr.io/<owner>/bozo-windows-build:toolchain-<12 hex> (the cross compiler, rebuilt only when its versions or its
+# Dockerfile change) and :<12 hex> (FFmpeg, SDL3, Dear ImGui, wyrmyon, PyPy and their sources on top), which
+# docker_windows_build.py pulls.
 name: windows-build-image
 
 on:
@@ -10,6 +13,10 @@ on:
     paths:
       - tools/docker-windows-build/Dockerfile.toolchain
       - tools/docker-windows-build/Dockerfile.deps
+      - tools/docker-windows-build/pins.py
+      - tools/release/toolchain.sha256
+      - runtime/CMakeLists.txt
+      - cmake/build_python.cmake
       - .github/workflows/windows-build-image.yml
   workflow_dispatch:
 
@@ -23,15 +30,11 @@ jobs:
     timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
-      - name: Tags
+      - name: Tags and versions (pins.py, from the engine's own pins)
         id: tag
         run: |
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          d=tools/docker-windows-build
-          tool=$(sha256sum $d/Dockerfile.toolchain | cut -c1-12)
-          full=$(cat $d/Dockerfile.toolchain $d/Dockerfile.deps | sha256sum | cut -c1-12)
-          echo "tool=ghcr.io/$owner/bozo-windows-build:toolchain-$tool" >> "$GITHUB_OUTPUT"
-          echo "image=ghcr.io/$owner/bozo-windows-build:$full" >> "$GITHUB_OUTPUT"
+          python3 tools/docker-windows-build/pins.py . --registry "ghcr.io/$owner" --github-output
       - name: Already published?
         id: have
         run: |
@@ -47,11 +50,11 @@ jobs:
         if: steps.have.outputs.yes != '1' && steps.have.outputs.tool != '1'
         run: |
           mkdir ctx && cp tools/docker-windows-build/Dockerfile.toolchain ctx/Dockerfile
-          docker build -t "${{ steps.tag.outputs.tool }}" ctx
+          docker build ${{ steps.tag.outputs.tool_args }} -t "${{ steps.tag.outputs.tool }}" ctx
           docker push "${{ steps.tag.outputs.tool }}"
       - name: Build and publish
         if: steps.have.outputs.yes != '1'
         run: |
           mkdir -p ctx2 && cp tools/docker-windows-build/Dockerfile.deps ctx2/Dockerfile
-          docker build --build-arg TOOLCHAIN="${{ steps.tag.outputs.tool }}" -t "${{ steps.tag.outputs.image }}" ctx2
+          docker build --build-arg TOOLCHAIN="${{ steps.tag.outputs.tool }}" ${{ steps.tag.outputs.deps_args }} -t "${{ steps.tag.outputs.image }}" ctx2
           docker push "${{ steps.tag.outputs.image }}"

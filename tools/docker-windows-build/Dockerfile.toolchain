@@ -1,8 +1,8 @@
 # BozoEngine's Windows build image, first part: the cross compiler to Windows, GCC, binutils and mingw-w64 at the
-# versions the engine's toolchain pins (tools/release/toolchain.sha256: MSYS2's UCRT64 packages), built from their
+# versions the engine's toolchain pins (tools/release/toolchain.sha256, read by pins.py: MSYS2's UCRT64 packages), built from their
 # sources and configured as MSYS2 configures its GCC (POSIX threads, SEH, nocona/generic). With Dockerfile.deps on top,
 # it builds a port's Windows game on Linux (docker_windows_build.py). Published ready-made by
-# .github/workflows/windows-build-image.yml (the first 12 hex digits of this file's SHA-256 as its tag): built
+# .github/workflows/windows-build-image.yml (its tag made by pins.py from this file and the versions): built
 # locally only when that is not there.
 FROM debian:trixie-slim AS toolchain
 
@@ -13,14 +13,16 @@ RUN apt-get update \
       libgmp-dev libmpfr-dev libmpc-dev libisl-dev libzstd-dev zlib1g-dev \
  && rm -rf /var/lib/apt/lists/*
 
-ARG GCC_VERSION=16.2.0
-ARG BINUTILS_VERSION=2.47
-ARG MINGW_COMMIT=dbbc8e99d
+# the versions: given by pins.py, read from tools/release/toolchain.sha256 (none written here)
+ARG GCC_VERSION
+ARG BINUTILS_VERSION
+ARG MINGW_COMMIT
 ARG TARGET=x86_64-w64-mingw32
 ARG PREFIX=/opt/mingw
 
 WORKDIR /build
-RUN curl -fsSL -o binutils.tar.xz https://ftp.gnu.org/gnu/binutils/binutils-${BINUTILS_VERSION}.tar.xz \
+RUN test -n "$GCC_VERSION" -a -n "$BINUTILS_VERSION" -a -n "$MINGW_COMMIT" \
+ && curl -fsSL -o binutils.tar.xz https://ftp.gnu.org/gnu/binutils/binutils-${BINUTILS_VERSION}.tar.xz \
  && curl -fsSL -o gcc.tar.xz https://ftp.gnu.org/gnu/gcc/gcc-${GCC_VERSION}/gcc-${GCC_VERSION}.tar.xz \
  && tar -xf binutils.tar.xz && tar -xf gcc.tar.xz && rm binutils.tar.xz gcc.tar.xz \
  && git clone --filter=blob:none https://github.com/mingw-w64/mingw-w64.git mingw-w64 \
