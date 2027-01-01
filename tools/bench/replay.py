@@ -6660,7 +6660,7 @@ def pcsx2_reference(args, game, lines, window=None):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2 kernel3 iop cdsector cddma cdready act'  # (29/12) watched words, PCSX2's states and pictures
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2 kernel3 iop cdsector cddma cdready act states-exact'  # (29/12) watched words, PCSX2's states and pictures
     # (30/12, A840) the game's other watched words ([anchors] extra: a film player's state...) in the reference too
     extra_words = [int(w) for w in game['anchors'].get('extra', [])]
     if extra_words:
@@ -6915,12 +6915,23 @@ def pcsx2_reference(args, game, lines, window=None):
                 at = pine.frame_count()
                 pine.snapshot(os.path.join(snaps, f'vsync_{at}.png'))
                 pine.lockstep(False)
-            if v >= next_state:
+            if v >= next_state - 4:
+                # (01/01/2027, B059 beside B058: the states at 2000 or 2001, 20000 or 20001 by the polling's timing, the
+                # comparisons made at them not the same from one run to the next) held a few vsyncs before, then let
+                # through one by one to the state's exact vsync
+                def held_at():
+                    hold = time.monotonic() + 30
+                    while not pine.held() and time.monotonic() < hold:
+                        time.sleep(0.002)
+                    return pine.frame_count()
                 pine.lockstep(True)
-                hold = time.monotonic() + 30
-                while not pine.held() and time.monotonic() < hold:
-                    time.sleep(0.005)
-                at = pine.frame_count()
+                at = held_at()
+                while at < next_state:
+                    pine.step(1)
+                    hold = time.monotonic() + 30
+                    while pine.frame_count() == at and time.monotonic() < hold:
+                        time.sleep(0.002)
+                    at = held_at()
                 pine.save_state_file(os.path.join(states, f'vsync_{at}.p2s'))
                 pine.lockstep(False)
                 next_state = (at // REFERENCE_STATE_EVERY + 1) * REFERENCE_STATE_EVERY
