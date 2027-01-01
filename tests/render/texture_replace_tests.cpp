@@ -399,10 +399,55 @@ int main()
             r.setListMissing(false);
             check(!r.find(asset(4, 4, 32), loading) && r.missing() == 1u && !r.listMissing(), "off again: not counted");
         }
+        // ---- mod folders over the pack: the last folder holding a texture's file wins ----
+        {
+            const std::filesystem::path modA = folder / "mod-a", modB = folder / "mod-b";
+            std::filesystem::create_directories(modA);
+            std::filesystem::create_directories(modB);
+            const auto m = asset(4, 4, 41), only = asset(4, 4, 42), packOnly = asset(4, 4, 43);
+            writePng(folder / name(textureIdentity(*packOnly)), 4, 4, std::vector<uint32_t>(16, rgba(50, 0, 0, 0x80)));
+            writePng(modA / name(textureIdentity(*a)), 4, 4, std::vector<uint32_t>(16, rgba(10, 0, 0, 0x80)));   // over the pack's
+            writePng(modA / name(textureIdentity(*m)), 4, 4, std::vector<uint32_t>(16, rgba(20, 0, 0, 0x80)));
+            writePng(modB / name(textureIdentity(*m)), 8, 8, std::vector<uint32_t>(64, rgba(30, 0, 0, 0x80)));   // over mod-a's
+            writePng(modB / name(textureIdentity(*only)), 4, 4, std::vector<uint32_t>(16, rgba(40, 0, 0, 0x80)));
+            const uint64_t before = r.generation();
+            r.setModFolders({modA.string(), modB.string()});
+            check(r.generation() != before && r.modFolders().size() == 2u, "mod folders set");
+            auto got = waitFor(a, loading);
+            check(got && got->width == 4u && got->rgba[0] == rgba(10, 0, 0, 0x80), "a mod's file over the pack's");
+            got = waitFor(m, loading);
+            check(got && got->width == 8u && got->rgba[0] == rgba(30, 0, 0, 0x80), "the later mod's file over the earlier's");
+            got = waitFor(packOnly, loading);
+            check(got && got->rgba[0] == rgba(50, 0, 0, 0x80), "the pack's own where no mod has a file");
+            {
+                // Named as PCSX2 names it in a mod, by its identity in the pack: still the mod's.
+                Pcsx2Name n;
+                n.texture = 0x1234u;
+                auto t = std::make_shared<Texture>(*asset(4, 4, 44));
+                t->pcsx2 = n.key();
+                writePng(folder / name(textureIdentity(*t)), 4, 4, std::vector<uint32_t>(16, rgba(60, 0, 0, 0x80)));
+                writePng(modA / (n.text() + ".png"), 4, 4, std::vector<uint32_t>(16, rgba(70, 0, 0, 0x80)));
+                r.rescan();
+                got = waitFor(t, loading);
+                check(got && got->rgba[0] == rgba(70, 0, 0, 0x80), "a mod's PCSX2 name over the pack's identity");
+            }
+            r.setModFolders({modB.string(), modA.string()});
+            got = waitFor(m, loading);
+            check(got && got->width == 4u && got->rgba[0] == rgba(20, 0, 0, 0x80), "the order given decides");
+            r.setFolder("");
+            got = waitFor(only, loading);
+            check(r.active() && got && got->rgba[0] == rgba(40, 0, 0, 0x80) && r.modFolders().size() == 2u,
+                  "the pack turned off: the mods kept");
+            check(!r.find(packOnly, loading) && !loading, "the pack's files gone with it");
+            r.setFolder(folder.string());
+            r.setModFolders({});
+            got = waitFor(a, loading);
+            check(got && got->width == 16u && r.modFolders().empty(), "no mod folders: the pack's own again");
+        }
         r.setFolder("");
         check(!r.active() && !r.find(a, loading), "off with no folder");
         std::filesystem::remove_all(folder);
-        std::puts("png reader (dynamic/fixed/stored, 5 filters, 5 colour types) and texture replacements (4x levels, same size, refusal, non-assets, rescan, DDS, PCSX2 packs, the missing ones listed) passed");
+        std::puts("png reader (dynamic/fixed/stored, 5 filters, 5 colour types) and texture replacements (4x levels, same size, refusal, non-assets, rescan, DDS, PCSX2 packs, the missing ones listed, mod folders in order) passed");
         return 0;
     }
     catch (const std::exception &e)

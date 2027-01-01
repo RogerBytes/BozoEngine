@@ -280,6 +280,8 @@ namespace bozo::render
         {
             std::string path;
             int depth = 0; // folders below the pack's
+            bool byPcsx2 = false; // named as PCSX2 names it
+            size_t layer = 0;     // 0: the pack's folder; 1 and up: the mod folders, in order
             std::filesystem::file_time_type time{};
             uintmax_t size = 0;
         };
@@ -313,6 +315,7 @@ namespace bozo::render
         mutable std::mutex mutex;
         std::condition_variable wake, idle;
         std::string folder;
+        std::vector<std::string> modFolders; // over `folder`, the last winning
         std::unordered_map<uint64_t, File> files;
         size_t pcsx2 = 0; // of the files, named as PCSX2 names them
         std::unordered_map<uint64_t, Entry> entries;
@@ -365,15 +368,14 @@ namespace bozo::render
                 drop(recent.back());
         }
 
-        // The folder's <identity>.png / .dds files and PCSX2's names, its subfolders' too (texture_replace.h; a DDS over a
-        // PNG in the same folder); true when the list differs from the one before (entries of changed files dropped).
-        bool list()
+        // One folder's <identity>.png / .dds files and PCSX2's names, its subfolders' too (texture_replace.h; a DDS over a
+        // PNG in the same folder).
+        static std::unordered_map<uint64_t, File> listFolder(const std::string &path, size_t layer)
         {
-            std::unordered_map<uint64_t, File> now;
-            pcsx2 = 0;
+            std::unordered_map<uint64_t, File> found;
             std::error_code ec;
-            if (!folder.empty())
-                for (std::filesystem::recursive_directory_iterator it(std::filesystem::path(folder), std::filesystem::directory_options::skip_permission_denied, ec), end;
+            if (!path.empty())
+                for (std::filesystem::recursive_directory_iterator it(std::filesystem::path(path), std::filesystem::directory_options::skip_permission_denied, ec), end;
                      !ec && it != end; it.increment(ec))
                 {
                     std::error_code fe;
@@ -388,7 +390,7 @@ namespace bozo::render
                     bool byPcsx2 = false;
                     if (!fileName(it->path(), identity, byPcsx2))
                         continue;
-                    File f{{}, it.depth(), it->last_write_time(fe), it->file_size(fe)};
+                    File f{{}, it.depth(), byPcsx2, layer, it->last_write_time(fe), it->file_size(fe)};
                     try
                     {
                         f.path = it->path().string();
@@ -397,17 +399,30 @@ namespace bozo::render
                     {
                         continue;
                     }
-                    pcsx2 += byPcsx2 ? 1u : 0u;
                     // A DDS file over a PNG of the same texture (made from it: the GPU takes its blocks as they are).
-                    const auto [at, added] = now.emplace(identity, f);
+                    const auto [at, added] = found.emplace(identity, f);
                     if (!added && (f.depth < at->second.depth || (f.depth == at->second.depth && isDds(f.path) && !isDds(at->second.path))))
                         at->second = std::move(f);
                 }
+            return found;
+        }
+
+        // The files of the folder and the mod folders over it (the last folder holding a texture's file wins); true when the
+        // list differs from the one before (entries of changed files dropped).
+        bool list()
+        {
+            std::unordered_map<uint64_t, File> now = listFolder(folder, 0);
+            for (size_t i = 0; i < modFolders.size(); ++i)
+                for (auto &[identity, f] : listFolder(modFolders[i], i + 1))
+                    now[identity] = std::move(f);
+            pcsx2 = 0;
+            for (const auto &[identity, f] : now)
+                pcsx2 += f.byPcsx2 ? 1u : 0u;
             bool changed = now.size() != files.size();
             for (const auto &[identity, f] : files)
             {
                 const auto it = now.find(identity);
-                if (it == now.end() || it->second.time != f.time || it->second.size != f.size)
+                if (it == now.end() || it->second.time != f.time || it->second.size != f.size || it->second.path != f.path)
                 {
                     changed = true;
                     drop(identity);
@@ -568,6 +583,27 @@ namespace bozo::render
             std::fprintf(stderr, "[render] texture replacements: %zu in %s (%zu named as PCSX2 names them)\n", s.files.size(), folder.c_str(), s.pcsx2);
     }
 
+    void TextureReplacements::setModFolders(const std::vector<std::string> &folders)
+    {
+        State &s = *m_state;
+        std::lock_guard<std::mutex> lock(s.mutex);
+        s.modFolders = folders;
+        s.files.clear();
+        while (!s.recent.empty())
+            s.drop(s.recent.back());
+        s.entries.clear();
+        s.list();
+        ++s.generation;
+        if (!folders.empty())
+            std::fprintf(stderr, "[render] texture replacements: %zu with %zu mod folder(s)\n", s.files.size(), folders.size());
+    }
+
+    std::vector<std::string> TextureReplacements::modFolders() const
+    {
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        return m_state->modFolders;
+    }
+
     std::string TextureReplacements::folder() const
     {
         std::lock_guard<std::mutex> lock(m_state->mutex);
@@ -609,9 +645,14 @@ namespace bozo::render
             return nullptr;
         uint64_t identity = s.identityOf(source);
         auto file = s.files.find(identity);
-        if (file == s.files.end() && s.pcsx2 != 0u && source->pcsx2 != 0u)
-            if (file = s.files.find(source->pcsx2); file != s.files.end())
+        // By its PCSX2 name when it has no file by identity, or only one in a folder under that one's.
+        if (s.pcsx2 != 0u && source->pcsx2 != 0u)
+            if (const auto named = s.files.find(source->pcsx2);
+                named != s.files.end() && (file == s.files.end() || named->second.layer > file->second.layer))
+            {
+                file = named;
                 identity = source->pcsx2;
+            }
         if (file == s.files.end())
         {
             const auto derived = s.derived;

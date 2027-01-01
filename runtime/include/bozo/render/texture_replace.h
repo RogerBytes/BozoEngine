@@ -33,6 +33,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace bozo::render
 {
@@ -47,6 +48,11 @@ namespace bozo::render
         // The folder of <identity>.png / .dds files, or of PCSX2's names (empty: none). Its files are listed now; set again to list them again.
         void setFolder(const std::string &folder);
         std::string folder() const;
+        // A port's mod folders (texture packs in a mod), laid over the folder above: a texture with a file in more than one
+        // is taken from the last of them, so the order given is the mods' load order. Kept when the folder above is set
+        // again or turned off (the player's pack and the mods are separate choices). Listed now; empty: none.
+        void setModFolders(const std::vector<std::string> &folders);
+        std::vector<std::string> modFolders() const;
         bool active() const;
         // Lists the folder again and drops loaded replacements whose file changed or went (a development hot reload);
         // returns whether anything changed (generation() then moves on).

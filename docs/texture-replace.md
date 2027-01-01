@@ -100,6 +100,13 @@ A pack for PCSX2's "Load Textures" works as it is, where the port supports it: c
 | environment | `PS2X_TEXTURE_DUMP` | `1` or a folder: the texture dump (above) |
 | Settings window (F2), Debug tab | Textures without HD | the textures drawn with no replacement while a pack is on, counted once a run and listed in the user folder's `textures_without_hd.txt` (`<identity> <width>x<height>`), also dumped when the texture dump is on: what a pack still lacks (`TextureReplacements::setListMissing`) |
 
+## Mod folders
+
+A port with mods can lay their texture folders over the player's pack: `TextureReplacements::setModFolders(folders)`,
+in the mods' load order. A texture with a file in more than one folder is taken from the last one holding it (a DDS
+over a PNG still applies within one folder). The mod folders are separate from the pack: setting the pack again, or
+turning it off in F2, keeps them. Empty: none.
+
 ## Loading and frame time
 
 - Worker threads read and decode the files (cores / 4, one or two threads). Until a replacement is ready, the
@@ -132,6 +139,8 @@ A pack for PCSX2's "Load Textures" works as it is, where the port supports it: c
 ## Tests
 
 `tests/render/texture_replace_tests.cpp` (no GPU, CI) covers:
+- mod folders over the pack: the last folder holding a file wins, the order given decides, and the pack turned off
+  keeps them;
 - the PNG reader, against zlib streams made by Python's zlib: dynamic and fixed Huffman, stored blocks, all five
   row filters, RGBA, RGB, grey with alpha, and palette with tRNS;
 - refusal of cut or wrong files;
