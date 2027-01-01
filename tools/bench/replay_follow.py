@@ -482,8 +482,9 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             j_v = next((i for i, (c_, _) in enumerate(ref) if c_), 0)
             j_q = next((port_vblanks[i] for i, (c_, _) in enumerate(port) if c_), 0)
             lines.append(f'JOURNAL: from the game\'s start, PCSX2 vsync {j_v}, the port vblank {j_q}')
+            k_ = min(p_, len(port_vblanks) - 1)
             lines.extend(compare_journal(os.path.join(out, 'pcsx2_events.txt'), log, upto_vsync=v, from_vsync=j_v,
-                                         from_vblank=j_q))
+                                         from_vblank=j_q, upto_vblank=port_vblanks[k_] if port_vblanks else None))
         except Exception as e:  # noqa: BLE001
             lines.append(f'JOURNAL: not compared ({e})')
     # (30/12, the roadmap: sound after pictures) both sides' final mix, field by field
@@ -536,7 +537,9 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
                 if m_:
                     win_ = (int(m_.group(1)), int(m_.group(2)))
             if not resumed_:
-                lines.extend(trace_seed_time(out, log, window=win_))
+                k_ = min(p_, len(port_vblanks) - 1)
+                lines.extend(trace_seed_time(out, log, window=win_,
+                                             upto=(v, port_vblanks[k_]) if port_vblanks else None))
         except Exception as e:  # noqa: BLE001
             lines.append(f'SEED TIME: not followed ({e})')
     if sheets and os.path.isdir(os.path.join(folder, 'state_dumps')):
@@ -876,7 +879,7 @@ def drive_timeline(ev_path, port_log, sector, events=16):
             f'DRIVE timeline the port: ' + ' '.join(side(port_log, '[bench-iop]'))]
 
 
-def trace_seed_time(out, port_log, limit=40, window=None):
+def trace_seed_time(out, port_log, limit=40, window=None, upto=None):
     """(31/12, rule 5: what A946-A962 followed by hand, now the bench's own) the seed's clocks apart, its causes
     followed on both sides, from the reference's event log (out/pcsx2_events.txt) and the port's log:
     - RPC TIMES: each SIF command (its sequence word) from its sending to the IOP's answer, in the IOP's cycles
@@ -886,7 +889,9 @@ def trace_seed_time(out, port_log, limit=40, window=None):
       vsyncs 100-199, the port's PS2X_KERNEL_LOG), counted, from the first command paired to the last;
     - DRIVE: the drive's seeks paired by sector in order (PCSX2's "cdseek", the bench IOP's), the first whose state
       (where from, sectors read ahead, seeking or not) differs; the sectors handed over ("cdsector"): their gaps and
-      read-ahead on each side over the same sectors, the first sector whose read-ahead differs."""
+      read-ahead on each side over the same sectors, the first sector whose read-ahead differs.
+    (02/01/2027, M2d) upto=(PCSX2's vsync, the port's vblank) of the compared limit: both logs read up to there only (the
+    port runs on until it is stopped, a few fields more or less from one run to the next: its counts moved with it)."""
     ev_path = os.path.join(out, 'pcsx2_events.txt')
     if not os.path.isfile(ev_path) or not os.path.isfile(port_log):
         return ['SEED TIME: no event log']
@@ -900,6 +905,8 @@ def trace_seed_time(out, port_log, limit=40, window=None):
                          r'rot (\d+).*?action (-?\d+) iop (\d+)( served)?')
     with open(ev_path, errors='replace') as fh:
         for l in fh:
+            if upto and l.startswith('frame ') and (f_ := l.split(None, 2)[1]).isdigit() and int(f_) > upto[0]:
+                break
             if 'dma-out sif1 ' in l:
                 m = _re_search(r' 00000005 2064b240 ([0-9a-f]{8}) .*cyc \d+ iop (\d+)', l)
                 if m:
@@ -950,6 +957,8 @@ def trace_seed_time(out, port_log, limit=40, window=None):
                 m = _re_match(r'\[bench\] vsync (\d+) cycle', l)
                 if m:
                     port_vsync_now = int(m.group(1))
+                    if upto and port_vsync_now > upto[1]:
+                        break
 
             elif 'cdseek ' in l:
                 m = rx_seek.search(l)

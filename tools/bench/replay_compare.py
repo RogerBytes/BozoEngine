@@ -478,10 +478,12 @@ def _jf(payload):
     return ' '.join(f'{x:#x}' if isinstance(x, int) else str(x) for x in payload)
 
 
-def compare_journal(events, port_log, upto_vsync=None, from_vsync=0, from_vblank=0):
+def compare_journal(events, port_log, upto_vsync=None, from_vsync=0, from_vblank=0, upto_vblank=None):
     """(30/12, one journal of events on both sides) every kind of event both sides log (JOURNAL_KINDS, and the
     "event KIND PAYLOAD" lines of either side), each kind's sequence beside the other side's from the first four
-    alike, the first event apart of each kind; the earliest of them (by PCSX2's vsync) said first"""
+    alike, the first event apart of each kind; the earliest of them (by PCSX2's vsync) said first. (02/01/2027, M2d)
+    upto_vblank: the port's side cut at its vblank of the compared limit (upto_vsync), as PCSX2's is: its events after
+    it (the port runs on until it is stopped, a few fields more or less from one run to the next) not counted"""
     pr, po = {}, {}
     with contextlib.nullcontext(cached_lines(events)) as fh:
         for line in fh:
@@ -508,6 +510,8 @@ def compare_journal(events, port_log, upto_vsync=None, from_vsync=0, from_vblank
     for line in cached_lines(port_log):
         if line.startswith('[bench] vblank '):
             vblank = int(line.split()[2])
+            if upto_vblank is not None and vblank > upto_vblank:
+                break
             continue
         if vblank < from_vblank:
             continue
