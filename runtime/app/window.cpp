@@ -830,10 +830,11 @@ namespace bozo::app
             // The frames ended before this present: its picture is at least the last of them (a frame publishes its
             // picture before it counts as ended). The captures by frame use this count, read before the present.
             const uint64_t framesBefore = game.framesEnded();
-            int pw = 0, ph = 0;
+            // A hidden window's picture at its own size, not the desktop's scale of it (presentSize).
+            int lw = 0, lh = 0, pw = 0, ph = 0;
+            SDL_GetWindowSize(window, &lw, &lh);
             SDL_GetWindowSizeInPixels(window, &pw, &ph);
-            pw = std::max(pw, 1);
-            ph = std::max(ph, 1);
+            presentSize(options.hidden, lw, lh, pw, ph, pw, ph);
             if (offscreen && (offFbo == 0 || offWidth != pw || offHeight != ph))
             {
                 if (offFbo == 0)
