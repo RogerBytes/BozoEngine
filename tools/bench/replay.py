@@ -34,6 +34,8 @@ from replay_common import MENU_COUNTERS  # noqa: E402,F401  (retime.py, discover
 
 def main():
     import argparse
+    import time
+    started_ = time.strftime('%Y-%m-%d %H:%M:%S %Z')
     _stall_watchdog()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('name', help='the record (games/<game>/records/NAME, made by port.py --record NAME)')
@@ -438,6 +440,17 @@ def main():
         else:
             pcsx2_reference(args, game, ref_lines)
         print('\n'.join(ref_lines), flush=True)
+        # (02/01/2027, M3) the same result for a program (mcp_bench.py): queue/<test>.json and the test's result.json
+        try:
+            import bench_result
+            test_ = os.environ.get('BENCH_TEST')
+            data_ = bench_result.summarize(ref_lines, test=test_, recording=args.name, argv=sys.argv[1:],
+                                           started=started_)
+            folder_ = os.path.join(game['runs'], 'follow', args.name, test_) if test_ else None
+            bench_result.write(data_, os.path.join(HERE, 'queue', test_ + '.json') if test_ else None,
+                               os.path.join(folder_, 'result.json') if folder_ and os.path.isdir(folder_) else None)
+        except Exception as e:  # noqa: BLE001
+            print(f'RESULT JSON: not written ({e})', flush=True)
         return
     if getattr(args, 'pcsx2_record', False):
         # (29/12) a recording made in PCSX2: nothing of the port run, the comparisons' PCSX2 settings only
