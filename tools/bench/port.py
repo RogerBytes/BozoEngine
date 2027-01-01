@@ -53,8 +53,8 @@ SETTINGS = {
     'PS2X_PAUSE_IN_BACKGROUND': '0',
     'PS2X_RENDER_SCALE': '1',
     'PS2X_TEXTURE_UPSCALE': 'off',
-    'PS2X_WINDOW_SIZE': '640x480',
-    'PS2X_BENCH_IOP_PROFILE': 'light',  # (01/01/2027, M2c) the PC's time in the IOP, summed in the report (PORT TIME); '1' the heavy detail (a pass twice as slow)  # the game's own size: smaller screenshots, written faster (the picture is the same)
+    'PS2X_WINDOW_SIZE': '640x480',  # the game's own size: smaller screenshots, written faster (the picture is the same)
+    'PS2X_BENCH_IOP_PROFILE': 'light',  # (01/01/2027, M2c) the PC's time in the IOP, in the report (PORT TIME); '1': the heavy detail
     'WINEDEBUG': '-all',
     'UMU_RUNTIME_UPDATE': '0',      # no update check before each run
 }
