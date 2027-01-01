@@ -212,12 +212,14 @@ def prune_runs(runs):
     ref_root = os.path.join(runs, 'reference')
     if os.path.isdir(ref_root):
         now_commit = pcsx2_commit()
+        # (01/01/2027, B059: a test with another PCSX2 --pcsx2-version deleted the pinned one's reference) the current
+        # PCSX2's kept, and the 2 newest others (the pinned one's, after a test with another version)
         for name in os.listdir(ref_root):
-            for commit in os.listdir(os.path.join(ref_root, name)):
-                path = os.path.join(ref_root, name, commit)
-                if commit != now_commit and os.path.isdir(path):
-                    shutil.rmtree(path, ignore_errors=True)
-                    gone_new.append(path)
+            others = [os.path.join(ref_root, name, c) for c in os.listdir(os.path.join(ref_root, name)) if c != now_commit]
+            others = sorted((o for o in others if os.path.isdir(o)), key=os.path.getmtime, reverse=True)
+            for path in others[2:]:
+                shutil.rmtree(path, ignore_errors=True)
+                gone_new.append(path)
     follow_root = os.path.join(runs, 'follow')
     if os.path.isdir(follow_root):
         for name in os.listdir(follow_root):
