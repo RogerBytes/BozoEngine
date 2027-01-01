@@ -1578,16 +1578,18 @@ void main()
             slot.anisotropy = anisotropy;
         }
 
-        void sampleLevels(uint64_t key, const Material &m, const DrawProgram &program)
+        // nearest: the draw's texels point sampled (Material::nearest, or Renderer::setPixelTextures: pixels).
+        void sampleLevels(uint64_t key, const Material &m, const DrawProgram &program, bool pixels)
         {
             const gl::Api &g = gl::api();
             const Material::Mipmap &mip = m.mipmap;
+            const bool nearest = m.nearest || pixels;
             GpuTexture &slot = textures[key];
             // Texture smoothing (Renderer::setTextureSmoothing): a draw without levels of its own samples generated ones,
             // trilinear by the screen footprint, with anisotropic filtering past 1 (a nearest draw: smoothFar's, where
             // the texture is minified; the magnification filter stays point).
             const int smoothing = Renderer::instance().textureSmoothing();
-            if (mip.levels == 0u && smoothing > 0 && (!m.nearest || m.smoothFar) && slot.source)
+            if (mip.levels == 0u && smoothing > 0 && (!m.nearest || m.smoothFar) && slot.source) // (pixels: its magnification stays point)
             {
                 generateLevels(slot);
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMaxLevel, slot.levels);
@@ -1605,14 +1607,14 @@ void main()
                 // own size, so a minified draw samples what it did and a magnified one gets the detail (the larger level
                 // alone would alias and cost bandwidth where the texture is far).
                 g.TexParameteri(gl::kTexture2D, gl::kTextureMaxLevel, slot.shift);
-                g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, m.nearest ? gl::kNearestMipmapNearest : gl::kLinearMipmapLinear);
+                g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, nearest ? gl::kNearestMipmapNearest : gl::kLinearMipmapLinear);
                 g.TexParameterf(gl::kTexture2D, gl::kTextureLodBias, 0.0f);
                 g.Uniform1i(program.locLodMode, 0);
                 return;
             }
             if (mip.levels == 0u)
             {
-                g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, m.nearest ? gl::kNearest : gl::kLinear);
+                g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, nearest ? gl::kNearest : gl::kLinear);
                 g.Uniform1i(program.locLodMode, 0);
                 return;
             }
@@ -1620,7 +1622,7 @@ void main()
             g.TexParameteri(gl::kTexture2D, gl::kTextureMaxLevel, std::min<int>(mip.levels + slot.shift, slot.levels));
             static constexpr gl::GLenum kFilters[2][2] = {{gl::kNearestMipmapNearest, gl::kNearestMipmapLinear},
                                                          {gl::kLinearMipmapNearest, gl::kLinearMipmapLinear}};
-            g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, kFilters[mip.linearTexel][mip.linearLevels]);
+            g.TexParameteri(gl::kTexture2D, gl::kTextureMinFilter, kFilters[mip.linearTexel && !(pixels && smoothing == 0)][mip.linearLevels]);
             g.TexParameterf(gl::kTexture2D, gl::kTextureLodBias, mip.lod == Material::Mipmap::Lod::Screen ? mip.bias : 0.0f);
             g.Uniform1i(program.locLodMode, static_cast<int>(mip.lod));
             g.Uniform1f(program.locLodScale, static_cast<float>(1u << mip.shift));
@@ -3412,8 +3414,9 @@ void main()
                                                  : m.blend == Material::Blend::Alpha || m.blend == Material::Blend::Additive;
             const bool bounded = m.smoothFar && m.uvBounds[2] > m.uvBounds[0] && m.uvBounds[3] > m.uvBounds[1] &&
                                  Renderer::instance().textureSmoothing() > 0;
+            const bool pixels = Renderer::instance().pixelTextures() && Renderer::pixelated(m);
             const bool weighted = m.alphaWeightedFilter && m.textured && batch.texture &&
-                                  m.textureAlpha && !m.nearest && blendsByAlpha && !m.imageProcessing;
+                                  m.textureAlpha && !m.nearest && !pixels && blendsByAlpha && !m.imageProcessing;
             const bool sharp = m.nearest && !m.fromFrame && m.textured && batch.texture && Renderer::instance().sharpPixels();
             // Renderer::setGsAdditiveArithmetic: the additive term truncated in the shader, added as it is (ONE, ONE).
             const bool truncatedAdd = additiveOverOne || (Renderer::instance().gsAdditiveArithmetic() && !shaderBlend && !m.gsBlend &&
@@ -3791,14 +3794,14 @@ void main()
                 g.Uniform1i(program.locTarget, 0);
                 if (textured)
                 {
-                    const TextureUpscale upscale = texture->asset ? textureUpscale() : TextureUpscale{};
+                    const TextureUpscale upscale = texture->asset && !pixels ? textureUpscale() : TextureUpscale{};
                     uint64_t key = m.tex0 ^ (m.texa * 0x9e3779b97f4a7c15ull) ^ (m.region * 0xc2b2ae3d27d4eb4full);
                     if (upscale.on())
                         key ^= (m.clampU ? 0u : 0x5bd1e995ull << 32) ^ (m.clampV ? 0u : 0x27d4eb2full << 32);
                     const gl::GLuint id = gpu.texture(key, texture, upscale, !m.clampU, !m.clampV);
                     g.BindTexture(gl::kTexture2D, id);
-                    gpu.sampleLevels(key, m, program);
-                    g.TexParameteri(gl::kTexture2D,gl::kTextureMagFilter,m.nearest ? gl::kNearest : gl::kLinear);
+                    gpu.sampleLevels(key, m, program, pixels);
+                    g.TexParameteri(gl::kTexture2D,gl::kTextureMagFilter,m.nearest || pixels ? gl::kNearest : gl::kLinear);
                     // Sharp pixels: a point-sampled texture without levels or a larger copy (those sample levels), its
                     // texels read at their centres by the shader; weighted by alpha where the draw blends by it (a
                     // transparent texel's colour, often black, would darken the edges it blends into).

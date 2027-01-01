@@ -126,6 +126,8 @@ namespace bozo::app::video
                 parseAntiAliasing(value, settings.antiAliasing);
             else if (name == "sharp_pixels")
                 parseSwitch(value, settings.sharpPixels);
+            else if (name == "pixel_textures")
+                parseSwitch(value, settings.pixelTextures);
             else if (name == "texture_pack")
                 settings.texturePack = value;
             else if (name == "texture_memory")
@@ -175,7 +177,9 @@ namespace bozo::app::video
                 "# textures stop shimmering) or 2x .. 16x (trilinear with that much anisotropic filtering;\n"
                 "# PS2X_TEXTURE_SMOOTHING). anti_aliasing: off, 2x, 4x or 8x (the 3D's edges smoothed with that many samples\n"
                 "# a pixel, MSAA; PS2X_ANTI_ALIASING). sharp_pixels: on (the pictures the game samples point by point, a HUD\n"
-                "# and menus, magnified evenly with sharp edges; PS2X_SHARP_PIXELS) or off (as the console). pause_in_background: on (the game held while another window has the focus or\n"
+                "# and menus, magnified evenly with sharp edges; PS2X_SHARP_PIXELS) or off (as the console).\n"
+                "# pixel_textures: on (the 3D's textures unfiltered, their pixels showing; PS2X_PIXEL_TEXTURES) or off (as\n"
+                "# the console). pause_in_background: on (the game held while another window has the focus or\n"
                 "# this one is minimised) or off (it runs on; PS2X_PAUSE_IN_BACKGROUND). fast_forward: the game's speed while\n"
                 "# fast forward is held (input.ini fast_forward; ` by default): 2x .. 10x or unlimited (as fast as the PC goes; PS2X_FAST_FORWARD).\n"
                 "# widescreen: on (a 16:9 picture where the game can show more at the sides; PS2X_WIDESCREEN), 16:10 (that\n"
@@ -195,6 +199,7 @@ namespace bozo::app::video
              << "texture_smoothing = " << textureSmoothingName(s.textureSmoothing) << "\n"
              << "anti_aliasing = " << antiAliasingName(s.antiAliasing) << "\n"
              << "sharp_pixels = " << (s.sharpPixels ? "on" : "off") << "\n"
+             << "pixel_textures = " << (s.pixelTextures ? "on" : "off") << "\n"
              << "pause_in_background = " << (s.pauseInBackground ? "on" : "off") << "\n"
              << "fast_forward = " << fastForwardName(s.fastForward) << "\n"
              << "widescreen = "

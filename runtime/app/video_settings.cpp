@@ -264,6 +264,8 @@ namespace bozo::app::video
             parseAntiAliasing(aa, settings.antiAliasing);
         if (const char *sharp = std::getenv("PS2X_SHARP_PIXELS"); sharp && *sharp)
             parseSwitch(sharp, settings.sharpPixels);
+        if (const char *pixels = std::getenv("PS2X_PIXEL_TEXTURES"); pixels && *pixels)
+            parseSwitch(pixels, settings.pixelTextures);
         if (const char *pause = std::getenv("PS2X_PAUSE_IN_BACKGROUND"); pause && *pause)
             parseSwitch(pause, settings.pauseInBackground);
         if (const char *wide = std::getenv("PS2X_WIDESCREEN"); wide && *wide)
@@ -291,6 +293,7 @@ namespace bozo::app::video
         render::Renderer::instance().setTextureSmoothing(target.textureSmoothing);
         render::Renderer::instance().setAntiAliasing(target.antiAliasing);
         render::Renderer::instance().setSharpPixels(target.sharpPixels);
+        render::Renderer::instance().setPixelTextures(target.pixelTextures);
         applyTexturePack(target.texturePack);
         applyTextureMemory(target.textureMemory);
         g_current = target;
@@ -495,6 +498,7 @@ namespace bozo::app::video
         render::Renderer::instance().setTextureSmoothing(g_edited.textureSmoothing);
         render::Renderer::instance().setAntiAliasing(g_edited.antiAliasing);
         render::Renderer::instance().setSharpPixels(g_edited.sharpPixels);
+        render::Renderer::instance().setPixelTextures(g_edited.pixelTextures);
         if (g_edited.texturePack != g_current.texturePack)
             applyTexturePack(g_edited.texturePack);
         if (g_edited.textureMemory != g_current.textureMemory)
