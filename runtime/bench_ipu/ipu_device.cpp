@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <coroutine>
+#include <vector>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -34,6 +35,32 @@ namespace bozo::bench_ipu
                 std::suspend_always final_suspend() noexcept { return {}; }
                 void return_void() {}
                 void unhandled_exception() { std::terminate(); }
+                // (01/01/2027, M2c) the coroutines' frames from free lists by size (a few per macroblock, each a heap
+                // allocation and free before): kept for the next of the same size, never given back (the game thread's)
+                static constexpr size_t kGrain = 64, kLists = 64;
+                static std::vector<void *> &freeList(size_t n)
+                {
+                    static std::vector<void *> lists[kLists];
+                    return lists[(n + kGrain - 1) / kGrain - 1];
+                }
+                static void *operator new(size_t n)
+                {
+                    if (n == 0 || n > kGrain * kLists)
+                        return ::operator new(n);
+                    auto &list = freeList(n);
+                    if (list.empty())
+                        return ::operator new((n + kGrain - 1) / kGrain * kGrain);
+                    void *p = list.back();
+                    list.pop_back();
+                    return p;
+                }
+                static void operator delete(void *p, size_t n)
+                {
+                    if (n == 0 || n > kGrain * kLists)
+                        ::operator delete(p);
+                    else
+                        freeList(n).push_back(p);
+                }
             };
 
             Job() = default;
@@ -718,18 +745,38 @@ namespace bozo::bench_ipu
             // YCbCr (mb8) to RGBA (rgb32), with IPU_CTRL's thresholds on the alpha, then the sign flip of IDEC's SGN
             void colourConvert(bool sgn)
             {
-                for (int y = 0; y < 16; ++y)
-                    for (int x = 0; x < 16; ++x)
+                // (01/01/2027, M2c) the same sums from tables of each sample's term, made once (the products of a byte)
+                struct Terms
+                {
+                    int16_t luma[256], red[256], greenCr[256], greenCb[256], blue[256];
+                    Terms()
                     {
-                        const int luma = (0x95 * std::max(0, dec.mb8.y[y * 16 + x] - 16)) >> 6;
-                        const int cr = dec.mb8.cr[(y >> 1) * 8 + (x >> 1)] - 128;
-                        const int cb = dec.mb8.cb[(y >> 1) * 8 + (x >> 1)] - 128;
-                        uint8_t *p = dec.rgb32.p + 4 * (y * 16 + x);
-                        p[0] = clamp8((luma + ((0xcc * cr) >> 6) + 1) >> 1);
-                        p[1] = clamp8((luma + ((-0x68 * cr) >> 6) + ((-0x32 * cb) >> 6) + 1) >> 1);
-                        p[2] = clamp8((luma + ((0x102 * cb) >> 6) + 1) >> 1);
+                        for (int v = 0; v < 256; ++v)
+                        {
+                            const int c = v - 128;
+                            luma[v] = static_cast<int16_t>((0x95 * std::max(0, v - 16)) >> 6);
+                            red[v] = static_cast<int16_t>((0xcc * c) >> 6);
+                            greenCr[v] = static_cast<int16_t>((-0x68 * c) >> 6);
+                            greenCb[v] = static_cast<int16_t>((-0x32 * c) >> 6);
+                            blue[v] = static_cast<int16_t>((0x102 * c) >> 6);
+                        }
+                    }
+                };
+                static const Terms t;
+                for (int y = 0; y < 16; ++y)
+                {
+                    const uint8_t *row = dec.mb8.y + y * 16, *crRow = dec.mb8.cr + (y >> 1) * 8, *cbRow = dec.mb8.cb + (y >> 1) * 8;
+                    uint8_t *p = dec.rgb32.p + 4 * (y * 16);
+                    for (int x = 0; x < 16; ++x, p += 4)
+                    {
+                        const int luma = t.luma[row[x]] + 1;
+                        const uint8_t cr = crRow[x >> 1], cb = cbRow[x >> 1];
+                        p[0] = clamp8((luma + t.red[cr]) >> 1);
+                        p[1] = clamp8((luma + t.greenCr[cr] + t.greenCb[cb]) >> 1);
+                        p[2] = clamp8((luma + t.blue[cb]) >> 1);
                         p[3] = 0x80;
                     }
+                }
                 const int t0 = dec.threshold[0], t1 = dec.threshold[1];
                 if (t0 > 0 || t1 > 0)
                 {
