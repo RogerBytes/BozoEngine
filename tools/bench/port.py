@@ -696,10 +696,12 @@ def main():
     runner_version = config.get('wine.version') or read_yaml(os.path.join(data, 'runners', 'wine.yml')).get('wine.version', '')
     runner = os.path.join(data, 'runners', 'wine', runner_version)
     umu = os.path.join(data, 'runtime', 'umu', 'umu-run')
-    # (01/01/2027, Harry) the bench's own Proton and umu ([port] runtime = "bench", the default): the pinned releases in
-    # <bench>/runtime (runtime.py), run on the host, not Lutris's runner and umu in its Flatpak; "lutris": as before
+    # (01/01/2027, Harry) the bench's own Proton and umu ([port] runtime = "bench"): the pinned releases in <bench>/runtime
+    # (runtime.py), run on the host, not Lutris's runner and umu in its Flatpak. (B037: on the host, the game's OpenGL
+    # context refused by X, GLX BadValue, with the NVIDIA driver: "lutris", Lutris's Flatpak, stays the default until
+    # that is solved)
     runtime_env = {}
-    if port.get('runtime', 'bench') == 'bench':
+    if port.get('runtime', 'lutris') == 'bench':
         import runtime as bench_runtime
         runner, umu, runtime_env = bench_runtime.proton_and_umu()
         runner_version = os.path.basename(runner)
