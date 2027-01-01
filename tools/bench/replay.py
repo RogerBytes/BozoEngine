@@ -15,6 +15,7 @@ import datetime
 import glob
 import hashlib
 import collections
+import contextlib
 import json
 import pickle
 import os
@@ -50,6 +51,54 @@ FLOAT_DRIFT_STEP = 1e-3  # with it: two floats at most this far apart (absolute)
 FLOAT_DRIFT_ABS = 1e-4  # with it: two floats both this close to zero, whatever their signs (751: 0x4d9930 at 1536,
                         # 34800000 / b4000000, the same near-zero speed on either side of zero)
 RESYNC_ULPS = 64    # --resync: a float this many last-bit steps from the port's is the same number computed otherwise
+
+
+_RX = {}
+
+
+def _rx(pattern):
+    """(01/01/2027, M2c) a pattern compiled once, with the longest run of plain characters it must hold at its top level
+    (None when it has none, or flags): a line without that run cannot match, and is answered without the engine (the
+    comparisons ran re.match over every line of 100 MB logs, some 60 million calls a test)"""
+    hit = _RX.get(pattern)
+    if hit is None:
+        compiled, needed = re.compile(pattern), None
+        try:
+            from re import _parser, _constants
+            parsed = _parser.parse(pattern)
+            if parsed.state.flags & ~(re.UNICODE | re.TEMPLATE if hasattr(re, 'TEMPLATE') else re.UNICODE) == 0:
+                run, best = [], ''
+                for op, av in list(parsed) + [(None, None)]:
+                    if op is _constants.LITERAL:
+                        run.append(chr(av))
+                        continue
+                    if len(run) > len(best):
+                        best = ''.join(run)
+                    run = []
+                needed = best or None
+        except Exception:
+            needed = None
+        hit = _RX[pattern] = (compiled, needed)
+    return hit
+
+
+def _re_match(pattern, string, flags=0):
+    if flags or not isinstance(pattern, str) or not isinstance(string, str):
+        return re.match(pattern, string, flags)
+    compiled, needed = _rx(pattern)
+    if needed is not None and needed not in string:
+        return None
+    return compiled.match(string)
+
+
+def _re_search(pattern, string, flags=0):
+    if flags or not isinstance(pattern, str) or not isinstance(string, str):
+        return re.search(pattern, string, flags)
+    compiled, needed = _rx(pattern)
+    if needed is not None and needed not in string:
+        return None
+    return compiled.search(string)
+
 
 _LINES = {}
 
@@ -89,9 +138,9 @@ def load_state(path):
         return None
     parts = []
     for line in open(path, encoding='utf-8'):
-        m = re.match(r'random\s+(\*?)0x([0-9a-fA-F]+)(?:\+0x([0-9a-fA-F]+))?\s+(\d+)', line)
+        m = _re_match(r'random\s+(\*?)0x([0-9a-fA-F]+)(?:\+0x([0-9a-fA-F]+))?\s+(\d+)', line)
         if m:
-            native = bool(re.search(r'\bnative-rand\b', line.split('#')[0]))
+            native = bool(_re_search(r'\bnative-rand\b', line.split('#')[0]))
             if m.group(1):
                 parts.append({'pointer': int(m.group(2), 16), 'address': int(m.group(3) or '0', 16),
                               'size': int(m.group(4)), 'native': native})
@@ -110,7 +159,7 @@ def load_decided(path):
         return []
     out = []
     for line in open(path, encoding='utf-8'):
-        m = re.match(r'decided\s+0x([0-9a-fA-F]+)\s+(\d+)', line)
+        m = _re_match(r'decided\s+0x([0-9a-fA-F]+)\s+(\d+)', line)
         if m:
             out.append((int(m.group(1), 16), int(m.group(2))))
     return out
@@ -126,7 +175,7 @@ def load_skips(path):
         return []
     out = []
     for line in open(path, encoding='utf-8'):
-        m = re.match(r'skip\s+0x([0-9a-fA-F]+)\s*([^#]*)', line)
+        m = _re_match(r'skip\s+0x([0-9a-fA-F]+)\s*([^#]*)', line)
         if m:
             out.append((int(m.group(1), 16), m.group(2).strip()))
     return out
@@ -146,7 +195,7 @@ def load_seeds(path):
         return []
     out = []
     for line in open(path, encoding='utf-8'):
-        m = re.match(r'seed\s+0x([0-9a-fA-F]+)\s+\$?([a-z0-9]+)\s+0x([0-9a-fA-F]+)\s*([^#]*)', line)
+        m = _re_match(r'seed\s+0x([0-9a-fA-F]+)\s+\$?([a-z0-9]+)\s+0x([0-9a-fA-F]+)\s*([^#]*)', line)
         if m:
             out.append((int(m.group(1), 16), m.group(2), int(m.group(3), 16), m.group(4).strip()))
     return out
@@ -165,7 +214,7 @@ def note_seed(args, run):
     try:
         with open(log, errors='replace') as fh:
             for line in fh:
-                m = re.match(r'\[bench\] seed 0x([0-9a-f]+) a0 0x([0-9a-f]+)', line)
+                m = _re_match(r'\[bench\] seed 0x([0-9a-f]+) a0 0x([0-9a-f]+)', line)
                 if m:
                     with open(seed_file(args), 'w') as out:
                         out.write(f'seed 0x{m.group(1)} 0x{m.group(2)}\n')
@@ -193,7 +242,7 @@ def load_timers(path):
     out = []
     if os.path.isfile(path):
         for line in open(path, encoding='utf-8'):
-            m = re.match(r'(?:timer|loaded)\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', line)
+            m = _re_match(r'(?:timer|loaded)\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', line)
             if m:
                 out.append((int(m.group(1), 16), int(m.group(2), 16)))
     return out
@@ -227,7 +276,7 @@ def prune_runs(runs):
     gone_new = []
     # (31/12, B020: the bench's own folders (measured/, newgame5/...) deleted as old runs, the boot's measures with them,
     # partie20 apart at vsync 19334) only the runs' folders, named by their time (20261231-221958-...), are pruned here
-    folders = [os.path.join(runs, f) for f in os.listdir(runs) if re.match(r'\d{8}-\d{6}-', f)]
+    folders = [os.path.join(runs, f) for f in os.listdir(runs) if _re_match(r'\d{8}-\d{6}-', f)]
     # (29/12, the new circuit's folders) PCSX2's references: only the one of the bench's PCSX2 now, per recording (a
     # reference of an older PCSX2 is never read again); the follows' tracing memories (about 2 GB) past RAM_MINUTES
     ref_root = os.path.join(runs, 'reference')
@@ -250,7 +299,7 @@ def prune_runs(runs):
             if not os.path.isdir(base_):
                 continue
             tests_ = sorted((os.path.join(base_, t) for t in os.listdir(base_)
-                             if os.path.isdir(os.path.join(base_, t)) and re.match(r'\d+-\d+-', t)),
+                             if os.path.isdir(os.path.join(base_, t)) and _re_match(r'\d+-\d+-', t)),
                             key=os.path.getmtime, reverse=True)
             for t_ in tests_[KEEP_TEST_FOLDERS:]:
                 if os.path.getmtime(t_) < limit:
@@ -261,7 +310,7 @@ def prune_runs(runs):
             if not os.path.isdir(base_):
                 continue
             # the recording's folder and (01/01/2027) each test's folder in it
-            for sub_ in [base_] + [os.path.join(base_, t) for t in os.listdir(base_) if re.match(r'\d+-\d+-', t)]:
+            for sub_ in [base_] + [os.path.join(base_, t) for t in os.listdir(base_) if _re_match(r'\d+-\d+-', t)]:
                 trace = os.path.join(sub_, 'trace')
                 if os.path.isdir(trace) and os.path.getmtime(trace) < time.time() - RAM_MINUTES * 60:
                     shutil.rmtree(trace, ignore_errors=True)
@@ -350,24 +399,24 @@ def measure_iop(path):
         for line in open(path, errors='replace'):
             if not line.startswith('frame '):
                 continue
-            m = re.match(r'frame \d+ vsync iop (\d+)', line)
+            m = _re_match(r'frame \d+ vsync iop (\d+)', line)
             if m:
                 vs.append(int(m.group(1)))
                 continue
-            m = re.match(r'frame \d+ cdread lsn (\d+) sectors (\d+) iop (\d+)', line)
+            m = _re_match(r'frame \d+ cdread lsn (\d+) sectors (\d+) iop (\d+)', line)
             if m:
                 reads.append((int(m.group(3)), int(m.group(1)), int(m.group(2))))
                 continue
-            m = re.match(r'frame \d+ cdreaddone lsn (\d+) iop (\d+)', line)
+            m = _re_match(r'frame \d+ cdreaddone lsn (\d+) iop (\d+)', line)
             if m:
                 dones.append((int(m.group(2)), int(m.group(1))))
                 continue
-            m = re.match(r'frame \d+ adma core 1 bytes \d+ iopcyc (\d+)', line)
+            m = _re_match(r'frame \d+ adma core 1 bytes \d+ iopcyc (\d+)', line)
             if m:
                 blocks.append(int(m.group(1)))
                 continue
             if ' dma-out sif1 ' in line and ' 8000000a ' in line and ' cyc ' in line:
-                m = re.match(r'frame \d+ dma-out sif1 addr 0x[0-9a-f]+ size \d+ words((?: [0-9a-f]{8})+)', line)
+                m = _re_match(r'frame \d+ dma-out sif1 addr 0x[0-9a-f]+ size \d+ words((?: [0-9a-f]{8})+)', line)
                 w = [int(x, 16) for x in m.group(1).split()] if m else []
                 if len(w) >= 14 and w[6] == 0x8000000A:
                     calls.append((int(line.rsplit(' cyc ', 1)[1]) // 8, w[12], w[13]))
@@ -460,7 +509,7 @@ def port_module_sectors(runs_dir):
     for log in logs[:3]:
         found = {}
         for l in open(log, errors='replace'):
-            m = re.search(r'event cdmodule \S+ sectors (\d+)-(\d+)', l)
+            m = _re_search(r'event cdmodule \S+ sectors (\d+)-(\d+)', l)
             if m:
                 found[int(m.group(1))] = int(m.group(2))
         if found:
@@ -475,7 +524,7 @@ def port_pad_calls(runs_dir):
     for log in logs[:3]:
         calls = []
         for l in open(log, errors='replace'):
-            m = re.search(r'event padcall (scePadInit|scePadPortOpen) ee', l)
+            m = _re_search(r'event padcall (scePadInit|scePadPortOpen) ee', l)
             if m:
                 calls.append(m.group(1))
             elif calls and 'event padcall' in l:
@@ -496,18 +545,18 @@ def measure_pad_rpc(path, calls):
     binds, reqs, sif0 = {}, [], []
     try:
         for l in open(path, errors='replace'):
-            f_ = re.match(r'frame (\d+) ', l)
+            f_ = _re_match(r'frame (\d+) ', l)
             if f_ and int(f_.group(1)) > 600:
                 break
             if ' dma sif0 ' in l:
-                m = re.search(r' cyc (\d+)', l)
+                m = _re_search(r' cyc (\d+)', l)
                 if m:
                     sif0.append(int(m.group(1)))
                 continue
             if ' dma-out sif1 ' not in l:
                 continue
-            m = re.search(r' words((?: [0-9a-f]{8})+)', l)
-            c = re.search(r' cyc (\d+)', l)
+            m = _re_search(r' words((?: [0-9a-f]{8})+)', l)
+            c = _re_search(r' cyc (\d+)', l)
             w = [int(x, 16) for x in m.group(1).split()] if m else []
             if len(w) < 13:
                 continue
@@ -546,10 +595,10 @@ def measure_loader_gap(path, piece, files=None):
     try:
         for l in open(path, errors='replace'):
             # (A777: the first 400 reads ended in the BIOS's, before the game's loader) the boot's first 600 vsyncs
-            f_ = re.match(r'frame (\d+) ', l)
+            f_ = _re_match(r'frame (\d+) ', l)
             if f_ and int(f_.group(1)) > 600:
                 break
-            m = re.match(r'frame \d+ cdread lsn (\d+) sectors (\d+) iop (\d+)', l)
+            m = _re_match(r'frame \d+ cdread lsn (\d+) sectors (\d+) iop (\d+)', l)
             if m:
                 lsn, n, iop = int(m.group(1)), int(m.group(2)), int(m.group(3))
                 contiguous = reads and lsn == reads[-1][0] + reads[-1][1]
@@ -561,7 +610,7 @@ def measure_loader_gap(path, piece, files=None):
                 reads.append((lsn, n))
                 last_done = None
                 continue
-            m = re.match(r'frame \d+ cdreaddone lsn \d+ iop (\d+)', l)
+            m = _re_match(r'frame \d+ cdreaddone lsn \d+ iop (\d+)', l)
             if m:
                 last_done = int(m.group(1))
     except OSError:
@@ -581,21 +630,21 @@ def measure_module_start(path, piece=0, files=None):
         for l in open(path, errors='replace'):
             # (A779: CRI_ADXI, the last module, followed by the game's own read) the game's next step after a file:
             # its handlers added (AddIntcHandler) too
-            m = re.match(r'frame (\d+) syscall 0x10 .* ee (\d+)', l)
+            m = _re_match(r'frame (\d+) syscall 0x10 .* ee (\d+)', l)
             if m and int(m.group(1)) <= 600:
                 adds.append(int(m.group(2)))
                 continue
-            m = re.match(r'frame (\d+) vsync iop (\d+) ee (\d+)', l)
+            m = _re_match(r'frame (\d+) vsync iop (\d+) ee (\d+)', l)
             if m:
                 vs.append((int(m.group(2)), int(m.group(3))))
                 continue
-            m = re.match(r'frame (\d+) cdread lsn (\d+) sectors (\d+) iop (\d+) ee (\d+)', l)
+            m = _re_match(r'frame (\d+) cdread lsn (\d+) sectors (\d+) iop (\d+) ee (\d+)', l)
             if m:
                 if int(m.group(1)) > 600:  # (A777) the boot's first 600 vsyncs, not the first 400 reads
                     break
                 reads.append((int(m.group(2)), int(m.group(3)), int(m.group(5))))
                 continue
-            m = re.match(r'frame (\d+) cdreaddone lsn (\d+) iop (\d+)', l)
+            m = _re_match(r'frame (\d+) cdreaddone lsn (\d+) iop (\d+)', l)
             if m and vs:
                 iop = int(m.group(3))
                 v_iop, v_ee = vs[-1]
@@ -678,7 +727,7 @@ def port_time_line(log):
     n = 0
     try:
         for l in open(log, errors='replace'):
-            m = re.search(r'profile vblank \d+: ([\d.]+) s for 50 fields, the IOP ([\d.]+) s \(its sound ticks ([\d.]+) s\)', l)
+            m = _re_search(r'profile vblank \d+: ([\d.]+) s for 50 fields, the IOP ([\d.]+) s \(its sound ticks ([\d.]+) s\)', l)
             if m:
                 n += 1
                 wall += float(m.group(1))
@@ -827,19 +876,19 @@ def measure_kernel_times(events_path, limit=4000000):
     samples = collections.defaultdict(list)  # (call, eret target) -> times
     open_ = None
     seen = False
-    with open(events_path, errors='replace') as fh:
+    with contextlib.nullcontext(cached_lines(events_path)) as fh:
         for i, line in enumerate(fh):
             if limit is not None and i > limit:
                 break
             if ' ksys ' in line:
-                m = re.match(r'frame \d+ ksys 0x([0-9a-f]+) ra 0x[0-9a-f]+ ee (\d+)', line)
+                m = _re_match(r'frame \d+ ksys 0x([0-9a-f]+) ra 0x[0-9a-f]+ ee (\d+)', line)
                 if m:
                     open_ = (int(m.group(1), 16), int(m.group(2)))
                     seen = True
             elif ' kint ' in line:
                 open_ = None  # an interrupt's own kernel time is not a call's
             elif ' eret ' in line and open_:
-                m = re.match(r'frame \d+ eret to 0x([0-9a-f]+) ee (\d+)', line)
+                m = _re_match(r'frame \d+ eret to 0x([0-9a-f]+) ee (\d+)', line)
                 if m:
                     samples[(open_[0], int(m.group(1), 16))].append((int(m.group(2)) - open_[1]) & 0xFFFFFFFF)
                 open_ = None
@@ -867,7 +916,7 @@ def pcsx2_reads_beside(args, addr, fn, wf, pcsx2_after, cause_reads, level, heap
     seq, cur, found, first_any = [], [], None, None
     if wlog and os.path.isfile(wlog):
         for ln in _watch_lines(wlog):
-            m = re.match(r'frame (\d+) (store|load) 0x([0-9a-f]+) ra 0x[0-9a-f]+ watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) '
+            m = _re_match(r'frame (\d+) (store|load) 0x([0-9a-f]+) ra 0x[0-9a-f]+ watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) '
                          r'size (\d+) value 0x([0-9a-f]+)((?: [0-9a-f]{8})*)', ln)
             if not m:
                 continue
@@ -1096,7 +1145,7 @@ def _watch_lines(path):
     last = None
     with open(path, errors='replace') as fh:
         for ln in fh:
-            m = re.match(r'frame \d+ repeat (\d+) of the load at', ln)
+            m = _re_match(r'frame \d+ repeat (\d+) of the load at', ln)
             if m:
                 if last is not None:
                     for _ in range(int(m.group(1))):
@@ -1118,7 +1167,7 @@ def _auto_queue(name, argv, lines, said):
     # (23/12, 0x46e894, 0x473e10... read apart by the vsync handler 0x12e1c0 at 1197, then 1194, then 1193: the same
     # words followed a few frames back per step, 15 minutes a frame) a word's step already made a few frames later:
     # its history looked at instead (--cause-history: memories every 30 frames from the start, the first apart)
-    m_ = re.match(r'0-cause-(auto|when|reads)-([0-9a-f]+)-(\d+)\.cmd$', name)
+    m_ = _re_match(r'0-cause-(auto|when|reads)-([0-9a-f]+)-(\d+)\.cmd$', name)
     if m_ and not any(x.startswith('--cause-history') for x in argv):
         w_, f_ = m_.group(2), int(m_.group(3))
         later = [f_ + k for k in range(1, 12) for kind in ('auto', 'when', 'reads')
@@ -1216,7 +1265,7 @@ def cause_when(args, game, script_path, lines, pcsx2_run, port_run):
     wlog = getattr(args, '_pcsx2_watch_log', None)
     if wlog and os.path.isfile(wlog):
         for ln in _watch_lines(wlog):
-            m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) size '
+            m = _re_match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) size '
                          r'(\d+) value 0x([0-9a-f]+)((?: [0-9a-f]{8})*)', ln)
             if m and int(m.group(4), 16) <= a4 < int(m.group(4), 16) + int(m.group(5)):
                 ws = [int(m.group(6), 16)] + [int(x, 16) for x in m.group(7).split()]
@@ -1237,7 +1286,7 @@ def cause_when(args, game, script_path, lines, pcsx2_run, port_run):
     plog = os.path.join(run_w, 'port.log')
     if os.path.isfile(plog):
         for ln in open(plog, errors='replace'):
-            m = re.search(r'\[bench\] write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function 0x([0-9a-f]+) '
+            m = _re_search(r'\[bench\] write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function 0x([0-9a-f]+) '
                           r'from 0x([0-9a-f]+) frame (\d+)', ln)
             if m and int(m.group(1), 16) <= a4 < int(m.group(1), 16) + max(4, int(m.group(2))) and int(m.group(6)) <= frame:
                 port_st.append((int(m.group(6)), int(m.group(4), 16), int(m.group(5), 16),
@@ -1379,7 +1428,7 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
     addr, frame = int(a_s, 16), int(f_s)
     their = None
     for ln in lines:
-        m = re.search(r"PCSX2's memory at the port's frame (\d+) \(its (\d+)\)", ln)
+        m = _re_search(r"PCSX2's memory at the port's frame (\d+) \(its (\d+)\)", ln)
         if m and int(m.group(1)) == frame:
             their = int(m.group(2))
     wlog = getattr(args, '_pcsx2_watch_log', None)
@@ -1391,7 +1440,7 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
     by_vs = collections.defaultdict(list)
     if wlog and os.path.isfile(wlog) and vs_ is not None:
         for ln in _watch_lines(wlog):
-            m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) size '
+            m = _re_match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) size '
                          r'(\d+) value 0x([0-9a-f]+)((?: [0-9a-f]{8})*)', ln)
             if m and int(m.group(4), 16) <= addr < int(m.group(4), 16) + int(m.group(5)):
                 # a 128-bit store logs its words low first ("0xw0 w1 w2 w3"): the watched word by its offset
@@ -1415,7 +1464,7 @@ def spr_writes(args, game, script_path, lines, pcsx2_run, port_run):
     plog = os.path.join(port_run, 'port.log')
     if os.path.isfile(plog):
         for ln in open(plog, errors='replace'):
-            m = re.search(r'\[bench\] write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function 0x([0-9a-f]+) '
+            m = _re_search(r'\[bench\] write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function 0x([0-9a-f]+) '
                           r'from 0x([0-9a-f]+) frame (\d+)', ln)
             if m and int(m.group(6)) == frame and int(m.group(1), 16) <= addr < int(m.group(1), 16) + max(4, int(m.group(2))):
                 port_st.append((int(m.group(4), 16), int(m.group(5), 16), int(m.group(3), 16),
@@ -1579,7 +1628,7 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
     if os.path.isfile(plog):
         last = None
         for ln in open(plog, errors='replace'):
-            m = re.search(r'\[bench\] write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function 0x([0-9a-f]+) '
+            m = _re_search(r'\[bench\] write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function 0x([0-9a-f]+) '
                           r'from 0x([0-9a-f]+) frame (\d+)', ln)
             if m:
                 last = None
@@ -1588,7 +1637,7 @@ def store_regs(args, game, script_path, lines, pcsx2_run, port_run):
                             int(m.group(5), 16)]
                     port_st.append(last)
                 continue
-            r = re.search(r'\[bench\] write regs acc ([0-9a-f]{8}) fpr((?: [0-9a-f]{8}){32})', ln)
+            r = _re_search(r'\[bench\] write regs acc ([0-9a-f]{8}) fpr((?: [0-9a-f]{8}){32})', ln)
             if r:
                 regs_seen = True
                 if last is not None:
@@ -2002,10 +2051,10 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         by = collections.Counter()
         last = {}
         for ln in _watch_lines(wlog):
-            m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+)', ln)
+            m = _re_match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+)', ln)
             if ' load 0x' in ln[:30]:
                 continue
-            ma = re.search(r' addr 0x([0-9a-f]+) size (\d+)', ln)
+            ma = _re_search(r' addr 0x([0-9a-f]+) size (\d+)', ln)
             t_addr = int(args.cause_twin, 16) if getattr(args, 'cause_twin', None) else addr
             if ma and not (int(ma.group(1), 16) <= t_addr < int(ma.group(1), 16) + int(ma.group(2))):
                 continue  # a store of a --pcsx2-watch range, not the word's
@@ -2015,7 +2064,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 last[k] = int(m.group(1))
         at = collections.defaultdict(list)
         for ln in _watch_lines(wlog):
-            m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x[0-9a-f]+ watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) size (\d+)'
+            m = _re_match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x[0-9a-f]+ watch 0x[0-9a-f]+ addr 0x([0-9a-f]+) size (\d+)'
                          r' value 0x([0-9a-f]+)', ln)
             if m:
                 at[int(m.group(3), 16)].append((int(m.group(1)), int(m.group(2), 16), int(m.group(5), 16)))
@@ -2030,11 +2079,11 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
         dma_last = {}
         spr_src = collections.Counter()
         for ln in _watch_lines(wlog):
-            m = re.match(r'frame (\d+) dma (\S+) addr 0x([0-9a-f]+) size (\d+)', ln)
+            m = _re_match(r'frame (\d+) dma (\S+) addr 0x([0-9a-f]+) size (\d+)', ln)
             if m and int(m.group(3), 16) <= t_addr < int(m.group(3), 16) + int(m.group(4)):
                 dmas[m.group(2)] += 1
                 dma_last[m.group(2)] = int(m.group(1))
-                ms = re.search(r' src 0x([0-9a-f]+)', ln)
+                ms = _re_search(r' src 0x([0-9a-f]+)', ln)
                 if ms:  # (21/12) the scratchpad word it was copied from (the bench's PCSX2 from 21/12)
                     spr_src[int(ms.group(1), 16) + (t_addr & 3)] += 1  # the source of the watched word itself
         if spr_src and not getattr(args, 'cause_no_auto', False):
@@ -2306,13 +2355,13 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 wl = first_watch.get(addr) or []
                 ws = {}
                 for l in wl:
-                    m = re.search(r'write 0x[0-9a-f]+ size \d+ value 0x([0-9a-f]+) by function 0x([0-9a-f]+) from '
+                    m = _re_search(r'write 0x[0-9a-f]+ size \d+ value 0x([0-9a-f]+) by function 0x([0-9a-f]+) from '
                                   r'0x([0-9a-f]+) frame (\d+)', l)
                     if m and lo <= int(m.group(4)) <= frame:
                         k = (m.group(2), m.group(3))
                         ws.setdefault(k, []).append(int(m.group(4)))
                     elif 'native write' in l:
-                        mn = re.search(r'call at 0x([0-9a-f]+), from 0x([0-9a-f]+)\) frame (\d+)', l)
+                        mn = _re_search(r'call at 0x([0-9a-f]+), from 0x([0-9a-f]+)\) frame (\d+)', l)
                         if mn and lo <= int(mn.group(3)) <= frame:
                             ws.setdefault(('native ' + mn.group(1), mn.group(2)), []).append(int(mn.group(3)))
                 if ws:
@@ -2399,18 +2448,18 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             log = open(os.path.join(run_w, 'port.log'), encoding='utf-8', errors='replace').read().splitlines()
             cause_reads, block = None, []
             for l in log:
-                m = re.search(r'cause read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
+                m = _re_search(r'cause read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
                               r'([0-9a-f]+) by 0x([0-9a-f]+)', l)
                 if m:
                     block.append(m)
                     continue
-                mw = re.search(r'write 0x[0-9a-f]+ size \d+ value 0x[0-9a-f]+ by function 0x[0-9a-f]+ from 0x[0-9a-f]+ '
+                mw = _re_search(r'write 0x[0-9a-f]+ size \d+ value 0x[0-9a-f]+ by function 0x[0-9a-f]+ from 0x[0-9a-f]+ '
                                r'frame (\d+)', l)
                 if mw:
                     if int(mw.group(1)) == wf:
                         cause_reads = block
                     block = []
-            writes = [m for m in (re.search(r'write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function '
+            writes = [m for m in (_re_search(r'write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function '
                                             r'0x([0-9a-f]+) from 0x([0-9a-f]+) frame (\d+)', l) for l in log)
                       if m and int(m.group(6)) == wf]
             before = (f'before the frame PCSX2 {word(p0, addr):08x}, the port {word(q0, addr):08x}; after it PCSX2 '
@@ -2419,13 +2468,13 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
             if not writes:
                 # (19/12, 932: the camera written by PCSX2 at 3647, not by the port) the port's writes around it: a word
                 # the port writes a frame later (or earlier) with PCSX2's value is a phase shift, not a computation
-                allw = [m for m in (re.search(r'write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function '
+                allw = [m for m in (_re_search(r'write 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) by function '
                                               r'0x([0-9a-f]+) from 0x([0-9a-f]+) frame (\d+)', l) for l in log) if m]
                 prev = [m for m in allw if int(m.group(6)) < wf][-3:]
                 nxt = [m for m in allw if wf < int(m.group(6)) <= wf + 3][:3]
                 desc = lambda ms: ', '.join(f'{int(m.group(6))}: {int(m.group(3), 16) & 0xFFFFFFFF:08x} by 0x{m.group(4)}'
                                             for m in ms) or 'none'
-                natives = [m for m in (re.search(r'native write 0x([0-9a-f]+) size (\d+) \(a library call at 0x([0-9a-f]+), '
+                natives = [m for m in (_re_search(r'native write 0x([0-9a-f]+) size (\d+) \(a library call at 0x([0-9a-f]+), '
                                                  r'from 0x([0-9a-f]+)\) frame (\d+)', l) for l in log)
                            if m and int(m.group(5)) == wf]
                 pv1 = word(p1, addr) if p1 is not None else None
@@ -2505,7 +2554,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                 args.port_env = saved + [f'PS2X_READ_WATCH_FN={fn:x}:{wf}-{wf}']
                 run_r, _ = port_replay_run(args, game, script_path, wf + 1, [], f'replay-{args.name}-cause-r{level}')
                 for l in open(os.path.join(run_r, 'port.log'), encoding='utf-8', errors='replace'):
-                    m = re.search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
+                    m = _re_search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
                                   r'([0-9a-f]+) frame', l)
                     if m:
                         a0, size = int(m.group(1), 16) & 0x1FFFFFF, int(m.group(2))
@@ -2525,7 +2574,7 @@ def trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers):
                     args.port_env = saved + [f'PS2X_READ_WATCH_FN={callee:x}-{end_c + 4:x}:{wf}-{wf}']
                     run_c, _ = port_replay_run(args, game, script_path, wf + 1, [], f'replay-{args.name}-cause-c{level}')
                     for l in open(os.path.join(run_c, 'port.log'), encoding='utf-8', errors='replace'):
-                        m = re.search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
+                        m = _re_search(r'read 0x([0-9a-f]+) size (\d+) value 0x([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) '
                                       r'([0-9a-f]+) frame', l)
                         if m:
                             a0, size = int(m.group(1), 16) & 0x1FFFFFF, int(m.group(2))
@@ -2774,7 +2823,7 @@ def ranges_by_frame(run):
     log = os.path.join(run, 'port.log')
     if os.path.isfile(log):
         for line in open(log, encoding='utf-8', errors='replace'):
-            m = re.match(r'\[bench\] frame (\d+) range 0x([0-9a-f]+) ([0-9a-f]*)', line)
+            m = _re_match(r'\[bench\] frame (\d+) range 0x([0-9a-f]+) ([0-9a-f]*)', line)
             if m:
                 out.setdefault(int(m.group(1)), {})[int(m.group(2), 16)] = bytes.fromhex(m.group(3))
     return out
@@ -2790,7 +2839,7 @@ def load_record(folder):
             presses.append((int(m.group(1)), m.group(2), int(m.group(3))))
     screens = []
     for line in open(os.path.join(folder, 'screens.txt'), encoding='utf-8'):
-        m = re.match(r'frame (\d+) scene 0x([0-9a-f]+)', line)
+        m = _re_match(r'frame (\d+) scene 0x([0-9a-f]+)', line)
         if m:
             screens.append((int(m.group(1)), int(m.group(2), 16)))
     return sorted(presses), screens
@@ -3120,7 +3169,7 @@ def port_replay_run(args, game, script_path, frames, shots, name, ram=(), watch=
     if out.returncode != 0 or not run:
         raise SystemExit(f'the port did not run:\n{out.stdout}\n{out.stderr}')
     screens = [(int(m.group(1)), int(m.group(2), 16)) for m in
-               (re.match(r'\s*frame\s+(\d+)\s+scene\s+0x([0-9a-f]+)', l) for l in out.stdout.splitlines()) if m]
+               (_re_match(r'\s*frame\s+(\d+)\s+scene\s+0x([0-9a-f]+)', l) for l in out.stdout.splitlines()) if m]
     return run, screens
 
 
@@ -3174,7 +3223,7 @@ def pad_polls(events):
         return out
     pat = re.compile(r'frame (\d+) padcmd slot 0 cmd 0x42 .* buttons ([0-9a-f]{4}) sticks ([0-9a-f]{2}) ([0-9a-f]{2}) '
                      r'([0-9a-f]{2}) ([0-9a-f]{2})')
-    with open(events, encoding='utf-8', errors='replace') as fh:
+    with contextlib.nullcontext(cached_lines(events)) as fh:
         for line in fh:
             if ' padcmd ' not in line:
                 continue
@@ -3205,7 +3254,7 @@ def console_language_check(port_log):
     port = None
     try:
         for l in cached_lines(port_log):
-            m = re.search(r"the OSD settings from the console's NVM: \S+ \(language (\d+)", l)
+            m = _re_search(r"the OSD settings from the console's NVM: \S+ \(language (\d+)", l)
             if m:
                 port = int(m.group(1))
                 break
@@ -3252,18 +3301,39 @@ def picture_apart(ar, br, width, cols=8, rows_=6):
     return 100.0 * total / (255.0 * width * height), worst
 
 
-def _sound_slice(path, start, count):
-    """`count` stereo samples (signed 16-bit, left then right) of a bench sound file from sample `start`: a list of
-    (left, right); shorter at the file's end."""
+_SOUND = {}
+
+
+def _sound_bytes(path, start, count):
+    """(01/01/2027, M2c) `count` stereo samples' bytes of a bench sound file from sample `start` (whole samples only),
+    the file read once and kept (it was opened again for each field, 40 000 times a test)"""
+    st = os.stat(path)
+    hit = _SOUND.get(path)
+    if not hit or hit[0] != (st.st_size, st.st_mtime_ns):
+        with open(path, 'rb') as f:
+            hit = _SOUND[path] = ((st.st_size, st.st_mtime_ns), f.read())
+        while len(_SOUND) > 2:
+            _SOUND.pop(next(iter(_SOUND)))
+    if start < 0:
+        raise OSError(f'{path}: a negative sample {start}')
+    data = hit[1][start * 4:(start + count) * 4]
+    return data[:len(data) // 4 * 4]
+
+
+def _sound_tuples(data):
+    """A sound file's bytes as a list of (left, right) samples (signed 16-bit)."""
     import array
     a = array.array('h')
-    with open(path, 'rb') as f:
-        f.seek(start * 4)
-        data = f.read(count * 4)
-    a.frombytes(data[:len(data) // 4 * 4])
+    a.frombytes(data)
     if sys.byteorder != 'little':
         a.byteswap()
     return list(zip(a[0::2], a[1::2]))
+
+
+def _sound_slice(path, start, count):
+    """`count` stereo samples (signed 16-bit, left then right) of a bench sound file from sample `start`: a list of
+    (left, right); shorter at the file's end."""
+    return _sound_tuples(_sound_bytes(path, start, count))
 
 
 def sound_sheet(path, a, b):
@@ -3323,6 +3393,39 @@ def _exact_lag(a, b, centre, reach, prefer):
     return None
 
 
+def _exact_lag_bytes(a, b, centre, reach, prefer):
+    """(01/01/2027, M2c) _exact_lag on the samples' bytes: the same shift, in the same order of preference (prefer, then
+    prefer + 1, prefer - 1, prefer + 2...), found by searching b for a's bytes (aligned on whole samples) instead of
+    comparing every shift's list (a field with no match tried its 19 201 shifts)"""
+    n4, nb = len(a), len(b) // 4
+    n = n4 // 4
+    if not n:
+        return None
+
+    def valid(k):
+        i = centre + k
+        return abs(k) <= reach and i >= 0 and i + n <= nb
+    if valid(prefer) and b[4 * (centre + prefer):4 * (centre + prefer) + n4] == a:
+        return prefer
+    lo, hi = max(0, centre - reach), min(centre + reach, nb - n)
+    best = None
+    at = 4 * lo
+    while lo <= hi:
+        pos = b.find(a, at, 4 * hi + n4)
+        if pos < 0:
+            break
+        at = pos + 1
+        if pos % 4:
+            continue
+        k = pos // 4 - centre
+        if not valid(k):
+            continue
+        rank = (abs(k - prefer), 0 if k > prefer else 1)
+        if best is None or rank < best[0]:
+            best = (rank, k)
+    return best[1] if best else None
+
+
 def compare_sound(ref_out, folder, port_log, ref, port, port_vblanks, upto_v):
     """(30/12, the roadmap's sound) the final mix of both sides, field by field, each field taken where the game's
     counter first shows a value on each side (PCSX2: BENCH_SOUND_FILE, its vsync lines' " snd N"; the port: the bench
@@ -3337,12 +3440,12 @@ def compare_sound(ref_out, folder, port_log, ref, port, port_vblanks, upto_v):
     if not (os.path.isfile(pc_file) and os.path.isfile(port_file)):
         return [f'SOUND: not compared (no {"PCSX2" if not os.path.isfile(pc_file) else "port"} sound file)']
     pc_snd, port_snd = {}, {}
-    for l in open(os.path.join(ref_out, 'pcsx2_events.txt'), errors='replace'):
-        m = re.match(r'frame (\d+) vsync .* snd (\d+)', l)
+    for l in cached_lines(os.path.join(ref_out, 'pcsx2_events.txt')):
+        m = _re_match(r'frame (\d+) vsync .* snd (\d+)', l)
         if m:
             pc_snd[int(m.group(1))] = int(m.group(2))
     for l in cached_lines(port_log):
-        m = re.match(r'\[bench-iop\] vblank (\d+) snd (\d+)', l)
+        m = _re_match(r'\[bench-iop\] vblank (\d+) snd (\d+)', l)
         if m:
             port_snd[int(m.group(1))] = int(m.group(2))
     if not pc_snd or not port_snd:
@@ -3370,20 +3473,20 @@ def compare_sound(ref_out, folder, port_log, ref, port, port_vblanks, upto_v):
         qa, qb = port_snd[q], port_snd[q + 1]
         if pb <= pa or qb <= qa:
             continue
-        a = _sound_slice(pc_file, pa, pb - pa)
+        a_ = _sound_bytes(pc_file, pa, pb - pa)
         lo = max(0, qa - reach)
-        b = _sound_slice(port_file, lo, (qa - lo) + (pb - pa) + reach)
-        if not a or len(b) < len(a):
+        b_ = _sound_bytes(port_file, lo, (qa - lo) + (pb - pa) + reach)
+        if not a_ or len(b_) < len(a_):
             continue
         fields += 1
         if pb - pa != qb - qa:
             lengths[(pb - pa, qb - qa)] += 1
             if first_len is None:
                 first_len = (w, q, c_, pb - pa, qb - qa)
-        k = _exact_lag(a, b, qa - lo, reach, lag)
+        k = _exact_lag_bytes(a_, b_, qa - lo, reach, lag)
         if k == 0:
             same += 1
-            if not any(x != (0, 0) for x in a):
+            if not any(a_):
                 silent += 1
         elif k is not None:
             shifted += 1
@@ -3393,6 +3496,7 @@ def compare_sound(ref_out, folder, port_log, ref, port, port_vblanks, upto_v):
         else:
             unmatched += 1
             if first is None:
+                a, b = _sound_tuples(a_), _sound_tuples(b_)
                 n = min(len(a), len(b) - (qa - lo))
                 bb = b[qa - lo:qa - lo + n]
                 peak = max(max(abs(x[0] - y[0]), abs(x[1] - y[1])) for x, y in zip(a[:n], bb))
@@ -3558,12 +3662,12 @@ def _j_pcsx2_spu(line):
 
 def _j_port_spu(line):
     if line.startswith('[bench-iop] SPU2 key '):
-        m = re.match(r'\[bench-iop\] SPU2 key (on|off): core (\d+), voice (\d+)(?:, from (0x[0-9a-f]+), pitch (0x[0-9a-f]+))?', line)
+        m = _re_match(r'\[bench-iop\] SPU2 key (on|off): core (\d+), voice (\d+)(?:, from (0x[0-9a-f]+), pitch (0x[0-9a-f]+))?', line)
         if m:
             return f'SPU key{m.group(1)}', (int(m.group(2)), int(m.group(3))) + (
                 (int(m.group(4), 16), int(m.group(5), 16)) if m.group(4) else ())
     if line.startswith('[bench-iop] SPU2 AutoDMA: core '):
-        m = re.match(r'\[bench-iop\] SPU2 AutoDMA: core (\d+), (\d+) bytes', line)
+        m = _re_match(r'\[bench-iop\] SPU2 AutoDMA: core (\d+), (\d+) bytes', line)
         if m:
             return 'SPU AutoDMA', (int(m.group(1)), int(m.group(2)))
 
@@ -3581,9 +3685,9 @@ def compare_journal(events, port_log, upto_vsync=None, from_vsync=0, from_vblank
     "event KIND PAYLOAD" lines of either side), each kind's sequence beside the other side's from the first four
     alike, the first event apart of each kind; the earliest of them (by PCSX2's vsync) said first"""
     pr, po = {}, {}
-    with open(events, encoding='utf-8', errors='replace') as fh:
+    with contextlib.nullcontext(cached_lines(events)) as fh:
         for line in fh:
-            m = re.match(r'frame (\d+) ', line)
+            m = _re_match(r'frame (\d+) ', line)
             if not m:
                 continue
             v = int(m.group(1))
@@ -3592,7 +3696,7 @@ def compare_journal(events, port_log, upto_vsync=None, from_vsync=0, from_vblank
             if v < from_vsync:  # (A899: the boot's packets, PCSX2's BIOS loading its modules, not the game's)
                 continue
             got = None
-            m2 = re.match(r'frame \d+ event (\S+) (.*)', line)
+            m2 = _re_match(r'frame \d+ event (\S+) (.*)', line)
             if m2:
                 got = (m2.group(1), tuple(m2.group(2).split()))
             else:
@@ -3610,7 +3714,7 @@ def compare_journal(events, port_log, upto_vsync=None, from_vsync=0, from_vblank
         if vblank < from_vblank:
             continue
         got = None
-        m2 = re.match(r'\[bench-event\] (\S+) (.*)', line)
+        m2 = _re_match(r'\[bench-event\] (\S+) (.*)', line)
         if m2:
             got = (m2.group(1), tuple(m2.group(2).split()))
         else:
@@ -3696,7 +3800,7 @@ def compare_disc_reads(events, port_log, shown=4):
     the first read whose sector both have in the same order (PCSX2's BIOS reads the ELF first); the gaps between reads
     in IOP cycles, the largest differences said"""
     pr = []
-    with open(events, encoding='utf-8', errors='replace') as fh:
+    with contextlib.nullcontext(cached_lines(events)) as fh:
         for line in fh:
             if ' cdread lsn ' in line:
                 w = line.split()
@@ -3733,7 +3837,7 @@ def compare_sif_packets(events, port_log, shown=4):
     def key(cid, payload):
         return (cid, tuple(payload[:5]))
     pr = []
-    with open(events, encoding='utf-8', errors='replace') as fh:
+    with contextlib.nullcontext(cached_lines(events)) as fh:
         for line in fh:
             if ' dma-out sif1 ' not in line or ' words ' not in line or ' cyc ' not in line:
                 continue
@@ -3829,7 +3933,7 @@ def compare_disc_sectors(events, port_log, upto_vsync, offset, shown=6, namer=No
     over the whole pass, up to the vsync compared: the reads one side made and the other did not (another file, another
     language), and the paired reads more than two fields apart (PCSX2's vsync against the port's vblank + offset)"""
     pr = []
-    with open(events, encoding='utf-8', errors='replace') as fh:
+    with contextlib.nullcontext(cached_lines(events)) as fh:
         for line in fh:
             if ' cdread lsn ' in line:
                 p = line.split()
@@ -3942,7 +4046,7 @@ def compare_activity(events, port_log, upto_vsync, offset, window=10, start=None
     engine's file that answers it (A973-A976: the IPU's DMA 3/4 a film never got, found by hand)."""
     start = BOOT_LO if start is None else start
     pc, po = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
-    with open(events, encoding='utf-8', errors='replace') as fh:
+    with contextlib.nullcontext(cached_lines(events)) as fh:
         for line in fh:
             if ' act intc' in line:
                 p = line.split(' act ', 1)
@@ -4029,7 +4133,7 @@ def compare_disc_files(events, port_log, upto_vsync, offset, namer, late=30):
         return ['disc files: not compared (no disc names)']
     first_a, first_b, last_a, last_b = {}, {}, {}, {}
     count_a, count_b = collections.Counter(), collections.Counter()
-    with open(events, encoding='utf-8', errors='replace') as fh:
+    with contextlib.nullcontext(cached_lines(events)) as fh:
         for line in fh:
             if ' cdread lsn ' in line:
                 p = line.split()
@@ -4087,22 +4191,29 @@ def compare_sound_presence(ref_out, folder, port_log, upto_v, offset, block=50, 
     if not (os.path.isfile(pc_file) and os.path.isfile(port_file)):
         return ['sound presence: not checked (no sound file)']
     pc_snd, port_snd = {}, {}
-    for l in open(os.path.join(ref_out, 'pcsx2_events.txt'), errors='replace'):
-        m = re.match(r'frame (\d+) vsync .* snd (\d+)', l)
+    for l in cached_lines(os.path.join(ref_out, 'pcsx2_events.txt')):
+        m = _re_match(r'frame (\d+) vsync .* snd (\d+)', l)
         if m:
             pc_snd[int(m.group(1))] = int(m.group(2))
     for l in cached_lines(port_log):
-        m = re.match(r'\[bench-iop\] vblank (\d+) snd (\d+)', l)
+        m = _re_match(r'\[bench-iop\] vblank (\d+) snd (\d+)', l)
         if m:
             port_snd[int(m.group(1))] = int(m.group(2))
 
     def rms(path, a, b):
         if a is None or b is None or b <= a:
             return None
-        x = _sound_slice(path, a, min(b - a, 96000))
-        if not x:
+        import array
+        import operator
+        data = _sound_bytes(path, a, min(b - a, 96000))
+        if not data:
             return None
-        return (sum(l * l + r * r for l, r in x) / (2 * len(x))) ** 0.5
+        x = array.array('h')
+        x.frombytes(data)
+        if sys.byteorder != 'little':
+            x.byteswap()
+        # (01/01/2027, M2c) the same sum of squares over every sample, in C (the pairs' list and generator before)
+        return (sum(map(operator.mul, x, x)) / len(x)) ** 0.5
     bad, checked = [], 0
     for v in range(BOOT_LO, upto_v - block, block):
         a = rms(pc_file, pc_snd.get(v), pc_snd.get(v + block))
@@ -4128,7 +4239,7 @@ def compare_rpc_calls(events, port_log, upto_vsync, shown=8, upto_counter=None):
     import collections
     pc, po = collections.Counter(), collections.Counter()
     first = {}
-    with open(events, encoding='utf-8', errors='replace') as fh:
+    with contextlib.nullcontext(cached_lines(events)) as fh:
         for line in fh:
             if ' dma-out sif1 ' not in line or ' words ' not in line:
                 continue
@@ -4146,7 +4257,7 @@ def compare_rpc_calls(events, port_log, upto_vsync, shown=8, upto_counter=None):
     # calls up to the game's counter PCSX2 had at that vsync
     for line in cached_lines(port_log):
         if upto_counter is not None and line.startswith('[bench] vblank ') and ' watch ' in line:
-            m_ = re.search(r'watch 0x[0-9a-f]+=0x([0-9a-f]+)', line)
+            m_ = _re_search(r'watch 0x[0-9a-f]+=0x([0-9a-f]+)', line)
             if m_ and int(m_.group(1), 16) > upto_counter:
                 break
         if '[bench-iop] sif EE->IOP cid 0x8000000a ' in line:
@@ -4775,7 +4886,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         fv_ = autostate.frame_vblanks(log)
         if fv_:
             last_f_, last_vb_ = max(fv_.items(), key=lambda kv: kv[0])
-            all_vb_ = max((int(m_.group(1)) for m_ in (re.match(r'\[bench\] vsync (\d+) cycle', l_)
+            all_vb_ = max((int(m_.group(1)) for m_ in (_re_match(r'\[bench\] vsync (\d+) cycle', l_)
                                                           for l_ in open(log, errors='replace')) if m_), default=0)
             if all_vb_ - last_vb_ > 300:  # (A976: 176 vblanks at a film's start, the pass cut there)
                 lines.append(f'FROZEN: the port ended no frame after its frame {last_f_} (vblank {last_vb_}); its vblanks went '
@@ -4848,7 +4959,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         # (31/12, A969-A972: the later passes of this follow waited for a frame the game never ended in a film, until
         # their timeout) those passes also stop at the vblank this follow reached, plus a few
         try:
-            last_v_ = max((int(m_.group(1)) for m_ in (re.match(r'\[bench\] vsync (\d+) cycle', l_)
+            last_v_ = max((int(m_.group(1)) for m_ in (_re_match(r'\[bench\] vsync (\d+) cycle', l_)
                                                          for l_ in open(log, errors='replace')) if m_), default=0)
             args._vblank_limit = last_v_ + 10 if last_v_ else None
         except OSError:
@@ -4877,7 +4988,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         try:
             win_ = None
             for l_ in lines:
-                m_ = re.search(r'SEED counters: set at PCSX2 vsync (\d+) .*stopped at PCSX2 vsync (\d+)', l_)
+                m_ = _re_search(r'SEED counters: set at PCSX2 vsync (\d+) .*stopped at PCSX2 vsync (\d+)', l_)
                 if m_:
                     win_ = (int(m_.group(1)), int(m_.group(2)))
             if not resumed_:
@@ -4931,20 +5042,20 @@ def follow_moments(pcsx2_events, port_log, off, lo, hi, lines):
     p_at, last_v = [], None
     try:
         for l in cached_lines(pcsx2_events):
-            m = re.match(r'frame (\d+) vsync iop (\d+)', l)
+            m = _re_match(r'frame (\d+) vsync iop (\d+)', l)
             if m:
                 last_v = int(m.group(2))
                 continue
-            m = re.match(r'frame (\d+) cdread lsn (\d+) sectors (\d+) iop (\d+)', l)
+            m = _re_match(r'frame (\d+) cdread lsn (\d+) sectors (\d+) iop (\d+)', l)
             if m and last_v is not None:
                 p_at.append((int(m.group(2)), int(m.group(1)) - off, (int(m.group(4)) - last_v) & 0xffffffff))
         q_at = []
         frame_of = None
         for l in cached_lines(port_log):
-            m = re.search(r'event cdread lsn (\d+) sectors \d+ frame (\d+)', l)
+            m = _re_search(r'event cdread lsn (\d+) sectors \d+ frame (\d+)', l)
             if m:
                 frame_of = int(m.group(2))
-            m = re.search(r'event cdreadat lsn (\d+) after-vblank (\d+) iop', l)
+            m = _re_search(r'event cdreadat lsn (\d+) after-vblank (\d+) iop', l)
             if m and frame_of is not None and lo <= frame_of <= hi:
                 q_at.append((int(m.group(1)), frame_of, int(m.group(2))))
     except OSError as e:
@@ -5211,7 +5322,7 @@ def drive_timeline(ev_path, port_log, sector, events=16):
                 continue
             body = l.split(' ', 2)[2] if l.startswith('frame ') else l
             if body.startswith('cdseek '):
-                m = re.match(r'cdseek lsn (\d+).* iop (\d+)', body)
+                m = _re_match(r'cdseek lsn (\d+).* iop (\d+)', body)
                 if m and int(m.group(1)) <= sector < int(m.group(1)) + 64:
                     seek_at, in_read, out_ = int(m.group(2)), True, [f'seek {m.group(1)}']
                 elif in_read and len(out_) > 1:
@@ -5219,11 +5330,11 @@ def drive_timeline(ev_path, port_log, sector, events=16):
                 continue
             if not in_read:
                 continue
-            m = re.search(r' iop (\d+)', ' ' + body)
+            m = _re_search(r' iop (\d+)', ' ' + body)
             if m and body.split()[0] in ('cdready', 'cdsector', 'cddmastart', 'cdwaitdma'):
                 what = body.split()[0][2:]
-                lsn = re.search(r'lsn (\d+)', body)
-                buf = re.search(r'buffered (\d+)', body)
+                lsn = _re_search(r'lsn (\d+)', body)
+                buf = _re_search(r'buffered (\d+)', body)
                 out_.append(f'{what}{(" " + lsn.group(1)) if lsn else ""}@{int(m.group(1)) - seek_at}'
                             f'{("/b" + buf.group(1)) if buf else ""}')
                 if len(out_) > events:
@@ -5258,7 +5369,7 @@ def trace_seed_time(out, port_log, limit=40, window=None):
     with open(ev_path, errors='replace') as fh:
         for l in fh:
             if 'dma-out sif1 ' in l:
-                m = re.search(r' 00000005 2064b240 ([0-9a-f]{8}) .*cyc \d+ iop (\d+)', l)
+                m = _re_search(r' 00000005 2064b240 ([0-9a-f]{8}) .*cyc \d+ iop (\d+)', l)
                 if m:
                     cur = int(m.group(1), 16)
                     if cur == 0x10 and pc_first10 is None:
@@ -5266,11 +5377,11 @@ def trace_seed_time(out, port_log, limit=40, window=None):
                     pc_frame.setdefault(cur, int(l.split()[1]))
                     pc.setdefault(cur, [int(m.group(2)), None])
             elif ' dma sif0 addr 0x0064af40 size 64 ' in l:
-                m = re.search(r' iop (\d+)', l)
+                m = _re_search(r' iop (\d+)', l)
                 if m and cur is not None and pc[cur][1] is None:
                     pc[cur][1] = int(m.group(1))
             elif ' ksys ' in l:
-                m = re.match(r'frame (\d+) ksys 0x([0-9a-f]+) ra 0x([0-9a-f]+) ee (\d+)', l)
+                m = _re_match(r'frame (\d+) ksys 0x([0-9a-f]+) ra 0x([0-9a-f]+) ee (\d+)', l)
                 if m:
                     pc_kernel.append((int(m.group(1)), int(m.group(2), 16)))
             elif 'cdseek ' in l:
@@ -5278,7 +5389,7 @@ def trace_seed_time(out, port_log, limit=40, window=None):
                 if m:
                     pc_seek.append(m.groups())
             elif l.startswith('cdsector '):
-                m = re.match(r'cdsector lsn (\d+) iop (\d+) buffered (\d+)', l)
+                m = _re_match(r'cdsector lsn (\d+) iop (\d+) buffered (\d+)', l)
                 if m:
                     pc_sector.append(tuple(int(x) for x in m.groups()))
     po, cur = {}, None
@@ -5287,14 +5398,14 @@ def trace_seed_time(out, port_log, limit=40, window=None):
     with open(port_log, errors='replace') as fh:
         for l in fh:
             if 'sif EE->IOP ' in l:
-                m = re.search(r' words 00000005 2064b240 ([0-9a-f]{8}) .*iop cycle (\d+)', l)
+                m = _re_search(r' words 00000005 2064b240 ([0-9a-f]{8}) .*iop cycle (\d+)', l)
                 if m:
                     cur = int(m.group(1), 16)
                     po.setdefault(cur, [int(m.group(2)), None])
                     if cur == 0x10 and po_first10 is None:
                         po_first10 = port_vsync_now
             elif 'sif0 to 0x0064af40 size 64 ' in l:
-                m = re.search(r'iop cycle (\d+)', l)
+                m = _re_search(r'iop cycle (\d+)', l)
                 if m and cur is not None and po[cur][1] is None:
                     po[cur][1] = int(m.group(1))
             elif l.startswith('[bench] ksys counts vsync '):
@@ -5304,7 +5415,7 @@ def trace_seed_time(out, port_log, limit=40, window=None):
                     k_, _, c_ = kv.partition(':')
                     po_kernel.append((v_, int(k_, 16), int(c_)))
             elif l.startswith('[bench] vsync '):
-                m = re.match(r'\[bench\] vsync (\d+) cycle', l)
+                m = _re_match(r'\[bench\] vsync (\d+) cycle', l)
                 if m:
                     port_vsync_now = int(m.group(1))
 
@@ -5313,7 +5424,7 @@ def trace_seed_time(out, port_log, limit=40, window=None):
                 if m:
                     po_seek.append(m.groups())
             elif l.startswith('[bench-iop] cdsector '):
-                m = re.search(r'cdsector lsn (\d+) iop (\d+) buffered (\d+)', l)
+                m = _re_search(r'cdsector lsn (\d+) iop (\d+) buffered (\d+)', l)
                 if m:
                     po_sector.append(tuple(int(x) for x in m.groups()))
     both = [k for k in sorted(set(pc) & set(po)) if pc[k][1] is not None and po[k][1] is not None]
@@ -5456,7 +5567,7 @@ def _range_of(line):
     p = line.split()
     if len(p) < 2:
         return None
-    m = re.match(r'(\*)?0x([0-9a-f]+)(?:\+0x([0-9a-f]+))?$', p[1])
+    m = _re_match(r'(\*)?0x([0-9a-f]+)(?:\+0x([0-9a-f]+))?$', p[1])
     if not m:
         return None
     size = 4
@@ -5676,7 +5787,7 @@ def pcsx2_seed(game, out):
     ins_, _, fn_, _ = seeds_[0]
     for l in open(path, errors='replace'):
         if f' pc {ins_:08x} ' in l:
-            m = re.search(r' f (\d+) pc [0-9a-f]+ code ([0-9a-f]{8}) rs ([0-9a-f]{16}) rt ([0-9a-f]{16}).* cyc (\d+)', ' ' + l)
+            m = _re_search(r' f (\d+) pc [0-9a-f]+ code ([0-9a-f]{8}) rs ([0-9a-f]{16}) rt ([0-9a-f]{16}).* cyc (\d+)', ' ' + l)
             if m:
                 code = int(m.group(2), 16)
                 rs = int(m.group(3), 16) & 0xFFFFFFFF
@@ -5702,13 +5813,13 @@ def compare_seeds(game, out, port_log):
                 break
     port_v = None
     for l in cached_lines(port_log):
-        m = re.match(r'\[bench\] seed 0x([0-9a-f]+) a0 0x([0-9a-f]+)', l)
+        m = _re_match(r'\[bench\] seed 0x([0-9a-f]+) a0 0x([0-9a-f]+)', l)
         if m and int(m.group(1), 16) == fn_:
             port_v = int(m.group(2), 16)
             break
     pc_v = cyc = None
     if pc_line:
-        m = re.search(r' f (\d+) pc [0-9a-f]+ code ([0-9a-f]{8}) rs ([0-9a-f]{16}) rt ([0-9a-f]{16}).* cyc (\d+)', ' ' + pc_line)
+        m = _re_search(r' f (\d+) pc [0-9a-f]+ code ([0-9a-f]{8}) rs ([0-9a-f]{16}) rt ([0-9a-f]{16}).* cyc (\d+)', ' ' + pc_line)
         if m:
             code = int(m.group(2), 16)
             rs = int(m.group(3), 16) & 0xFFFFFFFF
@@ -5740,13 +5851,13 @@ def compare_seeds(game, out, port_log):
         port_t3 = seed_cycle = None
         line_cycles = None
         for l in cached_lines(port_log):
-            m = re.match(r'\[bench\] boot clock -?\d+ cycles \(a line (\d+) cycles\)', l)
+            m = _re_match(r'\[bench\] boot clock -?\d+ cycles \(a line (\d+) cycles\)', l)
             if m:
                 line_cycles = int(m.group(1))
-            m = re.match(r'\[bench\] clock read PCR0 pc 0x([0-9a-f]+) value \S+ cycle (\d+)', l)
+            m = _re_match(r'\[bench\] clock read PCR0 pc 0x([0-9a-f]+) value \S+ cycle (\d+)', l)
             if m and int(m.group(1), 16) == ins_ - 0x28:
                 seed_cycle = int(m.group(2))
-            m = re.match(r'\[(?:bench\] clock read T3|sc3:clock\] lines ra \S+) value 0x([0-9a-f]+) cycle (\d+)', l)
+            m = _re_match(r'\[(?:bench\] clock read T3|sc3:clock\] lines ra \S+) value 0x([0-9a-f]+) cycle (\d+)', l)
             if m and seed_cycle is not None and int(m.group(2)) >= seed_cycle:
                 port_t3 = int(m.group(1), 16)
                 break
@@ -5765,14 +5876,14 @@ def compare_seeds(game, out, port_log):
             ev_ = os.path.join(out, 'pcsx2_events.txt')
             if os.path.isfile(ev_):
                 for l in open(ev_, errors='replace'):
-                    m = re.match(r'frame (\d+) vsync iop \d+ ee (\d+)', l)
+                    m = _re_match(r'frame (\d+) vsync iop \d+ ee (\d+)', l)
                     if m:
                         pc_vs_[int(m.group(1))] = int(m.group(2))
                         if len(pc_vs_) > 600:
                             break
             po_vs_ = []
             for l in cached_lines(port_log):
-                m = re.match(r'\[bench\] vsync (\d+) cycle (\d+)', l)
+                m = _re_match(r'\[bench\] vsync (\d+) cycle (\d+)', l)
                 if m:
                     po_vs_.append(int(m.group(2)))
             pc_before = max((c for c in pc_vs_.values() if c <= cyc), default=None) if cyc is not None else None
@@ -5811,24 +5922,24 @@ def compare_seeds(game, out, port_log):
         trace_lines = []
         if os.path.isfile(path):
             for l in open(path, errors='replace'):
-                m = re.match(r'f (\d+) pc ([0-9a-f]{8}) .* cyc (\d+)', l)
+                m = _re_match(r'f (\d+) pc ([0-9a-f]{8}) .* cyc (\d+)', l)
                 if m:
                     trace_lines.append((int(m.group(1)), int(m.group(2), 16), int(m.group(3))))
         pc_vs = {}
         ev = os.path.join(out, 'pcsx2_events.txt')
         if os.path.isfile(ev):
             for l in open(ev, errors='replace'):
-                m = re.match(r'frame (\d+) vsync iop \d+ ee (\d+)', l)
+                m = _re_match(r'frame (\d+) vsync iop \d+ ee (\d+)', l)
                 if m:
                     pc_vs[int(m.group(1))] = int(m.group(2))
                     if int(m.group(1)) > 3000:
                         break
         port_vs, port_w = [], []
         for l in cached_lines(port_log):
-            m = re.match(r'\[bench\] vsync (\d+) cycle (\d+)', l)
+            m = _re_match(r'\[bench\] vsync (\d+) cycle (\d+)', l)
             if m:
                 port_vs.append((int(m.group(1)), int(m.group(2))))
-            m = re.match(r'\[bench\] clock read write (PCCR) pc 0x([0-9a-f]+) value 0x([0-9a-f]+) cycle (\d+)', l)
+            m = _re_match(r'\[bench\] clock read write (PCCR) pc 0x([0-9a-f]+) value 0x([0-9a-f]+) cycle (\d+)', l)
             if m:
                 port_w.append((int(m.group(2), 16), int(m.group(3), 16), int(m.group(4))))
 
@@ -6133,30 +6244,30 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
     p_dur, p_seek, last_v, pend, p_vs = {}, {}, None, {}, []
     try:
         for l in cached_lines(pcsx2_events):
-            m = re.match(r'frame \d+ vsync iop (\d+) ee (\d+)', l)
+            m = _re_match(r'frame \d+ vsync iop (\d+) ee (\d+)', l)
             if m:
                 last_v = (int(m.group(1)), int(m.group(2)))
                 p_vs.append(int(m.group(2)))
                 continue
-            m = re.match(r'frame \d+ cdseek lsn (\d+) (.*)', l)
+            m = _re_match(r'frame \d+ cdseek lsn (\d+) (.*)', l)
             if m:
                 if p_raw and p_raw[-1][0].startswith(f'read {m.group(1)} #') and len(p_raw) - 1 not in p_seek:
                     p_seek[len(p_raw) - 1] = m.group(2).strip()
                 else:
                     pend[m.group(1)] = m.group(2).strip()
                 continue
-            m = re.match(r'frame \d+ cdreaddone lsn \d+ iop (\d+)', l)
+            m = _re_match(r'frame \d+ cdreaddone lsn \d+ iop (\d+)', l)
             if m and last_v and p_raw and p_raw[-1][0].startswith('read ') and len(p_raw) - 1 not in p_dur:
                 done = (last_v[1] + ((int(m.group(1)) - last_v[0]) & 0xffffffff) * 8) & 0xffffffff
                 p_dur[len(p_raw) - 1] = (done - p_raw[-1][1]) & 0xffffffff
                 continue
-            m = re.match(r'frame (\d+) syscall 0x10 ra 0x[0-9a-f]+ a0 0x([0-9a-f]+) a1 0x([0-9a-f]+) .* ee (\d+)', l)
+            m = _re_match(r'frame (\d+) syscall 0x10 ra 0x[0-9a-f]+ a0 0x([0-9a-f]+) a1 0x([0-9a-f]+) .* ee (\d+)', l)
             if m:
                 if int(m.group(1)) > until_vsync:
                     break
                 p_raw.append((f'add {int(m.group(2), 16)} 0x{int(m.group(3), 16):x}', int(m.group(4)), int(m.group(1))))
                 continue
-            m = re.match(r'frame (\d+) cdread lsn (\d+) sectors \d+ iop \d+ ee (\d+)', l)
+            m = _re_match(r'frame (\d+) cdread lsn (\d+) sectors \d+ iop \d+ ee (\d+)', l)
             if m:
                 if int(m.group(1)) > until_vsync:
                     break
@@ -6192,29 +6303,29 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
         p_info.setdefault(k, (p_dur.get(i), p_seek.get(i)))
     q_steps, seen, dirs, q_info, q_pend, q_vs = {}, {}, set(), {}, {}, []
     for l in cached_lines(port_log):
-        m = re.search(r'\[bench\] vsync (\d+) cycle (\d+)', l)
+        m = _re_search(r'\[bench\] vsync (\d+) cycle (\d+)', l)
         if m:
             q_vs.append(int(m.group(2)))
-        m = re.search(r'event cdseek lsn (\d+) (.*)', l)
+        m = _re_search(r'event cdseek lsn (\d+) (.*)', l)
         if m:
             q_pend[m.group(1)] = m.group(2).strip()
             continue
         # (29/12) the port's steps up to the same moment as PCSX2's (the pairing counts from the last one)
-        m = re.search(r'\[bench\] vsync (\d+) cycle', l)
+        m = _re_search(r'\[bench\] vsync (\d+) cycle', l)
         if m and port_until_field is not None and int(m.group(1)) > port_until_field:
             break
-        m = re.search(r'\[bench\] intc (\d+) handler (0x[0-9a-f]+) added cycle (\d+)', l)
+        m = _re_search(r'\[bench\] intc (\d+) handler (0x[0-9a-f]+) added cycle (\d+)', l)
         if m:
             q_steps.setdefault(f'add {m.group(1)} {m.group(2)}', int(m.group(3)))
             continue
         # (29/12, A769: the boot's module and directory reads had no step, 1 step before the difference) each read's
         # drive command in EE cycles, as PCSX2's "cdread" lines: the game's reads (cdreadend's drive), the module
         # loader's pieces and cdvdman's directory reads (cdpiece)
-        m = re.search(r'event cdreadend lsn (\d+) sectors \d+ frame \d+ fields [0-9.]+ ee \d+ end (\d+) drive (\d+)', l)
+        m = _re_search(r'event cdreadend lsn (\d+) sectors \d+ frame \d+ fields [0-9.]+ ee \d+ end (\d+) drive (\d+)', l)
         if m:
             sec, cmd, end = m.group(1), int(m.group(3)), int(m.group(2))
         else:
-            m = re.search(r'event cdpiece lsn (\d+) sectors \d+ ee (\d+)(?: end (\d+))?', l)
+            m = _re_search(r'event cdpiece lsn (\d+) sectors \d+ ee (\d+)(?: end (\d+))?', l)
             if m:
                 sec, cmd, end = m.group(1), int(m.group(2)), int(m.group(3)) if m.group(3) else None
         if m:
@@ -6369,30 +6480,30 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
     p_ev = []
     try:
         for l in open(os.path.join(tdir, 'pcsx2_watch_window.txt'), errors='replace'):
-            m = re.match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) .*value 0x([0-9a-f]+)', l)
+            m = _re_match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) .*value 0x([0-9a-f]+)', l)
             if m:
                 p_ev.append((int(m.group(1)), 'write', f'pc {m.group(2)} ra {m.group(3)} value {m.group(4)}'))
         # (29/12, A757: 0x15 is DisableIntc, 0x16 EnableDmac: INTC_MASK before and after) the kernel's numbers
         names = {0x10: 'add', 0x11: 'remove', 0x14: 'on', 0x15: 'off', 0x1a: 'on', 0x1b: 'off'}
-        for l in open(os.path.join(tdir, 'pcsx2_events.txt'), errors='replace'):
-            m = re.match(r'frame (\d+) syscall 0x([0-9a-f]+) ra 0x([0-9a-f]+) a0 0x([0-9a-f]+) a1 0x([0-9a-f]+) '
+        for l in cached_lines(os.path.join(tdir, 'pcsx2_events.txt')):
+            m = _re_match(r'frame (\d+) syscall 0x([0-9a-f]+) ra 0x([0-9a-f]+) a0 0x([0-9a-f]+) a1 0x([0-9a-f]+) '
                          r'intc_stat 0x([0-9a-f]+) intc_mask 0x([0-9a-f]+) ee (\d+)', l)
             if m and int(m.group(2), 16) in names:
                 p_ev.append((int(m.group(1)), f'{names[int(m.group(2), 16)]} {int(m.group(4), 16)}',
                              (f'handler 0x{int(m.group(5), 16):x} ' if int(m.group(2), 16) == 0x10 else '') +
                              f'stat {m.group(6)} mask {m.group(7)} ee {m.group(8)}'))
                 continue
-            m = re.match(r'frame (\d+) vsync ', l)
+            m = _re_match(r'frame (\d+) vsync ', l)
             if m:
                 p_ev.append((int(m.group(1)), 'vblank', ''))
                 continue
             # (29/12, A764: the port ahead by 12 vsyncs in a load) the disc's reads, a step of the game paired by sector
-            m = re.match(r'frame (\d+) cdread lsn (\d+) sectors (\d+) iop (\d+)', l)
+            m = _re_match(r'frame (\d+) cdread lsn (\d+) sectors (\d+) iop (\d+)', l)
             if m:
                 p_ev.append((int(m.group(1)), 'read', f'lsn {m.group(2)} sectors {m.group(3)} iop {m.group(4)}'))
                 continue
             # (29/12, A758) an INTC interrupt held back by the COP0 Status (DI, an exception level), and its taking
-            m = re.match(r'frame (\d+) intc (held|taken) pc 0x([0-9a-f]+) status 0x([0-9a-f]+) intc_stat 0x([0-9a-f]+)'
+            m = _re_match(r'frame (\d+) intc (held|taken) pc 0x([0-9a-f]+) status 0x([0-9a-f]+) intc_stat 0x([0-9a-f]+)'
                          r'( \(was held\))? ee (\d+)', l)
             if m and (m.group(2) == 'held' or m.group(6)):
                 p_ev.append((int(m.group(1)), f'intc {m.group(2)}', f'pc {m.group(3)} status {m.group(4)} '
@@ -6401,31 +6512,31 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         lines.append(f'TIMING: PCSX2\'s events not read ({e})')
     q_ev, field = [], 0
     for l in open(os.path.join(port_run, 'port.log'), errors='replace'):
-        m = re.search(r'\[bench\] vsync (\d+) cycle', l)
+        m = _re_search(r'\[bench\] vsync (\d+) cycle', l)
         if m:
             field = int(m.group(1))
             q_ev.append((field + d, 'vblank', f'its vblank {field}'))
             continue
-        m = re.search(r'write 0x([0-9a-f]+) size \d+ value 0x([0-9a-f]+) by function 0x([0-9a-f]+) from 0x([0-9a-f]+) '
+        m = _re_search(r'write 0x([0-9a-f]+) size \d+ value 0x([0-9a-f]+) by function 0x([0-9a-f]+) from 0x([0-9a-f]+) '
                       r'frame \d+ vsync (\d+)', l)
         if m and int(m.group(1), 16) == word:
             # placed by the field it came in (the vblank starts before it), as its other events
             q_ev.append((field + d, 'write', f'function {m.group(3)} from {m.group(4)} value {m.group(2)}'))
             continue
         # (29/12, A766) cdvdman's search (its directory read, the drive's time it cost)
-        m = re.search(r'event cdsearch (\S+) directory sectors (\d+)-(\d+) frame \d+ fields ([0-9.]+)', l)
+        m = _re_search(r'event cdsearch (\S+) directory sectors (\d+)-(\d+) frame \d+ fields ([0-9.]+)', l)
         if m:
             q_ev.append((field + d, 'search', f'{m.group(1)} sectors {m.group(2)}-{m.group(3)} fields {m.group(4)}'))
             continue
-        m = re.search(r'event cdread lsn (\d+) sectors (\d+) frame', l)
+        m = _re_search(r'event cdread lsn (\d+) sectors (\d+) frame', l)
         if m:
             q_ev.append((field + d, 'read', f'lsn {m.group(1)} sectors {m.group(2)}'))
             continue
-        m = re.search(r'\[bench\] ee (di|ei) pc 0x([0-9a-f]+) cycle (\d+)', l)
+        m = _re_search(r'\[bench\] ee (di|ei) pc 0x([0-9a-f]+) cycle (\d+)', l)
         if m:
             q_ev.append((field + d, m.group(1), f'pc {m.group(2)} cycle {m.group(3)}'))
             continue
-        m = re.search(r'\[bench\] intc (\d+) (on|off|handler 0x[0-9a-f]+ added)[^c]*cycle (\d+)', l)
+        m = _re_search(r'\[bench\] intc (\d+) (on|off|handler 0x[0-9a-f]+ added)[^c]*cycle (\d+)', l)
         if m:
             kind = m.group(2)
             tok = f'{"add" if kind.startswith("handler") else kind} {m.group(1)}'
@@ -6442,7 +6553,7 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
             f0 = late[0]
             site = next(((f, x) for f, t, x in p_ev if t == 'intc taken' and f > f0), None)
             if site:
-                pc = int(re.search(r'pc ([0-9a-f]+)', site[1]).group(1), 16)
+                pc = int(_re_search(r'pc ([0-9a-f]+)', site[1]).group(1), 16)
                 args._timing_traced = True
                 tr_dir = os.path.join(tdir, 'late')
                 os.makedirs(tr_dir, exist_ok=True)
@@ -6450,7 +6561,7 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                                                            'trace': (max(0, pc - 0x200), pc + 0x40, f0, site[0])})
                 rows = []
                 for l in open(os.path.join(tr_dir, 'pcsx2_trace.txt'), errors='replace'):
-                    m = re.match(r'f (\d+) pc ([0-9a-f]+) code ([0-9a-f]+) .* cyc (\d+)', l)
+                    m = _re_match(r'f (\d+) pc ([0-9a-f]+) code ([0-9a-f]+) .* cyc (\d+)', l)
                     if m:
                         rows.append((int(m.group(4)), m.group(2), m.group(3), int(m.group(1))))
                 jumps = [(b[0] - a[0], a) for a, b in zip(rows, rows[1:])]
@@ -6484,10 +6595,10 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
     def _steps(ev):
         out = {}
         for e in ev:
-            h = re.search(r'handler (0x[0-9a-f]+)', e[2])
+            h = _re_search(r'handler (0x[0-9a-f]+)', e[2])
             if e[1].startswith('add ') and h:
                 out.setdefault((e[1], h.group(1)), e)
-            r = re.match(r'lsn (\d+) sectors (\d+)', e[2])
+            r = _re_match(r'lsn (\d+) sectors (\d+)', e[2])
             if e[1] == 'read' and r:
                 n = sum(1 for k in out if k[0] == 'read' and k[1].startswith(f'lsn {r.group(1)} '))
                 out[('read', f'lsn {r.group(1)} #{n}')] = e
@@ -6722,11 +6833,101 @@ def pcsx2_reference(args, game, lines, window=None):
     """(01/01/2027, several tests at once) PCSX2 used by one test at a time (bench_lock): its reference made, or found
     kept, under the lock, so a second test of the same recording waits and then finds it kept."""
     import bench_lock
+    if window:
+        kept = _window_cache(args, game, lines, window)
+        if kept:
+            return kept
     bench_lock.hold('pcsx2', say=lambda t: print(t, flush=True))
     try:
-        return _pcsx2_reference(args, game, lines, window)
+        n0 = len(lines)
+        out = _pcsx2_reference(args, game, lines, window)
+        if window:
+            _window_cache(args, game, lines, window, keep_from=n0)
+        return out
     finally:
         bench_lock.release('pcsx2')
+
+
+WINDOW_CACHE_KEEP = 3  # (01/01/2027, M2c) PCSX2's windows kept (each up to ~350 MB: its memories at each vsync)
+
+
+def _window_cache(args, game, lines, window, keep_from=None):
+    """(01/01/2027, M2c: a test's trace ran PCSX2 again over the same window at each test, ~1 min) PCSX2's pass over a
+    window is the same for the same PCSX2, recording, settings, reference and window (rule 4, PCSX2 deterministic):
+    kept in runs/<game>/window_cache/<key>/ with the report's lines it wrote, and given back instead of a new pass.
+    keep_from=None: look (the window's dir filled, its lines added, the window's folder returned; None if not kept);
+    keep_from=N: keep the pass just made (lines[N:] its lines)."""
+    import hashlib as _hl
+    import json as _js
+    folder = os.path.join(os.path.dirname(game['path']), game['game']['key'], 'records', args.name)
+    rec = os.path.join(folder, 'pcsx2.p2m2')
+    wdir = os.path.abspath(window['dir'])
+
+    def rel(path):
+        a = os.path.abspath(path)
+        return ('dir', os.path.relpath(a, wdir)) if a.startswith(wdir + os.sep) else ('abs', a)
+    try:
+        ref_done = os.path.join(game['runs'], 'reference', args.name, pcsx2_commit(), 'done.txt')
+        parts = [pcsx2_commit(), os.path.getsize(rec), int(os.path.getmtime(rec)),
+                 open(os.path.join(folder, 'pcsx2_settings.json'), encoding='utf-8').read(),
+                 open(ref_done).read() if os.path.isfile(ref_done) else '', state_lines(game), args.name,
+                 int(getattr(args, 'until', 0) or 0), game['anchors'], game.get('pcsx2', {}), game.get('card'),
+                 {k: (rel(v) if k in ('snap',) else v) for k, v in window.items()
+                  if k not in ('dir', 'iop_at', 'names')},
+                 sorted((v, rel(p)) for v, p in (window.get('iop_at') or {}).items()),
+                 sorted((v, n) for v, n in (window.get('names') or {}).items())]
+        key = _hl.sha1(_js.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    except (OSError, TypeError, ValueError):
+        return None
+    root = os.path.join(game['runs'], 'window_cache')
+    here = os.path.join(root, key)
+    manifest = os.path.join(here, 'manifest.json')
+    if keep_from is None:
+        if not os.path.isfile(manifest):
+            return None
+        try:
+            meta = _js.load(open(manifest, encoding='utf-8'))
+            os.makedirs(wdir, exist_ok=True)
+            for i, (kind, path) in enumerate(meta['files']):
+                target = os.path.join(wdir, path) if kind == 'dir' else path
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.copyfile(os.path.join(here, f'{i}.bin'), target)
+            window.update(meta['window'])
+            lines.extend(meta['lines'])
+            lines.append(f'PCSX2\'s window: the pass kept for this window given again ({here})')
+            os.utime(here)
+            return wdir
+        except (OSError, ValueError, KeyError):
+            return None
+    # keep what the pass wrote: every file of the window's folder, its picture and memories outside it
+    files = []
+    for base, _, names in os.walk(wdir):
+        for n in names:
+            files.append(rel(os.path.join(base, n)))
+    extra = [window.get('snap')] + [p for p in (window.get('iop_at') or {}).values()]
+    for p in list(extra):
+        if p:
+            extra += [p.replace('pcsx2_v', x) for x in ('pcsx2_spu_v', 'pcsx2_ee_v', 'pcsx2_hw_v')]
+    for p in extra:
+        if p and os.path.isfile(p) and rel(p) not in files:
+            files.append(rel(p))
+    shutil.rmtree(here, ignore_errors=True)
+    try:
+        os.makedirs(here)
+        for i, (kind, path) in enumerate(files):
+            shutil.copyfile(os.path.join(wdir, path) if kind == 'dir' else path, os.path.join(here, f'{i}.bin'))
+        meta = {'files': files, 'lines': lines[keep_from:],
+                'window': dict(({'iop_at': {}} if 'iop_at' in window and not window['iop_at'] else {}),
+                               **({'no_hw': window['no_hw']} if 'no_hw' in window else {}))}
+        with open(manifest, 'w', encoding='utf-8') as fh:
+            _js.dump(meta, fh)
+    except OSError:
+        shutil.rmtree(here, ignore_errors=True)
+        return None
+    kept = sorted((os.path.getmtime(os.path.join(root, d)), d) for d in os.listdir(root))
+    for _, d in kept[:-WINDOW_CACHE_KEEP]:
+        shutil.rmtree(os.path.join(root, d), ignore_errors=True)
+    return None
 
 
 def _pcsx2_reference(args, game, lines, window=None):
@@ -6828,7 +7029,7 @@ def _pcsx2_reference(args, game, lines, window=None):
             ins_ = seeds_[0][0]
             extra_ = ''
             for l_ in open(state_file(game), encoding='utf-8'):
-                m_ = re.match(r'trace\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', l_)
+                m_ = _re_match(r'trace\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)', l_)
                 if m_:  # (30/12) a second range: the routines setting what the seed reads
                     extra_ = f',{int(m_.group(1), 16):x}-{int(m_.group(2), 16):x}'
                     break
@@ -7034,7 +7235,7 @@ def _pcsx2_reference(args, game, lines, window=None):
         values = {w: {} for w in [frame_word, scene_word] + extra_words}
         import re as _re
         for line in open(watch_log, encoding='utf-8', errors='replace'):
-            m = _re.match(r'frame (\d+) \S+ 0x[0-9a-f]+ ra 0x[0-9a-f]+ watch 0x([0-9a-f]+) addr 0x([0-9a-f]+) '
+            m = _re_match(r'frame (\d+) \S+ 0x[0-9a-f]+ ra 0x[0-9a-f]+ watch 0x([0-9a-f]+) addr 0x([0-9a-f]+) '
                           r'size (\d+) value 0x([0-9a-f]+)', line)
             if not m:
                 continue
