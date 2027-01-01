@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 #include <map>
 #include <utility>
@@ -64,6 +65,13 @@ namespace bozo::libs
         // image is not open or the file cannot be read). The file stays open as long as this image.
         uint32_t addImage(const std::string &path);
         uint32_t overlaySectors() const { return overlaySectors_; }
+        // A host folder whose files shadow the disc's (mods): each regular file under it, by its path relative to
+        // the folder (any case), is laid as replaceFile lays one, a file the disc lacks included, but its bytes stay
+        // on the host and are read when its sectors are. Folders laid later win. Before open() the folder is kept
+        // and laid when the image opens; open() fails when a kept folder can no longer be listed. Files are taken in
+        // path order, so the sectors are the same each run. False with `error` when the folder cannot be listed or a
+        // file is over 4 GiB; nothing of that folder is laid then.
+        bool overlayFolder(const std::filesystem::path &folder, std::string &error);
 
     private:
         bool readFile(std::FILE *&file, const std::string &path, uint64_t at, uint32_t sectors, uint8_t *out);
@@ -72,11 +80,22 @@ namespace bozo::libs
         std::string path_;
         uint32_t sectors_ = 0;
         bool lost_ = false; // the last read failed even after kReopenSeconds
-        // What is laid over the disc, in sector order from sectors_: bytes kept here, or another image's file.
-        struct Laid { uint32_t first = 0, count = 0; std::vector<uint8_t> bytes; std::FILE *file = nullptr; std::string path; };
+        // What is laid over the disc, in sector order from sectors_: bytes kept here, another image's file, or a folder's
+        // file (host), opened for each read and zeros past its end.
+        struct Laid
+        {
+            uint32_t first = 0, count = 0;
+            std::vector<uint8_t> bytes;
+            std::FILE *file = nullptr;
+            std::string path;
+            std::filesystem::path host;
+        };
         std::vector<Laid> laid_;
         uint32_t overlaySectors_ = 0;
+        std::vector<std::filesystem::path> folders_; // overlayFolder's, in order
+        size_t foldersLaid_ = 0;                     // the first ones already laid over this image
         std::map<std::string, std::pair<uint32_t, uint32_t>> replaced_; // normal path: (first sector, bytes)
+        bool layFolders(std::string &error);
     };
 
     struct CdState
