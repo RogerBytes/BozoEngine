@@ -6893,8 +6893,11 @@ def pcsx2_reference(args, game, lines, window=None):
                 break
             if v != stuck_at:
                 stuck_at, stuck_since = v, time.monotonic()
-            elif v >= len(frames) - 1 and time.monotonic() - stuck_since > 5:
-                print(f'  reference: the recording played out at vsync {v} (PCSX2 paused on its last frame)', flush=True)
+            elif time.monotonic() - stuck_since > 10 and pine.status() == 1:
+                # (B046: paused at a vsync short of the recording's frame count: the recording's frames are not the
+                # vsyncs) PCSX2 paused by itself, no vsync for 10 s: its playback is over
+                print(f'  reference: the recording played out at vsync {v} (PCSX2 paused itself, {len(frames)} frames '
+                      'recorded)', flush=True)
                 until = v
                 break
             sc = pine.read32(scene_word)
