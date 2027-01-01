@@ -89,7 +89,32 @@ def proton_and_umu():
     return proton, umu, env
 
 
+def check():
+    """(01/01/2027, B037) What the Steam Linux Runtime sees of the graphics, on the host and in its container: the session's
+    display variables, then steam-runtime-system-info outside and inside the container, in <bench>/runtime/check-*.json."""
+    import subprocess
+    proton, umu, env = proton_and_umu()
+    keys = [k for k in sorted(os.environ) if k in ('DISPLAY', 'WAYLAND_DISPLAY', 'XDG_SESSION_TYPE', 'XAUTHORITY')
+            or any(t in k for t in ('GL', 'NV', 'MESA', 'VK_', 'DRI', 'PRIME', 'WINE', 'PROTON', 'UMU', 'STEAM', 'PRESSURE'))]
+    print('the session:', ', '.join(f'{k}={os.environ[k]}' for k in keys) or 'nothing', flush=True)
+    slr = os.path.join(env['UMU_FOLDERS_PATH'], 'umu', 'steamrt4')
+    runs = {'host': [os.path.join(slr, 'pressure-vessel', 'bin', 'steam-runtime-system-info'), '--verbose'],
+            'container': [os.path.join(slr, 'run'), '--', 'steam-runtime-system-info', '--verbose']}
+    for name, cmd in runs.items():
+        out = os.path.join(ROOT, f'check-{name}.json')
+        try:
+            r = subprocess.run(cmd, env={**os.environ, **env}, stdout=open(out, 'w'), stderr=subprocess.PIPE,
+                               text=True, timeout=600)
+            print(f'{name}: exit {r.returncode}, {out} ({os.path.getsize(out)} bytes)', flush=True)
+            print('\n'.join(r.stderr.splitlines()[-15:]), flush=True)
+        except Exception as e:
+            print(f'{name}: {e}', flush=True)
+
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--check']:
+        check()
+        sys.exit(0)
     p, u, e = proton_and_umu()
     print(p, u, e, sep='\n')
     sys.exit(0)

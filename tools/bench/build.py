@@ -402,6 +402,11 @@ def install_output(game, build, output):
     print(f'installed into {target}: {changed} file(s) changed', flush=True)
 
 def main():
+    # (01/01/2027, B037) build.py --runtime-check: runtime.py --check through the queue's tools
+    if sys.argv[1:] == ['--runtime-check']:
+        import runtime
+        runtime.check()
+        raise SystemExit(0)
     # (01/01/2027) build.py --docker-windows-build <its arguments>: docker_windows_build.py through the queue's tools
     if len(sys.argv) > 1 and sys.argv[1] == '--docker-windows-build':
         import docker_windows_build
