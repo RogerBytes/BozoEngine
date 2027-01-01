@@ -34,6 +34,15 @@ namespace bozo::bench_iop
         uint32_t fastRamMask = 0;
         const uint8_t *fastRom = nullptr;
         uint32_t fastRomBase = 0, fastRomBytes = 0;
+        // (01/01/2027, M2c) the interrupt controller's registers read in place (I_STAT, I_MASK, I_CTRL), when the bus has
+        // them: the line asked at every instruction without a virtual call and a std::function (interruptPending else)
+        const uint32_t *irqStat = nullptr, *irqMask = nullptr, *irqCtrl = nullptr;
+        bool irqLine()
+        {
+            if (irqStat)
+                return (*irqCtrl & 1u) && (*irqStat & *irqMask);
+            return interruptPending();
+        }
     };
 
     class Cpu
@@ -62,7 +71,7 @@ namespace bozo::bench_iop
         {
             if (branchTaken_ || loadReg_ || cycles < 2 || (pc & 3u))
                 return false;
-            if ((cop0[kSr] & 1u) && (cop0[kSr] & 0x400u) && bus_.interruptPending())
+            if ((cop0[kSr] & 1u) && (cop0[kSr] & 0x400u) && bus_.irqLine())
                 return false;
             const uint8_t *p = direct(physical(pc));
             if (!p || nextPc_ != pc + 4u)

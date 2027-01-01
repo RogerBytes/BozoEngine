@@ -44,6 +44,9 @@ namespace bozo::bench_iop
             return r;
         };
         bus.irq = [this] { return irqPending(); };
+        bus.irqStat = &istat_;
+        bus.irqMask = &imask_;
+        bus.irqCtrl = &ictrl_;
     }
 
     namespace

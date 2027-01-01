@@ -73,7 +73,7 @@ namespace bozo::bench_iop
     {
         ++steps;
         // an interrupt taken between instructions: Cause.IP2 from the interrupt controller, enabled by SR.IEc and IM2
-        if (bus_.interruptPending())
+        if (bus_.irqLine())
             cop0[kCause] |= 0x400u;
         else
             cop0[kCause] &= ~0x400u;
