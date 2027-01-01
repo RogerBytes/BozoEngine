@@ -95,7 +95,7 @@ namespace bozo::libs
             int32_t mode = 0;
         };
         std::map<int32_t, Open> files;
-        int32_t nextDescriptor = 1;
+        int32_t nextDescriptor = 1; // unused (descriptors are the lowest free one); kept for the state layout
         std::string currentDirectory[2];
         uint32_t directoryCursor[2] = {};
 
