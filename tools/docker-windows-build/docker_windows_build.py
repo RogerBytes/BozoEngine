@@ -23,7 +23,8 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REGISTRY = os.environ.get('BOZO_WINDOWS_BUILD_REGISTRY', 'ghcr.io/thebozos')
+DEFAULT_REGISTRY = 'ghcr.io/thebozos'
+REGISTRY = os.environ.get('BOZO_WINDOWS_BUILD_REGISTRY', DEFAULT_REGISTRY)
 NAME = os.environ.get('BOZO_WINDOWS_BUILD_NAME', 'bozo-windows-build')   # the package's name on the registry
 
 
@@ -34,6 +35,11 @@ def image(engine, registry=REGISTRY):
     sys.path.insert(0, HERE)
     import pins
     tool, full, v = pins.tags(engine, registry, NAME)
+    if registry != DEFAULT_REGISTRY:
+        # (review of #479) another registry is trusted exactly as the engine's own: its image runs with the port's
+        # sources, the disc and the build's output
+        print(f'the image comes from {registry}, not {DEFAULT_REGISTRY} (--registry or BOZO_WINDOWS_BUILD_REGISTRY): it is '
+              f'trusted as the engine\'s own; use a registry you control, with its digests in digests.txt', flush=True)
     print(f"the image for this engine's versions: GCC {v['GCC_VERSION']}, binutils {v['BINUTILS_VERSION']}, "
           f"SDL3, ImGui, wyrmyon" + (f", PyPy {v['PYPY_VERSION']}" if v['PYPY_VERSION'] else ' (no PyPy pinned)'),
           flush=True)
@@ -41,13 +47,39 @@ def image(engine, registry=REGISTRY):
     def have(tag):
         return subprocess.run(['docker', 'image', 'inspect', tag], capture_output=True).returncode == 0
 
+    # (review of #479) an image published for these versions is pulled by its digest when digests.txt names it (a
+    # line "TAG DIGEST", added by hand from the publishing workflow's summary): what is run is then exactly the image
+    # reviewed, whatever the registry serves under the tag; a tag with no line there is pulled by its name, and said
+    digests = {}
+    for line in open(os.path.join(HERE, 'digests.txt'), encoding='utf-8') if os.path.isfile(os.path.join(HERE, 'digests.txt')) else []:
+        parts = line.split('#', 1)[0].split()
+        if len(parts) == 2:
+            digests[parts[0]] = parts[1]
+
     def pull(tag):
-        return subprocess.run(['docker', 'pull', '-q', tag], capture_output=True).returncode == 0
+        """True once pulled; its reason said when not (docker's own words: a private package, a tag not published and a
+        digest the registry does not hold each show as what they are)."""
+        name = tag.rsplit(':', 1)[1]
+        by_digest = name in digests
+        ref = tag.rsplit(':', 1)[0] + '@' + digests[name] if by_digest else tag
+        done = subprocess.run(['docker', 'pull', '-q', ref], capture_output=True, text=True)
+        if done.returncode != 0:
+            why = (done.stderr.strip().splitlines() or ['no reason given'])[-1]
+            print(f'the image {ref}: not pulled ({why})' +
+                  (': its digest in digests.txt is not what the registry holds for it' if by_digest and
+                   'manifest unknown' in why.lower() else ''), flush=True)
+            return False
+        if by_digest:
+            subprocess.run(['docker', 'tag', ref, tag], check=True)
+            print(f'the image {tag}: pulled by its digest {digests[name]}', flush=True)
+        else:
+            print(f'the image {tag}: pulled by its tag (no digest for it in digests.txt)', flush=True)
+        return True
     if have(full):
         return full
     if pull(full):
-        print(f'the build image {full}: downloaded', flush=True)
         return full
+    print(f'the build image {full}: not pulled from {registry} (above): made here', flush=True)
     ctx = os.path.join(os.path.expanduser('~/.cache/docker-windows-build'), 'image-context')
     if not have(tool) and not pull(tool):
         print(f'making the toolchain image {tool} here (GCC for Windows built: once, about half an hour)', flush=True)
@@ -90,6 +122,7 @@ def main(argv=None):
     ap.add_argument('--work', help='the build\'s folder, kept between builds (default: ~/.cache/docker-windows-build/<port>)')
     ap.add_argument('--cmake-arg', action='append', default=[], metavar='ARG', help="a CMake argument of one's own for "
                     "the port's configure, repeatable")
+    ap.add_argument('--network', action='store_true', help='the build with network access (by default it has none)')
     ap.add_argument('--registry', default=REGISTRY, help=f'where the image is published (default: {REGISTRY})')
     args = ap.parse_args(argv)
     gone = missing()
@@ -113,12 +146,15 @@ def main(argv=None):
     def commit(tree):
         done = subprocess.run(['git', '-C', tree, 'rev-parse', 'HEAD'], capture_output=True, text=True)
         return done.stdout.strip() if done.returncode == 0 else 'unknown'
-    command = ['docker', 'run', '--rm', '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'HOME=/work/home',
+    # (review of #479) no network in the build: every source is in the image already (CMake's fetches disconnected);
+    # --network for a port whose own build must fetch something
+    net = [] if args.network else ['--network', 'none']
+    command = ['docker', 'run', '--rm'] + net + ['--user', f'{os.getuid()}:{os.getgid()}', '-e', 'HOME=/work/home',
                '-e', f'BOZO_IMAGE={tag}', '-e', f'BOZO_DISC=/disc/{os.path.basename(disc)}',
                '-e', f'BOZO_CMAKE_ARGS={" ".join(args.cmake_arg)}',
                '-e', f'BOZO_SOURCE_COMMIT={commit(source)}', '-e', f'BOZO_ENGINE_COMMIT={commit(engine)}',
                '-v', f'{work}:/work', '-v', f'{source}:/source:ro', '-v', f'{engine}:/engine:ro',
-               '-v', f'{os.path.dirname(disc)}:/disc:ro', '-v', f'{HERE}:/bozo-windows-build:ro',
+               '-v', f'{disc}:/disc/{os.path.basename(disc)}:ro', '-v', f'{HERE}:/bozo-windows-build:ro',
                tag, 'bash', '/bozo-windows-build/inside.sh']
     print(f'building ({os.cpu_count()} processors, {tag})', flush=True)
     code = subprocess.run(command).returncode
@@ -131,9 +167,17 @@ def main(argv=None):
     out = os.path.abspath(os.path.expanduser(args.out))
     os.makedirs(out, exist_ok=True)
     changed = 0
-    for base, _, files in os.walk(built):
+    skipped = []
+    for base, dirs, files in os.walk(built):
+        # (review of #479) a link made by the build is never followed: it could point at any file of this machine
+        for d in [d for d in dirs if os.path.islink(os.path.join(base, d))]:
+            skipped.append(os.path.join(base, d))
+            dirs.remove(d)
         for f in files:
             src = os.path.join(base, f)
+            if os.path.islink(src) or not os.path.isfile(src):
+                skipped.append(src)
+                continue
             dst = os.path.join(out, os.path.relpath(src, built))
             if os.path.isfile(dst) and os.path.getsize(dst) == os.path.getsize(src) and \
                     subprocess.run(['cmp', '-s', src, dst]).returncode == 0:
@@ -143,6 +187,9 @@ def main(argv=None):
             os.replace(dst + '.part', dst)
             changed += 1
             print(f'  {os.path.relpath(dst, out)}', flush=True)
+    if skipped:
+        print(f'not installed (links or special files made by the build, never followed): '
+              + ', '.join(os.path.relpath(p, built) for p in skipped), flush=True)
     print(f'installed into {out}: {changed} file(s) changed', flush=True)
     return built
 

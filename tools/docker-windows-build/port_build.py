@@ -48,7 +48,14 @@ def extract_disc(iso):
         boot = None
         for e in files:
             rel = e.path.replace('\\', '/').split(';')[0].lstrip('/')
-            dest = os.path.join(DISC, rel)
+            # a name from the disc is data: written only inside disc/ (no '..', no drive, no absolute path, no empty
+            # part); a disc naming anything else is refused, nothing written
+            parts = rel.split('/')
+            if not rel or any(p in ('', '.', '..') or ':' in p or '\0' in p for p in parts):
+                raise SystemExit(f'the disc: a file name not allowed ({e.path!r}): stopped')
+            dest = os.path.join(DISC, *parts)
+            if os.path.commonpath([os.path.realpath(dest), os.path.realpath(DISC)]) != os.path.realpath(DISC):
+                raise SystemExit(f'the disc: a file name outside the disc folder ({e.path!r}): stopped')
             if rel.upper() == 'SYSTEM.CNF':
                 text = b''.join(disc.image.read_extent(e.lba, e.size)).decode('ascii', 'replace')
                 m = re.search(r'BOOT2\s*=\s*cdrom0:\\?([^;\s]+)', text)

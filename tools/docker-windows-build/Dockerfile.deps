@@ -23,7 +23,9 @@ ARG IMGUI_SHA256
 ARG WYRMYON_URL
 ARG WYRMYON_SHA256
 ARG GCC_VERSION
+ARG GCC_SHA256
 ARG BINUTILS_VERSION
+ARG BINUTILS_SHA256
 ARG MINGW_COMMIT
 
 # PyPy, the release BozoEngine pins (cmake/build_python.cmake: bozo_pypy_version, the linux64
@@ -75,9 +77,12 @@ RUN mkdir host && tar -xf ffmpeg.tar.xz -C host --strip-components=1 && cd host 
 # sources from Debian (deb-src, snapshot.debian.org), their licences in /usr/share/doc/*/copyright.
 RUN mkdir -p /opt/sources && cd /opt/sources \
  && curl -sSfL -o "gcc-${GCC_VERSION}.tar.xz" "https://ftp.gnu.org/gnu/gcc/gcc-${GCC_VERSION}/gcc-${GCC_VERSION}.tar.xz" \
- && curl -sSfL -o "binutils-${BINUTILS_VERSION}.tar.xz" "https://ftp.gnu.org/gnu/binutils/binutils-${BINUTILS_VERSION}.tar.xz" \
+ && echo "${GCC_SHA256}  gcc-${GCC_VERSION}.tar.xz" | sha256sum -c - \
+ && curl -sSfL -o "binutils-${BINUTILS_VERSION}.tar.bz2" "https://ftp.gnu.org/gnu/binutils/binutils-${BINUTILS_VERSION}.tar.bz2" \
+ && echo "${BINUTILS_SHA256}  binutils-${BINUTILS_VERSION}.tar.bz2" | sha256sum -c - \
  && git clone -q --filter=blob:none https://github.com/mingw-w64/mingw-w64.git /tmp/mingw-w64 \
- && git -C /tmp/mingw-w64 archive --prefix="mingw-w64-${MINGW_COMMIT}/" "${MINGW_COMMIT}" | xz -T0 > "mingw-w64-${MINGW_COMMIT}.tar.xz" \
+ && git -C /tmp/mingw-w64 archive --format=tar --prefix="mingw-w64-${MINGW_COMMIT}/" -o "$PWD/mingw-w64-${MINGW_COMMIT}.tar" "${MINGW_COMMIT}" \
+ && xz -T0 "mingw-w64-${MINGW_COMMIT}.tar" \
  && rm -rf /tmp/mingw-w64 \
  && cp /tmp/deps/ffmpeg.tar.xz "ffmpeg-${FF_VERSION}.tar.xz" \
  && cp /tmp/deps/sdl3.tar.gz "sdl3-$(basename "$SDL3_URL")" && cp /tmp/deps/imgui.tar.gz "imgui-$(basename "$IMGUI_URL")" \
@@ -85,7 +90,7 @@ RUN mkdir -p /opt/sources && cd /opt/sources \
  && tar -xOf "gcc-${GCC_VERSION}.tar.xz" "gcc-${GCC_VERSION}/COPYING3" > licences/GCC-COPYING3 \
  && tar -xOf "gcc-${GCC_VERSION}.tar.xz" "gcc-${GCC_VERSION}/COPYING.RUNTIME" > licences/GCC-COPYING.RUNTIME \
  && tar -xOf "gcc-${GCC_VERSION}.tar.xz" "gcc-${GCC_VERSION}/COPYING.LIB" > licences/GCC-COPYING.LIB \
- && tar -xOf "binutils-${BINUTILS_VERSION}.tar.xz" "binutils-${BINUTILS_VERSION}/COPYING3" > licences/binutils-COPYING3 \
+ && tar -xOf "binutils-${BINUTILS_VERSION}.tar.bz2" "binutils-${BINUTILS_VERSION}/COPYING3" > licences/binutils-COPYING3 \
  && tar -xOf "mingw-w64-${MINGW_COMMIT}.tar.xz" "mingw-w64-${MINGW_COMMIT}/COPYING" > licences/mingw-w64-COPYING \
  && tar -xOf "ffmpeg-${FF_VERSION}.tar.xz" "ffmpeg-${FF_VERSION}/COPYING.LGPLv2.1" > licences/FFmpeg-COPYING.LGPLv2.1 \
  && cp /opt/src/sdl3/LICENSE.txt licences/SDL3-LICENSE.txt && cp /opt/src/imgui/LICENSE.txt licences/imgui-LICENSE.txt \
@@ -100,3 +105,8 @@ WORKDIR /
 RUN rm -rf /tmp/deps && test -f /opt/ffmpeg-win/lib/libavcodec.a && test -f /opt/ffmpeg-host/lib/libavcodec.a \
  && test -f /opt/sources/SOURCES.txt && test -f /opt/src/sdl3/CMakeLists.txt && test -f /opt/src/imgui/imgui.cpp && ls /opt/src/wyrmyon
 ENV BOZO_WINDOWS_BUILD_IMAGE=1
+
+# the repository the published package belongs to (ghcr.io links the package to it by this label; the publishing
+# workflow gives its own repository)
+ARG IMAGE_SOURCE=https://github.com/TheBozos/BozoEngine
+LABEL org.opencontainers.image.source="${IMAGE_SOURCE}"

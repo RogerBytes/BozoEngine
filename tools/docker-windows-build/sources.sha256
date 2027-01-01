@@ -1,0 +1,10 @@
+# What the Windows build image downloads beyond what the engine pins, each checked by the Dockerfiles (pins.py passes
+# them as build arguments; a version the engine moves to with no line here stops pins.py, naming the line to add).
+# Lines: NAME VALUE. The GCC and binutils archives' SHA-256 are MSYS2's (the PKGBUILD of the package the engine's
+# toolchain.sha256 pins, which also checks GNU's signature); `python3 pins.py --sources` prints the lines for the
+# engine's current versions, read from MSYS2's PKGBUILDs, mingw-w64's repository and the registry.
+gcc-16.2.0.tar.xz e6738e29597f733270731aa90600f37ffdc045079dfc27ec7e8192cc81085c3e
+binutils-2.47.tar.bz2 3068128c75cda9f898ccb4211d360246e8e195ffcc9dfb655b23ae23a54800e8
+mingw-w64-dbbc8e99d dbbc8e99d9b85408f2c0a5565cb689c44eef0650
+debian debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+debian-snapshot 20261228T000000Z
