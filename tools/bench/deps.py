@@ -2,7 +2,7 @@
 of each tool: what it fetches itself (the build image, its PCSX2, Proton and umu) is not listed here.
 
   Python 3.11 or newer    the bench's tools (the standard library only)
-  Docker                  the game's build (ghcr.io/rogerbytes/sc3-bench-build), its daemon reachable
+  Docker                  the game's build (the engine's docker-windows-build image), its daemon reachable
   Git                     the trees the build is made from
   pactl (PipeWire or PulseAudio)   the game's sound, recorded for the comparison
   uinput (/dev/uinput writable)    the bench's virtual controller (vpad.py)

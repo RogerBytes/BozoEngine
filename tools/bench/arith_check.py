@@ -179,7 +179,8 @@ def run(text, game=None, local=None):
     sys.path.insert(0, HERE)
     import build
     cross = os.path.join(HERE, 'cross')
-    image = build.build_image(cross)
+    tool = build.engine_tool(cross)
+    image = tool.image(os.path.join(cross, 'src', 'engine'), build.REGISTRY)
     command = ['docker', 'run', '--rm', '-i', '--user', f'{os.getuid()}:{os.getgid()}',
                '-v', f'{HERE}:/bench:ro', '-v', f'{os.path.join(cross, "src", "engine")}:/engine:ro', image, 'bash', '-c',
                'g++ -O2 -std=c++20 -I/engine/runtime/include /bench/arith_check.cpp -o /tmp/arith_check && /tmp/arith_check']
