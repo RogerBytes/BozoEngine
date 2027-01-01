@@ -10,8 +10,8 @@
 #include <io.h>
 #else
 #include <unistd.h>
-#include <x86intrin.h>
 #endif
+#include <x86intrin.h>
 #include <map>
 
 #include "bozo/ee/dispatcher.h"
