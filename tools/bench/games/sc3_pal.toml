@@ -34,13 +34,11 @@ scene = 0x4F3808   # the screen it is on (sc3_addresses.txt: Scene)
 extra = [0x54E718]
 
 [port]
-program = "sc3.exe"          # in the Lutris game's folder
+program = "sc3.exe"          # in the game's folder of the bench's prefix (runtime.py: drive_c/Games/<key>)
 elf = "SCES_533.12"          # --elf, beside it
 disc = "disc.iso"            # --iso, beside it
-lutris_game = "soul-calibur-3"  # the game's slug in Lutris (18/12: named, the game's program may be a .bat elsewhere); empty: the game whose folder holds the program
-# The bench's own build, beside the player's in the same prefix (build.py installs there; the disc and the ELF linked
-# from the Lutris game's folder): the official version with the open pull requests and the bench's options.
-folder = "~/Games/soul-calibur-3/drive_c/Games/SC3 bench"
+# The bench's own build, in the bench's own prefix (build.py installs there; the disc linked to [pcsx2] iso, the ELF
+# taken from it): the official version with the open pull requests and the bench's options.
 # The port's log line for a new screen (a regular expression: the frame, then the scene), until the engine's PINE
 # server lets the bench read the port as it reads PCSX2.
 # A third group, when the port writes it: the engine's frames ended at that screen (what the pad script, the captures
@@ -69,20 +67,10 @@ SC3_CLOCK_LOG = "64"        # (30/12) the game's own clock reads logged (its see
 # The port's build in the Windows VM (build.py; the reference setup's VM, README.md). These paths are the bench author's:
 # each one sets their own.
 [build]
-ssh_host = "winboat"            # the Host of ~/.ssh/config
-msys2 = 'C:\msys64'
-# Run in MSYS2's bash (no double quotes): the fork's branch brought up to date, then its build script.
-command = "(test -d /c/sc3/bench-game/.git || git clone -q https://github.com/RogerBytes/soulcaliburiii_recomp /c/sc3/bench-game) && cd /c/sc3/bench-game && git fetch -q origin bench && git checkout -qf FETCH_HEAD && bash scripts/bench_build.sh"
-pr_disc = "/c/Users/harry/Desktop/SoulCalibur III Arcade Edition PS2 PAL v0.3.iso"   # build.py --branch: the disc a PR is built for
-output = 'C:\sc3\build-bench\SC3'   # the built game folder
-skip = ["disc.iso", "SCES_533.12", "Play SC3.cmd"]
 # (29/12) the trees the build is made from: "URL BRANCH KEY", KEY the built_from.ini line with that tree's commit. port.py
 # and replay.py check the installed game against each branch's last commit before testing, and build it again when behind.
-# (29/12) the VM stopped after each build: its ~8 GB of memory given back to the host between builds
-stop_vm_after = true
-# (31/12) the build on the host, in the cross compiler's Docker container (build.py docker_build, cross_build.sh): no
-# VM; build.py --vm for the VM's
-docker = true    # (31/12, Harry; B018: GCC 16.2 in ghcr.io/rogerbytes/sc3-bench-build, PyPy for the packs, 2 min 47 s)
+# (31/12, 01/01/2027) the build on the host, in the bench's Docker image (build.py, cross_build.sh): no VM, no Wine
+# (B018: GCC 16.2 in ghcr.io/rogerbytes/sc3-bench-build, PyPy for the packs, 2 min 47 s)
 sources = ["https://github.com/RogerBytes/soulcaliburiii_recomp bench commit",
            "https://github.com/RogerBytes/BozoEngine bench engine_commit"]   # never copied (the disc and ELF are there already)
 

@@ -7,6 +7,7 @@
 #   /opt/src/imgui     Dear ImGui b1bcb12's sources (the same file, FETCHCONTENT_SOURCE_DIR_IMGUI)
 #   /opt/src/wyrmyon   wyrmyon 0.11.0 for Windows   (the same file, FETCHCONTENT_SOURCE_DIR_WYRMYON)
 #   /opt/pypy          PyPy, the release BozoEngine pins (BOZO_PYPY_DIR), for the build scripts
+#   /opt/sources       the licences and exact sources of all the above and of the toolchain (SOURCES.txt)
 # Each version and SHA-256 below is the one the port or the engine pins; build.py --docker checks them against the trees
 # before each build (bench_image_pins) and says which one changed. Published by .github/workflows/bench-image.yml as
 # ghcr.io/<owner>/sc3-bench-build:<the first 12 hex digits of the SHA-256 of Dockerfile.cross then Dockerfile.deps>.
@@ -60,7 +61,38 @@ RUN mkdir host && tar -xf ffmpeg.tar.xz -C host --strip-components=1 && cd host 
  && ./configure --prefix=/opt/ffmpeg-host --cc=gcc --cxx=g++ --pkg-config=false ${FF_COMMON} --enable-pthreads > configure.log \
  && grep -q "^License: LGPL" configure.log \
  && make -j"$(nproc)" && make install
+# (01/01/2027, Harry: the image given to others) The licences and the exact sources of what the image redistributes, in
+# /opt/sources: GCC, binutils and mingw-w64 (the toolchain, GPL/LGPL and their runtime exceptions), FFmpeg (LGPL-2.1,
+# built from this very archive, the configure options above), SDL3 (zlib), Dear ImGui (MIT), PyPy (MIT, its own
+# LICENSE). Each archive's SHA-256 in /opt/sources/SOURCES.txt, with where it came from. Debian's own packages: their
+# sources from Debian (deb-src, snapshot.debian.org), their licences in /usr/share/doc/*/copyright.
+ARG GCC_VERSION=16.2.0
+ARG BINUTILS_VERSION=2.47
+ARG MINGW_COMMIT=dbbc8e99d
+RUN mkdir -p /opt/sources && cd /opt/sources \
+ && curl -sSfL -o "gcc-${GCC_VERSION}.tar.xz" "https://ftp.gnu.org/gnu/gcc/gcc-${GCC_VERSION}/gcc-${GCC_VERSION}.tar.xz" \
+ && curl -sSfL -o "binutils-${BINUTILS_VERSION}.tar.xz" "https://ftp.gnu.org/gnu/binutils/binutils-${BINUTILS_VERSION}.tar.xz" \
+ && git clone -q --filter=blob:none https://github.com/mingw-w64/mingw-w64.git /tmp/mingw-w64 \
+ && git -C /tmp/mingw-w64 archive --prefix="mingw-w64-${MINGW_COMMIT}/" "${MINGW_COMMIT}" | xz -T0 > "mingw-w64-${MINGW_COMMIT}.tar.xz" \
+ && rm -rf /tmp/mingw-w64 \
+ && cp /tmp/deps/ffmpeg.tar.xz "ffmpeg-${FF_VERSION}.tar.xz" \
+ && cp /tmp/deps/sdl3.tar.gz sdl3-3.4.20.tar.gz && cp /tmp/deps/imgui.tar.gz imgui-b1bcb12.tar.gz \
+ && mkdir licences \
+ && tar -xOf "gcc-${GCC_VERSION}.tar.xz" "gcc-${GCC_VERSION}/COPYING3" > licences/GCC-COPYING3 \
+ && tar -xOf "gcc-${GCC_VERSION}.tar.xz" "gcc-${GCC_VERSION}/COPYING.RUNTIME" > licences/GCC-COPYING.RUNTIME \
+ && tar -xOf "gcc-${GCC_VERSION}.tar.xz" "gcc-${GCC_VERSION}/COPYING.LIB" > licences/GCC-COPYING.LIB \
+ && tar -xOf "binutils-${BINUTILS_VERSION}.tar.xz" "binutils-${BINUTILS_VERSION}/COPYING3" > licences/binutils-COPYING3 \
+ && tar -xOf "mingw-w64-${MINGW_COMMIT}.tar.xz" "mingw-w64-${MINGW_COMMIT}/COPYING" > licences/mingw-w64-COPYING \
+ && tar -xOf "ffmpeg-${FF_VERSION}.tar.xz" "ffmpeg-${FF_VERSION}/COPYING.LGPLv2.1" > licences/FFmpeg-COPYING.LGPLv2.1 \
+ && cp /opt/src/sdl3/LICENSE.txt licences/SDL3-LICENSE.txt && cp /opt/src/imgui/LICENSE.txt licences/imgui-LICENSE.txt \
+ && cp /opt/pypy/LICENSE licences/PyPy-LICENSE \
+ && { echo "The sources of what this image redistributes (sha256, file, origin):"; \
+      for f in *.tar.*; do echo "$(sha256sum "$f" | cut -c1-64)  $f"; done; \
+      echo "origins: ftp.gnu.org (GCC, binutils), github.com/mingw-w64/mingw-w64 (commit ${MINGW_COMMIT}),"; \
+      echo "ffmpeg.org (FFmpeg ${FF_VERSION}), libsdl-org/SDL, ocornut/imgui, downloads.python.org (PyPy ${PYPY_VERSION});"; \
+      echo "wyrmyon: TheBozos/BozoEngine (its release); Debian packages: deb-src / snapshot.debian.org"; } > SOURCES.txt \
+ && cat SOURCES.txt
 WORKDIR /
 RUN rm -rf /tmp/deps && test -f /opt/ffmpeg-win/lib/libavcodec.a && test -f /opt/ffmpeg-host/lib/libavcodec.a \
- && test -f /opt/src/sdl3/CMakeLists.txt && test -f /opt/src/imgui/imgui.cpp && ls /opt/src/wyrmyon
+ && test -f /opt/sources/SOURCES.txt && test -f /opt/src/sdl3/CMakeLists.txt && test -f /opt/src/imgui/imgui.cpp && ls /opt/src/wyrmyon
 ENV BENCH_IMAGE_DEPS=1

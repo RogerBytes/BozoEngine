@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The bench's port run: the game's port started as Lutris starts it (its GE-Proton runner and the game's
-prefix, through umu, inside the Lutris Flatpak's sandbox), but with the game's original settings, deterministic, in a
+"""The bench's port run: the game's port started with the bench's own GE-Proton and umu (runtime.py: pinned, fetched
+into <bench>/runtime, run on the host), in the bench's own prefix (runtime/prefix, the game in drive_c/Games/<key>), with the game's original settings, deterministic, in a
 run folder of its own: nothing of the everyday game is changed (its settings, its memory card, its logs).
 
   python3 port.py                      boot, no button, up to the game's frame 3000, then the port closes by itself
@@ -16,8 +16,8 @@ run folder of its own: nothing of the everyday game is changed (its settings, it
   python3 port.py --show               only print what would be run
   python3 port.py --game sc3_pal       the game's settings (games/*.toml; default: the only one there)
 
-What it reads (never writes): the game's Lutris configuration (its .yml in Lutris's games folder: the program, the
-prefix, the runner, its variables), the runner and umu in Lutris's folders. What it writes: runs/<date>-port/ (the
+What it reads (never writes): the game's folder in the bench's prefix, the bench's runtime (Proton, umu, the settings
+of every run: runtime.py; nothing of Lutris). What it writes: runs/<date>-port/ (the
 port's user folder, its card, its log) and results/port_probe.txt (each screen with the game's frame counter, the same
 lines as probe.py's results/pcsx2_probe.txt), all under runs/<game>/ and results/<game>/.
 
@@ -44,11 +44,6 @@ import bench_game  # noqa: E402
 import route as routes  # noqa: E402
 
 HOME = os.path.expanduser('~')
-FLATPAK_ID = 'net.lutris.Lutris'
-LUTRIS_DATA = [  # (where Lutris keeps its games, runners and runtime; through Flatpak or not)
-    (os.path.join(HOME, '.var', 'app', FLATPAK_ID, 'data', 'lutris'), True),
-    (os.path.join(HOME, '.local', 'share', 'lutris'), False),
-]
 # The engine's settings for a bench run (every port); the port's own come from the game's settings ([port.env]).
 SETTINGS = {
     'PS2X_DETERMINISTIC': '1',      # nothing the game sees follows the PC's clock
@@ -64,60 +59,11 @@ SETTINGS = {
 }
 
 
-def read_yaml(path):
-    """The few keys Lutris's game files hold ("game.exe", "system.env.GAMEID"...), as a flat dictionary."""
-    out, stack = {}, []
-    for raw in open(path, encoding='utf-8'):
-        if not raw.strip() or raw.lstrip().startswith('#'):
-            continue
-        indent = len(raw) - len(raw.lstrip(' '))
-        m = re.match(r'\s*([^:\s][^:]*):(?:\s+(.*))?$', raw.rstrip('\n'))
-        if not m:
-            continue  # a value continued on the next line
-        while stack and stack[-1][0] >= indent:
-            stack.pop()
-        key = '.'.join([k for _, k in stack] + [m.group(1).strip()])
-        value = m.group(2)
-        if value is None or value == '':
-            stack.append((indent, m.group(1).strip()))
-        else:
-            value = value.strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in '\'"':
-                value = value[1:-1]
-            out[key] = value
-    return out
-
-
-def find_game(slug, program):
-    """The game's Lutris configuration: the one named (its slug), else the one whose program folder holds the program."""
-    for data, flatpak in LUTRIS_DATA:
-        games = os.path.join(data, 'games')
-        if not os.path.isdir(games):
-            continue
-        for name in sorted(os.listdir(games)):
-            if not name.endswith('.yml'):
-                continue
-            config = read_yaml(os.path.join(games, name))
-            exe = config.get('game.exe', '')
-            if slug and config.get('game_slug') != slug:
-                continue
-            # (18/12: the player's game launched through a .bat, "cmd" as its program and "/C Record.bat" as its
-            # arguments, the bench found no game) the program's folder, else the game's working folder
-            work = config.get('game.working_dir', '')
-            folders = [os.path.dirname(exe), work, os.path.dirname(os.path.join(work, exe)) if work else '']
-            if not slug and not any(f and os.path.isfile(os.path.join(f, program)) for f in folders):
-                continue
-            return data, flatpak, os.path.join(games, name), config
-    raise SystemExit('no Lutris game found' + (f' named {slug}' if slug else f' whose folder holds {program}') +
-                     ' (give it with --lutris-game <slug>)')
-
-
-def game_folder(port, config):
-    """The port's folder: [port] folder when set (a build of its own beside the player's, in the same prefix), else the
-    Lutris game's."""
-    if port.get('folder'):
-        return os.path.expanduser(port['folder'])
-    return os.path.dirname(config.get('game.exe', ''))
+def bench_paths(game):
+    """(01/01/2027, Harry: no Lutris) (the bench's prefix, the game's folder in it): runtime.py's, the same for every
+    port (drive_c/Games/<the game's key>)."""
+    import runtime
+    return runtime.PREFIX, runtime.game_dir(game['game']['key'])
 
 
 def windows_path(path, prefix):
@@ -643,8 +589,6 @@ def main():
                              'a vblank due while the game\'s thread still runs held until it waits)')
     parser.add_argument('--skip', help="ADDRESS[,...] (hexadecimal): game functions made to return at once, the bench's "
                                        "\"skip\" lines (PS2X_SKIP; a game whose port reads it, Soulcalibur III's fork)")
-    parser.add_argument('--lutris-game', help="the game's slug in Lutris (default: the game's settings', else the game "
-                                              "whose folder holds the port's program)")
     parser.add_argument('--name', default='port', help='the run folder\'s name after its date (default "port")')
     parser.add_argument('--real-time', action='store_true',
                         help='the port on the PC\'s clock as players run it (not deterministic): to tell a difference of '
@@ -683,40 +627,26 @@ def main():
     port = game['port']
     program, elf, disc = port['program'], port.get('elf', ''), port.get('disc', '')
 
-    data, flatpak, config_path, config = find_game(args.lutris_game or port.get('lutris_game') or None, program)
-    exe = config.get('game.exe', '')
-    game_dir = game_folder(port, config)
+    import runtime as bench_runtime
+    prefix, game_dir = bench_paths(game)
     if not os.environ.get('BENCH_BUILD_CHECKED') or args.check_build:
         current_build(game, game_dir)
         os.environ['BENCH_BUILD_CHECKED'] = '1'
     if args.check_build:
         print('build check: the installed game is current', flush=True)
         return
-    prefix = config.get('game.prefix', '')
-    runner_version = config.get('wine.version') or read_yaml(os.path.join(data, 'runners', 'wine.yml')).get('wine.version', '')
-    runner = os.path.join(data, 'runners', 'wine', runner_version)
-    umu = os.path.join(data, 'runtime', 'umu', 'umu-run')
-    # (01/01/2027, Harry) the bench's own Proton and umu ([port] runtime = "bench"): the pinned releases in <bench>/runtime
-    # (runtime.py), run on the host, not Lutris's runner and umu in its Flatpak. (B037: on the host, the game's OpenGL
-    # context refused by X, GLX BadValue, with the NVIDIA driver: "lutris", Lutris's Flatpak, stays the default until
-    # that is solved)
-    runtime_env = {}
-    if port.get('runtime', 'lutris') == 'bench':
-        import runtime as bench_runtime
-        runner, umu, runtime_env = bench_runtime.proton_and_umu()
-        runner_version = os.path.basename(runner)
-        flatpak = False
+    # (01/01/2027, Harry: no Lutris) the bench's own Proton and umu (runtime.py: the pinned releases in <bench>/runtime,
+    # run on the host), its own prefix and the global settings of every run
+    runner, umu, base_env = bench_runtime.proton_and_umu()
+    runner_version = os.path.basename(runner)
     for path, what in ((os.path.join(game_dir, program), 'the port'),
                        (os.path.join(game_dir, elf) if elf else game_dir, "the game's ELF"),
-                       (os.path.join(game_dir, disc) if disc else game_dir, "the game's disc"), (prefix, 'the prefix'),
+                       (os.path.join(game_dir, disc) if disc else game_dir, "the game's disc"),
                        (os.path.join(runner, 'proton'), f'the runner {runner_version} (a Proton build)'),
-                       (umu, 'umu (the bench\'s runtime/, or Lutris\'s)')):
+                       (umu, "umu (the bench's runtime/)")):
         if not os.path.exists(path):
             raise SystemExit(f'not found: {what}: {path}')
 
-    base_env = {k[len('system.env.'):]: v for k, v in config.items() if k.startswith('system.env.')}
-    base_env.update({'WINEPREFIX': prefix, 'PROTONPATH': runner, 'GAMEID': base_env.get('GAMEID', 'umu-default')})
-    base_env.update(runtime_env)
     base_env.update(SETTINGS)
     base_env.update({k: str(v) for k, v in port.get('env', {}).items()})
     if args.real_time:
@@ -819,11 +749,7 @@ def main():
         if ram:  # the game's memory written at these frames (the engine's PS2X_RAM_DUMP): ram/ram_<frame>.bin
             env['PS2X_RAM_DUMP'] = ','.join(str(f) for f in sorted(set(ram)))
             env['PS2X_RAM_DUMP_DIR'] = windows_path(os.path.join(run, 'ram'), prefix)
-        if flatpak:
-            command = ['flatpak', 'run', f'--filesystem={os.path.dirname(game["runs"])}', f'--command={umu}']
-            command += [f'--env={k}={v}' for k, v in env.items()] + [FLATPAK_ID] + program_args
-        else:
-            command = [umu] + program_args
+        command = [umu] + program_args
         if args.show:
             print('\n'.join(command))
             raise SystemExit(0)
@@ -840,7 +766,7 @@ def main():
         # The run's record: what was run, from what.
         built = os.path.join(game_dir, 'built_from.ini')
         with open(os.path.join(run, 'run.txt'), 'w', encoding='utf-8') as f:
-            f.write(f'date {stamp}\ngame {game["path"]}\nlutris {config_path}\nprefix {prefix}\nrunner {runner_version}\n'
+            f.write(f'date {stamp}\ngame {game["path"]}\nruntime bench (runtime.py)\nprefix {prefix}\nrunner {runner_version}\n'
                     f'card {card}\nframes {frames}\npad script {script or "none"}\n')
             f.writelines(f'env {k}={v}\n' for k, v in env.items())
             if os.path.isfile(built):
@@ -849,7 +775,7 @@ def main():
             print(f'{game["game"]["name"]}: {game_dir}\nthe run: {run}\ncard: {card}\nup to frame {frames} (closes by itself)',
                   flush=True)
         started = time.monotonic()
-        process = subprocess.Popen(command, env=None if flatpak else {**os.environ, **env}, stdout=subprocess.DEVNULL,
+        process = subprocess.Popen(command, env={**os.environ, **env}, stdout=subprocess.DEVNULL,
                                    stderr=open(os.path.join(run, 'runner.txt'), 'w'), start_new_session=True)
         try:
             # (29/12, the tests' speed: stopped at the first difference) the run's stop file (run/stop) ends it early

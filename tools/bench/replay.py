@@ -2757,12 +2757,12 @@ def port_build_stamp(game):
     try:
         import port as port_mod
         program = game['port']['program']
-        _, _, _, config = port_mod.find_game(game['port'].get('lutris_game') or None, program)
+
         # the program itself, beside what Lutris starts (15/12: Lutris's game.exe is a launcher, the same file at each
         # build: the passes of an older program were kept)
         # (15/12: the bench's own build, [port] folder, not Lutris's: game_folder; the player's program was hashed and
         # passes of an older bench build were kept)
-        exe = os.path.join(port_mod.game_folder(game['port'], config), program)
+        exe = os.path.join(port_mod.bench_paths(game)[1], program)
         # Its content's hash (14/12: a new build with the same size and an install keeping the time had reused a pass
         # made by the program before it).
         digest = hashlib.sha1()
@@ -3734,8 +3734,7 @@ def disc_namer(game):
     if archive and disc.get('leaves'):
         try:
             import port as port_mod
-            _, _, _, config = port_mod.find_game(game['port'].get('lutris_game') or None, game['port']['program'])
-            folder = port_mod.game_folder(game['port'], config)
+            folder = port_mod.bench_paths(game)[1]
             seen = set()
             for rel in disc['leaves']:
                 for line in open(os.path.join(folder, rel), errors='replace'):
@@ -6745,7 +6744,7 @@ def pcsx2_reference(args, game, lines, window=None):
             environment['BENCH_TRACE'] = f'{ins_ - 0x28:x}-{ins_ + 4:x}{extra_}@0-3000:' + os.path.join(out, 'seed_trace.txt')
     iso = game.get('pcsx2', {}).get('iso', '')
     pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=open(os.path.join(out, 'pcsx2.log'), 'wb'),
-                             stderr=subprocess.STDOUT, env=environment)
+                             stderr=subprocess.STDOUT, env=probe.pcsx2_env(environment))
     frame_word, scene_word = game['anchors']['frame'], game['anchors']['scene']
     started = time.monotonic()
     try:
@@ -7013,7 +7012,7 @@ def pcsx2_record(args, game, settings, restore, run, iso, lines):
     # (29/12, partie20: PCSX2 back at its game list once the game was closed, the command waiting on it for ever)
     # -batch: PCSX2 quits with the game
     pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=open(os.path.join(run, 'pcsx2.log'), 'wb'),
-                             stderr=subprocess.STDOUT)
+                             stderr=subprocess.STDOUT, env=probe.pcsx2_env())
     try:
         pine = Pine(timeout=60.0)
         deadline = time.monotonic() + 120
@@ -7563,7 +7562,7 @@ def main():
             try:
                 print(fetch_pcsx2.update(sha=getattr(args, 'pcsx2_version', None)), flush=True)
             except Exception as e:  # noqa: BLE001
-                print(f'the bench\'s PCSX2 not fetched ({e}): the one installed used', flush=True)
+                print(f'the bench\'s PCSX2 not fetched ({e}): the one already in the bench used', flush=True)
         if not os.path.isfile(probe.BENCH_APPIMAGE):
             raise SystemExit(f"{probe.BENCH_APPIMAGE} missing (fetch_pcsx2.py)")
         probe.APPIMAGE = probe.BENCH_APPIMAGE

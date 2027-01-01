@@ -88,7 +88,7 @@ def pcsx2_shots(game, lines, hidden=False):
         environment = compositor.environment(environment)
         lines.append(f'PCSX2 hidden: weston headless ({compositor.renderer})')
     pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, env=environment)
+                             stderr=subprocess.DEVNULL, env=probe.pcsx2_env(environment))
     taken, late = [], None
     try:
         pine = Pine(timeout=60.0)

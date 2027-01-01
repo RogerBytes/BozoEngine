@@ -5,57 +5,43 @@ game's own screens (its scene word and frame counter): which screens come, in wh
 first step of BozoEngine#318; the rest (a virtual controller for PCSX2, routes, pictures, resume points, a watchdog,
 reports) comes on top of it.
 
-Linux only: PCSX2 as the AppImage, the port under Proton as Lutris runs it. Python 3.11 or later, standard library only.
+Linux only (X11 or Wayland): the bench's own PCSX2 AppImage, the port under the bench's own Proton. Python 3.11 or
+later, standard library only.
 Nothing here comes from PCSX2 or any other emulator or GPL tool: PCSX2 is driven from the outside through its PINE
 protocol (`pine.py`, written from the protocol's description), the memory cards are written from the card format's
 published layout (`tools/memcard/ps2_memcard.py`).
 
 ## The reference setup
 
-The bench supports one setup, the one it is developed and checked on, rather than every possible one:
+The bench brings its own tools, pinned and fetched by itself, and installs nothing on the system:
 
-- **The bench (comparing PCSX2 with a port: runs, routes, screenshots):** Linux (X11 or Wayland), Python 3.11 or
-  later, the port installed in Lutris with a Proton runner (GE-Proton, through umu; Lutris as a Flatpak or not), PCSX2
-  as the AppImage at `~/AppImages/pcsx2.appimage` with a BIOS of the player's own.
-- **The automatic loop (building the port, then testing it, with nobody at the keyboard):** in addition, the port's
-  Windows build in a WinBoat VM (Windows 11 in Docker, `dockur/windows`) with MSYS2, reached from the host through
-  SSH. The port tested is the Windows program players run, built by the same compiler as always.
+- **PCSX2:** the bench's AppImage (`fetch_pcsx2.py`, `pcsx2/pcsx2-bench.AppImage`), its settings in
+  `pcsx2/config/PCSX2` (made once from `~/.config/PCSX2` when there is one; PCSX2 run with `XDG_CONFIG_HOME` there).
+- **The port's runtime:** GE-Proton and umu-launcher at pinned versions, fetched into `runtime/` and checked by their
+  SHA-256 (`runtime.py`); umu's Steam Linux Runtime in `runtime/umu-data`; the bench's own Wine prefix in
+  `runtime/prefix`, each game in `drive_c/Games/<key>`; the settings every run gets in `runtime.py` (`GLOBAL_ENV`),
+  the same for every port. No Lutris.
+- **The build:** the Windows game built on the host in the bench's Docker image (`cross/Dockerfile.cross`,
+  `cross/Dockerfile.deps`, ready-made on GHCR: GCC 16.2 for Windows, FFmpeg, SDL3, ImGui, wyrmyon, PyPy; their
+  licences and sources in `/opt/sources`). No VM, no Wine.
+
+What the system must offer, checked and only reported (`deps.py`, `build.py --host-check`): Python 3.11 or later,
+Docker (its daemon reachable), Git, `pactl`. What the user gives: the game's disc image and a BIOS of their own.
 
 ### Setting it up
 
-1. **Python, Lutris, the port, PCSX2.** The port installed and started once from Lutris; PCSX2's AppImage started
-   once (its first-run wizard: the BIOS, then quit), so `~/.config/PCSX2/inis/PCSX2.ini` exists. `probe.py` keeps a
-   copy of that file as `PCSX2.ini.bench-backup` before changing it: this PCSX2 is the bench's.
-2. **The game's settings:** a `games/<game>.toml` (see `games/sc3_pal.toml`), with the disc's path for PCSX2 and,
-   if the port's settings follow the console's language, the language of the BIOS used.
-3. **The bench's card** (`[bench] card`, in `cards/`, not in the repository: a save of one's own): a save made once in
+1. **The game's settings:** a `games/<game>.toml` (see `games/sc3_pal.toml`), with the disc's path and, if the port's
+   settings follow the console's language, the language of the BIOS used.
+2. **The bench's card** (`[bench] card`, in `cards/`, not in the repository: a save of one's own): a save made once in
    PCSX2 with the game set the way both runs must show it (for SC3, the screen in 4:3: R-AE starts in 16:9 on an empty
    card, and the port's 16:9 widens the 3D with its widescreen patch, which the bench's PCSX2 has not). Both runs then
    start from a copy of it.
-4. **The virtual controller:** `python3 vpad.py check`. Many systems already let the user at the screen make input
+3. **The virtual controller:** `python3 vpad.py check`. Many systems already let the user at the screen make input
    devices (`/dev/uinput`); if not, it prints the one-time commands (load the `uinput` module at boot, a udev rule with
    `TAG+="uaccess"`).
-5. **The VM, for the automatic loop only** (not verified end to end yet):
-   - in the VM, *Settings > System > Optional features > View features*, add **OpenSSH Server**; in `services.msc`,
-     *OpenSSH SSH Server*: startup type *Automatic*, then *Start*;
-   - on the host, a key for the bench: `ssh-keygen -t ed25519 -f ~/.ssh/winboat_bench -N ""`;
-   - in the VM, from an administrator command prompt, the public key installed (the host's home folder is shared with
-     the VM as `\\host.lan\Data`): copied to `C:\ProgramData\ssh\administrators_authorized_keys` (an administrator
-     account; then `icacls <file> /inheritance:r /grant *S-1-5-32-544:F /grant *S-1-5-18:F`) and to
-     `C:\Users\<user>\.ssh\authorized_keys`;
-   - on the host, WinBoat's VM given an SSH port: in `~/.winboat/docker-compose.yml`, `USER_PORTS: "7148,22"` (the
-     ports forwarded into Windows) and `- 127.0.0.1:2222:22` under `ports`, then `docker compose up -d` in that folder;
-   - on the host, `~/.ssh/config`: a `Host winboat` with `HostName 127.0.0.1`, `Port 2222`, the user and
-     `IdentityFile ~/.ssh/winboat_bench`; `ssh winboat ver` must print Windows's version without a password.
 
-   Security: the port is bound to 127.0.0.1 (the host alone, never the network), the login is by key. A WinBoat update
-   may write its `docker-compose.yml` again and drop the port: the bench then says the VM cannot be reached, and the
-   two lines go back in.
-
-Build times: an everyday build rebuilds only what changed (about 20 seconds through `build.py`); a full build, when
-the game's code is translated again, takes about 20 minutes, bound by the VM's processor threads. The reference VM is
-given 12 of the host's 16 threads (WinBoat's `CPU_CORES: "12"` in `~/.winboat/docker-compose.yml`, then
-`docker compose up -d`): the host keeps 4, so do not build while playing.
+Build times: a first build from nothing about 5 minutes (PyPy for the packs), an everyday build only what changed.
+`docker_windows_build.py` builds the ordinary Windows game the same way from any source folder, for everyday use.
 
 ## Files
 
@@ -66,11 +52,11 @@ given 12 of the host's 16 threads (WinBoat's `CPU_CORES: "12"` in `~/.winboat/do
 | `pine.py` | The PINE client: PCSX2's EE memory read and written, its status, the disc's serial (a Unix socket, `$XDG_RUNTIME_DIR/pcsx2.sock`); a block of memory read in batches (16384 reads a message, as the protocol allows). PINE has no button presses. |
 | Exact frames | Since 12/12, `probe.py` holds PCSX2 on exact frames (`--live` for the way before): its hotkeys TogglePause and FrameAdvance on a second virtual pad (USB 1209:5344, SDL-1; PCSX2's port 2 empty, so the game never sees it). Each press: paused, the button down for exactly its frames (frame advance), let go, running again. Each screenshot: paused, asked, one frame on (PCSX2 writes none while paused: it comes with the next frame's picture); the memory read on that frame and the next. PCSX2 runs at the console's speed throughout (`--fast-between`: without its limit between the exact moments, a trial: it took about 100 frames to slow down and pause, too late for a route; a frame advanced at full speed is not shown, so its screenshot is not written). `exact_test.py` is the trial that showed it (seven steps, seven consecutive frames of the port at one offset). |
 | `ps2_disc.py` | The game's executable read from the disc image (ISO 9660, the file SYSTEM.CNF's `BOOT2` names) and where it lies in memory (its ELF's loaded segments and sections): the part of the memory the bench compares, the game's own data and variables. |
-| `probe.py` | The PCSX2 run: the AppImage (`~/AppImages/pcsx2.appimage`, its own settings in `~/.config/PCSX2`, backed up once as `PCSX2.ini.bench-backup`) with PINE and fast boot on, widescreen patches and cheats off, a new memory card for the run; the disc's serial checked; each screen written with the game's frame counter. With a route, `results/<game>/pcsx2_timeline.json`: every screen, press and screenshot with the game's frame it happened at (a screenshot's frame is read as its button goes down), and the game's memory read at each screenshot through PINE (the executable's part, twice in a row; compressed in the run's `ram/`; `--no-ram` not to). A screenshot "still" gives up after 600 of the game's frames from its first one (PCSX2 runs on while it writes one: at its full speed a few hundred frames each; without that limit the title screen went on to its demo). |
-| `port.py` | The port run: the game's Lutris configuration read (its program, prefix, runner, variables), the port started with umu and the runner (inside the Lutris Flatpak's sandbox, or directly for a Lutris installed without Flatpak), deterministic (`PS2X_DETERMINISTIC=1`, as fast as the PC goes), with the game's original settings, a new user folder (`PS2X_USER_DIR`) and memory card; it closes by itself at the frame asked (`--quit-after`). Only its own process group is stopped on a timeout. `--real-time` runs it on the PC's clock, as players do; `--show` prints the command. `--follow <pcsx2_timeline.json>` (what `bench.py` uses): the PCSX2 run's moments done again in the port, each press, screenshot and memory reading at its screen's frame in the port plus the same number of frames as in PCSX2 (the game's own time from a screen: loads differ, that does not); run again only when new presses are placed (a run per screen a press leads to: 4 for the Solo route, against 11 before), one run when nothing changed (`results/<game>/route_cache/<route>.follow.json`). Where the port does not come to PCSX2's next screen, it stops there: `DIVERGED: after press START (PCSX2 frame …, port frame …), PCSX2 showed screen 0x7 4 frames later; the port did not…`, with the port's picture at that moment (`diverged.png`). The memory: the engine writes it at the frames asked (`PS2X_RAM_DUMP=<frame>,…`, `PS2X_RAM_DUMP_DIR`: 32 MiB raw, `ram_<frame>.bin`), the executable's part kept compressed, the rest removed. `results/<game>/port_timeline.json`: where each moment was placed. |
+| `probe.py` | The PCSX2 run: the bench's AppImage (`pcsx2/pcsx2-bench.AppImage`, its own settings in `pcsx2/config/PCSX2`) with PINE and fast boot on, widescreen patches and cheats off, a new memory card for the run; the disc's serial checked; each screen written with the game's frame counter. With a route, `results/<game>/pcsx2_timeline.json`: every screen, press and screenshot with the game's frame it happened at (a screenshot's frame is read as its button goes down), and the game's memory read at each screenshot through PINE (the executable's part, twice in a row; compressed in the run's `ram/`; `--no-ram` not to). A screenshot "still" gives up after 600 of the game's frames from its first one (PCSX2 runs on while it writes one: at its full speed a few hundred frames each; without that limit the title screen went on to its demo). |
+| `port.py` | The port run: the port started with the bench's umu and Proton in the bench's prefix (`runtime.py`), the global settings of every run, deterministic (`PS2X_DETERMINISTIC=1`, as fast as the PC goes), with the game's original settings, a new user folder (`PS2X_USER_DIR`) and memory card; it closes by itself at the frame asked (`--quit-after`). Only its own process group is stopped on a timeout. `--real-time` runs it on the PC's clock, as players do; `--show` prints the command. `--follow <pcsx2_timeline.json>` (what `bench.py` uses): the PCSX2 run's moments done again in the port, each press, screenshot and memory reading at its screen's frame in the port plus the same number of frames as in PCSX2 (the game's own time from a screen: loads differ, that does not); run again only when new presses are placed (a run per screen a press leads to: 4 for the Solo route, against 11 before), one run when nothing changed (`results/<game>/route_cache/<route>.follow.json`). Where the port does not come to PCSX2's next screen, it stops there: `DIVERGED: after press START (PCSX2 frame …, port frame …), PCSX2 showed screen 0x7 4 frames later; the port did not…`, with the port's picture at that moment (`diverged.png`). The memory: the engine writes it at the frames asked (`PS2X_RAM_DUMP=<frame>,…`, `PS2X_RAM_DUMP_DIR`: 32 MiB raw, `ram_<frame>.bin`), the executable's part kept compressed, the rest removed. `results/<game>/port_timeline.json`: where each moment was placed. |
 | `vpad.py` | The virtual controller for PCSX2 (PINE has no button presses): a gamepad made with the kernel's uinput (`/dev/uinput`, X11 and Wayland alike), its own USB ids (1209:5343) so PCSX2 is told to see it alone (`SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT`: the player's controllers do not interfere), Linux gamepad codes that SDL maps by itself. `python3 vpad.py check` says whether the user may make it and what to set up once if not (a udev rule); `python3 vpad.py test` presses each button for 20 s. |
 | `route.py` | Routes: where to go in a game, written once for both runs and anchored on the game's screens (`screen 0x6`, `wait 30`, `press START`, `press START until change` — pressed again every 30 frames until the screen changes, for screens that take presses only once loaded, later in PCSX2 than in the port —, `shot title`, `shot title still` — once the picture has come to rest: screenshots one after the other until two in a row are nearly the same, so both runs show the same moment whatever their loads (PCSX2: a screenshot after another; the port: one every 20 frames over 600, the first at rest kept, the series in `shots/still/`) —; see the file's top). PCSX2 follows a route live (`probe.py --route`). The port, which cannot be read live yet, finds each press's frame from its own log: `port.py --route` runs it again after each new press (deterministic, so the frames before a press do not change), then a last run takes the screenshots; the port's pad script for the route is kept (`results/<game>/port_route_pad_script.txt`), and the presses found are kept in `results/<game>/route_cache/<route>.json` with a fingerprint of what they depend on (the route, the card, the port's program, `built_from.ini` and settings): while it matches, the next `port.py --route` is a single run that checks them. Routes live beside the game's settings: `games/<game>/*.route` (run by `bench.py`); one-off investigation routes go in `games/<game>/diag/` (run by hand). |
-| `build.py` | The port built in the VM through SSH (the game's `[build]`: the same command as by hand, in MSYS2's bash), then installed into the Lutris game's folder: the build's files listed in the VM, the ones that differ copied back with scp (times kept, nothing deleted, the disc and ELF skipped). `--check` only checks the VM and MSYS2; `--no-install`, `--install`. The log: `runs/<game>/<date>-build/build.log`. |
+| `build.py` | The port built in the bench's Docker image on the host (`cross_build.sh`), then installed into the game's folder of the bench's prefix: the files that differ copied (times kept, nothing deleted), the disc linked to `[pcsx2] iso`, the ELF taken from it. `--no-install`, `--install`, `--branch B [--engine-branch E] [--fresh]` (a pull request's branch built alone, the ordinary game), `--host-check`, `--runtime-check`. The log: `runs/<game>/<date>-build/build.log`. |
 | `shots.py`, `png.py` | The screenshots of the same name compared (`compare.py --shots`): the black bars cut off (the port letterboxes a 16:9 picture, PCSX2 shows 4:3), both scaled to the game's 640x448, then each one's mean brightness, the mean difference (0-255) and the share of the picture that differs clearly, with a picture of the three side by side (PCSX2, port, difference). Pillow when installed, else the standard library (`png.py`: PNG read and written with zlib). |
 | `shots.py` alignment | PCSX2 takes a screenshot a few frames after its button goes down (its input, then the next picture), so the port captures every frame from 90 before to 30 after each moment (a window whose closest picture is at its edge is made three times wider on that side and the port run again, up to 900 before and 300 after; of pictures as close as the closest, the one nearest the moment) (`name__at<frame>.png`, in lockstep: `[port] lockstep`, each capture named by its picture's own frame) and the bench keeps the one closest to PCSX2's picture (`shots.align`): the same picture compared, the lag shown in the report and kept in the port run's `shots/aligned.json`. Without it, moving things (the title's floating rocks, the menu's water) sat apart and the differences were inflated. |
 | `shots.py` placement | Before comparing, the port's picture is searched for PCSX2's up to 8 pixels each way and brought onto it (`find_offset`, `moved`): the report says how far it sat ("moved +0,-3": 3 pixels higher), and the first difference says so when every screenshot has it. 2026-12-12: the title 3 pixels higher in the port; with a tolerance of one pixel, 14 % of it differed, 1.7 % once placed. |

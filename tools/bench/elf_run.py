@@ -59,7 +59,7 @@ def main(argv):
         compositor = headless.Compositor()
         environment = compositor.environment(environment)
     pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '-elf', elf], stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, env=environment)
+                             stderr=subprocess.DEVNULL, env=probe.pcsx2_env(environment))
     found = None
     try:
         link = pine.Pine(timeout=args.seconds)

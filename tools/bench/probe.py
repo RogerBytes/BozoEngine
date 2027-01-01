@@ -12,7 +12,7 @@ with the game's own frame counter when it comes, to compare with the port's run 
   python3 probe.py --route games/sc3_pal/main_menu.route
                                    a route followed live (route.py): its presses and named screenshots
 
-PCSX2 is the AppImage (~/AppImages/pcsx2.appimage), with its own settings (~/.config/PCSX2, apart from a Flatpak's):
+PCSX2 is the bench's own AppImage (pcsx2/pcsx2-bench.AppImage), with its own settings (pcsx2/config/PCSX2):
 the bench's PCSX2. The probe turns on what it needs there (PINE, fast boot) after a backup (PCSX2.ini.bench-backup,
 once), and turns off the widescreen patches and cheats: the game as it is. Its memory card is a new one in the run's
 folder (runs/<game>/<date>-pcsx2/memcards/Mcd001.ps2: empty, or the given card's saves), the same as port.py gives
@@ -53,12 +53,40 @@ import vpad  # noqa: E402
 from pine import Pine, DEFAULT_SLOT, STATUS_NAMES  # noqa: E402
 
 HOME = os.path.expanduser('~')
-APPIMAGE = os.path.join(HOME, 'AppImages', 'pcsx2.appimage')
-# (20/12) the bench's own PCSX2 (fetch_pcsx2.py), used when SC3_BENCH_PCSX2=1 (replay.py --bench-pcsx2) once checked
+# (20/12) the bench's own PCSX2 (fetch_pcsx2.py). (01/01/2027, Harry: nothing of the PC's own) the only PCSX2 the bench
+# runs: no other AppImage in its stead; fetched when it is not there
 BENCH_APPIMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pcsx2', 'pcsx2-bench.AppImage')
-if os.environ.get('SC3_BENCH_PCSX2') == '1' and os.path.isfile(BENCH_APPIMAGE):
-    APPIMAGE = BENCH_APPIMAGE
-INI = os.path.join(HOME, '.config', 'PCSX2', 'inis', 'PCSX2.ini')
+APPIMAGE = BENCH_APPIMAGE
+# (01/01/2027, Harry) its settings in the bench's folder (pcsx2/config/PCSX2, PCSX2 run with XDG_CONFIG_HOME there), not
+# the PC's ~/.config/PCSX2: made once from the PC's when there is one (the settings every run so far used), its caches
+# left out; the bench writes its own settings in it before each run (set_ini), never the user's
+CONFIG_HOME = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pcsx2', 'config')
+INI = os.path.join(CONFIG_HOME, 'PCSX2', 'inis', 'PCSX2.ini')
+
+
+def _bench_config():
+    import shutil
+    user = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.join(HOME, '.config'), 'PCSX2')
+    if not os.path.isfile(INI) and os.path.isfile(os.path.join(user, 'inis', 'PCSX2.ini')):
+        shutil.copytree(user, os.path.join(CONFIG_HOME, 'PCSX2'), dirs_exist_ok=True, symlinks=True,
+                        ignore=shutil.ignore_patterns('cache', 'shaders', 'covers', 'logs', 'sstates', 'snaps',
+                                                      'videos', '*.bench-backup', '*.bench-2*'))
+    if not os.path.isfile(APPIMAGE):
+        try:
+            import fetch_pcsx2
+            print(fetch_pcsx2.update(), flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"the bench's PCSX2 not fetched ({e})", flush=True)
+
+
+_bench_config()
+
+
+def pcsx2_env(base=None):
+    """The environment PCSX2 runs with: its settings the bench's (XDG_CONFIG_HOME)."""
+    env = dict(os.environ if base is None else base)
+    env['XDG_CONFIG_HOME'] = CONFIG_HOME
+    return env
 
 SETTINGS = {
     'UI': {'StartPaused': 'false', 'PauseOnFocusLoss': 'false', 'ConfirmShutdown': 'false'},
@@ -319,7 +347,7 @@ def main():
         compositor = headless.Compositor()
         environment = compositor.environment(environment)
     pcsx2 = subprocess.Popen([APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, env=environment)
+                             stderr=subprocess.DEVNULL, env=pcsx2_env(environment))
     releases = []   # (frame, button): presses to let go of
     known = set()
 

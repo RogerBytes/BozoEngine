@@ -3,7 +3,7 @@
 Every FPU and VU0 operation of a PCSX2 instruction trace (replay.py --pcsx2-trace: each line the registers before the
 instruction) whose result the trace shows (the next instruction's registers, or a later one's that reads it, no jump
 between) is run again by the engine's own runtime functions (the ones the recompiled code calls: arith_check.cpp,
-built in the VM against the engine the port is built from). A difference there is the port's arithmetic; none means
+built in the bench's build image against the engine the port is built from). A difference there is the port's arithmetic; none means
 the port computes these operations as PCSX2 does: a value apart then comes from its inputs (memory, or registers).
 
 Run alone: arith_check.py TRACE [--game NAME] [--local INCLUDE_DIR] (--local: built here with g++, for a test)."""
@@ -174,29 +174,17 @@ def run(text, game=None, local=None):
             return done.returncode, done.stderr
         done = subprocess.run([exe], input=text, capture_output=True, text=True)
         return done.returncode, done.stdout + done.stderr
+    # (01/01/2027, no VM) built and run in the bench's build image (its g++), against the engine tree the port is built
+    # from (<bench>/cross/src/engine)
     sys.path.insert(0, HERE)
-    import bench_game
     import build
-    g = bench_game.load(game)
-    b = g.get('build', {})
-    host, msys2 = b.get('ssh_host', 'winboat'), b.get('msys2', 'C:\\msys64')
-    engine = b.get('engine', 'C:/sc3/bench-engine').replace('\\', '/')
-    engine_msys = '/' + engine[0].lower() + engine[2:] if re.match(r'[A-Za-z]:/', engine) else engine
-    system = build.msys_system(host, msys2)
-    bash = f'set MSYSTEM={system}&& set CHERE_INVOKING=1&& "{msys2}\\usr\\bin\\bash.exe" -lc '
-
-    def vm(command, data):
-        done = subprocess.run(['ssh', '-o', 'BatchMode=yes', host, bash + f'"{command}"'], input=data,
-                              capture_output=True, text=True, timeout=600, errors='replace')
-        return done.returncode, done.stdout + done.stderr
-    code, out = vm('mkdir -p /c/sc3/bench-tools && cat > /c/sc3/bench-tools/arith_check.cpp', src)
-    if code:
-        return code, out
-    code, out = vm(f'cd /c/sc3/bench-tools && g++ -O2 -std=c++20 -I{engine_msys}/runtime/include arith_check.cpp '
-                   f'-o arith_check.exe', '')
-    if code:
-        return code, 'the build failed: ' + out
-    return vm('/c/sc3/bench-tools/arith_check.exe', text)
+    cross = os.path.join(HERE, 'cross')
+    image = build.build_image(cross)
+    command = ['docker', 'run', '--rm', '-i', '--user', f'{os.getuid()}:{os.getgid()}',
+               '-v', f'{HERE}:/bench:ro', '-v', f'{os.path.join(cross, "src", "engine")}:/engine:ro', image, 'bash', '-c',
+               'g++ -O2 -std=c++20 -I/engine/runtime/include /bench/arith_check.cpp -o /tmp/arith_check && /tmp/arith_check']
+    done = subprocess.run(command, input=text, capture_output=True, text=True, timeout=900, errors='replace')
+    return done.returncode, done.stdout + done.stderr
 
 
 def check(path, game=None, local=None, limit=8):

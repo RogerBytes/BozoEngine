@@ -84,7 +84,7 @@ def main():
     control = vpad.VirtualPad(product=CONTROL_PRODUCT, name=b'BozoEngine bench control')  # SDL-1, the hotkeys
     probe.set_ini(probe.INI, settings)
     pcsx2 = subprocess.Popen([probe.APPIMAGE, '-batch', '-fastboot', '--', iso], stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, env=environment)
+                             stderr=subprocess.DEVNULL, env=probe.pcsx2_env(environment))
     known = set()
 
     def say(text):

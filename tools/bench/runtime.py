@@ -79,13 +79,34 @@ def fetch(kind):
     return dest
 
 
+# (01/01/2027, Harry: no Lutris, the same for every port) The Wine prefix the bench makes and keeps for every game it
+# runs (each game in drive_c/Games/<its key>), and the settings every run gets: the ones Lutris's game had (taken once
+# from it, 01/01/2027), nothing of them in a game's own settings.
+PREFIX = os.path.join(ROOT, 'prefix')
+GLOBAL_ENV = {
+    'GAMEID': 'umu-5',            # umu's entry for the game (Lutris's game had this one): its protonfixes, none
+    'WINEDEBUG': '-all',
+    'LC_ALL': '',
+    'UMU_RUNTIME_UPDATE': '0',    # the Steam Linux Runtime fetched once, then never updated before a run
+}
+
+
+def game_dir(key):
+    """A game's folder in the bench's prefix."""
+    return os.path.join(PREFIX, 'drive_c', 'Games', key)
+
+
 def proton_and_umu():
-    """(the runner folder, umu-run, the environment umu needs to keep everything in <bench>/runtime)."""
+    """(the runner folder, umu-run, the environment of every run: umu's folders in <bench>/runtime, the prefix, the
+    global settings)."""
     proton = fetch('proton')
     umu = os.path.join(fetch('umu'), 'umu-run')
     env = {'UMU_FOLDERS_PATH': os.path.join(ROOT, 'umu-data'), 'XDG_CACHE_HOME': os.path.join(ROOT, 'cache')}
     for d in env.values():
         os.makedirs(d, exist_ok=True)
+    os.makedirs(PREFIX, exist_ok=True)
+    env.update({'WINEPREFIX': PREFIX, 'PROTONPATH': proton})
+    env.update(GLOBAL_ENV)
     return proton, umu, env
 
 
@@ -100,6 +121,36 @@ def check():
     slr = os.path.join(env['UMU_FOLDERS_PATH'], 'umu', 'steamrt4')
     runs = {'host': [os.path.join(slr, 'pressure-vessel', 'bin', 'steam-runtime-system-info'), '--verbose'],
             'container': [os.path.join(slr, 'run'), '--', 'steam-runtime-system-info', '--verbose']}
+    # (B039: system-info tests no OpenGL) the runtime's own OpenGL check (a GLX context made and used), on the host and in
+    # the container, with the vendor libglvnd picks and with NVIDIA's forced
+    gl = os.path.join(slr, 'pressure-vessel', 'libexec', 'steam-runtime-tools-0', 'x86_64-linux-gnu-check-gl')
+    gl_in = '/usr/lib/pressure-vessel/from-host/libexec/steam-runtime-tools-0/x86_64-linux-gnu-check-gl'
+    for name, cmd in (('host', [gl]), ('container', [os.path.join(slr, 'run'), '--', gl_in])):
+        for extra in ({'__GLX_VENDOR_LIBRARY_NAME': 'mesa'}, {'__GLX_VENDOR_LIBRARY_NAME': 'mesa', 'LIBGL_ALWAYS_SOFTWARE': '1'}):
+            try:
+                r = subprocess.run(cmd, env={**os.environ, **env, **extra}, capture_output=True, text=True, timeout=300)
+                print(f'OpenGL check, {name} {extra or ""}: exit {r.returncode}', flush=True)
+                print('\n'.join((r.stdout + r.stderr).splitlines()[-8:]), flush=True)
+            except Exception as e:
+                print(f'OpenGL check, {name}: {e}', flush=True)
+    # what Lutris's Flatpak has for OpenGL (its GL extensions: NVIDIA's for this driver, or Mesa's alone), and what the
+    # host's glxinfo reads
+    for cmd in (['cat', '/proc/driver/nvidia/version'], ['modinfo', '-F', 'version', 'nvidia'],
+                ['sh', '-c', 'ls /usr/lib/x86_64-linux-gnu/libGLX_nvidia.so.* /usr/lib/x86_64-linux-gnu/libnvidia-glcore.so.*'],
+                ['uptime', '-s'],
+                ['flatpak', 'list', '--runtime', '--columns=application,branch,installation'],
+                ['glxinfo', '-B'], ['env', '__GLX_VENDOR_LIBRARY_NAME=mesa', 'glxinfo', '-B'],
+                ['flatpak', 'run', '--command=sh', 'net.lutris.Lutris', '-c',
+                 'ls /usr/lib/x86_64-linux-gnu/GL 2>&1; cat /usr/lib/x86_64-linux-gnu/GL/*/ld.so.conf 2>/dev/null; '
+                 'glxinfo -B 2>&1 | head -20']):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            lines = [l for l in (r.stdout + r.stderr).splitlines()
+                     if cmd[0] != 'flatpak' or cmd[1] != 'list' or 'GL' in l or 'Platform' in l]
+            print(f'{" ".join(cmd[:4])}: exit {r.returncode}', '\n'.join(lines[-25:]), sep='\n', flush=True)
+        except Exception as e:
+            print(f'{cmd[0]}: {e}', flush=True)
+    runs = {}
     for name, cmd in runs.items():
         out = os.path.join(ROOT, f'check-{name}.json')
         try:
