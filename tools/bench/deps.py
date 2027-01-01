@@ -36,7 +36,7 @@ def missing():
     # system's libraries 620.85.02, every OpenGL context refused outside Flatpak) the driver loaded and the one installed
     try:
         import re
-        loaded = re.search(r'Kernel Module\D*?(\d+\.\d+(?:\.\d+)?)', open('/proc/driver/nvidia/version').read()).group(1)
+        loaded = re.search(r'Kernel Module.*?\s(\d+\.\d+(?:\.\d+)?)\s', open('/proc/driver/nvidia/version').read()).group(1)
         installed = subprocess.run(['modinfo', '-F', 'version', 'nvidia'], capture_output=True, text=True,
                                    timeout=30).stdout.strip()
         if loaded and installed and loaded != installed:
