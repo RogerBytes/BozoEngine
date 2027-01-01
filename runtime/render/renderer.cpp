@@ -89,6 +89,16 @@ namespace bozo::render
     Renderer::Renderer() = default;
     Renderer::~Renderer() = default;
 
+    bool Renderer::pixelated(const Material &m)
+    {
+        if (!m.textured || m.fromFrame || m.sampleTarget || m.imageProcessing || m.depthFromTexture || !(m.depthTest || m.depthWrite))
+            return false;
+        if (m.gsBlend)
+            return !(m.blendD == 1u && (m.blendA == 2u || m.blendB == 2u)); // Cs or -Cs times C, + Cd
+        return m.blend != Material::Blend::Additive && m.blend != Material::Blend::AdditiveByDestination &&
+               m.blend != Material::Blend::DestinationBySource;
+    }
+
     Renderer &Renderer::instance()
     {
         static Renderer renderer;

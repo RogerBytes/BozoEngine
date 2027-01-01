@@ -21,7 +21,7 @@ without writing them:
 - **A window** (SDL3, OpenGL 3.3): windowed, full screen or borderless, any size; widescreen where the port supports it.
 - **Picture options** (the settings window, F2, Video tab, saved in `video.ini`):
   - render scale (the 3D drawn larger and averaged down) and MSAA anti-aliasing;
-  - texture smoothing (trilinear, anisotropic);
+  - texture smoothing (trilinear, anisotropic), or pixelated textures (the 3D unfiltered);
   - [texture upscaling](docs/texture-upscale.md) (2x, 4x) and the player's own
     [texture packs](docs/texture-replace.md) (PNG or BC7 DDS files drawn instead of the game's textures, made from the
     texture dump's files: `PS2X_TEXTURE_DUMP=1`);

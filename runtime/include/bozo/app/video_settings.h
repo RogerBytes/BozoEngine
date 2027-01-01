@@ -75,6 +75,8 @@ namespace bozo::app::video
         // edges, instead of the window's pixels each taking the nearest texel (some texels a pixel wider than others at
         // a scale that is not whole). Off by default (sampled as the console does).
         bool sharpPixels = false;
+        // Pixelated textures (Renderer::setPixelTextures, live): the 3D's textures unfiltered. Off by default.
+        bool pixelTextures = false;
         // Anti-aliasing (Renderer::setAntiAliasing, live): 0 off (the default), 2, 4 or 8 samples a pixel (MSAA).
         int antiAliasing = 0;
         // Texture replacements (bozo/render/texture_replace.h): a folder of <identity>.png files; "" the user folder's
