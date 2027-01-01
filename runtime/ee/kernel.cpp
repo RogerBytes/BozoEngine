@@ -98,10 +98,11 @@ namespace bozo::ee
     int32_t Kernel::best() const
     {
         const int32_t head = firstReady();
+        // (01/01/2027, M2c, B068: the scheduler 17 % of a bench pass) one look-up of the running thread, not three
         if (running_ > 0)
-            if (const Thread *r = threads_.count(running_) ? threads_.at(running_).get() : nullptr;
-                r && r->state == ThreadState::Running)
+            if (const auto it = threads_.find(running_); it != threads_.end() && it->second->state == ThreadState::Running)
             {
+                const Thread *r = it->second.get();
                 if (!head || threads_.at(head)->priority >= r->priority)
                     return running_;
             }
