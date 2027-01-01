@@ -51,6 +51,26 @@ FLOAT_DRIFT_ABS = 1e-4  # with it: two floats both this close to zero, whatever 
                         # 34800000 / b4000000, the same near-zero speed on either side of zero)
 RESYNC_ULPS = 64    # --resync: a float this many last-bit steps from the port's is the same number computed otherwise
 
+_LINES = {}
+
+
+def cached_lines(path):
+    """(01/01/2027, M2c) a log's lines read once and kept (the pass's port.log, about 100 MB, was read again by each of
+    some twenty comparisons): read again when its size or time changed; the last three files kept"""
+    st = os.stat(path)
+    where = os.path.abspath(path)
+    key = (st.st_size, st.st_mtime_ns)
+    hit = _LINES.get(where)
+    if hit and hit[0] == key:
+        return hit[1]
+    with open(path, encoding='utf-8', errors='replace') as fh:
+        lines = fh.readlines()
+    _LINES.pop(where, None)
+    if len(_LINES) >= 3:
+        _LINES.pop(next(iter(_LINES)))
+    _LINES[where] = (key, lines)
+    return lines
+
 
 def state_file(game):
     """(31/12) the game's state.txt: games/<game>/state.txt, or the file BENCH_STATE_FILE names (--state-file: a new
@@ -3184,7 +3204,7 @@ def console_language_check(port_log):
     pcsx2 = nvm[0x2B0 + 0x11] & 0x1F if nvm and len(nvm) >= 0x2C2 else None
     port = None
     try:
-        for l in open(port_log, errors='replace'):
+        for l in cached_lines(port_log):
             m = re.search(r"the OSD settings from the console's NVM: \S+ \(language (\d+)", l)
             if m:
                 port = int(m.group(1))
@@ -3321,7 +3341,7 @@ def compare_sound(ref_out, folder, port_log, ref, port, port_vblanks, upto_v):
         m = re.match(r'frame (\d+) vsync .* snd (\d+)', l)
         if m:
             pc_snd[int(m.group(1))] = int(m.group(2))
-    for l in open(port_log, errors='replace'):
+    for l in cached_lines(port_log):
         m = re.match(r'\[bench-iop\] vblank (\d+) snd (\d+)', l)
         if m:
             port_snd[int(m.group(1))] = int(m.group(2))
@@ -3583,7 +3603,7 @@ def compare_journal(events, port_log, upto_vsync=None, from_vsync=0, from_vblank
             if got:
                 pr.setdefault(got[0], []).append((got[1], v))
     vblank = 0
-    for line in open(port_log, encoding='utf-8', errors='replace'):
+    for line in cached_lines(port_log):
         if line.startswith('[bench] vblank '):
             vblank = int(line.split()[2])
             continue
@@ -3682,7 +3702,7 @@ def compare_disc_reads(events, port_log, shown=4):
                 w = line.split()
                 pr.append((int(w[4]), int(w[8])))
     po = []
-    for line in open(port_log, encoding='utf-8', errors='replace'):
+    for line in cached_lines(port_log):
         if '[bench-iop] cdread lsn ' in line:
             w = line.split()
             po.append((int(w[3]), int(w[7])))
@@ -3723,7 +3743,7 @@ def compare_sif_packets(events, port_log, shown=4):
                 continue
             pr.append((key(int(words[6], 16), [int(x, 16) for x in words[8:13]]), int(w[1].split()[0]) / 8))
     po = []
-    for line in open(port_log, encoding='utf-8', errors='replace'):
+    for line in cached_lines(port_log):
         if '[bench-iop] sif EE->IOP cid ' in line and '(iop cycle ' in line:
             head, _, rest = line.partition(' words ')
             words = rest.split('(iop cycle ')[0].split()
@@ -3817,7 +3837,7 @@ def compare_disc_sectors(events, port_log, upto_vsync, offset, shown=6, namer=No
                     break
                 pr.append((int(p[1]), int(p[4]), int(p[6])))
     po, vb = [], 0
-    for line in open(port_log, encoding='utf-8', errors='replace'):
+    for line in cached_lines(port_log):
         if line.startswith('[bench] vsync '):
             vb = int(line.split()[2])
             if vb + offset > upto_vsync:
@@ -3932,7 +3952,7 @@ def compare_activity(events, port_log, upto_vsync, offset, window=10, start=None
                 if v >= start:
                     pc[(v - start) // window].update(_act_counts(p[1]))
     handled = 0  # (31/12) the DMAC causes the game handles at some point (the port's "enabled" mask)
-    for line in open(port_log, encoding='utf-8', errors='replace'):
+    for line in cached_lines(port_log):
         if line.startswith(('[bench] act vsync ', '[bench-iop] act vblank ')):
             p = line.split()
             v = int(p[3]) + offset
@@ -4022,7 +4042,7 @@ def compare_disc_files(events, port_log, upto_vsync, offset, namer, late=30):
                 last_a[n_] = int(p[1])
                 count_a[n_] += 1
     vb = 0
-    for line in open(port_log, encoding='utf-8', errors='replace'):
+    for line in cached_lines(port_log):
         if line.startswith('[bench] vsync '):
             vb = int(line.split()[2])
             if vb + offset > upto_vsync:
@@ -4071,7 +4091,7 @@ def compare_sound_presence(ref_out, folder, port_log, upto_v, offset, block=50, 
         m = re.match(r'frame (\d+) vsync .* snd (\d+)', l)
         if m:
             pc_snd[int(m.group(1))] = int(m.group(2))
-    for l in open(port_log, errors='replace'):
+    for l in cached_lines(port_log):
         m = re.match(r'\[bench-iop\] vblank (\d+) snd (\d+)', l)
         if m:
             port_snd[int(m.group(1))] = int(m.group(2))
@@ -4124,7 +4144,7 @@ def compare_rpc_calls(events, port_log, upto_vsync, shown=8, upto_counter=None):
                 first.setdefault(k, []).append(f)
     # (30/12, A863: the port run on to its vblank 20 796, its calls all counted against PCSX2's to 3 700) the port's
     # calls up to the game's counter PCSX2 had at that vsync
-    for line in open(port_log, encoding='utf-8', errors='replace'):
+    for line in cached_lines(port_log):
         if upto_counter is not None and line.startswith('[bench] vblank ') and ' watch ' in line:
             m_ = re.search(r'watch 0x[0-9a-f]+=0x([0-9a-f]+)', line)
             if m_ and int(m_.group(1), 16) > upto_counter:
@@ -4910,7 +4930,7 @@ def follow_moments(pcsx2_events, port_log, off, lo, hi, lines):
     that came at another frame, or whose drive started at another moment, is said."""
     p_at, last_v = [], None
     try:
-        for l in open(pcsx2_events, errors='replace'):
+        for l in cached_lines(pcsx2_events):
             m = re.match(r'frame (\d+) vsync iop (\d+)', l)
             if m:
                 last_v = int(m.group(2))
@@ -4920,7 +4940,7 @@ def follow_moments(pcsx2_events, port_log, off, lo, hi, lines):
                 p_at.append((int(m.group(2)), int(m.group(1)) - off, (int(m.group(4)) - last_v) & 0xffffffff))
         q_at = []
         frame_of = None
-        for l in open(port_log, errors='replace'):
+        for l in cached_lines(port_log):
             m = re.search(r'event cdread lsn (\d+) sectors \d+ frame (\d+)', l)
             if m:
                 frame_of = int(m.group(2))
@@ -5681,7 +5701,7 @@ def compare_seeds(game, out, port_log):
                 pc_line = l
                 break
     port_v = None
-    for l in open(port_log, errors='replace'):
+    for l in cached_lines(port_log):
         m = re.match(r'\[bench\] seed 0x([0-9a-f]+) a0 0x([0-9a-f]+)', l)
         if m and int(m.group(1), 16) == fn_:
             port_v = int(m.group(2), 16)
@@ -5719,7 +5739,7 @@ def compare_seeds(game, out, port_log):
                 break
         port_t3 = seed_cycle = None
         line_cycles = None
-        for l in open(port_log, errors='replace'):
+        for l in cached_lines(port_log):
             m = re.match(r'\[bench\] boot clock -?\d+ cycles \(a line (\d+) cycles\)', l)
             if m:
                 line_cycles = int(m.group(1))
@@ -5751,7 +5771,7 @@ def compare_seeds(game, out, port_log):
                         if len(pc_vs_) > 600:
                             break
             po_vs_ = []
-            for l in open(port_log, errors='replace'):
+            for l in cached_lines(port_log):
                 m = re.match(r'\[bench\] vsync (\d+) cycle (\d+)', l)
                 if m:
                     po_vs_.append(int(m.group(2)))
@@ -5804,7 +5824,7 @@ def compare_seeds(game, out, port_log):
                     if int(m.group(1)) > 3000:
                         break
         port_vs, port_w = [], []
-        for l in open(port_log, errors='replace'):
+        for l in cached_lines(port_log):
             m = re.match(r'\[bench\] vsync (\d+) cycle (\d+)', l)
             if m:
                 port_vs.append((int(m.group(1)), int(m.group(2))))
@@ -6112,7 +6132,7 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
     # sector, "cdreaddone" turned to EE cycles by the vsync before it) and its seek's figures ("cdseek"), both sides
     p_dur, p_seek, last_v, pend, p_vs = {}, {}, None, {}, []
     try:
-        for l in open(pcsx2_events, errors='replace'):
+        for l in cached_lines(pcsx2_events):
             m = re.match(r'frame \d+ vsync iop (\d+) ee (\d+)', l)
             if m:
                 last_v = (int(m.group(1)), int(m.group(2)))
@@ -6171,7 +6191,7 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
         p_steps.setdefault(k, (c, v))
         p_info.setdefault(k, (p_dur.get(i), p_seek.get(i)))
     q_steps, seen, dirs, q_info, q_pend, q_vs = {}, {}, set(), {}, {}, []
-    for l in open(port_log, errors='replace'):
+    for l in cached_lines(port_log):
         m = re.search(r'\[bench\] vsync (\d+) cycle (\d+)', l)
         if m:
             q_vs.append(int(m.group(2)))
