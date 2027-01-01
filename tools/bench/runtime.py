@@ -141,6 +141,25 @@ GLOBAL_ENV = {
 }
 
 
+def run_prefix():
+    """(01/01/2027, B072: a second port started in the prefix a first one was running in never ran, its log empty) the
+    prefix this test's port runs in: the bench's own for the queue's first slot (BENCH_SLOT 0, or none), a copy of it
+    for the others (<bench>/runtime/prefix-<slot>, made once, the games left out: each game runs from the bench's prefix
+    itself, drive_c/Games, the copy only Wine's own)."""
+    slot = int(os.environ.get('BENCH_SLOT') or 0)
+    if slot <= 0:
+        return PREFIX
+    import shutil
+    path = os.path.join(ROOT, f'prefix-{slot}')
+    if not os.path.isfile(os.path.join(path, '.made')) and os.path.isdir(PREFIX):
+        shutil.rmtree(path, ignore_errors=True)
+        games = os.path.join(PREFIX, 'drive_c', 'Games')
+        shutil.copytree(PREFIX, path, symlinks=True,
+                        ignore=lambda d, names: ['Games'] if os.path.samefile(d, os.path.join(PREFIX, 'drive_c')) else [])
+        open(os.path.join(path, '.made'), 'w').close()
+    return path
+
+
 def game_dir(key):
     """A game's folder in the bench's prefix."""
     return os.path.join(PREFIX, 'drive_c', 'Games', key)
@@ -156,7 +175,7 @@ def proton_and_umu():
         os.makedirs(d, exist_ok=True)
     fetch_steamrt(env['UMU_FOLDERS_PATH'])
     os.makedirs(PREFIX, exist_ok=True)
-    env.update({'WINEPREFIX': PREFIX, 'PROTONPATH': proton})
+    env.update({'WINEPREFIX': run_prefix(), 'PROTONPATH': proton})
     env.update(GLOBAL_ENV)
     return proton, umu, env
 

@@ -64,7 +64,7 @@ def bench_paths(game):
     """(01/01/2027, Harry: no Lutris) (the bench's prefix, the game's folder in it): runtime.py's, the same for every
     port (drive_c/Games/<the game's key>)."""
     import runtime
-    return runtime.PREFIX, runtime.game_dir(game['game']['key'])
+    return runtime.run_prefix(), runtime.game_dir(game['game']['key'])  # (01/01/2027) the test's slot's prefix
 
 
 def windows_path(path, prefix):

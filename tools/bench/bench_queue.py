@@ -50,7 +50,7 @@ def parse(line):
     return [sys.executable, os.path.join(HERE, tool)] + words[1:], None
 
 
-def run(name):
+def run(name, slot=0):
     base = os.path.join(QUEUE, name)
     running = base + '.running'
     try:
@@ -71,7 +71,8 @@ def run(name):
         else:
             say(f'{name}: {line}')
             # (01/01/2027, several tests at once) the test's name, its own folders by it (replay.py: follow/NAME/TEST)
-            env_ = dict(os.environ, BENCH_TEST=name)
+            # and its slot (BENCH_SLOT: 0, 1, 2), each slot its own Wine prefix (runtime.py: run_prefix)
+            env_ = dict(os.environ, BENCH_TEST=name, BENCH_SLOT=str(slot))
             process = subprocess.Popen(argv, cwd=HERE, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                        start_new_session=True, env=env_)
             try:
@@ -230,6 +231,7 @@ def main():
     # once nothing else runs. In order: a request waits for the ones before it that it cannot run beside.
     import threading
     running = {}  # name -> (thread, parallel)
+    slots = {}  # name -> its slot (BENCH_SLOT)
 
     def parallel(name):
         try:
@@ -247,6 +249,7 @@ def main():
         while True:
             for n in [n for n, (t, _) in running.items() if not t.is_alive()]:
                 del running[n]
+                slots.pop(n, None)
                 write_status(status)
             stop_ = os.path.join(QUEUE, 'stop')
             if not running and os.path.exists(stop_):
@@ -268,7 +271,10 @@ def main():
                 alone = not running
                 fits = par and len(running) < PARALLEL and all(p for _, p in running.values())
                 if alone or fits:
-                    t = threading.Thread(target=run, args=(name,), daemon=True)
+                    used = {slots.get(n) for n in running}
+                    slot = next(k for k in range(PARALLEL + 1) if k not in used)
+                    slots[name] = slot
+                    t = threading.Thread(target=run, args=(name, slot), daemon=True)
                     running[name] = (t, par)
                     t.start()
                     started = True
