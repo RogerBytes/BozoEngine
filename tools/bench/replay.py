@@ -7381,6 +7381,8 @@ def main():
         sf_ = os.environ['BENCH_STATE_FILE']
         if getattr(args, 'autostate', False) and not (os.path.isfile(sf_) and os.path.getsize(sf_) > 0):
             args.follow_run_on = True
+    import deps
+    deps.check()  # (01/01/2027, Harry) what the bench needs from the system, at each start
     global TRIAL, RECORDING
     TRIAL = bool(getattr(args, 'trial', False))
     # (31/12, B005-B010: B005, partie20 with another state.txt (newgame5), wrote its boot phase over partie20's, 1315406

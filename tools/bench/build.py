@@ -113,35 +113,12 @@ def msys_system(host, msys2):
 
 
 
-CROSS_IMAGE = 'mstorsjo/llvm-mingw:latest'  # (31/12) the cross compiler to Windows (LLVM's MinGW), with CMake and Ninja
 
 
 def host_check():
-    """(31/12, the build without the VM, decided 29/12) the host's own tools, Docker, and the cross compiler's image:
-    what each one is, nothing installed on the system (the image is Docker's)."""
-    for tool in ('gcc', 'g++', 'clang', 'cmake', 'ninja', 'python3', 'git', 'docker', 'wine', 'x86_64-w64-mingw32-g++'):
-        path = shutil.which(tool)
-        version = ''
-        if path:
-            try:
-                done = subprocess.run([path, '--version'], capture_output=True, text=True, timeout=30)
-                version = ((done.stdout or done.stderr).strip().splitlines() or [''])[0][:100]
-            except Exception as e:  # noqa: BLE001
-                version = f'({e})'
-        print(f'host {tool}: {path or "none"} {version}', flush=True)
-    st = os.statvfs(os.path.dirname(os.path.abspath(__file__)))
-    print(f'host: {os.cpu_count()} processors, {st.f_bavail * st.f_frsize / 1e9:.1f} GB free in the bench\'s folder', flush=True)
-    if not shutil.which('docker'):
-        return
-    print(f'pulling {CROSS_IMAGE} ...', flush=True)
-    done = subprocess.run(['docker', 'pull', '-q', CROSS_IMAGE], capture_output=True, text=True, timeout=1800)
-    print((done.stdout + done.stderr).strip()[-300:], flush=True)
-    probe_ = ('for t in x86_64-w64-mingw32-clang++ cmake ninja python3 gcc g++ clang git pkg-config; do '
-              'printf "image %s: " $t; ($t --version 2>/dev/null | head -1) || echo none; done')
-    done = subprocess.run(['docker', 'run', '--rm', CROSS_IMAGE, 'bash', '-c', probe_], capture_output=True, text=True,
-                          timeout=300)
-    print((done.stdout + done.stderr).strip(), flush=True)
-
+    """(01/01/2027) the system's dependencies of the bench (deps.py), then the build image's versions."""
+    import deps
+    deps.check()
 
 def bench_image_tags(cross_dir):
     """(31/12) the toolchain image's tag (the first 12 hex digits of Dockerfile.cross's SHA-256) and the build image's
@@ -455,6 +432,8 @@ def main():
     if args.host_check:
         host_check()
         return
+    import deps
+    deps.check()  # (01/01/2027) what the bench needs from the system
     global QUIET
     QUIET = args.quiet
     game = bench_game.load(args.game)
