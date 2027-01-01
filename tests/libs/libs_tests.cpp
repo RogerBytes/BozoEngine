@@ -193,7 +193,7 @@ namespace
         m.string(0x101000, "/BASCUS-97101/icon.sys");
         m.call("sceMcOpen", {0, 0, 0x101000, 0x203});
         const int32_t fd = m.result();
-        eq("Open with CREAT", fd > 0, 1);
+        eq("Open with CREAT: MCMAN's first descriptor is 0", fd, 0);
         m.string(0x103000, "PS2D-icon");
         m.call("sceMcWrite", {static_cast<uint32_t>(fd), 0x103000, 964});
         eq("Write", m.result(), 964);
@@ -212,6 +212,12 @@ namespace
         eq("Flush rejects a closed descriptor", m.result(), -4);
         m.call("sceMcOpen", {0, 0, 0x101000, 0x1});
         const int32_t rd = m.result();
+        eq("A closed descriptor is free again (the lowest)", rd, 0);
+        m.call("sceMcOpen", {0, 0, 0x101000, 0x1});
+        const int32_t second = m.result();
+        eq("A second open file takes the next free descriptor", second, 1);
+        m.call("sceMcClose", {static_cast<uint32_t>(second)});
+        eq("Close of the second", m.result(), 0);
         m.call("sceMcRead", {static_cast<uint32_t>(rd), 0x104000, 2000});
         eq("Read what was written", m.result(), 964);
         eq("Read's bytes", std::memcmp(m.rt->memory.ram() + 0x104000, "PS2D-icon", 10), 0);
@@ -395,7 +401,7 @@ void nativeCardDirectories() {
     m.string(0x110000,"one");
     m.call("sceMcOpen",{0,0,0x110000,1});
     const int32_t fd=m.result();
-    eq("open relative to current directory",fd>0,1);
+    eq("open relative to current directory",fd>=0,1);
     m.call("sceMcClose",{uint32_t(fd)});m.result();
     m.string(0x110000,"*");
     m.call("sceMcGetDir",{0,0,0x110000,0,2,0x120000});

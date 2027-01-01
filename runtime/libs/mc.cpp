@@ -322,7 +322,8 @@ namespace bozo::libs
             g.ret(0);
         }
 
-        // sceMcOpen(port, slot, name, mode): a descriptor, or -4 (no such file and no CREAT, 0x200).
+        // sceMcOpen(port, slot, name, mode): a descriptor (the lowest free, from 0), or -4 (no such file and no CREAT,
+        // 0x200).
         void open(Libraries &l, Guest &g)
         {
             const int port = static_cast<int>(g.arg(0));
@@ -344,7 +345,11 @@ namespace bozo::libs
                 {
                     if (mode & 0x400) // TRUNC
                         e->data.clear();
-                    const int32_t fd = l.mc.nextDescriptor++;
+                    // MCMAN's descriptors index its table of open files: the lowest free one, from 0. Games rely
+                    // on it (Tak's open wrapper writes 0 as the descriptor and only checks the result for an error).
+                    int32_t fd = 0;
+                    while (l.mc.files.count(fd))
+                        ++fd;
                     l.mc.files[fd] = McState::Open{port, name, 0, mode};
                     r = fd;
                 }
@@ -394,6 +399,9 @@ namespace bozo::libs
         {
             auto it = l.mc.files.find(static_cast<int32_t>(g.arg(0)));
             int32_t r = -4;
+            if (std::getenv("BOZO_TRACE_MC"))
+                std::fprintf(stderr, "[mc] write fd=%d size=%u buffer=%x open=%d ra=%x\n", static_cast<int>(g.arg(0)), g.arg(2),
+                             g.arg(1), it != l.mc.files.end() ? 1 : 0, g.context()->r[31].uw[0]);
             if (it != l.mc.files.end())
                 if (McCard::Entry *e = l.mc.card(it->second.port).find(it->second.path))
                 {
