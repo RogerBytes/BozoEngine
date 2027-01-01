@@ -35,6 +35,7 @@ from pine import Pine  # noqa: E402
 
 TRANSIENT = 8       # a screen this many frames long or less is passed through, not an anchor
 DEFAULT_OPTIONS = (('--field-per-frame',), ('--pcsx2-set', 'EmuCore/Speedhacks/EECycleRate=1'), ('--auto-resume',))
+KEEP_TEST_FOLDERS = 4  # (01/01/2027) each recording's newest test folders kept (follow/NAME/TEST)
 PRUNE_HOURS = 2
 CACHE_KEEP = 24  # (19/12) the port's passes the cache keeps: a test makes up to 6 per record
 RAM_MINUTES = 30  # (19/12) the memories of PCSX2's runs and of the traces' passes, kept that long
@@ -222,11 +223,29 @@ def prune_runs(runs):
                 gone_new.append(path)
     follow_root = os.path.join(runs, 'follow')
     if os.path.isdir(follow_root):
+        # (01/01/2027) each test's own follow folder (follow/NAME/TEST): the KEEP_TEST_FOLDERS newest of a recording
+        # kept, the older ones deleted once untouched for PRUNE_HOURS
         for name in os.listdir(follow_root):
-            trace = os.path.join(follow_root, name, 'trace')
-            if os.path.isdir(trace) and os.path.getmtime(trace) < time.time() - RAM_MINUTES * 60:
-                shutil.rmtree(trace, ignore_errors=True)
-                gone_new.append(trace)
+            base_ = os.path.join(follow_root, name)
+            if not os.path.isdir(base_):
+                continue
+            tests_ = sorted((os.path.join(base_, t) for t in os.listdir(base_)
+                             if os.path.isdir(os.path.join(base_, t)) and re.match(r'\d+-\d+-', t)),
+                            key=os.path.getmtime, reverse=True)
+            for t_ in tests_[KEEP_TEST_FOLDERS:]:
+                if os.path.getmtime(t_) < limit:
+                    shutil.rmtree(t_, ignore_errors=True)
+                    gone_new.append(t_)
+        for name in os.listdir(follow_root):
+            base_ = os.path.join(follow_root, name)
+            if not os.path.isdir(base_):
+                continue
+            # the recording's folder and (01/01/2027) each test's folder in it
+            for sub_ in [base_] + [os.path.join(base_, t) for t in os.listdir(base_) if re.match(r'\d+-\d+-', t)]:
+                trace = os.path.join(sub_, 'trace')
+                if os.path.isdir(trace) and os.path.getmtime(trace) < time.time() - RAM_MINUTES * 60:
+                    shutil.rmtree(trace, ignore_errors=True)
+                    gone_new.append(trace)
     cps = os.path.join(runs, 'checkpoints')
     if os.path.isdir(cps):
         # each record's newest checkpoint folder always kept (16/12: test 563 started from the boot, the night's
@@ -4351,6 +4370,12 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     script, unkeyed = follow_script(rec, os.path.join(out, 'frames.txt'), lines,
                                     events=os.path.join(out, 'pcsx2_events.txt'))
     folder = os.path.join(game['runs'], 'follow', args.name)
+    # (01/01/2027, several tests at once) each test of the queue its own folder (follow/NAME/TEST: its states, pictures,
+    # sound, sheets), two tests of one recording side by side; passes.json (the determinism check across tests) kept in
+    # follow/NAME
+    passes_folder = folder
+    if os.environ.get('BENCH_TEST'):
+        folder = os.path.join(folder, os.environ['BENCH_TEST'])
     os.makedirs(folder, exist_ok=True)
     script_path = os.path.join(folder, 'pad_script.txt')
     with open(script_path, 'w', encoding='utf-8') as fh:
@@ -4681,7 +4706,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
         import hashlib as _h
         key = _h.sha1(json.dumps([port_build_stamp(game), script, command[command.index('--pad-script') + 2:]],
                                  default=str).encode()).hexdigest()[:16]
-        fp_path = os.path.join(folder, 'passes.json')
+        fp_path = os.path.join(passes_folder, 'passes.json')
         passes = json.load(open(fp_path)) if os.path.isfile(fp_path) else {}
         seen = passes.get(key)
         if seen:
@@ -6674,6 +6699,17 @@ def reduce_events(ev_path, lines):
 
 
 def pcsx2_reference(args, game, lines, window=None):
+    """(01/01/2027, several tests at once) PCSX2 used by one test at a time (bench_lock): its reference made, or found
+    kept, under the lock, so a second test of the same recording waits and then finds it kept."""
+    import bench_lock
+    bench_lock.hold('pcsx2', say=lambda t: print(t, flush=True))
+    try:
+        return _pcsx2_reference(args, game, lines, window)
+    finally:
+        bench_lock.release('pcsx2')
+
+
+def _pcsx2_reference(args, game, lines, window=None):
     """(29/12, PCSX2 the reference) --pcsx2-reference NAME: the recording made in PCSX2 (records/NAME/pcsx2.p2m2)
     played by the bench's PCSX2, hidden, with the settings it was made with (pcsx2_settings.json), held at each vsync
     by its lockstep: each vsync's game frame counter and screen (the anchors' words) in frames.txt, its events
@@ -7063,6 +7099,8 @@ def pcsx2_record(args, game, settings, restore, run, iso, lines):
     for section in ('SPU2/Output', 'InputSources', 'Pad1', 'Pad2', 'Hotkeys'):
         for key in settings[section]:
             restore.setdefault(section, {}).setdefault(key, probe.get_ini(probe.INI, section, key))
+    import bench_lock
+    bench_lock.hold('pcsx2', say=lambda t: print(t, flush=True))  # (01/01/2027) PCSX2 one test at a time
     probe.set_ini(probe.INI, settings)
     with open(os.path.join(folder, 'pcsx2_settings.json'), 'w', encoding='utf-8') as fh:
         json.dump({'settings': settings, 'pcsx2': open(os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')).read().strip()

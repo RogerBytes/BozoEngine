@@ -23,7 +23,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 QUEUE = os.path.join(HERE, 'queue')
 STALL_MINUTES = 25  # (24/12) a request silent that long is stopped (the lockstep's own wait is 15 minutes)
-PARALLEL = 2  # (29/12) the port's own runs at a time (port.py); everything else alone
+PARALLEL = 3  # (29/12) the port's own runs at a time (port.py; 01/01/2027: replay.py's tests too); everything else alone
 ALLOWED = {'port.py', 'replay.py', 'build.py', 'discover.py', 'probe.py', 'capture_test.py', 'exact_test.py', 'retime.py'}
 POLL = 1.0
 
@@ -58,6 +58,7 @@ def run(name):
         write_status({'idle': None})
     except OSError:
         return
+    RUNNING_NAMES.add(name)
     line = open(running, encoding='utf-8').read().strip().splitlines()
     line = line[0] if line else ''
     argv, why = parse(line)
@@ -69,8 +70,10 @@ def run(name):
             say(f'{name}: refused ({why})')
         else:
             say(f'{name}: {line}')
+            # (01/01/2027, several tests at once) the test's name, its own folders by it (replay.py: follow/NAME/TEST)
+            env_ = dict(os.environ, BENCH_TEST=name)
             process = subprocess.Popen(argv, cwd=HERE, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                       start_new_session=True)
+                                       start_new_session=True, env=env_)
             try:
                 # a file queue/stop stops the request running (15/12: a test to stop without Ctrl+C at the terminal)
                 stop_file = os.path.join(QUEUE, 'stop')
@@ -98,8 +101,7 @@ def run(name):
                             code = f'stalled (nothing written for {STALL_MINUTES} min)'
                             say(f'{name}: {code}')
                             break
-                        if os.path.exists(stop_file):
-                            os.remove(stop_file)
+                        if os.path.exists(stop_file) and stop_is_for(stop_file, name):
                             os.killpg(process.pid, signal.SIGINT)
                             try:
                                 process.wait(20)
@@ -107,8 +109,11 @@ def run(name):
                                 os.killpg(process.pid, signal.SIGKILL)
                                 process.wait()
                             # (25/12, A358: sc3.exe under Proton is outside the request's process group and kept
-                            # running, the next run waited on the prefix) the port is stopped with it
-                            subprocess.run(['pkill', '-f', r'sc3\.exe'], check=False)
+                            # running, the next run waited on the prefix) the port is stopped with it: every sc3.exe,
+                            # so (01/01/2027) only once no other request runs (queue/stop empty: all of them stop)
+                            STOPPED.add(name)
+                            if len(RUNNING_NAMES - STOPPED) == 0:
+                                subprocess.run(['pkill', '-f', r'sc3\.exe'], check=False)
                             code = 'stopped (queue/stop)'
                             say(f'{name}: stopped by queue/stop')
                             break
@@ -122,6 +127,8 @@ def run(name):
                     done.write(f'exit interrupted after {time.monotonic() - started:.0f} s\n')
                 os.remove(running)
                 raise
+    RUNNING_NAMES.discard(name)
+    STOPPED.discard(name)
     seconds = time.monotonic() - started
     with open(base + '.done', 'w', encoding='utf-8') as done:
         done.write(f'exit {code} after {seconds:.0f} s\n')
@@ -140,6 +147,28 @@ def run(name):
             with open(again, 'w', encoding='utf-8') as fh:
                 fh.write(line + '\n')
             say(f'{name}: PCSX2 or the port gone, made again once ({os.path.basename(again)})')
+
+
+STOPPED = set()  # (01/01/2027) the requests stopped by queue/stop
+RUNNING_NAMES = set()  # the requests running now
+
+
+def stop_is_for(path, name):
+    """(01/01/2027, several tests at once) queue/stop holding a request's name stops that one (the file then removed);
+    empty, it stops every request running (the file removed by the queue once none is left)."""
+    try:
+        target = open(path, encoding='utf-8').read().strip()
+    except OSError:
+        return False
+    if not target:
+        return True
+    if target == name:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return True
+    return False
 
 
 def write_status(state):
@@ -194,6 +223,7 @@ def main():
                 done.write('exit interrupted (the queue stopped)\n')
             os.remove(os.path.join(QUEUE, f))
     say(f'waiting for requests in {QUEUE} (Ctrl+C to stop)')
+    own_mtime = os.path.getmtime(os.path.abspath(__file__))
     status = {'idle': None, 'written': 0}
     # (29/12, the tests in parallel) the port's own runs (port.py: no PCSX2, no build of their own beyond the build
     # check, each in its own run folder) PARALLEL at a time; every other request (PCSX2's, a build, a comparison) alone,
@@ -207,15 +237,30 @@ def main():
         except OSError:
             return False
         argv, _ = parse(line[0] if line else '')
-        return bool(argv) and os.path.basename(argv[1]) == 'port.py' and '--record' not in argv
+        # (01/01/2027, several tests at once) replay.py's tests too: each its own folders (BENCH_TEST), PCSX2 and the
+        # game's install taken one at a time by their locks (bench_lock); a recording made (--record, --pcsx2-record)
+        # alone
+        tool = os.path.basename(argv[1]) if argv else ''
+        return tool in ('port.py', 'replay.py') and '--record' not in argv and '--pcsx2-record' not in argv
 
     try:
         while True:
             for n in [n for n, (t, _) in running.items() if not t.is_alive()]:
                 del running[n]
                 write_status(status)
+            stop_ = os.path.join(QUEUE, 'stop')
+            if not running and os.path.exists(stop_):
+                os.remove(stop_)  # an empty queue/stop: every request it stopped is gone
             names = sorted(f[:-len('.cmd')] for f in os.listdir(QUEUE) if f.endswith('.cmd'))
             started = False
+            # (01/01/2027) the queue's own file changed (a new bench deployed): started again by itself once nothing
+            # runs, nobody to restart it by hand
+            if not running and os.path.getmtime(os.path.abspath(__file__)) != own_mtime:
+                say('the queue updated: started again')
+                lock.close()
+                os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)])
+            if os.path.exists(os.path.join(QUEUE, 'stop')) and running:
+                names = []  # (01/01/2027) nothing new started while queue/stop stops the requests running
             if names:
                 status['idle'] = None
                 name = names[0]

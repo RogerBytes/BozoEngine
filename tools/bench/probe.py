@@ -334,6 +334,8 @@ def main():
         environment.update(PAD_ENVIRONMENT)
         if exact:
             environment['SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT'] += f',0x{vpad.KIND_VENDOR:04x}/0x{CONTROL_PRODUCT:04x}'
+    import bench_lock
+    bench_lock.hold('pcsx2', say=lambda t: print(t, flush=True))  # (01/01/2027) PCSX2 one test at a time
     set_ini(INI, settings)
 
     out_path = os.path.join(game['results'], 'pcsx2_probe.txt')

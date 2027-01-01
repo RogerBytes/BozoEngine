@@ -147,6 +147,9 @@ def install_output(game, build, output):
     port = game['port']
     target = port_run.bench_paths(game)[1]
     os.makedirs(target, exist_ok=True)
+    # (01/01/2027, several tests at once) not while another test's port runs the installed game (bench_lock)
+    import bench_lock
+    bench_lock.hold('game', say=lambda t: print(t, flush=True))
     changed = 0
     for base, _, files in os.walk(output):
         for name in files:

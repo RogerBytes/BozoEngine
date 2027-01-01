@@ -636,6 +636,10 @@ def main():
     if args.check_build:
         print('build check: the installed game is current', flush=True)
         return
+    # (01/01/2027, several tests at once) the installed game held while this port runs: another test's build installs
+    # only once no port runs it (build.py: bench_lock.hold('game'))
+    import bench_lock
+    bench_lock.hold_shared('game')
     # (01/01/2027, Harry: no Lutris) the bench's own Proton and umu (runtime.py: the pinned releases in <bench>/runtime,
     # run on the host), its own prefix and the global settings of every run
     runner, umu, base_env = bench_runtime.proton_and_umu()
