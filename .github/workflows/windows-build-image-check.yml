@@ -1,0 +1,124 @@
+# The Windows build image checked before it is merged (the publishing workflow, windows-build-image.yml, runs only on
+# master): pins.py finds every version and every pinned source (sources.sha256), the GCC and binutils hashes are MSYS2's
+# for those versions, and both Dockerfiles build. Nothing is published.
+#
+# Two jobs, so that the write token reaches one step only:
+# - pins (a push to a branch of this repository, never master, never a pull request): the sources.sha256 lines a new
+#   GCC, binutils or mingw-w64 needs are found (pins.py --sources --write) and committed; the token is given to the
+#   final `git push` alone, through the environment. pins.py itself runs from the branch, in the same workspace, before
+#   that step: it is the branch's own code, changed only by someone who can already write to the branch, so nothing is
+#   gained by it, but it is not isolated from the branch either. A contributor's fork does the same on its own branches.
+# - check (read only, no credentials kept): runs on the commit pins made, or on the pull request. A line pins.py could
+#   not check fails it.
+# A commit pushed with GITHUB_TOKEN starts no workflow: after pins adds lines (only when the engine moves GCC, binutils
+# or mingw-w64), this run checks that commit, but CI (app, linux, windows, sanitizers) does not run on it until a
+# maintainer re-runs it or the next push; the contributor pulls that commit before pushing again.
+name: windows-build-image-check
+
+on:
+  push:
+    branches-ignore: [master]
+    paths:
+      - tools/docker-windows-build/**
+      - tools/release/toolchain.sha256
+      - runtime/CMakeLists.txt
+      - cmake/build_python.cmake
+      - .github/workflows/windows-build-image.yml
+      - .github/workflows/windows-build-image-check.yml
+  pull_request:
+    paths:
+      - tools/docker-windows-build/**
+      - tools/release/toolchain.sha256
+      - runtime/CMakeLists.txt
+      - cmake/build_python.cmake
+      - .github/workflows/windows-build-image.yml
+      - .github/workflows/windows-build-image-check.yml
+
+permissions:
+  contents: read
+
+# one run per branch or pull request at a time: a newer push cancels the run of the one before
+concurrency:
+  group: windows-build-image-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pins:
+    # a push to one of this repository's own branches (push events come only from it), never master
+    if: github.event_name == 'push' && github.ref != 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # the final git push below, nothing else
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The missing sources.sha256 lines (pins.py --sources --write, no credentials)
+        run: python3 tools/docker-windows-build/pins.py . --sources --write
+      - name: Committed and pushed (the token for this step only)
+        id: commit
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          if ! git diff --quiet -- tools/docker-windows-build/sources.sha256; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -q -m "docker-windows-build: sources.sha256 for the engine's new toolchain (pins.py --sources)" -- tools/docker-windows-build/sources.sha256
+            # the token as an HTTP header given through git's environment (GIT_CONFIG_*), not on the command line
+            auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+            echo "::add-mask::${auth}"
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" git push -q origin "HEAD:refs/heads/${BRANCH}"
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: pins
+    # after pins (or without it, on a pull request); a pull request from a branch of this repository is already checked
+    # by its push: not twice
+    if: >-
+      always() && (needs.pins.result == 'success' || needs.pins.result == 'skipped') &&
+      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.pins.outputs.sha }}
+          persist-credentials: false
+      - name: sources.sha256 against MSYS2 and mingw-w64 (pins.py --sources)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # read only here: the API's rate limit
+        run: |
+          python3 tools/docker-windows-build/pins.py . --sources | tee fresh.txt
+          # a line pins.py could not check (a comment) is a failure, not a pass
+          if grep -E '^#' fresh.txt; then echo "sources.sha256: a version above could not be checked"; exit 1; fi
+          for name in $(grep -E '^(gcc|binutils|mingw-w64)-' fresh.txt | cut -d' ' -f1); do
+            want=$(grep "^${name} " fresh.txt | cut -d' ' -f2)
+            have=$(grep "^${name} " tools/docker-windows-build/sources.sha256 | cut -d' ' -f2)
+            if [ "$want" != "$have" ]; then echo "sources.sha256: ${name} is ${have:-missing}, MSYS2/mingw-w64 say ${want}"; exit 1; fi
+          done
+          for kind in gcc binutils mingw-w64; do
+            grep -qE "^${kind}-" fresh.txt || { echo "sources.sha256: nothing checked for ${kind}"; exit 1; }
+          done
+      - name: Versions and pinned sources (pins.py)
+        id: tag
+        run: python3 tools/docker-windows-build/pins.py . --registry local --github-output
+      - name: Build both images (not published)
+        env:
+          TOOL_ARGS: ${{ steps.tag.outputs.tool_args }}
+          DEPS_ARGS: ${{ steps.tag.outputs.deps_args }}
+        run: |
+          mkdir ctx ctx2
+          cp tools/docker-windows-build/Dockerfile.toolchain ctx/Dockerfile
+          cp tools/docker-windows-build/Dockerfile.deps ctx2/Dockerfile
+          # the arguments are "--build-arg KEY=VALUE" pairs from pins.py (values checked there: versions, hashes, commits)
+          read -r -a tool_args <<< "$TOOL_ARGS"
+          read -r -a deps_args <<< "$DEPS_ARGS"
+          docker build "${tool_args[@]}" -t local/toolchain ctx
+          docker build --build-arg TOOLCHAIN=local/toolchain "${deps_args[@]}" -t local/image ctx2

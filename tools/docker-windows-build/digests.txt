@@ -1,0 +1,3 @@
+# The published images' digests, by tag: docker_windows_build.py pulls an image by its digest when its tag has a line
+# here. Lines: TAG DIGEST (the publishing workflow, windows-build-image.yml, writes each one in its run's summary; a
+# maintainer adds it here after checking the run).

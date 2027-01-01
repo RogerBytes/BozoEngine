@@ -1,0 +1,102 @@
+# BozoEngine's Windows build image (tools/docker-windows-build), built and published here so nobody builds GCC, at the
+# versions the engine pins: pins.py reads them where the engine already pins them (tools/release/toolchain.sha256,
+# runtime/CMakeLists.txt, cmake/build_python.cmake) and makes the tags from them, so a change of any of those files
+# publishes the matching image by itself, with nothing to edit by hand:
+# ghcr.io/<owner>/bozo-windows-build:toolchain-<12 hex> (the cross compiler, rebuilt only when its versions or its
+# Dockerfile change) and :<12 hex> (FFmpeg, SDL3, Dear ImGui, wyrmyon, PyPy and their sources on top), which
+# docker_windows_build.py pulls.
+name: windows-build-image
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - tools/docker-windows-build/Dockerfile.toolchain
+      - tools/docker-windows-build/Dockerfile.deps
+      - tools/docker-windows-build/pins.py
+      - tools/docker-windows-build/sources.sha256
+      - tools/release/toolchain.sha256
+      - runtime/CMakeLists.txt
+      - cmake/build_python.cmake
+      - .github/workflows/windows-build-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    # (review of #479) a manual run too only on master: packages: write is never given to another branch
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Tags and versions (pins.py, from the engine's own pins)
+        id: tag
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          owner=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
+          python3 tools/docker-windows-build/pins.py . --registry "ghcr.io/$owner" --github-output
+      # logged in first: a private package (a new one is) answers "not there" to an anonymous look, and every run would
+      # build and push again, the digest drifting (GCC's builds are not byte for byte the same)
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Already published?
+        id: have
+        env:
+          IMAGE: ${{ steps.tag.outputs.image }}
+          TOOL: ${{ steps.tag.outputs.tool }}
+        run: |
+          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then echo "yes=1" >> "$GITHUB_OUTPUT"; fi
+          if docker manifest inspect "$TOOL" > /dev/null 2>&1; then echo "tool=1" >> "$GITHUB_OUTPUT"; fi
+      - name: Toolchain
+        if: steps.have.outputs.yes != '1' && steps.have.outputs.tool != '1'
+        env:
+          TOOL: ${{ steps.tag.outputs.tool }}
+          TOOL_ARGS: ${{ steps.tag.outputs.tool_args }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          mkdir ctx && cp tools/docker-windows-build/Dockerfile.toolchain ctx/Dockerfile
+          read -r -a tool_args <<< "$TOOL_ARGS"
+          docker build "${tool_args[@]}" --build-arg IMAGE_SOURCE="$SOURCE" -t "$TOOL" ctx
+          docker push "$TOOL"
+      - name: Build and publish
+        if: steps.have.outputs.yes != '1'
+        env:
+          TOOL: ${{ steps.tag.outputs.tool }}
+          IMAGE: ${{ steps.tag.outputs.image }}
+          DEPS_ARGS: ${{ steps.tag.outputs.deps_args }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          mkdir -p ctx2 && cp tools/docker-windows-build/Dockerfile.deps ctx2/Dockerfile
+          read -r -a deps_args <<< "$DEPS_ARGS"
+          docker build --build-arg TOOLCHAIN="$TOOL" "${deps_args[@]}" --build-arg IMAGE_SOURCE="$SOURCE" -t "$IMAGE" ctx2
+          docker push "$IMAGE"
+      - name: The images' digests, for digests.txt
+        env:
+          TOOL: ${{ steps.tag.outputs.tool }}
+          IMAGE: ${{ steps.tag.outputs.image }}
+        run: |
+          {
+            echo "### ${IMAGE}"
+            echo
+            echo "Their lines for tools/docker-windows-build/digests.txt (docker_windows_build.py then pulls them by digest):"
+            echo
+            echo '```'
+            for ref in "$TOOL" "$IMAGE"; do
+              digest=$(docker buildx imagetools inspect "$ref" | awk '/^Digest:/ {print $2; exit}')
+              echo "${ref##*:} ${digest}"
+            done
+            echo '```'
+            echo
+            echo "A new package on ghcr.io is private: make it public once (the package's settings, Change visibility),"
+            echo "or every user's pull fails and the tool builds the image itself."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,101 @@
+# BozoEngine's Windows build image, first part: the cross compiler to Windows, GCC, binutils and mingw-w64 at the
+# versions the engine's toolchain pins (tools/release/toolchain.sha256, read by pins.py: MSYS2's UCRT64 packages), built from their
+# sources and configured as MSYS2 configures its GCC (POSIX threads, SEH, nocona/generic). With Dockerfile.deps on top,
+# it builds a port's Windows game on Linux (docker_windows_build.py). Published ready-made by
+# .github/workflows/windows-build-image.yml (its tag made by pins.py from this file and the versions): built
+# locally only when that is not there.
+# Debian by its image's digest, its packages from snapshot.debian.org at a fixed date (both from sources.sha256, through
+# pins.py): the same base and the same packages at each build
+ARG DEBIAN_IMAGE
+FROM ${DEBIAN_IMAGE} AS toolchain
+ARG DEBIAN_SNAPSHOT
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN test -n "$DEBIAN_SNAPSHOT" \
+ && rm -f /etc/apt/sources.list.d/debian.sources \
+ && printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/%s trixie main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/%s trixie-security main\n' \
+      "$DEBIAN_SNAPSHOT" "$DEBIAN_SNAPSHOT" > /etc/apt/sources.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential g++ make bison flex texinfo file git curl ca-certificates xz-utils bzip2 \
+      libgmp-dev libmpfr-dev libmpc-dev libisl-dev libzstd-dev zlib1g-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+# the versions: given by pins.py, read from tools/release/toolchain.sha256 (none written here)
+ARG GCC_VERSION
+ARG GCC_SHA256
+ARG BINUTILS_VERSION
+ARG BINUTILS_SHA256
+ARG MINGW_COMMIT
+ARG TARGET=x86_64-w64-mingw32
+ARG PREFIX=/opt/mingw
+
+WORKDIR /build
+# each archive checked by its pinned SHA-256 (sources.sha256: MSYS2's, whose build checks GNU's signature), mingw-w64
+# taken at its full commit
+RUN test -n "$GCC_SHA256" -a -n "$BINUTILS_SHA256" -a ${#MINGW_COMMIT} -eq 40 \
+ && curl -fsSL -o binutils.tar.bz2 https://ftp.gnu.org/gnu/binutils/binutils-${BINUTILS_VERSION}.tar.bz2 \
+ && curl -fsSL -o gcc.tar.xz https://ftp.gnu.org/gnu/gcc/gcc-${GCC_VERSION}/gcc-${GCC_VERSION}.tar.xz \
+ && echo "${BINUTILS_SHA256}  binutils.tar.bz2" | sha256sum -c - \
+ && echo "${GCC_SHA256}  gcc.tar.xz" | sha256sum -c - \
+ && tar -xf binutils.tar.bz2 && tar -xf gcc.tar.xz && rm binutils.tar.bz2 gcc.tar.xz \
+ && git clone --filter=blob:none https://github.com/mingw-w64/mingw-w64.git mingw-w64 \
+ && git -C mingw-w64 checkout --detach ${MINGW_COMMIT} \
+ && test "$(git -C mingw-w64 rev-parse HEAD)" = "${MINGW_COMMIT}"
+
+# 1. binutils for the target
+RUN mkdir b-binutils && cd b-binutils \
+ && ../binutils-${BINUTILS_VERSION}/configure --target=${TARGET} --prefix=${PREFIX} --with-sysroot=${PREFIX} \
+      --disable-multilib --disable-nls --disable-werror --enable-lto --enable-plugins \
+ && make -j"$(nproc)" && make install
+ENV PATH=${PREFIX}/bin:$PATH
+
+# 2. mingw-w64's headers, the UCRT by default (the sysroot's mingw/ the same folder, as GCC looks there)
+RUN mkdir b-headers && cd b-headers \
+ && ../mingw-w64/mingw-w64-headers/configure --host=${TARGET} --prefix=${PREFIX}/${TARGET} --with-default-msvcrt=ucrt \
+ && make install \
+ && ln -s ${PREFIX}/${TARGET} ${PREFIX}/mingw
+
+# 3. GCC's compilers alone (C, C++), configured as MSYS2's UCRT64 GCC
+ENV GCC_FLAGS="--target=x86_64-w64-mingw32 --prefix=/opt/mingw --with-sysroot=/opt/mingw --disable-multilib \
+      --enable-languages=c,c++,lto --enable-threads=posix --disable-sjlj-exceptions --with-dwarf2 \
+      --with-arch=nocona --with-tune=generic --enable-checking=release --enable-libstdcxx-time=yes \
+      --enable-fully-dynamic-string --enable-lto --enable-graphite --enable-libatomic --disable-nls --disable-werror \
+      --disable-win32-registry --with-boot-ldflags=-static-libstdc++ --with-gnu-as --with-gnu-ld"
+RUN mkdir b-gcc && cd b-gcc \
+ && ../gcc-${GCC_VERSION}/configure ${GCC_FLAGS} \
+ && make -j"$(nproc)" all-gcc && make install-gcc
+
+# 4. mingw-w64's CRT for the UCRT, then winpthreads (GCC's POSIX threads)
+RUN mkdir b-crt && cd b-crt \
+ && ../mingw-w64/mingw-w64-crt/configure --host=${TARGET} --prefix=${PREFIX}/${TARGET} --with-default-msvcrt=ucrt \
+      --disable-lib32 --enable-lib64 \
+ && make -j"$(nproc)" && make install
+RUN mkdir b-pthreads && cd b-pthreads \
+ && ../mingw-w64/mingw-w64-libraries/winpthreads/configure --host=${TARGET} --prefix=${PREFIX}/${TARGET} \
+      --enable-static --enable-shared \
+ && make -j"$(nproc)" && make install
+
+# 5. the rest of GCC (libgcc, libstdc++...)
+RUN cd b-gcc && make -j"$(nproc)" && make install \
+ && ${PREFIX}/bin/${TARGET}-g++ --version
+
+FROM ${DEBIAN_IMAGE}
+ARG DEBIAN_SNAPSHOT
+ENV DEBIAN_FRONTEND=noninteractive
+RUN rm -f /etc/apt/sources.list.d/debian.sources \
+ && printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/%s trixie main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/%s trixie-security main\n' \
+      "$DEBIAN_SNAPSHOT" "$DEBIAN_SNAPSHOT" > /etc/apt/sources.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      g++ gcc cmake ninja-build make pkg-config python3 git curl ca-certificates xz-utils bzip2 nasm \
+      libgmp10 libmpfr6 libmpc3 libisl23 libzstd1 zlib1g \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=toolchain /opt/mingw /opt/mingw
+ENV MINGW_ROOT=/opt/mingw
+RUN /opt/mingw/bin/x86_64-w64-mingw32-g++ --version
+
+# the repository the published package belongs to (ghcr.io links the package to it by this label; the publishing
+# workflow gives its own repository)
+ARG IMAGE_SOURCE=https://github.com/TheBozos/BozoEngine
+LABEL org.opencontainers.image.source="${IMAGE_SOURCE}"
