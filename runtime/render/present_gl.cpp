@@ -869,6 +869,38 @@ void main()
         int maxSamples = 1; // the GPU's (init)
         int msRefused = 0;  // samples the GPU refused at this size: not tried again until either changes
         gl::GLuint drawFbo() const { return msSamples ? msFbo : fbo; }
+        // Anti-aliasing turned off: the frame's depth has only taken blits from the multisampled one until now, and would be
+        // drawn into from the next frame on. A driver keeps a coarse depth beside it to refuse whole tiles early; on one
+        // player's GPU that stayed wrong after the switch, and walls let what is behind them through in 8-pixel tiles
+        // (Shinobido's issue #80), although the depth is cleared every frame. So a depth of its own, never blitted into,
+        // made before the old one is freed: neither its name nor its memory comes back.
+        void renewDepth()
+        {
+            if (fbo == 0 || depth == 0)
+                return;
+            const gl::Api &g = gl::api();
+            gl::GLuint fresh = 0;
+            g.GenRenderbuffers(1, &fresh);
+            g.BindRenderbuffer(gl::kRenderbuffer, fresh);
+            g.RenderbufferStorage(gl::kRenderbuffer, gl::kDepth24Stencil8, targetWidth, targetHeight);
+            g.BindFramebuffer(gl::kFramebuffer, fbo);
+            g.FramebufferRenderbuffer(gl::kFramebuffer, gl::kDepthStencilAttachment, gl::kRenderbuffer, fresh);
+            const bool complete = g.CheckFramebufferStatus(gl::kFramebuffer) == gl::kFramebufferComplete;
+            if (!complete)
+                g.FramebufferRenderbuffer(gl::kFramebuffer, gl::kDepthStencilAttachment, gl::kRenderbuffer, depth);
+            g.BindFramebuffer(gl::kFramebuffer, presentTo);
+            if (!complete)
+            {
+                g.DeleteRenderbuffers(1, &fresh); // no memory for it: the old one, as it is
+                return;
+            }
+            // The auxiliary targets that share the frame's depth take the new one at their next use.
+            for (auto &t : auxiliary)
+                if (t.attachedDepth == depth)
+                    t.attachedDepth = 0;
+            g.DeleteRenderbuffers(1, &depth);
+            depth = fresh;
+        }
         // The multisampled target for `samples` (clamped to the GPU's; under 2: none) at the target's size; false when the
         // GPU refuses it (then none).
         bool multisample(int samples)
@@ -893,6 +925,7 @@ void main()
                 }
                 msFbo = msColour = msDepth = 0;
                 msWidth = msHeight = 0;
+                renewDepth();
                 return true;
             }
             if (msFbo == 0)
