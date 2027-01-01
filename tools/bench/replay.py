@@ -6445,6 +6445,8 @@ def follow_all(args, game, lines):
     own = args.name
     for n in names:
         args.name = n
+        import language
+        print(language.for_record(game, n), flush=True)  # (01/01/2027) each recording in its own language
         lines.append(f'--- {n}')
         try:
             port_follow(args, game, lines, sheets=False)
@@ -7183,6 +7185,9 @@ def main():
     _stall_watchdog()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('name', help='the record (games/<game>/records/NAME, made by port.py --record NAME)')
+    parser.add_argument('--language', choices=['en', 'fr'],
+                        help="(01/01/2027) the console's language for a new recording (English by default); a recording "
+                             "keeps its own (records/NAME/language.txt)")
     parser.add_argument('--pcsx2-record', action='store_true',
                         help="(29/12, PCSX2 the reference) record NAME in the bench's PCSX2 instead: shown with its "
                              "sound, the comparisons' settings, its own input recording from power-on into "
@@ -7382,6 +7387,9 @@ def main():
             args.follow_run_on = True
     import deps
     deps.check()  # (01/01/2027, Harry) what the bench needs from the system, at each start
+    import language
+    print(language.for_record(bench_game.load(args.game), args.name, getattr(args, 'language', None),
+                              new=bool(getattr(args, 'pcsx2_record', False))), flush=True)
     global TRIAL, RECORDING
     TRIAL = bool(getattr(args, 'trial', False))
     # (31/12, B005-B010: B005, partie20 with another state.txt (newgame5), wrote its boot phase over partie20's, 1315406

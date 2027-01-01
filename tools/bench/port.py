@@ -648,7 +648,12 @@ def main():
             raise SystemExit(f'not found: {what}: {path}')
 
     base_env.update(SETTINGS)
-    base_env.update({k: str(v) for k, v in port.get('env', {}).items()})
+    # (01/01/2027, Harry) the console's language: the bench's (language.py; replay.py sets it from the recording), English
+    # when port.py runs alone; "{language}" in [port.env] is it (a port that takes it as its own variable)
+    if not os.environ.get('BENCH_LANGUAGE'):
+        import language
+        print(language.for_record(game, getattr(args, 'record', None), new=bool(getattr(args, 'record', None))), flush=True)
+    base_env.update({k: str(v).replace('{language}', os.environ['BENCH_LANGUAGE']) for k, v in port.get('env', {}).items()})
     if args.real_time:
         del base_env['PS2X_DETERMINISTIC']
     if not args.visible and not getattr(args, 'record', None):

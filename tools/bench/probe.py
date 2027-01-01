@@ -57,20 +57,30 @@ HOME = os.path.expanduser('~')
 # runs: no other AppImage in its stead; fetched when it is not there
 BENCH_APPIMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pcsx2', 'pcsx2-bench.AppImage')
 APPIMAGE = BENCH_APPIMAGE
-# (01/01/2027, Harry) its settings in the bench's folder (pcsx2/config/PCSX2, PCSX2 run with XDG_CONFIG_HOME there), not
-# the PC's ~/.config/PCSX2: made once from the PC's when there is one (the settings every run so far used), its caches
-# left out; the bench writes its own settings in it before each run (set_ini), never the user's
+# (01/01/2027, Harry) its settings in the bench's folder (pcsx2/config/PCSX2, PCSX2 run with XDG_CONFIG_HOME there),
+# nothing of the PC's: written from the bench's own pcsx2_default.ini (the same for everyone; its BIOS folder the
+# bench's bios/, the user's own BIOS), again whenever that file changes; the bench writes each run's settings in it
+# before the run (set_ini)
 CONFIG_HOME = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pcsx2', 'config')
 INI = os.path.join(CONFIG_HOME, 'PCSX2', 'inis', 'PCSX2.ini')
+BIOS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bios')
 
 
 def _bench_config():
-    import shutil
-    user = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.join(HOME, '.config'), 'PCSX2')
-    if not os.path.isfile(INI) and os.path.isfile(os.path.join(user, 'inis', 'PCSX2.ini')):
-        shutil.copytree(user, os.path.join(CONFIG_HOME, 'PCSX2'), dirs_exist_ok=True, symlinks=True,
-                        ignore=shutil.ignore_patterns('cache', 'shaders', 'covers', 'logs', 'sstates', 'snaps',
-                                                      'videos', '*.bench-backup', '*.bench-2*'))
+    import hashlib
+    template = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pcsx2_default.ini')
+    text = open(template, encoding='utf-8').read()
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    mark = os.path.join(CONFIG_HOME, 'pcsx2_default.sha256')
+    if not (os.path.isfile(INI) and os.path.isfile(mark) and open(mark).read().strip() == digest):
+        body = ''.join(l for l in text.splitlines(True) if not l.startswith('#'))
+        body = body.replace('@BIOS@', BIOS_DIR).replace('@RUN@', os.path.join(CONFIG_HOME, 'run'))
+        os.makedirs(os.path.dirname(INI), exist_ok=True)
+        with open(INI + '.part', 'w', encoding='utf-8') as f:
+            f.write(body)
+        os.replace(INI + '.part', INI)
+        with open(mark, 'w') as f:
+            f.write(digest + '\n')
     if not os.path.isfile(APPIMAGE):
         try:
             import fetch_pcsx2

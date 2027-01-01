@@ -5,6 +5,7 @@ of each tool: what it fetches itself (the build image, its PCSX2, Proton and umu
   Docker                  the game's build (ghcr.io/rogerbytes/sc3-bench-build), its daemon reachable
   Git                     the trees the build is made from
   pactl (PipeWire or PulseAudio)   the game's sound, recorded for the comparison
+  uinput (/dev/uinput writable)    the bench's virtual controller (vpad.py)
 """
 import shutil
 import subprocess
@@ -32,6 +33,11 @@ def missing():
         out.append('Git')
     if not shutil.which('pactl'):
         out.append('pactl (PipeWire\'s pipewire-pulse or PulseAudio: the game\'s sound is recorded)')
+    # (01/01/2027, Harry) the virtual controller (vpad.py): the kernel's uinput, writable by this user
+    import os
+    if not os.access('/dev/uinput', os.W_OK):
+        out.append('the virtual controller: /dev/uinput ' + ('missing (the uinput module not loaded)'
+                   if not os.path.exists('/dev/uinput') else 'not writable by this user'))
     # (01/01/2027, B037-B042: the NVIDIA driver updated on the disk, the PC not restarted: the kernel's 620.73.04 and the
     # system's libraries 620.85.02, every OpenGL context refused outside Flatpak) the driver loaded and the one installed
     try:
@@ -56,7 +62,7 @@ def check():
     if gone:
         raise SystemExit('the bench needs: ' + '; '.join(gone))
     _checked = True
-    print('the bench\'s dependencies: all there (Python, Docker, Git, pactl)', flush=True)
+    print('the bench\'s dependencies: all there (Python, Docker, Git, pactl, uinput)', flush=True)
 
 
 if __name__ == '__main__':

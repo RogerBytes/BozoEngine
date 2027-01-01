@@ -31,6 +31,56 @@ PINS = {
 }
 
 
+# (01/01/2027, Harry: nothing left to the latest) umu's Steam Linux Runtime, fixed too: umu takes the latest one the
+# first time, then never updates it (UMU_RUNTIME_UPDATE=0); the bench puts this one there itself, in umu's own layout
+# (umu-data/umu/steamrt4, its install marker), so umu finds it installed and fetches nothing
+STEAMRT = {
+    'name': 'steamrt4',
+    'version': '4.0.20261209.273066',   # the one every run since 01/01/2027 used (umu's first download, B037)
+    'url': 'https://repo.steampowered.com/steamrt4/images/4.0.20261209.273066/SteamLinuxRuntime_4.tar.xz',
+    'sha256': '137c4bbb3527de425518e404b9b188c88f07886fecc29504134f29e7f28ee0ef',   # the release's SHA256SUMS
+    'licence': "Valve's Steam Linux Runtime: Debian's packages, each under its own licence (its manifest, sources/)",
+}
+
+
+def fetch_steamrt(umu_folders):
+    """umu's Steam Linux Runtime at the pinned version in <umu_folders>/umu/steamrt4 (fetched, checked, put in umu's
+    layout when it is not that one already)."""
+    local = os.path.join(umu_folders, 'umu', STEAMRT['name'])
+    platform = os.path.join(local, f"steamrt4_platform_{STEAMRT['version']}")
+    marker = os.path.join(local, '.installed.ok')
+    if os.path.isdir(platform) and os.path.isfile(marker) and len(
+            [d for d in os.listdir(local) if d.startswith('steamrt4_platform_')]) == 1:
+        return local
+    downloads = os.path.join(ROOT, 'downloads')
+    os.makedirs(downloads, exist_ok=True)
+    archive = os.path.join(downloads, f"SteamLinuxRuntime_4-{STEAMRT['version']}.tar.xz")
+    if not (os.path.isfile(archive) and sha256_file(archive) == STEAMRT['sha256']):
+        print(f"the bench's runtime: fetching the Steam Linux Runtime {STEAMRT['version']}", flush=True)
+        with urllib.request.urlopen(STEAMRT['url'], timeout=600) as r, open(archive + '.part', 'wb') as f:
+            shutil.copyfileobj(r, f, 1 << 22)
+        got = sha256_file(archive + '.part')
+        if got != STEAMRT['sha256']:
+            os.remove(archive + '.part')
+            raise SystemExit(f"the Steam Linux Runtime: SHA-256 {got}, not the pinned {STEAMRT['sha256']}")
+        os.replace(archive + '.part', archive)
+    part = local + '.part'
+    shutil.rmtree(part, ignore_errors=True)
+    os.makedirs(part)
+    with tarfile.open(archive) as t:
+        try:
+            t.extractall(part, filter='tar')
+        except TypeError:
+            t.extractall(part)
+    shutil.rmtree(local, ignore_errors=True)
+    os.replace(os.path.join(part, 'SteamLinuxRuntime_4'), local)
+    shutil.rmtree(part, ignore_errors=True)
+    with open(marker, 'w') as f:
+        f.write('ok\n')
+    os.symlink('_v2-entry-point', os.path.join(local, 'umu'))
+    return local
+
+
 def sha256_file(path):
     h = hashlib.sha256()
     with open(path, 'rb') as f:
@@ -104,6 +154,7 @@ def proton_and_umu():
     env = {'UMU_FOLDERS_PATH': os.path.join(ROOT, 'umu-data'), 'XDG_CACHE_HOME': os.path.join(ROOT, 'cache')}
     for d in env.values():
         os.makedirs(d, exist_ok=True)
+    fetch_steamrt(env['UMU_FOLDERS_PATH'])
     os.makedirs(PREFIX, exist_ok=True)
     env.update({'WINEPREFIX': PREFIX, 'PROTONPATH': proton})
     env.update(GLOBAL_ENV)
