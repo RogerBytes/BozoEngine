@@ -131,6 +131,30 @@ int main()
         store(0x1000D020, 2);
         store(0x1000D000, 0x180);
         expect(memory.ram()[0x100300 + 31] == 0x80 + 31, "and from it");
+        // Interleave (MOD 2): D_SQWC's TQWC qwords moved, its SQWC skipped in memory, the scratchpad side unbroken.
+        for (int i = 0; i < 6 * 16; ++i)
+            memory.ram()[0x100400 + i] = static_cast<uint8_t>(i / 16 + 1);
+        store(0x1000E030, (2u << 16) | 1u); // TQWC 2, SQWC 1
+        store(0x1000D480, 0x70000200);
+        store(0x1000D410, 0x100400);
+        store(0x1000D420, 4);
+        store(0x1000D400, 0x108);
+        const uint8_t *spr = memory.scratchpad() + 0x200;
+        expect(spr[0] == 1 && spr[16] == 2 && spr[32] == 4 && spr[48] == 5,
+               "an interleaved copy to the scratchpad takes 2 qwords, skips 1, takes 2");
+        store(0x1000D080, 0x70000200);
+        store(0x1000D010, 0x100600);
+        store(0x1000D020, 4);
+        store(0x1000D000, 0x108);
+        const uint8_t *ram = memory.ram() + 0x100600;
+        expect(ram[0] == 1 && ram[16] == 2 && ram[32] == 0 && ram[48] == 4 && ram[64] == 5,
+               "and from it, leaving the skipped qwords as they were");
+        store(0x1000E030, 0); // TQWC 0: one run of QWC
+        store(0x1000D480, 0x70000300);
+        store(0x1000D410, 0x100400);
+        store(0x1000D420, 3);
+        store(0x1000D400, 0x108);
+        expect(memory.scratchpad()[0x300 + 32] == 3, "TQWC 0 moves QWC in one run");
 
         bool faulted = false;
         try

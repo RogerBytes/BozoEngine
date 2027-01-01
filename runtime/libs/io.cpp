@@ -57,14 +57,25 @@ namespace bozo::libs
 
         constexpr uint32_t kFromScratchpadChannel = 8, kToScratchpadChannel = 9;
 
-        // A scratchpad channel in normal mode: the copy is all the transfer is. The chain modes are not reached.
+        // A scratchpad channel in normal or interleave mode: the copy is all the transfer is. Interleave (CHCR MOD 2)
+        // moves D_SQWC's TQWC qwords, then skips its SQWC qwords on the memory side, until QWC qwords are moved; the
+        // scratchpad side runs on without gaps. TQWC 0 moves QWC in one run. (A game that gathers a model's vertices
+        // into the scratchpad this way and sends them on from there got the scratchpad's old contents in their place.)
+        // The chain modes are not reached.
         void copyScratchpad(Libraries &l, uint32_t ch, const IoState::Channel &c)
         {
-            if (!l.dispatcher() || (c.chcr & 0xCu) != 0)
+            const uint32_t mode = (c.chcr >> 2) & 3u;
+            if (!l.dispatcher() || (mode != 0u && mode != 2u))
                 return;
             auto &memory = l.dispatcher()->runtime().memory;
+            uint32_t run = c.qwc, skip = 0;
+            if (mode == 2u && ((l.io.sqwc >> 16) & 0xFFu) != 0)
+            {
+                run = (l.io.sqwc >> 16) & 0xFFu;
+                skip = l.io.sqwc & 0xFFu;
+            }
             uint32_t address = c.madr, at = l.io.sprAddress[ch - kFromScratchpadChannel];
-            for (uint32_t i = 0; i < c.qwc; ++i, address += 16u, at += 16u)
+            for (uint32_t i = 0, inRun = 0; i < c.qwc; ++i, address += 16u, at += 16u)
             {
                 uint8_t *ram = memory.hostPointer(address, 16);
                 uint8_t *scratchpad = memory.hostPointer(0x70000000u | (at & 0x3FF0u), 16);
@@ -74,6 +85,11 @@ namespace bozo::libs
                     std::memcpy(ram, scratchpad, 16);
                 else
                     std::memcpy(scratchpad, ram, 16);
+                if (++inRun == run)
+                {
+                    inRun = 0;
+                    address += 16u * skip;
+                }
             }
         }
 
