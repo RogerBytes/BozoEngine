@@ -31,6 +31,11 @@ another read without recursive notification delivery. Reset clears request,
 error and callback ownership. `library_disc_files` tests actual synthetic ISO
 bytes, failures, callback ordering/exclusion/reentry, isolation and reset.
 
+Reads, searches, `ioman` files and the stream also reach what a port laid over the
+image (`DiscImage::overlayFolder`, `replaceFile`; `docs/specs/libraries.md` section 8):
+a read or stream that starts on the image ends at the image's last sector, one that
+starts on laid data at the overlay's. `disc_overlay` tests them on generated folders.
+
 ## Offline pipeline
 
 1. `python tools/native_irx/relocate.py library.irx <base> <output-stem>` relocates a little-endian ELF32 IRX into a `.bin` plus `.json` metadata. Supported relocations are NONE, 16, 32, REL32, 26, HI16 and LO16. `.iopmod` is found by its section type, so an IRX shipped without section names relocates too. Unknown formats/relocations fail. Bases are chosen by the port and must not overlap.
