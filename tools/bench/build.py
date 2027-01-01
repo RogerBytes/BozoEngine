@@ -86,11 +86,12 @@ def clean_cross(really):
 REGISTRY = 'ghcr.io/rogerbytes'   # (01/01/2027) the engine fork publishes the image until the engine's own does
 
 
-def engine_tool(cross):
+def engine_tool(cross, tool_dir=None):
     """(01/01/2027, Harry: the build is the engine's, not the bench's) BozoEngine's docker-windows-build, from the engine
-    tree the bench builds with (<cross>/src/engine/tools/docker-windows-build)."""
+    tree the bench builds with (<cross>/src/engine/tools/docker-windows-build), or from tool_dir (a version on trial)."""
     import importlib.util
-    path = os.path.join(cross, 'src', 'engine', 'tools', 'docker-windows-build', 'docker_windows_build.py')
+    path = os.path.join(tool_dir or os.path.join(cross, 'src', 'engine', 'tools', 'docker-windows-build'),
+                        'docker_windows_build.py')
     if not os.path.isfile(path):
         raise SystemExit(f'the engine tree has no docker-windows-build: {path}')
     spec = importlib.util.spec_from_file_location('docker_windows_build', path)
@@ -192,9 +193,15 @@ def main():
         raise SystemExit(0)
     # (01/01/2027) build.py --docker-windows-build <its arguments>: the engine's docker-windows-build (the engine tree
     # the bench builds with), through the queue's tools
+    # (02/01/2027) --tool DIR first: another copy of the tool (a pull request's, on trial), its own folder's files
     if len(sys.argv) > 1 and sys.argv[1] == '--docker-windows-build':
         cross = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cross')
-        return engine_tool(cross).main(sys.argv[2:] + ['--registry', REGISTRY])
+        rest = sys.argv[2:]
+        tool_dir = None
+        if rest[:1] == ['--tool'] and len(rest) > 1:
+            tool_dir = os.path.abspath(os.path.expanduser(rest[1]))
+            rest = rest[2:]
+        return engine_tool(cross, tool_dir).main(rest + ['--registry', REGISTRY])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--no-install', action='store_true', help='build only')
     parser.add_argument('--install', action='store_true', help='install the last build only')
