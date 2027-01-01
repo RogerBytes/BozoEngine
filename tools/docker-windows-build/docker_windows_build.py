@@ -25,7 +25,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REGISTRY = os.environ.get('BOZO_WINDOWS_BUILD_REGISTRY', 'ghcr.io/thebozos')
-NAME = 'bozo-windows-build'
+NAME = os.environ.get('BOZO_WINDOWS_BUILD_NAME', 'bozo-windows-build')   # the package's name on the registry
 
 
 def tags(registry=REGISTRY):
