@@ -156,9 +156,15 @@ namespace bozo::bench_iop
         }
         else
             log_ = stderr;
-        profile_ = std::getenv("PS2X_BENCH_IOP_PROFILE") != nullptr;
-        iop_->spu2().profile = profile_;
-        if (profile_)
+        // PS2X_BENCH_IOP_PROFILE=1: the IOP's time and its detail (the TSC around each instruction and device, each
+        // register access counted: heavy, a pass twice as slow); =light (01/01/2027, M2c, B063-B065 slowed by the detail
+        // the bench turned on for its PORT TIME line): only the host's time in the IOP against the fields'
+        const char *profileEnv = std::getenv("PS2X_BENCH_IOP_PROFILE");
+        profile_ = profileEnv != nullptr;
+        const bool detail = profile_ && std::strcmp(profileEnv, "light") != 0;
+        detail_ = detail;
+        iop_->spu2().profile = detail;
+        if (detail)
         {
             iop_->devices().accessCount = &accessCount_;
             iop_->devices().profile = true;
@@ -234,7 +240,7 @@ namespace bozo::bench_iop
             }
             else
                 iop_->advanceTo(due);
-            if (profile_)
+            if (detail_)
             {
                 ++pcCount_[iop_->pc()];
                 ++runs_;
@@ -430,6 +436,8 @@ namespace bozo::bench_iop
             const double spu = l.iop_->spu2().tickSeconds;
             std::fprintf(g_link->log_, "[bench-iop] profile vblank %llu: %.2f s for 50 fields, the IOP %.2f s (its sound ticks %.2f s), the rest %.2f s\n",
                          static_cast<unsigned long long>(vblank), wall, l.iopSeconds_, spu, wall - l.iopSeconds_);
+            if (l.detail_) // (=light: the line above only)
+            {
             const auto top = [](std::map<uint32_t, uint64_t> &m, const char *what) {
                 std::vector<std::pair<uint64_t, uint32_t>> v;
                 for (const auto &[k, n] : m)
@@ -464,6 +472,7 @@ namespace bozo::bench_iop
             l.iop_->devices().syncs = 0;
             top(l.pcCount_, "pc at the runs' ends");
             top(l.accessCount_, "TSC ticks by register (writes: bit 31)");
+            }
             l.iopSeconds_ = 0;
             l.iop_->spu2().tickSeconds = 0;
             l.profileSince_ = now;

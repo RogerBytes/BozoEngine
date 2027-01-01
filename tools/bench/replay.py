@@ -651,7 +651,7 @@ def port_time_line(log):
         return 'PORT TIME: not measured (no profile lines in the port\'s log)'
     fields = 50 * n
     return (f'PORT TIME: {fields} fields in {wall:.0f} s ({fields / wall:.0f} fields/s, the console 50): the IOP '
-            f'{100 * iop / wall:.0f} % (its sound {100 * snd / wall:.0f} %), the rest (the game, its pictures, the waits) '
+            f'{100 * iop / wall:.0f} %' + (f' (its sound {100 * snd / wall:.0f} %)' if snd else '') + ', the rest (the game, its pictures, the waits) '
             f'{100 * (wall - iop) / wall:.0f} %; {1000 * (wall - iop) / fields:.1f} ms and {1000 * iop / fields:.1f} ms a field')
 
 

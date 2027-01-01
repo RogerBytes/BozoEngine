@@ -99,7 +99,7 @@ namespace bozo::bench_iop
         std::function<void(uint32_t)> dmacStatus_;
         std::unique_ptr<Iop> iop_;
         uint64_t calls_ = 0;
-        bool profile_ = false;
+        bool profile_ = false, detail_ = false;
         bool pal_ = false;
         std::string romver_;
         std::FILE *log_ = nullptr; // the IOP's log (buffered, written at each vblank)
