@@ -57,19 +57,12 @@ namespace bozo::bench_iop
             }
             return;
         }
-        // (01/01/2027, M2c, B064: this loop 22 % of the port's game thread, the idle loop's check read and decoded the
-        // instruction at every step) the idle loop's check tried only where the processor is back at the pc it was at
-        // two instructions before (a two-instruction loop: `j .` and its delay slot); the first turn of an idle loop is
-        // run as the processor would, the rest counted at once as before
-        uint32_t last = ~0u, last2 = ~0u;
         while (cpu_.cycle < target)
         {
             devices_.sync(cpu_.cycle);
             // the idle loop's time up to the next device event or the end of this run, at once
-            if (idleSkip && cpu_.pc == last2 && cpu_.skipIdle(std::min(target, devices_.nextDue) - cpu_.cycle))
+            if (idleSkip && cpu_.skipIdle(std::min(target, devices_.nextDue) - cpu_.cycle))
                 continue;
-            last2 = last;
-            last = cpu_.pc;
             cpu_.step();
         }
     }
