@@ -6883,9 +6883,19 @@ def pcsx2_reference(args, game, lines, window=None):
         snaps = os.path.join(out, 'snapshots')
         os.makedirs(snaps, exist_ok=True)
         screen_now = None
+        # (01/01/2027, B045: PCSX2 paused at vsync 22466 of the 22467-frame recording, its playback over, and the loop
+        # waited on it) the recording played out: PCSX2 pauses on its last frame and no vsync follows; the reference
+        # ends there, at the last frame the recording reaches
+        stuck_at, stuck_since = None, None
         while True:
             v = pine.frame_count()
             if v >= until:
+                break
+            if v != stuck_at:
+                stuck_at, stuck_since = v, time.monotonic()
+            elif v >= len(frames) - 1 and time.monotonic() - stuck_since > 5:
+                print(f'  reference: the recording played out at vsync {v} (PCSX2 paused on its last frame)', flush=True)
+                until = v
                 break
             sc = pine.read32(scene_word)
             if sc != screen_now:
