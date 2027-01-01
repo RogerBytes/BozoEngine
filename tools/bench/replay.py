@@ -631,6 +631,30 @@ TRIAL_RULES = {'PS2X_KERNEL_TIMED', 'PS2X_IOP_MULDIV_CYCLES', 'PS2X_IOP_BLOCK_IN
 
 
 
+def port_time_line(log):
+    """(01/01/2027, M2c, B063: 5100 fields in 101 s, the IOP 38 s of it) where the port's pass spent the PC's time: its
+    [bench-iop] profile lines (PS2X_BENCH_IOP_PROFILE, set for every pass: port.py SETTINGS) summed: the IOP's emulation
+    (its sound apart) and the rest (the game, its pictures, the waits), by the game's fields."""
+    wall = iop = snd = 0.0
+    n = 0
+    try:
+        for l in open(log, errors='replace'):
+            m = re.search(r'profile vblank \d+: ([\d.]+) s for 50 fields, the IOP ([\d.]+) s \(its sound ticks ([\d.]+) s\)', l)
+            if m:
+                n += 1
+                wall += float(m.group(1))
+                iop += float(m.group(2))
+                snd += float(m.group(3))
+    except OSError:
+        pass
+    if not n or wall <= 0:
+        return 'PORT TIME: not measured (no profile lines in the port\'s log)'
+    fields = 50 * n
+    return (f'PORT TIME: {fields} fields in {wall:.0f} s ({fields / wall:.0f} fields/s, the console 50): the IOP '
+            f'{100 * iop / wall:.0f} % (its sound {100 * snd / wall:.0f} %), the rest (the game, its pictures, the waits) '
+            f'{100 * (wall - iop) / wall:.0f} %; {1000 * (wall - iop) / fields:.1f} ms and {1000 * iop / fields:.1f} ms a field')
+
+
 def measured_file(game, args, name):
     """(31/12, A984/A997: the recording a983rec given partie20's boot phase and clock, its boot 50 vsyncs shorter in
     PCSX2) a file the bench measures on a recording's reference (boot_phase.txt, boot_clock.txt): one per recording,
@@ -4623,6 +4647,7 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     lines.append(f'the port followed {args.name}: {len(port)} frames in {time.monotonic() - started:.0f} s ({run}); '
                  f'{len(script.split(",")) if script else 0} pad entries (exact bytes), {len(unkeyed)} frames not keyed')
     lines.append(console_language_check(os.path.join(run, 'port.log')))
+    lines.append(port_time_line(os.path.join(run, 'port.log')))
     # (30/12, A870: the port stopped at frame 0 on a fault, read by hand in port.log) the port's own stop line, and a
     # pass whose port ran no frame said not valid at once
     if not port:
