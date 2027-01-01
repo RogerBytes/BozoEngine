@@ -4555,7 +4555,9 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
     # (30/12, A851, rule 5: a port at half a field a second found by hand after 8 minutes) a port under a field a second
     # over a minute is stopped and the pass said SLOW (not valid)
     pace = [(time.monotonic(), 0)]
-    until_ = int(getattr(args, 'until', 0) or 0)
+    # (01/01/2027, B052: no --until, the port ran on past the reference's end, 52520 frames in 902 s against 422 s) the
+    # reference's own length when no --until is given
+    until_ = int(getattr(args, 'until', 0) or 0) or len(ref)
     while proc.poll() is None and (difference is None or run_on):
         time.sleep(2)
         take()
