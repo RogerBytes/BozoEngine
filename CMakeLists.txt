@@ -45,6 +45,7 @@ if(BOZO_BENCH)
 endif()
 
 include(cmake/compiled.cmake)
+include(cmake/build_python.cmake)  # BOZO_BUILD_PYTHON_EXE: PyPy for the ports' build scripts when it is there
 add_subdirectory(recompiler)
 add_subdirectory(runtime)
 if(BOZO_BUILD_TOOLS)

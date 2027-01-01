@@ -1,0 +1,7 @@
+#!/bin/sh
+# A stand-in for PyPy's release folder (tests/CMakeLists.txt: build_python_pypy_*): the build's Python 3 under PyPy's
+# name, answering PyPy to the engine's implementation question.
+for a in "$@"; do
+  case "$a" in *python_implementation*) echo PyPy; exit 0;; esac
+done
+exec "${BOZO_TEST_PYTHON:-python3}" "$@"

@@ -118,6 +118,50 @@ target_link_libraries(bozo-decomp-sig-tests PRIVATE bozo_decomp)
 if(MINGW)
   target_link_options(bozo-decomp-sig-tests PRIVATE -static)
 endif()
+# The ports' build scripts (cmake/build_python.cmake): Python 3 when told OFF, the one named when it runs the scripts'
+# modules, the configure stopped when it does not, a PyPy folder already there taken first; a script run as a build step
+# (bozo_add_build_script).
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME build_python_off
+    COMMAND ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_SOURCE_DIR}/build_python -B ${CMAKE_CURRENT_BINARY_DIR}/build_python_off
+            -DBOZO_BUILD_PYTHON=OFF)
+  set_tests_properties(build_python_off PROPERTIES PASS_REGULAR_EXPRESSION "chosen: [^\n]*[Pp]ython")
+  add_test(NAME build_python_named
+    COMMAND ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_SOURCE_DIR}/build_python -B ${CMAKE_CURRENT_BINARY_DIR}/build_python_named
+            -DBOZO_BUILD_PYTHON=${Python3_EXECUTABLE} -DBOZO_PYPY=OFF)
+  set_tests_properties(build_python_named PROPERTIES PASS_REGULAR_EXPRESSION "chosen: ${Python3_EXECUTABLE}")
+  add_test(NAME build_python_refused
+    COMMAND ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_SOURCE_DIR}/build_python -B ${CMAKE_CURRENT_BINARY_DIR}/build_python_refused
+            -DBOZO_BUILD_PYTHON=${CMAKE_CURRENT_SOURCE_DIR}/build_python/CMakeLists.txt -DBOZO_PYPY=OFF)
+  set_tests_properties(build_python_refused PROPERTIES WILL_FAIL TRUE)
+  if(NOT WIN32)
+    # a PyPy folder already there (a build kit's): taken before anything installed, nothing fetched
+    add_test(NAME build_python_pypy_dir
+      COMMAND ${CMAKE_COMMAND} -E env BOZO_TEST_PYTHON=${Python3_EXECUTABLE}
+              ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_SOURCE_DIR}/build_python -B ${CMAKE_CURRENT_BINARY_DIR}/build_python_pypy_dir
+              -DBOZO_PYPY_DIR=${CMAKE_CURRENT_SOURCE_DIR}/build_python/fake_pypy)
+    set_tests_properties(build_python_pypy_dir PROPERTIES PASS_REGULAR_EXPRESSION "chosen: [^\n]*fake_pypy/bin/pypy3")
+    # a port's own Python 3 becomes the engine's PyPy, even the one it named
+    add_test(NAME build_python_port
+      COMMAND ${CMAKE_COMMAND} -E env BOZO_TEST_PYTHON=${Python3_EXECUTABLE}
+              ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_SOURCE_DIR}/build_python_port -B ${CMAKE_CURRENT_BINARY_DIR}/build_python_port
+              -DBOZO_PYPY_DIR=${CMAKE_CURRENT_SOURCE_DIR}/build_python/fake_pypy -DPython3_EXECUTABLE=${Python3_EXECUTABLE})
+    set_tests_properties(build_python_port PROPERTIES PASS_REGULAR_EXPRESSION "port python: [^\n]*fake_pypy/bin/pypy3")
+    add_test(NAME build_python_port_off
+      COMMAND ${CMAKE_COMMAND} -E env BOZO_TEST_PYTHON=${Python3_EXECUTABLE}
+              ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_SOURCE_DIR}/build_python_port -B ${CMAKE_CURRENT_BINARY_DIR}/build_python_port_off
+              -DBOZO_PYPY_DIR=${CMAKE_CURRENT_SOURCE_DIR}/build_python/fake_pypy -DBOZO_PYPY=OFF -DPython3_EXECUTABLE=${Python3_EXECUTABLE})
+    set_tests_properties(build_python_port_off PROPERTIES PASS_REGULAR_EXPRESSION "port python: ${Python3_EXECUTABLE}")
+  endif()
+  add_test(NAME build_python_script
+    COMMAND ${CMAKE_COMMAND} --build ${CMAKE_CURRENT_BINARY_DIR}/build_python_off)
+  set_tests_properties(build_python_script PROPERTIES DEPENDS build_python_off)
+  add_test(NAME build_python_script_output
+    COMMAND ${CMAKE_COMMAND} -E cat "${CMAKE_CURRENT_BINARY_DIR}/build_python_off/out dir/made.txt")
+  set_tests_properties(build_python_script_output PROPERTIES DEPENDS build_python_script
+                       PASS_REGULAR_EXPRESSION "an argument with spaces.True.1")
+endif()
 add_test(NAME decomp_sig COMMAND bozo-decomp-sig-tests)
 if(BOZO_TEST_ELF)
   add_test(NAME decomp_sig_elf COMMAND bozo-decomp-sig-tests ${BOZO_TEST_ELF})
