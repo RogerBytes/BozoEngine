@@ -85,6 +85,15 @@ if [ -z "${BENCH_IMAGE_DEPS:-}" ] && [ ! -f /cross/ffmpeg-host/lib/libavcodec.a 
         { tail -30 /cross/work/ffmpeg-host-*.log; exit 1; }
 fi
 
+# (01/01, B035: the tools' CMake cache kept the FFmpeg the last image built on the host, deleted since) another image:
+# the CMake caches made again (what each build found), the objects and the packs kept
+mkdir -p /cross/build
+if [ "$(cat /cross/build/image.txt 2>/dev/null)" != "${BENCH_IMAGE:-}" ]; then
+    echo "another build image (${BENCH_IMAGE:-?}): the CMake caches made again"
+    rm -f /cross/build/tools/CMakeCache.txt /cross/build/game-gcc/CMakeCache.txt
+    echo "${BENCH_IMAGE:-}" > /cross/build/image.txt
+fi
+
 # ---- the recompiler and the externals writer, for this machine (the cross build's SC3_HOST_TOOLS)
 echo "tools: bozo-recomp, bozo-externals ($JOBS jobs)"
 cmake -S "$ENGINE" -B /cross/build/tools -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOZO_BUILD_TOOLS=OFF -DBUILD_TESTING=OFF \

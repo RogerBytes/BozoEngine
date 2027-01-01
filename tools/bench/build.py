@@ -350,6 +350,7 @@ def docker_build(game, build, install_only=False, no_install=False):
         if not os.path.isfile(iso):
             raise SystemExit(f'the disc image is not there: {iso}')
         command = ['docker', 'run', '--rm', '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'HOME=/cross/home',
+                   '-e', f'BENCH_IMAGE={image}',
                    '-v', f'{cross}:/cross', '-v', f'{os.path.dirname(iso)}:/disc:ro', '-v', f'{bench}:/bench:ro',
                    image, 'bash', '/bench/cross_build.sh', os.path.basename(iso)]
         print(f'building on the host ({os.cpu_count()} processors, {image}); the log: {log}', flush=True)
