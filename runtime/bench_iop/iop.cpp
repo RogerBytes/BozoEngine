@@ -156,9 +156,9 @@ namespace bozo::bench_iop
     {
         const uint32_t qwords = tagLo & 0xFFFFu, id = (tagLo >> 28) & 7u;
         data.resize(4u * qwords, 0u);
-        // (bench) the commands' packets (their id's bit 31 set: the SIF's system commands, RPC calls and answers);
-        // the plain data packets too with PS2X_BENCH_IOP_SIFLOG=2 (nine lines in ten, read by no comparison)
-        if (sifLog && data.size() >= 4 && (sifLogData || (data[2] & 0x80000000u)))
+        // (bench) the packets with their command ids (RPC calls and answers) with PS2X_BENCH_IOP_SIFLOG=2 (01/01/2027, M2c:
+        // read by no comparison, 8 % of a pass's log; the "sif0 to" line below has every packet's first words)
+        if (sifLogData && data.size() >= 4)
         {
             // one write a line (the log may be a pipe, each write a system call)
             char line[256];
