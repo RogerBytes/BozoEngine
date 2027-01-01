@@ -1,21 +1,12 @@
 #!/bin/bash
 # Run by docker_windows_build.py inside the Windows build image, never by hand. The engine's part of a port's Windows
-# build on Linux, the same for every port: the engine's host tools (the recompiler and the externals writer, built for
-# this machine, as a cross build needs them), then the port's own recipe, given the image's pieces through variables.
+# build on Linux, the same for every port, with nothing written for a port: the engine's host tools (the recompiler
+# and the externals writer, built for this machine, as a cross build needs them), then port_build.py, which finds
+# what the port needs by reading its CMake files and the disc.
 #
 #   /engine   the BozoEngine tree           /source   the port's tree
-#   /work     the build's folder, kept between builds (objects, packs, CMake caches)
+#   /work     the build's folder, kept between builds (the disc's files, objects, packs, CMake caches)
 #   /disc     the folder of the disc image (read only), its file name in BOZO_DISC
-#
-# The port's recipe (its scripts/docker_windows_build.sh, or --recipe) configures, builds and puts the game folder in
-# $BOZO_OUT, with what it reads of the disc; it gets:
-#   BOZO_ENGINE_DIR, BOZO_SOURCE, BOZO_WORK, BOZO_OUT, BOZO_DISC, BOZO_JOBS
-#   BOZO_HOST_TOOLS         bozo-recomp and bozo-externals built for this machine
-#   BOZO_FFMPEG_ROOT        FFmpeg for Windows (the engine's BOZO_FFMPEG_ROOT)
-#   BOZO_FETCH_ARGS         CMake arguments: SDL3, Dear ImGui and wyrmyon from the image (nothing fetched), PyPy
-#                           (BOZO_PYPY_DIR) when the image has it
-#   BOZO_CMAKE_ARGS         the caller's own CMake arguments (docker_windows_build.py --cmake-arg)
-#   MINGW_ROOT              the cross compiler (x86_64-w64-mingw32-*)
 set -euo pipefail
 export BOZO_ENGINE_DIR=/engine BOZO_SOURCE=/source BOZO_WORK=/work BOZO_OUT=/work/out
 export BOZO_JOBS=$(nproc)
@@ -27,7 +18,7 @@ if [ -x /opt/pypy/bin/pypy3 ]; then
     FETCH="$FETCH -DBOZO_PYPY_DIR=/opt/pypy"
 fi
 export BOZO_FETCH_ARGS="$FETCH"
-export BOZO_CMAKE_ARGS="${BOZO_CMAKE_ARGS:-}"
+export BOZO_CMAKE_ARGS="${BOZO_CMAKE_ARGS:-}"   # the caller's own CMake arguments (--cmake-arg)
 mkdir -p /work /work/out "$BOZO_HOST_TOOLS"
 
 # another image: the CMake caches made again (what each build found), the objects and the packs kept
@@ -52,9 +43,7 @@ cmake --build /work/tools --target bozo-recomp bozo-externals -j"$BOZO_JOBS" > /
     { tail -30 /work/tools-build.log; exit 1; }
 cp -p /work/tools/recompiler/bozo-recomp /work/tools/tools/externals/bozo-externals "$BOZO_HOST_TOOLS/"
 
-recipe="/source/${BOZO_RECIPE:-scripts/docker_windows_build.sh}"
-[ -f "$recipe" ] || { echo "the port has no Windows build recipe: $recipe"; exit 1; }
-echo "the port's recipe: ${recipe#/source/} ($("$MINGW_ROOT/bin/x86_64-w64-mingw32-g++" --version | head -1))"
+echo "the port ($("$MINGW_ROOT/bin/x86_64-w64-mingw32-g++" --version | head -1))"
 started=$(date +%s)
-bash "$recipe"
+python3 /bozo-windows-build/port_build.py
 echo "the port built in $(( ($(date +%s) - started) / 60 )) min $(( ($(date +%s) - started) % 60 )) s: $BOZO_OUT"

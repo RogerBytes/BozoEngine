@@ -7,10 +7,10 @@ published.
 
   python3 <BozoEngine>/tools/docker-windows-build/docker_windows_build.py --source <port> --disc <game.iso> --out <folder>
 
-The engine is the tree this tool is in (--engine for another). The engine's part is the same for every port: the image's
-versions checked against the engine's pins, the engine's host tools built (inside.sh), then the port's own recipe run
-(its scripts/docker_windows_build.sh, or --recipe), which configures and builds the game and puts its folder in
-$BOZO_OUT (inside.sh lists what it is given). The build and its caches are kept in
+The engine is the tree this tool is in (--engine for another). Nothing is written for a port: the image's versions
+checked against the engine's pins, the engine's host tools built (inside.sh), then what the port needs found by reading
+its CMake files and the disc (port_build.py: the disc's boot program for its <X>_ELF, the host tools for its
+<X>_HOST_TOOLS, everything else its own defaults), its game and packs built, and the game folder put together. The build and its caches are kept in
 ~/.cache/docker-windows-build/<the port's folder name> (--work for another), so the next build does only what changed.
 --out receives the files that differ; nothing else there is touched. Linux only: on Windows, a port's own kit builds
 natively.
@@ -127,9 +127,8 @@ def main(argv=None):
     ap.add_argument('--disc', required=True, help="the game's disc image")
     ap.add_argument('--out', help='the game folder to put the build in (the files that differ; default: only built)')
     ap.add_argument('--work', help='the build\'s folder, kept between builds (default: ~/.cache/docker-windows-build/<port>)')
-    ap.add_argument('--recipe', default='scripts/docker_windows_build.sh', help="the port's recipe, in its tree")
-    ap.add_argument('--cmake-arg', action='append', default=[], metavar='ARG', help="a CMake argument for the port's "
-                    'configure (given to its recipe as BOZO_CMAKE_ARGS), repeatable')
+    ap.add_argument('--cmake-arg', action='append', default=[], metavar='ARG', help="a CMake argument of one's own for "
+                    "the port's configure, repeatable")
     ap.add_argument('--registry', default=REGISTRY, help=f'where the image is published (default: {REGISTRY})')
     args = ap.parse_args(argv)
     gone = missing()
@@ -138,8 +137,8 @@ def main(argv=None):
     source = os.path.abspath(os.path.expanduser(args.source))
     engine = os.path.abspath(os.path.expanduser(args.engine))
     disc = os.path.abspath(os.path.expanduser(args.disc))
-    if not os.path.isfile(os.path.join(source, args.recipe)):
-        raise SystemExit(f'{source}: no {args.recipe} (the port\'s Windows build recipe): run it there or give --source')
+    if not os.path.isfile(os.path.join(source, 'CMakeLists.txt')):
+        raise SystemExit(f'{source}: not a port\'s tree (no CMakeLists.txt): run it there or give --source')
     if not os.path.isfile(os.path.join(engine, 'CMakeLists.txt')):
         raise SystemExit(f'{engine}: not a BozoEngine tree')
     if not os.path.isfile(disc):
@@ -155,7 +154,7 @@ def main(argv=None):
         return done.stdout.strip() if done.returncode == 0 else 'unknown'
     command = ['docker', 'run', '--rm', '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'HOME=/work/home',
                '-e', f'BOZO_IMAGE={tag}', '-e', f'BOZO_DISC=/disc/{os.path.basename(disc)}',
-               '-e', f'BOZO_RECIPE={args.recipe}', '-e', f'BOZO_CMAKE_ARGS={" ".join(args.cmake_arg)}',
+               '-e', f'BOZO_CMAKE_ARGS={" ".join(args.cmake_arg)}',
                '-e', f'BOZO_SOURCE_COMMIT={commit(source)}', '-e', f'BOZO_ENGINE_COMMIT={commit(engine)}',
                '-v', f'{work}:/work', '-v', f'{source}:/source:ro', '-v', f'{engine}:/engine:ro',
                '-v', f'{os.path.dirname(disc)}:/disc:ro', '-v', f'{HERE}:/bozo-windows-build:ro',

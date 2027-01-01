@@ -10,11 +10,13 @@ A port's Windows game built on Linux, with no Windows machine: Docker, Git and P
   static build and configuration, for Windows and for Linux), SDL3, Dear ImGui, wyrmyon and PyPy at the engine's pins,
   and the licences and exact sources of all of it (`/opt/sources`). The tool pulls it; it is built locally only when
   it is not published. Before each build, its versions are checked against the engine's pins.
-- **The engine's part** (`inside.sh`), the same for every port: the engine's host tools (`bozo-recomp`,
-  `bozo-externals`) built for the container, then the port's recipe run with the image's pieces.
-- **The port's part**: its `scripts/docker_windows_build.sh` (or `--recipe`), which configures and builds the game and
-  puts its folder in `$BOZO_OUT`. `inside.sh` lists what it is given (`BOZO_ENGINE_DIR`, `BOZO_SOURCE`, `BOZO_WORK`,
-  `BOZO_OUT`, `BOZO_DISC`, `BOZO_HOST_TOOLS`, `BOZO_FFMPEG_ROOT`, `BOZO_FETCH_ARGS`, `BOZO_CMAKE_ARGS`, `MINGW_ROOT`).
+- **Nothing written for a port.** The engine's part (`inside.sh`) builds the engine's host tools (`bozo-recomp`,
+  `bozo-externals`) for the container. Then `port_build.py` finds what the port needs: it extracts the disc and takes
+  the boot program `SYSTEM.CNF` names, reads the port's CMake files for the cache variables it declares (its `<X>_ELF`
+  gets the boot program, its `<X>_HOST_TOOLS` the host tools, its `<X>_GUI_SUBSYSTEM` is set ON; everything else keeps
+  the port's defaults), builds the port's default targets and its packs' targets, and puts the game folder together
+  (the programs, the packs, the files the game reads next to itself, `built_from.ini`). When it cannot find something,
+  it says what and stops.
 
 The build's folder (`~/.cache/docker-windows-build/<port>`, or `--work`) is kept between builds: the next one does only
 what changed. `--out` receives the files that differ; nothing else there is touched. On Windows, a port's own kit
