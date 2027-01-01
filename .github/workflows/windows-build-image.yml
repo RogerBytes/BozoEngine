@@ -1,0 +1,57 @@
+# BozoEngine's Windows build image (tools/docker-windows-build), built and published here so nobody builds GCC:
+# ghcr.io/<owner>/bozo-windows-build:toolchain-<12 hex digits of Dockerfile.toolchain's SHA-256> (the cross compiler,
+# about an hour to build, only when that file changes) and :<12 hex digits of Dockerfile.toolchain then Dockerfile.deps>
+# (FFmpeg, SDL3, Dear ImGui, wyrmyon, PyPy and their sources on top). docker_windows_build.py pulls the second.
+name: windows-build-image
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - tools/docker-windows-build/Dockerfile.toolchain
+      - tools/docker-windows-build/Dockerfile.deps
+      - .github/workflows/windows-build-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tags
+        id: tag
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          d=tools/docker-windows-build
+          tool=$(sha256sum $d/Dockerfile.toolchain | cut -c1-12)
+          full=$(cat $d/Dockerfile.toolchain $d/Dockerfile.deps | sha256sum | cut -c1-12)
+          echo "tool=ghcr.io/$owner/bozo-windows-build:toolchain-$tool" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/$owner/bozo-windows-build:$full" >> "$GITHUB_OUTPUT"
+      - name: Already published?
+        id: have
+        run: |
+          if docker manifest inspect "${{ steps.tag.outputs.image }}" > /dev/null 2>&1; then echo "yes=1" >> "$GITHUB_OUTPUT"; fi
+          if docker manifest inspect "${{ steps.tag.outputs.tool }}" > /dev/null 2>&1; then echo "tool=1" >> "$GITHUB_OUTPUT"; fi
+      - uses: docker/login-action@v3
+        if: steps.have.outputs.yes != '1'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Toolchain
+        if: steps.have.outputs.yes != '1' && steps.have.outputs.tool != '1'
+        run: |
+          mkdir ctx && cp tools/docker-windows-build/Dockerfile.toolchain ctx/Dockerfile
+          docker build -t "${{ steps.tag.outputs.tool }}" ctx
+          docker push "${{ steps.tag.outputs.tool }}"
+      - name: Build and publish
+        if: steps.have.outputs.yes != '1'
+        run: |
+          mkdir -p ctx2 && cp tools/docker-windows-build/Dockerfile.deps ctx2/Dockerfile
+          docker build --build-arg TOOLCHAIN="${{ steps.tag.outputs.tool }}" -t "${{ steps.tag.outputs.image }}" ctx2
+          docker push "${{ steps.tag.outputs.image }}"
