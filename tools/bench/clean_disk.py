@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import replay  # noqa: E402
+import replay_common  # noqa: E402
 
 here = os.path.dirname(os.path.abspath(__file__))
 runs_root = os.path.join(here, 'runs')
@@ -25,8 +26,8 @@ def size(path):
 
 free0 = shutil.disk_usage(here).free
 print(f'free before: {free0 / 2**30:.1f} GB; runs: {size(runs_root) / 2**30:.1f} GB', flush=True)
-replay.PRUNE_HOURS = 0
-replay.RAM_MINUTES = 10  # a test running now keeps its own
+replay_common.PRUNE_HOURS = 0  # (02/01/2027, M2d) the settings read by prune_runs, in replay_common
+replay_common.RAM_MINUTES = 10  # a test running now keeps its own
 for game in os.listdir(runs_root):
     path = os.path.join(runs_root, game)
     if os.path.isdir(path) and not game[:1].isdigit():
