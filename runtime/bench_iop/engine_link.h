@@ -104,6 +104,7 @@ namespace bozo::bench_iop
         std::string romver_;
         std::FILE *log_ = nullptr; // the IOP's log (buffered, written at each vblank)
         double iopSeconds_ = 0;
+        uint64_t iopTicks_ = 0, ticksSince_ = 0; // (01/01/2027, M2c) the light profile's TSC ticks in the IOP, since profileSince_
         uint64_t runs_ = 0;
         std::map<uint32_t, uint64_t> pcCount_, accessCount_;
         std::chrono::steady_clock::time_point profileSince_{};

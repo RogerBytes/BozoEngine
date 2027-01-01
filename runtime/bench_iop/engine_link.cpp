@@ -10,6 +10,7 @@
 #include <io.h>
 #else
 #include <unistd.h>
+#include <x86intrin.h>
 #endif
 #include <map>
 
@@ -171,6 +172,7 @@ namespace bozo::bench_iop
             iop_->profile = true;
         }
         profileSince_ = std::chrono::steady_clock::now();
+        ticksSince_ = __rdtsc();
         g_link = this;
         // a hook already there (the bench's watched words, PS2X_WATCH_AT_VBLANK) kept, run first
         g_previousVblank = ee::Kernel::benchVblankHook;
@@ -234,9 +236,11 @@ namespace bozo::bench_iop
         return [this](uint64_t due) {
             if (profile_)
             {
-                const auto t0 = std::chrono::steady_clock::now();
+                // (01/01/2027, M2c) the TSC, not the host's clock: two clock reads a run (about 2 900 runs a field) were
+                // a system call each under Wine; the ticks are turned into seconds every 50 vblanks by the wall's
+                const uint64_t t0 = __rdtsc();
                 iop_->advanceTo(due);
-                iopSeconds_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                iopTicks_ += __rdtsc() - t0;
             }
             else
                 iop_->advanceTo(due);
@@ -436,6 +440,9 @@ namespace bozo::bench_iop
             EngineLink &l = *g_link;
             const auto now = std::chrono::steady_clock::now();
             const double wall = std::chrono::duration<double>(now - l.profileSince_).count();
+            const uint64_t ticksNow = __rdtsc();
+            if (ticksNow > l.ticksSince_)
+                l.iopSeconds_ = wall * static_cast<double>(l.iopTicks_) / static_cast<double>(ticksNow - l.ticksSince_);
             const double spu = l.iop_->spu2().tickSeconds;
             std::fprintf(g_link->log_, "[bench-iop] profile vblank %llu: %.2f s for 50 fields, the IOP %.2f s (its sound ticks %.2f s), the rest %.2f s\n",
                          static_cast<unsigned long long>(vblank), wall, l.iopSeconds_, spu, wall - l.iopSeconds_);
@@ -477,8 +484,10 @@ namespace bozo::bench_iop
             top(l.accessCount_, "TSC ticks by register (writes: bit 31)");
             }
             l.iopSeconds_ = 0;
+            l.iopTicks_ = 0;
             l.iop_->spu2().tickSeconds = 0;
             l.profileSince_ = now;
+            l.ticksSince_ = ticksNow;
         }
         if (every && vblank % every == 0)
         {
