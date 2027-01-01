@@ -469,8 +469,11 @@ namespace bozo::host
                     }
                 }
                 // (30/12, A858: 98.6% of the game thread in WriteFile, a write per line of the bench's logs under Wine)
-                // stderr buffered once the watch runs, written out at each vblank's end
-                std::fflush(stderr);
+                // stderr buffered once the watch runs, written out at each vblank's end. (01/01/2027, M2c, B068: still
+                // 8 % of the game thread, a write a vblank) every 50 vblanks, as the IOP's log (EngineLink::vblankStart
+                // writes stderr out before its own lines: the log's order as before)
+                if (vblank % 50 == 0)
+                    std::fflush(stderr);
             };
         }
         if (const char *clock = bench::env("PS2X_PAD_CLOCK"); clock && *clock)
