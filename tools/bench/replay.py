@@ -6887,6 +6887,7 @@ def pcsx2_reference(args, game, lines, window=None):
         # waited on it) the recording played out: PCSX2 pauses on its last frame and no vsync follows; the reference
         # ends there, at the last frame the recording reaches
         stuck_at, stuck_since = None, None
+        asked = until  # (B051: a reference ended by its recording made again at each run, its length short of the one asked)
         while True:
             v = pine.frame_count()
             if v >= until:
@@ -6967,7 +6968,7 @@ def pcsx2_reference(args, game, lines, window=None):
         # vsyncs, the disc's reads, the ADX blocks, the SIF's RPC calls, the INTC syscalls and their taking
         reduce_events(os.path.join(out, 'pcsx2_events.txt'), lines)
         with open(done, 'w', encoding='utf-8') as fh:
-            fh.write(f'{stamp}\n{until}\n')
+            fh.write(f'{stamp}\n{max(until, asked) if not window else until}\n')
     finally:
         if pcsx2.poll() is None:
             pcsx2.terminate()
