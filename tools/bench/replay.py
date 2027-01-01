@@ -6182,14 +6182,18 @@ def follow_steps(pcsx2_events, port_log, until_vsync, tdir, lines, port_until_fi
                      f'the port; the vblanks\' spacing around it: PCSX2 {p_sp[:3]}, the port {q_sp[:3]}')
         # (29/12, A781: the port has no BIOS, its first vblank at its own place) the port's first vblank moved so that
         # the step's next vblank comes as PCSX2's: measured, kept for the next run (PS2X_BOOT_VBLANK_PHASE)
+        # (01/01/2027, B060-B062: measured on a run that differs for another cause, written and used by the next run,
+        # which then parted at vsync 3355: the same phase gives 233860 one run, 2269572 the next; the measure does not
+        # hold) written beside it as a proposal only (boot_phase.proposed.txt), never taken by the next run by itself
         if phase_file and q_sp and p_sp and q_sp[0] == p_sp[0] and not TRIAL:
+            phase_file = phase_file.replace('boot_phase.txt', 'boot_phase.proposed.txt')
             field_ = q_sp[0]
             now_ = phase_now or field_
             new_ = (now_ + (p_next - p0) - (q_next - q0)) % field_ or field_
             with open(phase_file, 'w', encoding='utf-8') as fh:
                 fh.write(f'# measured by replay.py (follow_steps) at "{both[0]}": PCSX2 {p_next - p0}, the port '
                          f'{q_next - q0} EE cycles to the next vblank with the phase {now_}\nPS2X_BOOT_VBLANK_PHASE={new_}\n')
-            lines.append(f'STEPS: the port\'s first vblank for the next run: {new_} (was {now_})')
+            lines.append(f'STEPS: the port\'s first vblank proposed: {new_} (kept: {now_}; boot_phase.proposed.txt)')
     except (StopIteration, IndexError):
         pass
     field = 294912000 / 50

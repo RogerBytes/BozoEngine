@@ -1,2 +1,2 @@
 # the PCSX2 release the bench uses (fetch_pcsx2.py --list, --use TAG)
-bench-v2.8.2-1c67fa0ce
+bench-v2.8.2-380427ff9
