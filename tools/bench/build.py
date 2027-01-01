@@ -402,6 +402,11 @@ def install_output(game, build, output):
     print(f'installed into {target}: {changed} file(s) changed', flush=True)
 
 def main():
+    # (01/01/2027) build.py --docker-windows-build <its arguments>: docker_windows_build.py through the queue's tools
+    if len(sys.argv) > 1 and sys.argv[1] == '--docker-windows-build':
+        import docker_windows_build
+        sys.argv = [sys.argv[0]] + sys.argv[2:]
+        return docker_windows_build.main()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--no-install', action='store_true', help='build only')
     parser.add_argument('--install', action='store_true', help='install the last build only')
