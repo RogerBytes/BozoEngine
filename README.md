@@ -72,6 +72,14 @@ ctest --test-dir build
 checkers (`bozo-run`, `bozo-replay`) need zlib; `-DBOZO_BUILD_TOOLS=OFF` leaves them out.
 `tools/bench_lock.sh` shares one machine between game runs, builds and benchmarks.
 
+A port runs its build scripts (its packs: pure Python on the standard library) as build steps made with
+`bozo_add_build_script(OUTPUT <files> SCRIPT <script.py> [ARGS ...] [DEPENDS ...] [COMMENT ...])`
+(`cmake/build_python.cmake`), not with Python itself: the engine runs them with PyPy by default, a pinned release fetched
+on the first configure as SDL3 is (`-DBOZO_PYPY_DIR=<folder>`: one already there, a build kit's), else an installed
+`pypy3`, else the build's Python 3, with `BOZO_ENGINE_TOOLS` naming its `tools/`. The packs come out the same byte for
+byte, several times quicker (SC3's packs on Windows: 17 minutes with CPython, under 3 with PyPy).
+`-DBOZO_BUILD_PYTHON=<interpreter>` names one; `-DBOZO_PYPY=OFF` keeps Python 3.
+
 For faster mesh pack checksums on supported CPUs, configure with `-DBOZO_USE_LIBDEFLATE=ON`.
 CMake looks for an installed libdeflate CMake package and prefers its static library. If only a shared
 library is available, ship it with the port or install it on the target system. The default build and

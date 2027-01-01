@@ -38,6 +38,7 @@ option(BOZO_APP "Build the real-time platform layer (bozo_app: SDL3 window, Open
 option(BOZO_PS1 "Build the PS1 target (bozo_ps1; with BOZO_APP, bozo_ps1_app)" OFF)
 
 include(cmake/compiled.cmake)
+include(cmake/build_python.cmake)  # BOZO_BUILD_PYTHON_EXE: PyPy for the ports' build scripts when it is there
 add_subdirectory(recompiler)
 add_subdirectory(runtime)
 if(BOZO_BUILD_TOOLS)
