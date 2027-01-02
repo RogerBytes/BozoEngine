@@ -2062,7 +2062,7 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                                                         f'its vblank {v - d + 1}') for v in sorted(iop_at)]))
     except Exception as e:  # noqa: BLE001
         lines.append(f'STATE: the IOP RAM not compared ({e})')
-    p_ev = []
+    p_ev, p_sw, q_sw, q_vs = [], [], [], {}
     try:
         for l in open(os.path.join(tdir, 'pcsx2_watch_window.txt'), errors='replace'):
             m = _re_match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) .*value 0x([0-9a-f]+)', l)
@@ -2074,6 +2074,8 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
             m = _re_match(r'frame (\d+) syscall 0x([0-9a-f]+) ra 0x([0-9a-f]+) a0 0x([0-9a-f]+) a1 0x([0-9a-f]+) '
                          r'intc_stat 0x([0-9a-f]+) intc_mask 0x([0-9a-f]+) ee (\d+)', l)
             if m and int(m.group(2), 16) in names:
+                p_sw.append((int(m.group(1)), names[int(m.group(2), 16)], int(m.group(4), 16), int(m.group(3), 16),
+                             int(m.group(8))))
                 p_ev.append((int(m.group(1)), f'{names[int(m.group(2), 16)]} {int(m.group(4), 16)}',
                              (f'handler 0x{int(m.group(5), 16):x} ' if int(m.group(2), 16) == 0x10 else '') +
                              f'stat {m.group(6)} mask {m.group(7)} ee {m.group(8)}'))
@@ -2097,11 +2099,15 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         lines.append(f'TIMING: PCSX2\'s events not read ({e})')
     q_ev, field = [], 0
     for l in open(os.path.join(port_run, 'port.log'), errors='replace'):
-        m = _re_search(r'\[bench\] vsync (\d+) cycle', l)
+        m = _re_search(r'\[bench\] vsync (\d+) cycle (\d+)', l)
         if m:
             field = int(m.group(1))
+            q_vs[field] = int(m.group(2))
             q_ev.append((field + d, 'vblank', f'its vblank {field}'))
             continue
+        m = _re_search(r'\[bench\] intc (\d+) (on|off) cycle (\d+) ra 0x([0-9a-f]+)', l)
+        if m and int(m.group(4), 16):
+            q_sw.append((field + d, m.group(2), int(m.group(1)), int(m.group(4), 16), int(m.group(3)), field))
         m = _re_search(r'write 0x([0-9a-f]+) size \d+ value 0x([0-9a-f]+) by function 0x([0-9a-f]+) from 0x([0-9a-f]+) '
                       r'frame \d+ vsync (\d+)', l)
         if m and int(m.group(1), 16) == word:
@@ -2163,6 +2169,30 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
         lines.append(f'TIMING: the late vblank\'s code not traced ({e})')
     p_ev = [e for e in p_ev if v_lo <= e[0] <= v_hi]
     q_ev = [e for e in q_ev if v_lo <= e[0] <= v_hi]
+    # (02/01/2027, B095, rule 5: the port's EnableIntc(2) from 0x12ddcc, its wait for the vblank at the end of each
+    # frame, never made by PCSX2: its frame longer than a field) the interrupt switches the game makes, by (switch,
+    # cause, return address), over the window: those made by one side only said, with the moment in the field the
+    # port makes them (cycles after its vblank, a field's length beside it)
+    try:
+        import collections as _co
+        pk = _co.Counter((t, c, r) for f, t, c, r, _ in p_sw if v_lo <= f <= v_hi)
+        qk = _co.Counter((t, c, r) for f, t, c, r, _, _ in q_sw if v_lo <= f <= v_hi)
+        for key in sorted(set(qk) - set(pk)) + sorted(set(pk) - set(qk)):
+            t, c, r = key
+            if key in qk:
+                at = [cy - q_vs[fl] for f, t_, c_, r_, cy, fl in q_sw
+                      if (t_, c_, r_) == key and v_lo <= f <= v_hi and fl in q_vs]
+                spans = [q_vs[k + 1] - q_vs[k] for k in sorted(q_vs) if k + 1 in q_vs]
+                lines.append(f'FRAME END: the port\'s game switches INTC {c} {t} from 0x{r:x} {qk[key]} time(s) in vsyncs '
+                             f'{v_lo}-{v_hi}, PCSX2\'s never' + (f'; the port there {min(at)}-{max(at)} EE cycles after its '
+                                                                  f'vblank (a field {spans[0] if spans else "?"} cycles)'
+                                                                  if at else '')
+                             + ' (the game waiting for the next vblank on one side only: the other side\'s frame longer)')
+            else:
+                lines.append(f'FRAME END: PCSX2\'s game switches INTC {c} {t} from 0x{r:x} {pk[key]} time(s) in vsyncs '
+                             f'{v_lo}-{v_hi}, the port\'s never')
+    except Exception as e:  # noqa: BLE001
+        lines.append(f'FRAME END: not compared ({e})')
     # (30/12, A877) the steps from the boot: the follow's own log when this pass started from a state
     follow_steps(os.path.join(getattr(args, '_reference_out', ''), 'pcsx2_events.txt'),
                  fieldmap['follow_log'] if start_state and fieldmap.get('follow_log') else os.path.join(port_run, 'port.log'),
