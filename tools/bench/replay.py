@@ -13,6 +13,7 @@ The follow's results: the first difference and its causes, the sheets (PCSX2 lef
 """
 import os
 import subprocess
+import time
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -472,7 +473,19 @@ def main():
             from replay_pcsx2 import pcsx2_determinism
             pcsx2_determinism(args, game, ref_lines)
         elif getattr(args, 'port_follow', False):
+            # (02/01/2027, M7) the time of each step said at the end (STEP TIME)
+            import replay_steps
+            import replay_follow
+            t_follow = time.monotonic()
+            replay_steps.install(replay_follow, [
+                'port_replay_run', 'pcsx2_reference', 'trace_cause', 'follow_trace', 'follow_timing', 'follow_sheets',
+                'follow_state_compare', 'state_search', 'compare_seeds', 'auto_state', 'auto_time_words',
+                'trace_seed_time', 'compare_random_states', 'compare_activity', 'compare_disc_files',
+                'compare_disc_reads', 'compare_disc_sectors', 'compare_extra_words', 'compare_journal',
+                'compare_rpc_calls', 'compare_sif_packets', 'compare_sound', 'compare_sound_presence',
+                'learn_from_follow', 'picture_apart', 'port_state_check', 'measured_file', 'iop_timing_env'])
             port_follow(args, game, ref_lines)
+            ref_lines.extend(replay_steps.lines(time.monotonic() - t_follow))
         else:
             pcsx2_reference(args, game, ref_lines)
         print('\n'.join(ref_lines), flush=True)
