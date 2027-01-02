@@ -501,6 +501,12 @@ def _pcsx2_reference(args, game, lines, window=None):
                 held_at_exact(pine, h_)
                 if save_:
                     pine.save_state_file(os.path.join(out, f'scratch_{h_}.p2s'))
+                    if window.get('roundtrip'):
+                        # (B141) the state just saved loaded again while held, and saved a second time before anything
+                        # runs: what a load changes in PCSX2's state, member by member
+                        pine.load_state_file(os.path.join(out, f'scratch_{h_}.p2s'))
+                        time.sleep(1.0)
+                        pine.save_state_file(os.path.join(out, f'scratch_{h_}_again.p2s'))
                 pine.lockstep(False)
             for v_ in dense_at:
                 while pine.frame_count() < v_ - 4:
@@ -981,7 +987,8 @@ def pcsx2_determinism(args, game, lines):
         wdir = os.path.join(out, name.replace('#', '_').replace('+', '_').replace('@', '_').replace('/', '_'))
         watch_ = [int(a, 16) for a in (getattr(args, 'determinism_watch', '') or '').split(',') if a]
         window = {'dir': wdir, 'from': v, 'to': v, 'names': {v: f'ee_{v}.bin'}, 'start': st, 'no_dense': True,
-                  'obs': obs_[k_], 'holds': holds_[k_], 'watch': watch_}
+                  'obs': obs_[k_], 'holds': holds_[k_], 'watch': watch_,
+                  'roundtrip': bool(getattr(args, 'determinism_roundtrip', False))}
         pcsx2_reference(args, game, lines, window=window)
         # (B139) the words asked watched (--determinism-watch): their writes in the last 2 vsyncs before V, each run
         wlog = os.path.join(wdir, 'pcsx2_watch_window.txt')
@@ -990,6 +997,12 @@ def pcsx2_determinism(args, game, lines):
                     if (m_ := _re_match(r'frame (\d+) ', l)) and v - 2 <= int(m_.group(1)) <= v]
             lines.append(f'DETERMINISM: {name}: {len(got_)} write(s) of the watched words in vsyncs {v - 2}-{v}'
                          + ''.join(f'\n    {g}' for g in got_[-12:]))
+        for h_ in holds_[k_]:
+            a_ = os.path.join(wdir, f'scratch_{str(h_).rstrip("!")}.p2s')
+            b_ = a_.replace('.p2s', '_again.p2s')
+            if os.path.isfile(a_) and os.path.isfile(b_):
+                lines.append(f'ROUNDTRIP at vsync {str(h_).rstrip("!")} ({name}): saved, loaded again, saved again')
+                roundtrip_report(a_, b_, lines)
         path = os.path.join(wdir, f'ee_{v}.bin')
         if os.path.isfile(path):
             dumps[name] = open(path, 'rb').read()
@@ -1020,3 +1033,34 @@ def pcsx2_determinism(args, game, lines):
                          + ('; ' + ', '.join(f'0x{r[0] * 4:x}-0x{r[1] * 4 + 4:x} ({wa[r[0]]:08x}/{wb[r[0]]:08x})'
                                              for r in ranges[:8]) if ranges else ' (the same)'))
     shutil.rmtree(out, ignore_errors=True)  # (rule 19) 32 MB a dump, said above
+
+
+def roundtrip_report(a_path, b_path, lines):
+    """(B141) two states of PCSX2 compared member by member (the zip's files): the bytes apart in each"""
+    import zipfile
+    try:
+        za, zb = zipfile.ZipFile(a_path), zipfile.ZipFile(b_path)
+    except (OSError, zipfile.BadZipFile) as e:
+        lines.append(f'ROUNDTRIP: states not read ({e})')
+        return
+    names = sorted(set(za.namelist()) | set(zb.namelist()))
+    for n in names:
+        try:
+            a, b = za.read(n), zb.read(n)
+        except KeyError:
+            lines.append(f'ROUNDTRIP: {n} in one state only')
+            continue
+        if a == b:
+            continue
+        m = min(len(a), len(b))
+        apart = [i for i in range(m) if a[i] != b[i]]
+        ranges = []
+        for i in apart:
+            if ranges and i <= ranges[-1][1] + 4:
+                ranges[-1][1] = i
+            else:
+                ranges.append([i, i])
+        lines.append(f'ROUNDTRIP: {n}: {len(apart)} byte(s) apart in {len(ranges)} range(s) (sizes {len(a)}/{len(b)}): '
+                     + ', '.join(f'0x{r[0]:x}-0x{r[1]:x} ({a[r[0]:r[1] + 1][:16].hex()}/{b[r[0]:r[1] + 1][:16].hex()})'
+                                 for r in ranges[:10]))
+    lines.append(f'ROUNDTRIP: {len(names)} member(s) compared')

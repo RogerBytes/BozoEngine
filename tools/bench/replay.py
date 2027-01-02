@@ -108,6 +108,9 @@ def main():
     parser.add_argument('--determinism-watch', default='', metavar='ADDRS',
                         help="with --pcsx2-determinism: EE words (hex, comma-separated) watched in each run, their writes "
                              "near VSYNC said")
+    parser.add_argument('--determinism-roundtrip', action='store_true',
+                        help="with --pcsx2-determinism and a start S@H!: the state saved at H loaded again at once and "
+                             "saved again, the two compared member by member (what a load changes)")
     parser.add_argument('--disk', action='store_true',
                         help="(02/01/2027) the disk's free space and the biggest runs folders (disk.py), nothing else; NAME ignored")
     parser.add_argument('--no-window-cache', action='store_true',
