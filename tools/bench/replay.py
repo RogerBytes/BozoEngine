@@ -433,6 +433,7 @@ def main():
         show_learned(game, all_=getattr(args, 'learned_all', False))
         return
     if getattr(args, 'pcsx2_reference', False) or getattr(args, 'pcsx2_record', False) or \
+            getattr(args, 'pcsx2_determinism', 0) or \
             getattr(args, 'port_follow', False) or getattr(args, 'follow_records', False) or \
             getattr(args, 'known_causes', False):
         # (29/12, A736-A738: the reference started the user's own PCSX2, which has none of the bench's calls: every
@@ -448,7 +449,8 @@ def main():
             raise SystemExit(f"{probe.BENCH_APPIMAGE} missing (fetch_pcsx2.py)")
         probe.APPIMAGE = probe.BENCH_APPIMAGE
     if getattr(args, 'pcsx2_reference', False) or getattr(args, 'port_follow', False) or \
-            getattr(args, 'follow_records', False) or getattr(args, 'known_causes', False):
+            getattr(args, 'follow_records', False) or getattr(args, 'known_causes', False) or \
+            getattr(args, 'pcsx2_determinism', 0):
         ref_lines = []
         state_txt = state_file(game)
         args.skips = load_skips(state_txt)
