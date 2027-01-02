@@ -17,7 +17,14 @@ The tools:
 
 Nothing here runs a test itself: the queue (bench_queue.py) does, as for a request dropped by hand. (02/01/2027) The
 queue is started by this server when it is not running (no need to start it by hand or from its icon): at the server's
-start and before each test queued, in the background, its output in queue/runner.log."""
+start and before each test queued, in the background, its output in queue/runner.log, with the user's session's
+environment (the display, the sound, the session bus: an MCP client may start this server without them).
+
+Written with Python's standard library only, not the official MCP SDK (the `mcp` package, MIT): the SDK brings about ten
+other packages (pydantic, anyio, httpx...), which Linux Mint's pip will not put in the system's Python (a separate
+environment for the bench), and their updates can break it; this server uses only MCP's tools messages (initialize,
+tools/list, tools/call), one JSON-RPC message a line, which change little. The SDK would be worth it if the server
+needed MCP's other parts (resources, prompts, notifications) or a new version of the protocol changed those messages."""
 import base64
 import json
 import os
@@ -80,15 +87,70 @@ def queue_running():
     return False
 
 
+def session_env():
+    """(02/01/2027, B103: the queue started from the MCP client had no XDG_RUNTIME_DIR, the hidden PCSX2's compositor
+    did not start) this server's environment, with the user's session's own (its systemd user manager's: the display,
+    the sound, the session bus) where a name is missing"""
+    import subprocess
+    env = dict(os.environ)
+    run_dir = f'/run/user/{os.getuid()}'
+    if not env.get('XDG_RUNTIME_DIR') and os.path.isdir(run_dir):
+        env['XDG_RUNTIME_DIR'] = run_dir
+    try:
+        out = subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True, text=True, timeout=10,
+                             env=env).stdout
+        for line in out.splitlines():
+            k, sep, v = line.partition('=')
+            if sep and k and not env.get(k):
+                env[k] = v
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if not env.get('DBUS_SESSION_BUS_ADDRESS') and env.get('XDG_RUNTIME_DIR') and \
+            os.path.exists(os.path.join(env['XDG_RUNTIME_DIR'], 'bus')):
+        env['DBUS_SESSION_BUS_ADDRESS'] = f"unix:path={env['XDG_RUNTIME_DIR']}/bus"
+    return env
+
+
+def stale_queue():
+    """(B103) a queue running without the session's environment (started by this server before it took it) and idle:
+    stopped, to be started again with it"""
+    import signal
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit():
+            continue
+        try:
+            cmd = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\0')
+            if not any(c.endswith(b'bench_queue.py') for c in cmd):
+                continue
+            env = open(f'/proc/{pid}/environ', 'rb').read().split(b'\0')
+        except OSError:
+            continue
+        if any(e.startswith(b'XDG_RUNTIME_DIR=') for e in env):
+            continue
+        try:
+            status = open(os.path.join(QUEUE, 'status.txt'), encoding='utf-8').read()
+        except OSError:
+            status = ''
+        if 'running: -' in status:
+            os.kill(int(pid), signal.SIGINT)
+            for _ in range(50):
+                if not queue_running():
+                    break
+                import time
+                time.sleep(0.2)
+
+
 def ensure_queue():
     """the queue started in the background when none runs; True when one runs (or was just started)"""
+    stale_queue()
     if queue_running():
         return True
     import subprocess
     try:
         log = open(os.path.join(QUEUE, 'runner.log'), 'a', encoding='utf-8')
         subprocess.Popen([sys.executable, os.path.join(HERE, 'bench_queue.py')], cwd=HERE, stdout=log,
-                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
+                         env=session_env())
         return True
     except OSError:
         return False
