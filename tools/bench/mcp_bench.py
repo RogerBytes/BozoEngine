@@ -15,7 +15,9 @@ The tools:
   bench_stop                 a test running stopped (queue/stop), or every one
   bench_picture              a picture of a test (its sheets: PCSX2 left, the port right), shown to the AI
 
-Nothing here runs a test itself: the queue (bench_queue.py) does, as for a request dropped by hand."""
+Nothing here runs a test itself: the queue (bench_queue.py) does, as for a request dropped by hand. (02/01/2027) The
+queue is started by this server when it is not running (no need to start it by hand or from its icon): at the server's
+start and before each test queued, in the background, its output in queue/runner.log."""
 import base64
 import json
 import os
@@ -58,6 +60,37 @@ TOOLS = [
     {'name': 'bench_picture', 'description': "A picture of a test (a path from bench_result's pictures), shown.",
      'inputSchema': {'type': 'object', 'required': ['path'], 'properties': {'path': {'type': 'string'}}}},
 ]
+
+
+def queue_running():
+    """whether a queue (bench_queue.py) holds the queue's lock"""
+    import fcntl
+    try:
+        fh = open(os.path.join(QUEUE, '.lock'), 'a')
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return True
+    fcntl.flock(fh, fcntl.LOCK_UN)
+    fh.close()
+    return False
+
+
+def ensure_queue():
+    """the queue started in the background when none runs; True when one runs (or was just started)"""
+    if queue_running():
+        return True
+    import subprocess
+    try:
+        log = open(os.path.join(QUEUE, 'runner.log'), 'a', encoding='utf-8')
+        subprocess.Popen([sys.executable, os.path.join(HERE, 'bench_queue.py')], cwd=HERE, stdout=log,
+                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        return True
+    except OSError:
+        return False
 
 
 def text(s):
@@ -143,7 +176,9 @@ def call(name, args):
         with open(tmp, 'w', encoding='utf-8') as fh:
             fh.write(command + '\n')
         os.replace(tmp, os.path.join(QUEUE, test + '.cmd'))
-        return text(f'{test}: queued')
+        started = '' if queue_running() else (' (the queue started)' if ensure_queue() else ' (the queue could not be '
+                                                                                           'started: see queue/runner.log)')
+        return text(f'{test}: queued{started}')
     if name == 'bench_stop':
         test = str(args.get('test') or '')
         if test and not NAME.match(test):
@@ -187,6 +222,8 @@ def answer(msg):
 
 
 def main():
+    os.makedirs(QUEUE, exist_ok=True)
+    ensure_queue()
     for line in sys.stdin:
         line = line.strip()
         if not line:
