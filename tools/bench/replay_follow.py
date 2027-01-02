@@ -2189,13 +2189,17 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
             said = True
             t, c = key
             if n_q > n_p:
-                extra = [r for (t_, c_, r), n in qr.items() if (t_, c_) == key and n == n_q - n_p]
-                r = extra[0] if extra else None
-                at = [cy - q_vs[fl] for f, t_, c_, r_, cy, fl in q_sw
-                      if (t_, c_) == key and r_ == r and v_lo <= f <= v_hi and fl in q_vs] if r else []
+                # every return address of the port making as many as the extra ones, with its moments in the field
+                extra = sorted(r for (t_, c_, r), n in qr.items() if (t_, c_) == key and n == n_q - n_p)
+                parts = []
+                for r in extra:
+                    at = [cy - q_vs[fl] for f, t_, c_, r_, cy, fl in q_sw
+                          if (t_, c_) == key and r_ == r and v_lo <= f <= v_hi and fl in q_vs]
+                    if at:
+                        parts.append(f'0x{r:x} at {min(at)}-{max(at)}')
                 lines.append(f'FRAME END: INTC {c} {t}: the port\'s game {n_q} time(s) in vsyncs {v_lo}-{v_hi}, PCSX2\'s {n_p}'
-                             + (f'; the port\'s extra one from 0x{r:x}, {min(at)}-{max(at)} EE cycles after its vblank '
-                                f'(a field {spans[0] if spans else "?"} cycles)' if at else '')
+                             + (f'; the port\'s extra ones from one of: {", ".join(parts)} EE cycles after its vblank '
+                                f'(a field {spans[0] if spans else "?"} cycles)' if parts else '')
                              + ' (a wait for the next vblank made by one side only: the other side\'s frame longer)')
             else:
                 lines.append(f'FRAME END: INTC {c} {t}: PCSX2\'s game {n_p} time(s) in vsyncs {v_lo}-{v_hi}, the port\'s {n_q}')
