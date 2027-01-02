@@ -1000,6 +1000,23 @@ def events_vs_first_pass(ev_path, ref_dir, name, lines):
             (r_it if m.group(2) == 'intc' else r_sw)[int(m.group(1))] += 1
     rows = [f'{x} {w_sw[x]}/{r_sw[x]} {w_it[x]}/{r_it[x]}' for x in range(f_lo, f_hi + 1)
             if (w_sw[x], w_it[x]) != (r_sw[x], r_it[x])]
+    # (B161: a run from the state at 18000 apart from the first pass from vsync 18481) the first vsync apart's own
+    # events on both sides, the kept kinds, side by side (the reduced log's kinds, "ee" and "iop" cycles dropped)
+    if rows:
+        v0 = int(rows[0].split()[0])
+        kinds = re.compile(r'frame \d+ (vsync |cdread|cdseek |adma |intc |syscall 0x1[0-9a-b] |padcmd |keyo|act )')
+        strip = lambda l: re.sub(r' (ee|iop|cyc) \d+', '', l.strip())  # noqa: E731
+        lo_ = v0 - 1
+        mine = [strip(l) for l in open(ev_path, errors='replace')
+                if kinds.match(l) and lo_ <= int(l.split()[1]) <= v0]
+        pat0 = r'^frame (' + str(lo_) + '|' + str(v0) + r') '
+        theirs = [strip(l) for l in _sp.run(['grep', '-E', pat0, os.path.join(ref_dir, 'pcsx2_events.txt')],
+                                             capture_output=True, text=True).stdout.splitlines() if kinds.match(l)]
+        import difflib as _dl
+        d_ = [l for l in _dl.unified_diff(theirs, mine, 'the first pass', name, n=0, lineterm='')
+              if l[:1] in '+-' and not l.startswith(('+++', '---'))]
+        lines.append(f'EVENTS vs the first pass: {name}, vsyncs {lo_}-{v0}, the lines apart (- the first pass, + the run): '
+                     + (f'{len(d_)}' if d_ else 'none') + ''.join(f'\n    {l}' for l in d_[:40]))
     lines.append(f'EVENTS vs the first pass: {name}, vsyncs {f_lo}-{f_hi} (switches run/first pass, interrupts taken '
                  f'run/first pass): ' + ('the same' if not rows else ', '.join(rows[:12]) + f' ({len(rows)} vsyncs apart)'))
 
