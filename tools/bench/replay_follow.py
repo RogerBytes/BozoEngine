@@ -2202,11 +2202,13 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                 # before the return address), against its vblank (its interrupt taken)
                 late_ = [r for r in extra if any(cy - q_vs[fl] > 10000 for f, t_, c_, r_, cy, fl in q_sw
                                                  if (t_, c_) == key and r_ == r and fl in q_vs)]
-                if late_ and not getattr(args, '_frame_end_traced', False):
-                    args._frame_end_traced = True
+                done_ = getattr(args, '_frame_end_traced', None) or set()
+                args._frame_end_traced = done_
+                if late_ and late_[0] not in done_ and len(done_) < 3:
                     r_ = late_[0]
+                    done_.add(r_)
                     try:
-                        fe_dir = os.path.join(tdir, 'frame_end')
+                        fe_dir = os.path.join(tdir, f'frame_end_{r_:x}')
                         os.makedirs(fe_dir, exist_ok=True)
                         pcsx2_reference(args, game, lines, window={'dir': fe_dir, 'from': v_lo - 2, 'to': v_hi,
                                                                    'names': {}, 'trace': (r_ - 8, r_, v_lo, v_hi)})
