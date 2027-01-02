@@ -2238,7 +2238,7 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                         rel = {f: (cy - taken[f]) % (1 << 32) for f, cy in reach.items() if f in taken}
                         port_rel = {}
                         for f, t_, c_, rr, cy, fl in q_sw:
-                            if (t_, c_) == key and rr == r_ and fl in q_vs:
+                            if (t_, c_) == key and rr == r_ and fl in q_vs and v_lo <= f <= v_hi:
                                 port_rel.setdefault(f, cy - q_vs[fl])
                         both_ = sorted(set(rel) | set(port_rel))
                         lines.append(f'FRAME END: the call before 0x{r_:x}, EE cycles after each side\'s vblank (PCSX2 / the '
