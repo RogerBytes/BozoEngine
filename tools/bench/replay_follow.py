@@ -1739,6 +1739,7 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
                          f'{k_:+d} (the counter {int.from_bytes(a0, "little")} on both sides)')
     except (OSError, KeyError, TypeError):
         pass
+    start_words, start_frame = None, None
     for f in range(lo, hi + 1):
         try:
             a = open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{f}.bin'), 'rb').read()
@@ -1749,17 +1750,28 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
         # "0x0 apart" at the first frame)
         n = min(len(a), len(b), ANALYSIS_REGION[1]) // 4 * 4
         if a[ANALYSIS_REGION[0]:n] == b[ANALYSIS_REGION[0]:n]:
+            if start_words is None:  # the window starts with the memories the same
+                start_words, start_frame = set(), f
             continue
-        if f == lo:
-            lines.append(f'TRACE: {sum(1 for x in range(ANALYSIS_REGION[0], n, 4) if a[x:x + 4] != b[x:x + 4] and x not in patched)} '
-                         f'word(s) apart at the window\'s first frame {lo}' + (f' ({len(patched)} patched words of the skips '
-                                                                                 f'not counted)' if patched else ''))
-        for at in range(ANALYSIS_REGION[0], n, 4):
-            if a[at:at + 4] != b[at:at + 4] and at not in patched:  # (no tolerance: a timer counts, said as one)
-                first = (at, f)
-                break
-        if first:
+        # (02/01/2027, B090: 3.5 million words apart from the window's first frame, the native renderer's buffers, and
+        # the chain started from the lowest address of them) the words apart at the first frame compared are said and
+        # kept as the window's start; the chain starts from the earliest word that goes apart after it (the lowest
+        # address of that frame), or from the first of the start's when none does (a difference older than the window)
+        words = {x for x in apart_set(a[:n], b[:n]) if x >= ANALYSIS_REGION[0] and x not in patched}
+        if start_words is None:
+            start_words, start_frame = words, f
+            lines.append(f'TRACE: {len(words)} word(s) apart at the window\'s first frame compared {f}'
+                         + (f' ({len(patched)} patched words of the skips not counted)' if patched else ''))
+            continue
+        new_ = sorted(words - start_words)
+        if new_:
+            first = (new_[0], f)
+            lines.append(f'TRACE: {len(new_)} word(s) newly apart at the port\'s frame {f} (beyond the {len(start_words)} '
+                         f'apart from the window\'s start)')
             break
+    if not first and start_words:
+        first = (min(start_words), start_frame)
+        lines.append('TRACE: no word newly apart in the window: the difference is older than the window')
     if not first:
         lines.append(f'TRACE: the memories the same over the port\'s frames {lo}-{hi}: the difference '
                      f'is in the time only (a frame longer on one side); its moment traced')
