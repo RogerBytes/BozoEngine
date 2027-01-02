@@ -205,9 +205,16 @@ def reference_frames(reference_out):
     return out
 
 
+_DENSE_ZONE = {}
+
+
 def dense_zone(reference_out, lines):
-    """(02/01/2027, M5) a new zone of close states for this window pass (states/zones.json: each zone's states), the
-    oldest zones dropped past DENSE_ZONES_KEPT or under DENSE_MIN_FREE_GB free; None when the disk is too full for one."""
+    """(02/01/2027, M5) the zone of close states of this test (states/zones.json: each zone's states): one zone a test,
+    its windows' passes all adding to it (B127: one zone a window pass, 3 zones kept, a test's 5 windows dropped the
+    zones the same test had just made); the oldest zones dropped past DENSE_ZONES_KEPT or under DENSE_MIN_FREE_GB free;
+    None when the disk is too full for one."""
+    if reference_out in _DENSE_ZONE:
+        return _DENSE_ZONE[reference_out]
     states_dir = os.path.join(reference_out, 'states')
     path = os.path.join(states_dir, 'zones.json')
     try:
@@ -226,7 +233,9 @@ def dense_zone(reference_out, lines):
         lines.append(f'DENSE STATES: none saved (under {DENSE_MIN_FREE_GB} GB free on the disk)')
         json.dump(zones, open(path, 'w', encoding='utf-8'))
         return None
-    zone = {'states': [], 'path': path, 'all': zones, 'bad': [], 'apart': []}
+    zone = {'states': [], 'path': path, 'all': zones, 'bad': [], 'apart': [], 'said': 0}
+    zones.append({'states': zone['states']})  # this test's zone, filled as its windows go
+    _DENSE_ZONE[reference_out] = zone
     return zone
 
 
@@ -258,11 +267,9 @@ def save_dense(pine, states_dir, at, frame_word, scene_word, frames_ref, zone, l
 
 def dense_done(zone, lines):
     """(M5) the zone written in zones.json, said in the report"""
-    if zone['states']:
-        zone['all'].append({'states': zone['states']})
-    json.dump(zone['all'], open(zone['path'], 'w', encoding='utf-8'))
+    json.dump([z for z in zone['all'] if z['states']], open(zone['path'], 'w', encoding='utf-8'))
     if zone['states'] or zone['bad'] or zone['apart']:
-        lines.append(f'DENSE STATES: {len(zone["states"])} saved every {DENSE_STATE_EVERY} vsyncs '
+        lines.append(f'DENSE STATES (this test so far): {len(zone["states"])} saved every {DENSE_STATE_EVERY} vsyncs '
                      f'({zone["states"][0] if zone["states"] else "-"}-{zone["states"][-1] if zone["states"] else "-"}); '
                      f'{len(zone["bad"])} with the game\'s frame counter not the reference\'s, not saved'
                      + (f' (first at vsync {zone["bad"][0][0]}: PCSX2 {zone["bad"][0][1][0]}, the reference '
