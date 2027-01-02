@@ -2205,8 +2205,11 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                 break
     import collections as _co
     for v_ in sorted({e[0] for e in p_ev} | {e[0] for e in q_ev}):
-        ka = _co.Counter(t for f, t, _ in p_ev if f == v_)
-        kb = _co.Counter(t for f, t, _ in q_ev if f == v_)
+        # (02/01/2027, B092: "PCSX2 only intc held, intc taken" at every vsync) the kinds only one side can log (PCSX2's
+        # interrupt held and taken, the port's di/ei) shown in timing.txt, not compared
+        one_side = ('intc held', 'intc taken', 'di', 'ei')
+        ka = _co.Counter(t for f, t, _ in p_ev if f == v_ and t not in one_side)
+        kb = _co.Counter(t for f, t, _ in q_ev if f == v_ and t not in one_side)
         if ka != kb:
             only_a = sorted((ka - kb).elements())
             only_b = sorted((kb - ka).elements())
