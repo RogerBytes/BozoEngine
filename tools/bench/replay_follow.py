@@ -1718,6 +1718,27 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
     patched = {a + 4 * i for a, _ in (getattr(args, 'skips', None) or []) for i in range(len(SKIP_WORDS))}
     timer_words = {t + i for t, n in timers for i in range(0, n, 4)}
     first = None
+    # (02/01/2027, B089: PCSX2's memory at the game's counter 19148, the port's at 19147: every moving buffer apart,
+    # 3.5 million words) the pair lined up on the game's own counter (the anchor's frame word), measured at the window's
+    # first frame: the port's memory taken that many frames later or earlier
+    shift = 0
+    try:
+        fw_ = game['anchors']['frame']
+        a0 = open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{lo}.bin'), 'rb').read(fw_ + 4)[fw_:fw_ + 4]
+        b0 = open(os.path.join(port_run, 'ram', f'ram_{lo - 1}.bin'), 'rb').read(fw_ + 4)[fw_:fw_ + 4]
+        k_ = int.from_bytes(a0, 'little') - int.from_bytes(b0, 'little')
+        if k_ and -1 <= k_ <= 2 and os.path.isfile(os.path.join(port_run, 'ram', f'ram_{lo - 1 + k_}.bin')):
+            shift = k_
+            # PCSX2's memories renamed by the port's frame they match (the cause's tracing pairs pcsx2_at_F with the
+            # port's ram_F-1): the last ones first, so that none is written over
+            for f in sorted(range(lo, hi + 1), reverse=shift > 0):
+                src = os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{f}.bin')
+                if os.path.isfile(src):
+                    os.replace(src, os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{f + shift}.bin'))
+            lines.append(f'TRACE: the memories lined up on the game\'s counter: PCSX2\'s paired with the port\'s frame '
+                         f'{k_:+d} (the counter {int.from_bytes(a0, "little")} on both sides)')
+    except (OSError, KeyError, TypeError):
+        pass
     for f in range(lo, hi + 1):
         try:
             a = open(os.path.join(pcsx2_run, 'ram', f'pcsx2_at_{f}.bin'), 'rb').read()
