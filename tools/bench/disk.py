@@ -31,6 +31,18 @@ if os.path.isdir(runs):
             if os.path.isdir(p):
                 rows.append((size(p), os.path.relpath(p, here)))
 rows.sort(reverse=True)
+# (02/01/2027) the bench's whole folder: each folder at its top, and those of cross/ and runtime/
+top = []
+for base in (here, os.path.join(here, 'cross'), os.path.join(here, 'runtime')):
+    if os.path.isdir(base):
+        for d in os.listdir(base):
+            p = os.path.join(base, d)
+            if os.path.isdir(p) and not os.path.islink(p) and p not in (os.path.join(here, 'cross'), os.path.join(here, 'runtime')):
+                top.append((size(p), os.path.relpath(p, here)))
+top.sort(reverse=True)
+print(f'the bench: {size(here) / 2**30:.1f} GB; its folders:')
+for s_, p_ in top[:25]:
+    print(f'  {s_ / 2**30:7.2f} GB  {p_}')
 print(f'runs: {sum(r[0] for r in rows) / 2**30:.1f} GB in {len(rows)} folder(s); the biggest:')
 for s, p in rows[:15]:
     print(f'  {s / 2**30:7.2f} GB  {p}')
