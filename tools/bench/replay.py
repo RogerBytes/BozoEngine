@@ -99,6 +99,8 @@ def main():
                         help='an environment variable for the port\'s passes (port.py --env)')
     parser.add_argument('--no-cache', action='store_true',
                         help='the port\'s passes made again, not taken from runs/<game>/port_cache.json')
+    parser.add_argument('--disk', action='store_true',
+                        help="(02/01/2027) the disk's free space and the biggest runs folders (disk.py), nothing else; NAME ignored")
     parser.add_argument('--no-window-cache', action='store_true',
                         help="(02/01/2027) PCSX2's windows played again, not given back from runs/<game>/window_cache "
                              "(their pass kept again): to time them, or to save their close states (M5)")
@@ -239,6 +241,10 @@ def main():
     if '--no-defaults' in sys.argv and '--auto-resume' not in sys.argv and '--full' not in sys.argv:
         sys.argv += ['--auto-resume']
     args = parser.parse_args()
+    if getattr(args, 'disk', False):
+        import runpy
+        runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'disk.py'), run_name='__main__')
+        return
     if args.state_file:  # (31/12) this run's state.txt, for its port.py passes too
         os.environ['BENCH_STATE_FILE'] = os.path.abspath(os.path.expanduser(args.state_file))
         # (31/12, a new game's first run: its state made by autostate) the port run to the end, not stopped at the
