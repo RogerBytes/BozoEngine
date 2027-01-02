@@ -64,19 +64,21 @@ namespace bozo::bench_iop
         uint32_t imask() const { return imask_; }
         bool irqPending() const { return (ictrl_ & 1u) && (istat_ & imask_); }
         // The counters run on the processor's clock (or its prescalers): advanced to `cycle`.
-        void advance(uint64_t cycle);
+        // blockEnd: the processor at a block's end (the drive's events wait for one under PS2X_CD_EVENTS_AT_BLOCKS; a
+        // register access or the EE's side brings the rest along, never the drive's events)
+        void advance(uint64_t cycle, bool blockEnd = false);
         // The first cycle after `now` at which a device does something the processor can see without asking (an
         // interrupt, a transfer's end): the processor runs up to it without advancing the devices at each instruction.
         // A register read or written brings the devices up to the processor's cycle (`clock`) first, and a write makes
         // the next event computed again (nextDue = 0), so the devices are seen as if advanced at every instruction.
         uint64_t nextEvent() const;
         // Brings the devices to `cycle` when an event is due there, and finds the next one
-        void sync(uint64_t cycle)
+        void sync(uint64_t cycle, bool blockEnd = true)
         {
             if (cycle >= nextDue)
             {
                 ++syncs;
-                advance(cycle);
+                advance(cycle, blockEnd);
                 nextDue = nextEvent();
             }
         }

@@ -121,7 +121,7 @@ namespace bozo::bench_iop
         gpr[0] = 0;
         cycle += 1 + extraCycles_;
         extraCycles_ = 0;
-        if (blockInterrupts_)
+        if (blockInterrupts_ || trackBlocks)
         {
             // a block ends after the delay slot of any branch or jump (taken or not), and at an exception
             const uint32_t major = op >> 26, funct = op & 0x3Fu;

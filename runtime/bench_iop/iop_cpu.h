@@ -59,6 +59,10 @@ namespace bozo::bench_iop
         }
 
         void reset();
+        // (02/01/2027, PS2X_CD_EVENTS_AT_BLOCKS) the block ends computed without PS2X_IOP_BLOCK_INTERRUPTS too, and
+        // whether the last instruction ended one (a branch's delay slot, an exception): where the drive's events run
+        bool trackBlocks = false;
+        bool atBlockEnd() const { return atBlockEnd_; }
         // Runs until `cycles` have passed (the processor's own clock, 36.864 MHz); returns the cycles run.
         uint64_t run(uint64_t cycles);
         // One instruction; its cycles.

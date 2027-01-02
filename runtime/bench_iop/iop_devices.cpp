@@ -62,13 +62,13 @@ namespace bozo::bench_iop
         }
     }
 
-    void Devices::advance(uint64_t cycle)
+    void Devices::advance(uint64_t cycle, bool blockEnd)
     {
         now_ = cycle;
         if (profile)
         {
             uint64_t t = __rdtsc();
-            cdvd.advance(cycle);
+            cdvd.advance(cycle, blockEnd);
             uint64_t u = __rdtsc();
             ticksIn[0] += u - t;
             spu2.advance(cycle);
@@ -80,7 +80,7 @@ namespace bozo::bench_iop
         }
         else
         {
-            cdvd.advance(cycle);
+            cdvd.advance(cycle, blockEnd);
             spu2.advance(cycle);
             sio2.advance(cycle);
         }

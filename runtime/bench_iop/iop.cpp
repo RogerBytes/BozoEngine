@@ -20,6 +20,7 @@ namespace bozo::bench_iop
         : bus_(std::make_unique<MemoryBus>()), devices_(*bus_), cpu_(*bus_), ee_(std::move(ee))
     {
         devices_.clock = &cpu_.cycle;
+        cpu_.trackBlocks = Cdvd::eventsAtBlocks(); // (02/01/2027) the drive's events at the blocks' ends
         std::copy(bios.begin(), bios.begin() + std::min<size_t>(bios.size(), bus_->rom.size()), bus_->rom.begin());
         devices_.dma.eeReceive = [this](uint32_t lo, uint32_t hi, std::vector<uint32_t> data) {
             receive(lo, hi, std::move(data));
@@ -44,7 +45,7 @@ namespace bozo::bench_iop
             while (cpu_.cycle < target)
             {
                 uint64_t t = __rdtsc();
-                devices_.sync(cpu_.cycle);
+                devices_.sync(cpu_.cycle, cpu_.atBlockEnd());
                 uint64_t u = __rdtsc();
                 ticksIn[0] += u - t;
                 const bool skipped = idleSkip && cpu_.skipIdle(std::min(target, devices_.nextDue) - cpu_.cycle);
@@ -59,7 +60,7 @@ namespace bozo::bench_iop
         }
         while (cpu_.cycle < target)
         {
-            devices_.sync(cpu_.cycle);
+            devices_.sync(cpu_.cycle, cpu_.atBlockEnd());
             // the idle loop's time up to the next device event or the end of this run, at once
             if (idleSkip && cpu_.skipIdle(std::min(target, devices_.nextDue) - cpu_.cycle))
                 continue;

@@ -369,7 +369,8 @@ RECORDING = None  # (31/12) the recording this run follows (measured_file)
 # resumed from a port state compares (the whole-pass checks start there); 200 (the boot left out) otherwise
 BOOT_LO = 200
 # (31/12) the engine's rules still on trial (off by default, outside PS2X_PCSX2_LIKE): any of them given makes a trial
-TRIAL_RULES = {'PS2X_KERNEL_TIMED', 'PS2X_IOP_MULDIV_CYCLES', 'PS2X_IOP_BLOCK_INTERRUPTS', 'PS2X_CD_SECTOR_RESTART'}
+TRIAL_RULES = {'PS2X_KERNEL_TIMED', 'PS2X_IOP_MULDIV_CYCLES', 'PS2X_IOP_BLOCK_INTERRUPTS', 'PS2X_CD_SECTOR_RESTART',
+               'PS2X_CD_EVENTS_AT_BLOCKS'}  # (02/01/2027) the drive's events at the IOP's block ends
 
 
 def _watch_lines(path):

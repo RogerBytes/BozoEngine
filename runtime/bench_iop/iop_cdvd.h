@@ -80,7 +80,11 @@ namespace bozo::bench_iop
         bool read(uint32_t address, uint32_t &value);
         bool write(uint32_t address, uint32_t value);
         // The drive's events up to the processor's cycle `cycle`.
-        void advance(uint64_t cycle);
+        // (02/01/2027, PS2X_CD_EVENTS_AT_BLOCKS, on trial) PCSX2's way (its documentation: the IOP's events tested
+        // when a block of code ends, each handler timing what it schedules from that moment): the drive's events run
+        // only at a block's end (blockEnd), and what they schedule counts from there, not from their due cycle
+        void advance(uint64_t cycle, bool blockEnd = true);
+        static bool eventsAtBlocks();
         // the next event's cycle (~0: none)
         uint64_t nextEvent() const
         {

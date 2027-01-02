@@ -262,8 +262,20 @@ namespace bozo::bench_iop
 
     // ---- events ----------------------------------------------------------------------------------------------------
 
-    void Cdvd::advance(uint64_t cycle)
+    bool Cdvd::eventsAtBlocks()
     {
+        static const bool on = [] { const char *e = std::getenv("PS2X_CD_EVENTS_AT_BLOCKS"); return e && *e == '1'; }();
+        return on;
+    }
+
+    void Cdvd::advance(uint64_t cycle, bool blockEnd)
+    {
+        const bool late = eventsAtBlocks();
+        if (late && !blockEnd)
+        {
+            now_ = cycle;
+            return;
+        }
         for (;;)
         {
             // (31/12, PS2X_CD_WAIT_PCSX2, A966) two events due at the same cycle: the sector read ahead first, then the
@@ -276,7 +288,7 @@ namespace bozo::bench_iop
                     next = e;
             if (next < 0)
                 break;
-            now_ = due_[next];
+            now_ = late ? cycle : due_[next];
             due_[next] = 0;
             switch (next)
             {
