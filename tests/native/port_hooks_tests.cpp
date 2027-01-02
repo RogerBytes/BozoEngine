@@ -121,6 +121,15 @@ int main()
         expect(ctx.pc == pc, "and pc stays");
         host.vu0Microprogram(d, &ctx, 0x80);
         expect(lastCall == 0xB, "a later registration replaces");
+        // vcallms from generated code: the port's program at once, the clock's limit as it was.
+        const uint64_t before = host.stats().vu0Calls;
+        ctx.cycleLimit = 12345;
+        ctx.r[4].uw[0] = 5;
+        bozo_vu0_callms(d.runtime().memory.ram(), &ctx, &d.runtime(), 0x40);
+        expect(lastCall == 0xF && ctx.pc == pc, "a call from generated code runs the port's program");
+        bozo_vu0_callms(d.runtime().memory.ram(), &ctx, &d.runtime(), 0x80);
+        expect(lastCall == 0xB, "each entry its own");
+        expect(ctx.cycleLimit == 12345 && host.stats().vu0Calls == before + 2, "nothing between, and counted");
 
         expect(!host.cop0Condition(d, &ctx), "by default no completed transfer means BC0T is not taken");
 
