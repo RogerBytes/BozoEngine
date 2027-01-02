@@ -967,6 +967,43 @@ def _stall_watchdog():
     threading.Thread(target=watch, daemon=True).start()
 
 
+def reference_dir(args, game):
+    """(02/01/2027) the first pass's folder for this recording and the bench's PCSX2 (as pcsx2_reference makes it)"""
+    source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
+    commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
+    return os.path.join(game['runs'], 'reference', args.name, commit)
+
+
+def events_vs_first_pass(ev_path, ref_dir, name, lines):
+    """(02/01/2027, B159) a PCSX2 run's interrupts taken and kernel switches (0x10-0x1b) counted vsync by vsync
+    against the first pass's log over the same vsyncs (the vsyncs whose counts differ, the first twelve)"""
+    import collections as _co
+    import subprocess as _sp
+    if not os.path.isfile(ev_path):
+        lines.append(f'EVENTS vs the first pass: {name}: no event log ({ev_path})')
+        return
+    w_sw, w_it = _co.Counter(), _co.Counter()
+    for l in open(ev_path, errors='replace'):
+        m = _re_match(r'frame (\d+) (syscall 0x1[0-9ab] |intc taken )', l)
+        if m:
+            (w_it if m.group(2) == 'intc taken ' else w_sw)[int(m.group(1))] += 1
+    if not (w_sw or w_it):
+        lines.append(f'EVENTS vs the first pass: {name}: no switch nor interrupt logged')
+        return
+    f_lo, f_hi = min(list(w_sw) + list(w_it)), max(list(w_sw) + list(w_it))
+    pat = r'^frame (' + '|'.join(str(x) for x in range(f_lo, f_hi + 1)) + r') (syscall 0x1[0-9ab] |intc taken )'
+    r_sw, r_it = _co.Counter(), _co.Counter()
+    out_ = _sp.run(['grep', '-E', pat, os.path.join(ref_dir, 'pcsx2_events.txt')], capture_output=True, text=True).stdout
+    for l in out_.splitlines():
+        m = _re_match(r'frame (\d+) (syscall|intc)', l)
+        if m:
+            (r_it if m.group(2) == 'intc' else r_sw)[int(m.group(1))] += 1
+    rows = [f'{x} {w_sw[x]}/{r_sw[x]} {w_it[x]}/{r_it[x]}' for x in range(f_lo, f_hi + 1)
+            if (w_sw[x], w_it[x]) != (r_sw[x], r_it[x])]
+    lines.append(f'EVENTS vs the first pass: {name}, vsyncs {f_lo}-{f_hi} (switches run/first pass, interrupts taken '
+                 f'run/first pass): ' + ('the same' if not rows else ', '.join(rows[:12]) + f' ({len(rows)} vsyncs apart)'))
+
+
 def pcsx2_determinism(args, game, lines):
     """(02/01/2027, rule 4; B125-B128: from the same vsync, passes started from different states read the screen word
     0x6 or 0xc at the hold of vsync 18500, the reference's log 7) --pcsx2-determinism V: PCSX2's EE memory at vsync V
@@ -1023,6 +1060,9 @@ def pcsx2_determinism(args, game, lines):
             if os.path.isfile(a_) and os.path.isfile(b_):
                 lines.append(f'ROUNDTRIP at vsync {str(h_).rstrip("!~")} ({name}): saved, loaded again, saved again')
                 roundtrip_report(a_, b_, lines)
+        # (B159: a follow's window took 14 interrupts a vsync where the first pass took 36) each run's interrupts
+        # taken and kernel switches vsync by vsync against the first pass's log: a run must log what the first pass did
+        events_vs_first_pass(os.path.join(wdir, 'pcsx2_events.txt'), reference_dir(args, game), name, lines)
         path = os.path.join(wdir, f'ee_{v}.bin')
         if os.path.isfile(path):
             dumps[name] = open(path, 'rb').read()
