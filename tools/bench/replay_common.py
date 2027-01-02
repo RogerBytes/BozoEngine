@@ -561,6 +561,13 @@ PORT_RESUME_PASSES = ('-1', '-2', '-3', '-3b', '-3c', '-5')
 
 
 REFERENCE_STATE_EVERY = 2000  # (29/12) PCSX2's states in its reference: 11 for a 22,000-vsync recording
+# (02/01/2027, M5) PCSX2's states set close together where the windows of a tracing run: one every DENSE_STATE_EVERY
+# vsyncs, saved by the windows' own passes as they go (a next window starts at most 2 x that before its first vsync);
+# kept per zone (one window pass's states), DENSE_ZONES_KEPT zones a recording and PCSX2 version, the oldest gone first,
+# and all of them under DENSE_MIN_FREE_GB free on the disk (rule 19: by count, never by age)
+DENSE_STATE_EVERY = 50
+DENSE_ZONES_KEPT = 3
+DENSE_MIN_FREE_GB = 30
 PORT_FOLLOW_STATE_EVERY = 300  # (29/12) the port's in a follow (38 MB each); (30/12, A876: none before the difference
 # at the port's frame ~1,400 with every 4000 frames; A883: by frames ended, none during a film, a cause's pass through a
 # whole film) every 300 vblanks (PS2X_SAVE_STATE_EVERY_VBLANKS), the 3 newest kept

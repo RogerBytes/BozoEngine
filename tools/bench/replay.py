@@ -99,6 +99,9 @@ def main():
                         help='an environment variable for the port\'s passes (port.py --env)')
     parser.add_argument('--no-cache', action='store_true',
                         help='the port\'s passes made again, not taken from runs/<game>/port_cache.json')
+    parser.add_argument('--no-window-cache', action='store_true',
+                        help="(02/01/2027) PCSX2's windows played again, not given back from runs/<game>/window_cache "
+                             "(their pass kept again): to time them, or to save their close states (M5)")
     parser.add_argument('--field-per-frame', action='store_true',
                         help='the port\'s frames never more than one field (port.py --field-per-frame; 14/12: the port '
                              'counted 2 fields at the match\'s load, PCSX2 one, the game\'s time a field apart)')

@@ -9,7 +9,7 @@ import sys
 import time
 import threading
 from replay_common import (  # noqa: E402,F401
-    REFERENCE_STATE_EVERY, SKIP_WORDS, STALL_DUMP, WINDOW_CACHE_KEEP, _re_match, load_seeds, load_skips, pcsx2_commit,
+    DENSE_MIN_FREE_GB, DENSE_STATE_EVERY, DENSE_ZONES_KEPT, REFERENCE_STATE_EVERY, SKIP_WORDS, STALL_DUMP, WINDOW_CACHE_KEEP, _re_match, load_seeds, load_skips, pcsx2_commit,
     skip_pnach, state_file)
 from replay_port import state_lines  # noqa: E402,F401
 from replay_timing import measure_kernel_times  # noqa: E402,F401
@@ -80,7 +80,7 @@ def pcsx2_reference(args, game, lines, window=None):
     """(01/01/2027, several tests at once) PCSX2 used by one test at a time (bench_lock): its reference made, or found
     kept, under the lock, so a second test of the same recording waits and then finds it kept."""
     import bench_lock
-    if window:
+    if window and not getattr(args, 'no_window_cache', False):
         kept = _window_cache(args, game, lines, window)
         if kept:
             return kept
@@ -172,6 +172,89 @@ def _window_cache(args, game, lines, window, keep_from=None):
     for _, d in kept[:-WINDOW_CACHE_KEEP]:
         shutil.rmtree(os.path.join(root, d), ignore_errors=True)
     return None
+
+
+def held_at_exact(pine, target):
+    """(02/01/2027, M5) PCSX2 held a few vsyncs before `target`, let through one by one to it (the reference's way for
+    its states, B059): the vsync it is held at."""
+    def held_at():
+        hold = time.monotonic() + 30
+        while not pine.held() and time.monotonic() < hold:
+            time.sleep(0.002)
+        return pine.frame_count()
+    at = held_at()
+    while at < target:
+        pine.step(1)
+        hold = time.monotonic() + 30
+        while pine.frame_count() == at and time.monotonic() < hold:
+            time.sleep(0.002)
+        at = held_at()
+    return at
+
+
+def reference_frames(reference_out):
+    """(M5) the reference's frames.txt: {vsync: (game frame, scene)}"""
+    out = {}
+    try:
+        for line in open(os.path.join(reference_out, 'frames.txt'), encoding='utf-8'):
+            p_ = line.split()
+            if len(p_) == 3 and p_[0].isdigit():
+                out[int(p_[0])] = (int(p_[1]), int(p_[2], 16))
+    except OSError:
+        pass
+    return out
+
+
+def dense_zone(reference_out, lines):
+    """(02/01/2027, M5) a new zone of close states for this window pass (states/zones.json: each zone's states), the
+    oldest zones dropped past DENSE_ZONES_KEPT or under DENSE_MIN_FREE_GB free; None when the disk is too full for one."""
+    states_dir = os.path.join(reference_out, 'states')
+    path = os.path.join(states_dir, 'zones.json')
+    try:
+        zones = json.load(open(path, encoding='utf-8')) if os.path.isfile(path) else []
+    except (OSError, ValueError):
+        zones = []
+
+    def drop(z):
+        for v in z.get('states', []):
+            f = os.path.join(states_dir, f'vsync_{v}.p2s')
+            if os.path.isfile(f):
+                os.remove(f)
+    while len(zones) >= DENSE_ZONES_KEPT or (zones and shutil.disk_usage(states_dir).free < DENSE_MIN_FREE_GB * 2 ** 30):
+        drop(zones.pop(0))
+    if shutil.disk_usage(states_dir).free < DENSE_MIN_FREE_GB * 2 ** 30:
+        lines.append(f'DENSE STATES: none saved (under {DENSE_MIN_FREE_GB} GB free on the disk)')
+        json.dump(zones, open(path, 'w', encoding='utf-8'))
+        return None
+    zone = {'states': [], 'path': path, 'all': zones, 'bad': []}
+    return zone
+
+
+def save_dense(pine, states_dir, at, frame_word, scene_word, frames_ref, zone, lines):
+    """(02/01/2027, M5) a close state saved at the vsync PCSX2 is held at, checked first against the reference (rule 4:
+    the game's frame counter and screen word there the same as frames.txt's line for the vsync before, the words as
+    that vsync's frame left them); a state not the same as the reference is never saved"""
+    words = (pine.read32(frame_word), pine.read32(scene_word))
+    want = frames_ref.get(at - 1)
+    if want is not None and words != want:
+        zone['bad'].append((at, words, want))
+        return
+    pine.save_state_file(os.path.join(states_dir, f'vsync_{at}.p2s'))
+    zone['states'].append(at)
+
+
+def dense_done(zone, lines):
+    """(M5) the zone written in zones.json, said in the report"""
+    if zone['states']:
+        zone['all'].append({'states': zone['states']})
+    json.dump(zone['all'], open(zone['path'], 'w', encoding='utf-8'))
+    if zone['states'] or zone['bad']:
+        lines.append(f'DENSE STATES: {len(zone["states"])} saved every {DENSE_STATE_EVERY} vsyncs '
+                     f'({zone["states"][0] if zone["states"] else "-"}-{zone["states"][-1] if zone["states"] else "-"}), '
+                     f'checked against the reference; {len(zone["bad"])} not the same, not saved'
+                     + (f' (first at vsync {zone["bad"][0][0]}: PCSX2 frame {zone["bad"][0][1][0]} screen '
+                        f'{zone["bad"][0][1][1]:x}, the reference {zone["bad"][0][2][0]} {zone["bad"][0][2][1]:x}: CHECK)'
+                        if zone['bad'] else ''))
 
 
 def _pcsx2_reference(args, game, lines, window=None):
@@ -354,10 +437,28 @@ def _pcsx2_reference(args, game, lines, window=None):
             start = max((h for h in have if h <= window['from'] - 50), default=None)
             if start is not None:
                 pine.load_state_file(os.path.join(states_dir, f'vsync_{start}.p2s'))
+            t_load = time.monotonic()
+            # (02/01/2027, M5) the states every DENSE_STATE_EVERY vsyncs on the way to the window and in it, saved where
+            # the reference has none: the next windows near here start close to their first vsync
+            zone = dense_zone(reference_out, lines)
+            frames_ref = reference_frames(reference_out)
+            dense_at = [] if zone is None else \
+                [v for v in range(((start or 0) // DENSE_STATE_EVERY + 1) * DENSE_STATE_EVERY, window['from'] - 3,
+                                  DENSE_STATE_EVERY) if v not in have]
+            for v_ in dense_at:
+                while pine.frame_count() < v_ - 4:
+                    if pcsx2.poll() is not None:
+                        raise SystemExit('PCSX2 ended before the window')
+                    time.sleep(0.005)
+                pine.lockstep(True)
+                at_ = held_at_exact(pine, v_)
+                save_dense(pine, states_dir, at_, frame_word, scene_word, frames_ref, zone, lines)
+                pine.lockstep(False)
             while pine.frame_count() < window['from'] - 3:
                 if pcsx2.poll() is not None:
                     raise SystemExit('PCSX2 ended before the window')
                 time.sleep(0.005)
+            t_reach = time.monotonic()
             pine.lockstep(True)
             while True:
                 hold = time.monotonic() + 30
@@ -389,6 +490,9 @@ def _pcsx2_reference(args, game, lines, window=None):
                         except (RuntimeError, OSError) as e_:
                             lines.append(f'STATE: PCSX2\'s IOP registers not dumped ({e_}): a PCSX2 without them')
                             window['no_hw'] = True
+                if zone is not None and at % DENSE_STATE_EVERY == 0 and at not in have and \
+                        not os.path.isfile(os.path.join(states_dir, f'vsync_{at}.p2s')):
+                    save_dense(pine, states_dir, at, frame_word, scene_word, frames_ref, zone, lines)
                 before = at
                 pine.step(1)
                 wait = time.monotonic() + 30
@@ -397,7 +501,10 @@ def _pcsx2_reference(args, game, lines, window=None):
                         raise SystemExit(f'PCSX2 did not go past vsync {before}')
                     time.sleep(0.001)
             lines.append(f'PCSX2\'s window: vsyncs {window["from"]}-{window["to"]} from its state at '
-                         f'{start if start is not None else "the boot"}')
+                         f'{start if start is not None else "the boot"} ({t_reach - t_load:.0f} s to reach it, '
+                         f'{time.monotonic() - t_reach:.0f} s in it)')
+            if zone is not None:
+                dense_done(zone, lines)
             # (30/12, A880: the difference's picture never written, PCSX2 closed right after the window) the picture
             # waited for (PCSX2 writes it at a next present, from its own thread), the window let run on meanwhile
             if window.get('snap'):
