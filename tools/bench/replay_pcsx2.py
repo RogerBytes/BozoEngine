@@ -984,6 +984,12 @@ def pcsx2_determinism(args, game, lines):
         else:
             lines.append(f'DETERMINISM: no dump from {name} ({path})')
     names = list(dumps)
+    fw_, sw_ = game['anchors']['frame'], game['anchors']['scene']
+    for n_ in names:
+        d_ = dumps[n_]
+        if len(d_) >= max(fw_, sw_) + 4:
+            lines.append(f'DETERMINISM: {n_}: the game\'s frame counter {_st.unpack_from("<I", d_, fw_)[0]}, '
+                         f'screen 0x{_st.unpack_from("<I", d_, sw_)[0]:x}')
     lines.append(f'DETERMINISM at PCSX2 vsync {v}: EE memory dumped from ' + ', '.join(
         ('the boot' if n == 'boot' else f'the state at {n}') for n in names))
     for i in range(len(names)):
