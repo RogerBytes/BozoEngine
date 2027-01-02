@@ -1799,6 +1799,8 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
     # (29/12, A751: the first word apart was 0x46e884, not the counter whose values differed) the counter's own
     # writes and the interrupts timed first, the first word apart's after
     follow_timing(args, game, script_path, folder, game['anchors']['frame'], lines, fieldmap)
+    if fieldmap and game['anchors'].get('scene'):  # (02/01/2027, A1) the screen word's writes too, vsync by vsync
+        follow_timing(args, game, script_path, folder, game['anchors']['scene'], lines, fieldmap)
     if first[0] != game['anchors']['frame'] and any('by a timing' in l for l in lines[before:]):
         # (29/12, Harry: the tracing stopped at "a timing", the rest made by hand in A748-A750) the timing's steps by
         # themselves: who writes the word on each side, in what context, and when, beside the interrupts' and the
