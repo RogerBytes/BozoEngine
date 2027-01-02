@@ -967,8 +967,8 @@ def pcsx2_determinism(args, game, lines):
         toks = [t for t in spec.split(',') if t]
         holds_ = [[h for h in t.split('@', 1)[1].split('/') if h] if '@' in t else [] for t in toks]
         toks = [t.split('@', 1)[0] for t in toks]
-        starts = [None if t in ('boot', 'boot+obs') else int(t) for t in toks]
-        obs_ = [t == 'boot+obs' for t in toks]
+        starts = [None if t.split('+')[0] == 'boot' else int(t.split('+')[0]) for t in toks]
+        obs_ = [t.endswith('+obs') for t in toks]  # (B136) S+obs too: a state's start with the observations
     else:
         obs_ = [False] * len(starts)
     out = os.path.join(game['runs'], f'determinism_{v}')
