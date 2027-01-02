@@ -1035,6 +1035,11 @@ def pcsx2_determinism(args, game, lines):
     shutil.rmtree(out, ignore_errors=True)  # (rule 19) 32 MB a dump, said above
 
 
+ROUNDTRIP_TAGS = {'Gif Unit', 'BIOS', 'cpuRegs', 'Cycles', 'EE-Subsystems', 'IOP-Subsystems', 'MTVU', 'hostHandles',
+                  'iopCounters', 'deci2', 'SPRdma', 'SIFdma', 'vuMicroRegs', 'VIF0dma', 'VIF1dma', 'GIFdma', 'IPU',
+                  'IPUdma', 'cdvd', 'cdrom', 'InputRecording'}
+
+
 def roundtrip_report(a_path, b_path, lines):
     """(B141) two states of PCSX2 compared member by member (the zip's files): the bytes apart in each"""
     import zipfile
@@ -1060,7 +1065,15 @@ def roundtrip_report(a_path, b_path, lines):
                 ranges[-1][1] = i
             else:
                 ranges.append([i, i])
+        # (B143) each range named by the section tag before it (PCSX2's FreezeTag: 32 bytes, the name, zeros after)
+        import re as _re2
+        tags = [(m_.start(), m_.group(1).decode()) for m_ in _re2.finditer(rb'([A-Za-z][A-Za-z0-9 _\-]{2,30})\x00{2}', a)
+                if m_.start() % 1 == 0 and m_.group(1).decode() in ROUNDTRIP_TAGS]
+
+        def tag_of(i):
+            t_ = [(o, t) for o, t in tags if o <= i]
+            return f'{t_[-1][1]}+0x{i - t_[-1][0] - 32:x}' if t_ else 'start'
         lines.append(f'ROUNDTRIP: {n}: {len(apart)} byte(s) apart in {len(ranges)} range(s) (sizes {len(a)}/{len(b)}): '
-                     + ', '.join(f'0x{r[0]:x}-0x{r[1]:x} ({a[r[0]:r[1] + 1][:16].hex()}/{b[r[0]:r[1] + 1][:16].hex()})'
-                                 for r in ranges[:10]))
+                     + ', '.join(f'0x{r[0]:x}-0x{r[1]:x} [{tag_of(r[0])}] ({a[r[0]:r[1] + 1][:16].hex()}/'
+                                 f'{b[r[0]:r[1] + 1][:16].hex()})' for r in ranges[:24]))
     lines.append(f'ROUNDTRIP: {len(names)} member(s) compared')
