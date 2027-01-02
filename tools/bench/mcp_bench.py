@@ -226,6 +226,7 @@ def call(name, args):
     if name == 'bench_output':
         return text(read(os.path.join(QUEUE, test_name(args) + '.out'), tail=int(args.get('lines') or 200)))
     if name == 'bench_queue':
+        ensure_queue()  # a queue started without the session's environment replaced while idle (stale_queue)
         test = test_name(args)
         command = str(args.get('command') or '').strip()
         if '\n' in command:
@@ -261,6 +262,30 @@ def call(name, args):
     raise KeyError(name)
 
 
+def fresh():
+    """(02/01/2027: the server kept its first code until its client was restarted) this file read again when it has
+    changed since the last request: the tools, the queue's start and its environment are always the bench's latest,
+    without restarting the MCP client"""
+    import importlib.util
+    global _FRESH, _FRESH_AT
+    try:
+        at = os.path.getmtime(os.path.abspath(__file__))
+    except OSError:
+        return sys.modules[__name__]
+    if _FRESH is None or at != _FRESH_AT:
+        try:
+            spec = importlib.util.spec_from_file_location('mcp_bench_fresh', os.path.abspath(__file__))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _FRESH, _FRESH_AT = mod, at
+        except Exception:  # noqa: BLE001 (a file being written: the last good code kept)
+            return _FRESH or sys.modules[__name__]
+    return _FRESH
+
+
+_FRESH, _FRESH_AT = None, None
+
+
 def answer(msg):
     method, mid = msg.get('method'), msg.get('id')
     if method == 'initialize':
@@ -288,7 +313,7 @@ def answer(msg):
 
 def main():
     os.makedirs(QUEUE, exist_ok=True)
-    ensure_queue()
+    fresh().ensure_queue()
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -299,7 +324,7 @@ def main():
             continue
         mid = msg.get('id')
         try:
-            result = answer(msg)
+            result = fresh().answer(msg)
             if mid is None:
                 continue
             reply = {'jsonrpc': '2.0', 'id': mid, 'result': result}
