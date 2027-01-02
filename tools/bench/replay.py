@@ -105,6 +105,9 @@ def main():
     parser.add_argument('--determinism-starts', default='', metavar='LIST',
                         help="with --pcsx2-determinism: the starts, comma-separated (a state's vsync, boot, boot+obs); "
                              "one named twice runs twice")
+    parser.add_argument('--determinism-watch', default='', metavar='ADDRS',
+                        help="with --pcsx2-determinism: EE words (hex, comma-separated) watched in each run, their writes "
+                             "near VSYNC said")
     parser.add_argument('--disk', action='store_true',
                         help="(02/01/2027) the disk's free space and the biggest runs folders (disk.py), nothing else; NAME ignored")
     parser.add_argument('--no-window-cache', action='store_true',

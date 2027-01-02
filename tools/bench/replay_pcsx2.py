@@ -979,9 +979,17 @@ def pcsx2_determinism(args, game, lines):
         name = ('boot' if st is None else str(st)) + ('+obs' if obs_[k_] else '') + \
             (('@' + '/'.join(map(str, holds_[k_]))) if holds_[k_] else '') + f'#{k_ + 1}'
         wdir = os.path.join(out, name.replace('#', '_').replace('+', '_').replace('@', '_').replace('/', '_'))
+        watch_ = [int(a, 16) for a in (getattr(args, 'determinism_watch', '') or '').split(',') if a]
         window = {'dir': wdir, 'from': v, 'to': v, 'names': {v: f'ee_{v}.bin'}, 'start': st, 'no_dense': True,
-                  'obs': obs_[k_], 'holds': holds_[k_]}
+                  'obs': obs_[k_], 'holds': holds_[k_], 'watch': watch_}
         pcsx2_reference(args, game, lines, window=window)
+        # (B139) the words asked watched (--determinism-watch): their writes in the last 2 vsyncs before V, each run
+        wlog = os.path.join(wdir, 'pcsx2_watch_window.txt')
+        if watch_ and os.path.isfile(wlog):
+            got_ = [l.strip() for l in open(wlog, errors='replace')
+                    if (m_ := _re_match(r'frame (\d+) ', l)) and v - 2 <= int(m_.group(1)) <= v]
+            lines.append(f'DETERMINISM: {name}: {len(got_)} write(s) of the watched words in vsyncs {v - 2}-{v}'
+                         + ''.join(f'\n    {g}' for g in got_[-12:]))
         path = os.path.join(wdir, f'ee_{v}.bin')
         if os.path.isfile(path):
             dumps[name] = open(path, 'rb').read()
