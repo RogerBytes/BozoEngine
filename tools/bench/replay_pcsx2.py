@@ -112,7 +112,7 @@ def _window_cache(args, game, lines, window, keep_from=None):
         return ('dir', os.path.relpath(a, wdir)) if a.startswith(wdir + os.sep) else ('abs', a)
     try:
         ref_done = os.path.join(game['runs'], 'reference', args.name, pcsx2_commit(), 'done.txt')
-        parts = [pcsx2_commit(), os.path.getsize(rec), int(os.path.getmtime(rec)),
+        parts = ['obs-default', pcsx2_commit(), os.path.getsize(rec), int(os.path.getmtime(rec)),
                  open(os.path.join(folder, 'pcsx2_settings.json'), encoding='utf-8').read(),
                  open(ref_done).read() if os.path.isfile(ref_done) else '', state_lines(game), args.name,
                  int(getattr(args, 'until', 0) or 0), game['anchors'], game.get('pcsx2', {}), game.get('card'),
@@ -398,7 +398,7 @@ def _pcsx2_reference(args, game, lines, window=None):
         end_bench_pcsx2()
     compositor = headless.Compositor()
     environment = compositor.environment(dict(os.environ))
-    if not window or window.get('obs'):  # (30/12) PCSX2's final mix, compared with the port's (compare_sound); (B130) a window with the first pass's observations too
+    if not window or window.get('obs', True):  # (30/12) PCSX2's final mix, compared with the port's (compare_sound); (B130) a window with the first pass's observations too
         if 'sound' not in off:
             environment['BENCH_SOUND_FILE'] = os.path.join(out, 'sound.raw')
         if 'kernel' not in off:
@@ -459,7 +459,7 @@ def _pcsx2_reference(args, game, lines, window=None):
                 pine.events(os.path.join(out, 'pcsx2_events.txt'))  # the window's disc reads and IOP requests
             except RuntimeError:
                 pass
-            if window.get('obs'):
+            if window.get('obs', True):
                 # (02/01/2027, the determinism check) the first pass's watched words in this window's pass too
                 for w_ in [frame_word, scene_word] + extra_words:
                     pine.watch(w_, 4, os.path.join(out, 'pcsx2_watch_obs.txt'))
