@@ -490,15 +490,24 @@ def _pcsx2_reference(args, game, lines, window=None):
                 [v for v in range((start // DENSE_STATE_EVERY + 1) * DENSE_STATE_EVERY, min(window['from'] - 3, seg_end),
                                   DENSE_STATE_EVERY) if v not in have]
             # (B132, the determinism check) holds asked on the way (window['holds']): PCSX2 held at each, let go at once
-            for h_ in sorted(window.get('holds', ()), key=lambda x: int(str(x).rstrip('!'))):
+            for h_ in sorted(window.get('holds', ()), key=lambda x: int(str(x).rstrip('!~'))):
                 save_ = str(h_).endswith('!')  # (B134) H!: a state saved there too (as the first pass saves its own)
-                h_ = int(str(h_).rstrip('!'))
+                clear_ = str(h_).endswith('~')  # (B147) H~: PCSX2's compiled code thrown away there (as a load does)
+                h_ = int(str(h_).rstrip('!~'))
                 while pine.frame_count() < h_ - 4:
                     if pcsx2.poll() is not None:
                         raise SystemExit('PCSX2 ended before the window')
                     time.sleep(0.005)
                 pine.lockstep(True)
                 held_at_exact(pine, h_)
+                if clear_:
+                    # the seed's trace range set again (the same range, as the first pass has it): PCSX2 clears its
+                    # compiled code when a trace range is set, nothing else changed
+                    seeds_c = load_seeds(state_file(game))
+                    if seeds_c:
+                        pine.trace(seeds_c[0][0] - 0x28, seeds_c[0][0] + 4, 0, 3000, os.path.join(out, 'seed_trace.txt'))
+                    else:
+                        pine.trace(0, 0, 0, 0, os.path.join(out, 'scratch_trace.txt'))
                 if save_:
                     pine.save_state_file(os.path.join(out, f'scratch_{h_}.p2s'))
                     if window.get('roundtrip'):
@@ -998,10 +1007,10 @@ def pcsx2_determinism(args, game, lines):
             lines.append(f'DETERMINISM: {name}: {len(got_)} write(s) of the watched words in vsyncs {v - 2}-{v}'
                          + ''.join(f'\n    {g}' for g in got_[-12:]))
         for h_ in holds_[k_]:
-            a_ = os.path.join(wdir, f'scratch_{str(h_).rstrip("!")}.p2s')
+            a_ = os.path.join(wdir, f'scratch_{str(h_).rstrip("!~")}.p2s')
             b_ = a_.replace('.p2s', '_again.p2s')
             if os.path.isfile(a_) and os.path.isfile(b_):
-                lines.append(f'ROUNDTRIP at vsync {str(h_).rstrip("!")} ({name}): saved, loaded again, saved again')
+                lines.append(f'ROUNDTRIP at vsync {str(h_).rstrip("!~")} ({name}): saved, loaded again, saved again')
                 roundtrip_report(a_, b_, lines)
         path = os.path.join(wdir, f'ee_{v}.bin')
         if os.path.isfile(path):
