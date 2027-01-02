@@ -402,9 +402,12 @@ def _pcsx2_reference(args, game, lines, window=None):
     # a run from a state then resumes as the run that saved it (a PCSX2 without it ignores the variable)
     environment['BENCH_CLEAR_EVERY'] = str(DENSE_STATE_EVERY)
     if not window or window.get('obs', True):  # (30/12) PCSX2's final mix, compared with the port's (compare_sound); (B130) a window with the first pass's observations too
-        if 'sound' not in off:
+        # (B156: a window with the kernel's times logged every syscall, not only those in interrupt handlers: 360
+        # switches a window in PCSX2's events, the timing and the frame end wrong) the sound file and the kernel's times
+        # in the first pass only: they log, they do not change what PCSX2 runs
+        if 'sound' not in off and not window:
             environment['BENCH_SOUND_FILE'] = os.path.join(out, 'sound.raw')
-        if 'kernel' not in off:
+        if 'kernel' not in off and not window:
             environment['BENCH_KERNEL_TIMES'] = '1'  # (31/12) each kernel call's time (measure_kernel_times)
         # (30/12, A917: the random state apart from the first state) the instructions making the game's seed traced at
         # the boot (state.txt's seed lines: their instruction and the 0x28 bytes before it), set beside the port's
