@@ -2233,17 +2233,25 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                             mm = _re_search(r' ee (\d+)', x) if t_ == 'intc taken' else None
                             if mm:
                                 taken.setdefault(f, int(mm.group(1)))
-                        rel = sorted((f, cy - taken[f]) for f, cy in reach.items() if f in taken)
-                        lines.append(f'FRAME END: PCSX2 at the call before 0x{r_:x}: '
-                                     + (', '.join(f'vsync {f} +{d_}' for f, d_ in rel[:9]) + ' EE cycles after its vblank'
-                                        if rel else f'never reached in vsyncs {v_lo}-{v_hi}')
+                        # (B100: the events' "ee" is the cycle's low 32 bits, the trace's the whole cycle) the moment
+                        # after the vblank taken modulo 2^32; the port's at the same return address, vsync by vsync
+                        rel = {f: (cy - taken[f]) % (1 << 32) for f, cy in reach.items() if f in taken}
+                        port_rel = {}
+                        for f, t_, c_, rr, cy, fl in q_sw:
+                            if (t_, c_) == key and rr == r_ and fl in q_vs:
+                                port_rel.setdefault(f, cy - q_vs[fl])
+                        both_ = sorted(set(rel) | set(port_rel))
+                        lines.append(f'FRAME END: the call before 0x{r_:x}, EE cycles after each side\'s vblank (PCSX2 / the '
+                                     f'port): ' + (', '.join(f'{f} {rel.get(f, "-")}/{port_rel.get(f, "-")}' for f in both_[:9])
+                                                  if both_ else 'reached by neither')
                                      + f' ({fe_dir}/pcsx2_trace.txt)')
                     except (OSError, SystemExit) as e:
                         lines.append(f'FRAME END: PCSX2\'s moment not traced ({e})')
                 lines.append(f'FRAME END: INTC {c} {t}: the port\'s game {n_q} time(s) in vsyncs {v_lo}-{v_hi}, PCSX2\'s {n_p}'
                              + (f'; the port\'s extra ones from one of: {", ".join(parts)} EE cycles after its vblank '
                                 f'(a field {spans[0] if spans else "?"} cycles)' if parts else '')
-                             + ' (a wait for the next vblank made by one side only: the other side\'s frame longer)')
+                             + ' (PCSX2\'s syscalls are logged in its interrupt handlers only: a switch made outside one shows '
+                               'on the port\'s side alone; its moment on both sides is the line above)')
             else:
                 lines.append(f'FRAME END: INTC {c} {t}: PCSX2\'s game {n_p} time(s) in vsyncs {v_lo}-{v_hi}, the port\'s {n_q}')
         if not said:
