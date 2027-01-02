@@ -490,13 +490,17 @@ def _pcsx2_reference(args, game, lines, window=None):
                 [v for v in range((start // DENSE_STATE_EVERY + 1) * DENSE_STATE_EVERY, min(window['from'] - 3, seg_end),
                                   DENSE_STATE_EVERY) if v not in have]
             # (B132, the determinism check) holds asked on the way (window['holds']): PCSX2 held at each, let go at once
-            for h_ in sorted(window.get('holds', ())):
+            for h_ in sorted(window.get('holds', ()), key=lambda x: int(str(x).rstrip('!'))):
+                save_ = str(h_).endswith('!')  # (B134) H!: a state saved there too (as the first pass saves its own)
+                h_ = int(str(h_).rstrip('!'))
                 while pine.frame_count() < h_ - 4:
                     if pcsx2.poll() is not None:
                         raise SystemExit('PCSX2 ended before the window')
                     time.sleep(0.005)
                 pine.lockstep(True)
                 held_at_exact(pine, h_)
+                if save_:
+                    pine.save_state_file(os.path.join(out, f'scratch_{h_}.p2s'))
                 pine.lockstep(False)
             for v_ in dense_at:
                 while pine.frame_count() < v_ - 4:
@@ -961,7 +965,7 @@ def pcsx2_determinism(args, game, lines):
         # (B132) START@H1/H2: that start with PCSX2 held once at each vsync H (as the first pass holds it for its
         # pictures and states)
         toks = [t for t in spec.split(',') if t]
-        holds_ = [[int(h) for h in t.split('@', 1)[1].split('/') if h] if '@' in t else [] for t in toks]
+        holds_ = [[h for h in t.split('@', 1)[1].split('/') if h] if '@' in t else [] for t in toks]
         toks = [t.split('@', 1)[0] for t in toks]
         starts = [None if t in ('boot', 'boot+obs') else int(t) for t in toks]
         obs_ = [t == 'boot+obs' for t in toks]
