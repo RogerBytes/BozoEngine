@@ -19,6 +19,7 @@ KEEP_TEST_FOLDERS = 4  # (01/01/2027) each recording's newest test folders kept 
 PRUNE_HOURS = 2
 CACHE_KEEP = 24  # (19/12) the port's passes the cache keeps: a test makes up to 6 per record
 RAM_MINUTES = 30  # (19/12) the memories of PCSX2's runs and of the traces' passes, kept that long
+KEEP_TRACES = 2  # (02/01/2027) each recording's newest tests whose traces (memories, about 2 GB a test) are kept
 KEEP_RUNS = 20  # (19/12: 40, the disk full: the trace runs hold 30 memories of 32 MB each) run folders kept at least (a test makes up to 9: the port's passes, PCSX2's, the analysis)
 KEEP_CP_KEYS = 2  # (19/12: 4, the disk full) checkpoint folders (one per set of options) kept per record, the most recently used
 MENU_COUNTERS = (0x531170, 0x509f38, 0x473e08, 0x4f2eec)  # retime.py: candidates for lining a menu screen on its logic
@@ -288,10 +289,16 @@ def prune_runs(runs):
             base_ = os.path.join(follow_root, name)
             if not os.path.isdir(base_):
                 continue
-            # the recording's folder and (01/01/2027) each test's folder in it
-            for sub_ in [base_] + [os.path.join(base_, t) for t in os.listdir(base_) if _re_match(r'\d+-\d+-', t)]:
+            # the recording's folder and (01/01/2027) each test's folder in it; (02/01/2027, Harry: nothing deleted by
+            # its age, a pause or a night never takes a test's traces) the traces of the KEEP_TRACES newest tests kept,
+            # the older ones deleted whatever their age
+            subs_ = [os.path.join(base_, t) for t in os.listdir(base_) if _re_match(r'\d+-\d+-', t)
+                     and os.path.isdir(os.path.join(base_, t, 'trace'))]
+            subs_ = sorted(subs_, key=lambda d: os.path.getmtime(os.path.join(d, 'trace')), reverse=True)
+            old_ = subs_[KEEP_TRACES:] + ([base_] if os.path.isdir(os.path.join(base_, 'trace')) and subs_ else [])
+            for sub_ in old_:
                 trace = os.path.join(sub_, 'trace')
-                if os.path.isdir(trace) and os.path.getmtime(trace) < time.time() - RAM_MINUTES * 60:
+                if os.path.isdir(trace):
                     shutil.rmtree(trace, ignore_errors=True)
                     gone_new.append(trace)
     cps = os.path.join(runs, 'checkpoints')
