@@ -345,6 +345,13 @@ void bozo_eret(uint8_t *rdram, R5900Context *ctx, Runtime *rt) { rt->services->e
 uint8_t *bozo_vu0_memory(Runtime *rt) { return rt->memory.vu0Data(); }
 void bozo_vu0_callms(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t address)
 {
+    if (const uint32_t pair = address / 8u; address % 8u == 0 && pair < rt->vu0ProgramCount)
+        if (const RecompiledFunction program = rt->vu0Programs[pair])
+        {
+            ++*rt->vu0CallCount;
+            program(rdram, ctx, rt);
+            return;
+        }
     rt->services->vu0CallMicroprogram(rdram, ctx, rt, address);
 }
 uint32_t bozo_vu0_control_read(R5900Context *ctx, Runtime *rt, uint32_t reg) { return rt->services->vu0ControlRead(ctx, rt, reg); }

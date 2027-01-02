@@ -235,4 +235,10 @@ struct Runtime
     bool stopDeferred = false;
     // The port host behind the port's overrides (bozo/port.h); null without a port.
     bozo::port::Host *port = nullptr;
+    // The port's native VU0 programs by instruction pair (an entry's byte address / 8), called by bozo_vu0_callms with
+    // nothing between: a program works on the registers and VU0's memory and makes nothing due, so the clock's limit
+    // stands. A game's physics can call 100,000 a frame. Null: every call by the services.
+    const RecompiledFunction *vu0Programs = nullptr;
+    uint32_t vu0ProgramCount = 0;
+    uint64_t *vu0CallCount = nullptr; // the host's count of them (never null with programs)
 };
