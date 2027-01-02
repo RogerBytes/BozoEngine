@@ -194,7 +194,7 @@ def _pcsx2_reference(args, game, lines, window=None):
     # (events, sound, kernel, seedtrace, watch, snaps, states, gs-null), in its own folder, never kept nor read by the
     # comparisons: its time said, to find what the first pass spends its time on
     trial = sorted(k for k in (getattr(args, 'reference_trial', '') or '').split(',') if k) if not window else []
-    known_ = {'none', 'events', 'sound', 'kernel', 'seedtrace', 'watch', 'snaps', 'states', 'gs-null'}
+    known_ = {'none', 'events', 'sound', 'kernel', 'seedtrace', 'watch', 'snaps', 'states', 'gs-null', 'poll'}
     if set(trial) - known_:
         raise SystemExit(f'--reference-trial: unknown {", ".join(sorted(set(trial) - known_))} (known: {", ".join(sorted(known_))})')
     off = set(trial) - {'none'}
@@ -451,7 +451,7 @@ def _pcsx2_reference(args, game, lines, window=None):
                       'recorded)', flush=True)
                 until = v
                 break
-            sc = pine.read32(scene_word)
+            sc = screen_now if 'poll' in off else pine.read32(scene_word)
             if sc != screen_now and off & {'snaps', 'gs-null'}:
                 screen_now = sc
             if sc != screen_now:
@@ -488,7 +488,7 @@ def _pcsx2_reference(args, game, lines, window=None):
             if v // 2000 != last // 2000 and v:
                 print(f'  reference: {v}/{until} vsyncs ({time.monotonic() - started:.0f} s)', flush=True)
             last = v
-            time.sleep(0.02)
+            time.sleep(0.5 if 'poll' in off else 0.02)  # (trial 'poll') PINE asked twice a second, not fifty times
         pine.lockstep(True)  # held where it is: nothing more played past the end asked
         try:
             pine.watch_clear()
@@ -553,7 +553,7 @@ def _pcsx2_reference(args, game, lines, window=None):
         sizes_ = {}
         for base_, _, names_ in os.walk(out):
             for n_ in names_:
-                key_ = 'states' if base_.endswith('states') else 'snapshots' if base_.endswith('snapshots') else n_
+                key_ = 'states' if base_ == os.path.join(out, 'states') else 'snapshots' if base_ == os.path.join(out, 'snapshots') else n_
                 sizes_[key_] = sizes_.get(key_, 0) + os.path.getsize(os.path.join(base_, n_))
         big_ = ', '.join(f'{k} {v / 1e6:.0f} MB' for k, v in sorted(sizes_.items(), key=lambda kv: -kv[1])[:5])
         lines.append(f'REFERENCE TRIAL ({"-".join(trial)} left out): {until} vsyncs in {took_:.0f} s '
