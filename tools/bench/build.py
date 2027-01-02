@@ -5,7 +5,7 @@ wyrmyon, PyPy, ready-made on GHCR; the engine's host tools; the port's own recip
 the bench's seam on, then installed into the game's folder in the bench's own prefix (runtime.py: drive_c/Games/<key>).
 No VM, no Wine, no Lutris, nothing of the bench's own in the build.
 
-  python3 build.py                          build, then install
+  python3 build.py [--fresh]                build (--fresh: from nothing, the work folder deleted first), then install
   python3 build.py --no-install             build only
   python3 build.py --install                install the last build only
   python3 build.py --branch B [--engine-branch E] [--fresh]
@@ -83,7 +83,7 @@ def clean_cross(really):
 
 
 
-REGISTRY = 'ghcr.io/rogerbytes'   # (01/01/2027) the engine fork publishes the image until the engine's own does
+REGISTRY = 'ghcr.io/thebozos'   # (02/01/2027) the engine's own published images (PR #479 merged); before: ghcr.io/rogerbytes
 
 
 def engine_tool(cross, tool_dir=None):
@@ -100,7 +100,7 @@ def engine_tool(cross, tool_dir=None):
     return mod
 
 
-def docker_build(game, build, install_only=False, no_install=False):
+def docker_build(game, build, install_only=False, no_install=False, fresh=False):
     """The port built for Windows by BozoEngine's docker-windows-build (the engine's image and host tools, the port's
     own recipe), from the trees of [build] sources brought up to date, the bench's seam on (BOZO_BENCH=ON), in
     <bench>/cross/work; then installed into the game's folder of the bench's prefix (install_output)."""
@@ -112,6 +112,9 @@ def docker_build(game, build, install_only=False, no_install=False):
     os.makedirs(run)
     if not install_only:
         update_trees(build, cross)
+        if fresh:  # (02/01/2027) everything built before deleted: the build from nothing, as a new user's first one
+            shutil.rmtree(work, ignore_errors=True)
+            print(f'fresh: {work} deleted', flush=True)
         iso = os.path.expanduser(game.get('pcsx2', {}).get('iso', ''))
         started = time.monotonic()
         try:
@@ -209,7 +212,7 @@ def main():
                                           "it (the engine's docker-windows-build), nothing installed")
     parser.add_argument('--engine-branch', help="with --branch: a branch of the engine's fork built with it (the "
                                                  "release the branch pins otherwise)")
-    parser.add_argument('--fresh', action='store_true', help='with --branch: its work folder emptied first, a first build from nothing')
+    parser.add_argument('--fresh', action='store_true', help='the work folder emptied first (with --branch: its own): a first build from nothing')
     parser.add_argument('--quiet', action='store_true', help='a build line now and then, not all of them')
     parser.add_argument('--clean-cross', action='store_true', help='(31/12) what the Wine and Clang builds left: listed, deleted with --yes')
     parser.add_argument('--yes', action='store_true', help='with --clean-cross: delete')
@@ -233,7 +236,7 @@ def main():
     if args.branch:
         branch_build(game, build, args)
         return
-    docker_build(game, build, install_only=args.install, no_install=args.no_install)
+    docker_build(game, build, install_only=args.install, no_install=args.no_install, fresh=args.fresh)
 
 
 def branch_build(game, build, args):
