@@ -1678,6 +1678,8 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
                 lines.append('TRACE: the port\'s frames and fields apart around the difference: the memories not paired; '
                              'the timing traced')
                 follow_timing(args, game, script_path, folder, game['anchors']['frame'], lines, fieldmap)
+                if game['anchors'].get('scene'):  # (02/01/2027, A1) the screen word's writes too, vsync by vsync
+                    follow_timing(args, game, script_path, folder, game['anchors']['scene'], lines, fieldmap)
                 return
     if vsync_of is None:
         vsync_of = {f: f + off for f in range(lo, hi + 1)}
@@ -2166,10 +2168,15 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                  phase_file=measured_file(game, args, 'boot_phase.txt'),
                  phase_now=next((int(e.split('=', 1)[1]) for e in (args.port_env or [])
                                  if e.startswith('PS2X_BOOT_VBLANK_PHASE=')), None))
+    # (02/01/2027, B083: PCSX2's lines grouped by kind, its writes before its vblanks, and "the first event apart" a
+    # write against a vblank) each side's events in order within each vsync, the vblank first; PCSX2's watch lines carry
+    # no cycle, so within a vsync the two sides are compared as sets of kinds, not in their order
+    p_ev = sorted(p_ev, key=lambda e: (e[0], e[1] != 'vblank'))
     with open(os.path.join(tdir, 'timing.txt'), 'w', encoding='utf-8') as fh:
-        fh.write(f'# PCSX2\'s vsync (the port\'s field + {d}) event detail; PCSX2 first, then the port\n')
-        fh.writelines(f'PCSX2 {f} {t} {x}\n' for f, t, x in p_ev)
-        fh.writelines(f'port  {f} {t} {x}\n' for f, t, x in q_ev)
+        fh.write(f'# PCSX2\'s vsync (the port\'s field + {d}) event detail, vsync by vsync: PCSX2\'s, then the port\'s\n')
+        for v_ in sorted({e[0] for e in p_ev} | {e[0] for e in q_ev}):
+            fh.writelines(f'PCSX2 {f} {t} {x}\n' for f, t, x in p_ev if f == v_)
+            fh.writelines(f'port  {f} {t} {x}\n' for f, t, x in q_ev if f == v_)
     # the game's own steps (a handler added, a cause enabled or disabled outside a handler) paired in order, by kind:
     # the first one that came at another vsync on one side (the game ahead or behind, whatever the counter says)
     # (29/12, A764: the port's libgraph handler installed natively, without AddIntcHandler) paired by cause and handler
@@ -2194,17 +2201,25 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                              f'at vsync {b[0]} ({b[2]}): {"the port ahead" if b[0] < a[0] else "the port behind" if b[0] > a[0] else "another step"} by '
                              f'{abs(a[0] - b[0])} vsync(s)')
                 break
-    first = next((i for i, (a, b) in enumerate(zip(p_ev, q_ev)) if (a[0], a[1]) != (b[0], b[1])), None)
-    if first is None and len(p_ev) != len(q_ev):
-        first = min(len(p_ev), len(q_ev))
-    if first is None:
-        lines.append(f'TIMING: the same {len(p_ev)} events on both sides, vsyncs {v_lo}-{v_hi} ({tdir}/timing.txt)')
-        return
-    a = p_ev[first] if first < len(p_ev) else None
-    b = q_ev[first] if first < len(q_ev) else None
-    lines.append(f'TIMING: the first event apart (no. {first + 1}, vsyncs {v_lo}-{v_hi}): PCSX2 '
-                 + (f'"{a[1]}" at vsync {a[0]} ({a[2]})' if a else 'none') + ', the port '
-                 + (f'"{b[1]}" at vsync {b[0]} ({b[2]})' if b else 'none') + f' ({tdir}/timing.txt)')
+    import collections as _co
+    for v_ in sorted({e[0] for e in p_ev} | {e[0] for e in q_ev}):
+        ka = _co.Counter(t for f, t, _ in p_ev if f == v_)
+        kb = _co.Counter(t for f, t, _ in q_ev if f == v_)
+        if ka != kb:
+            only_a = sorted((ka - kb).elements())
+            only_b = sorted((kb - ka).elements())
+            wa = [x for f, t, x in p_ev if f == v_ and t == 'write']
+            wb = [x for f, t, x in q_ev if f == v_ and t == 'write']
+            lines.append(f'TIMING: the first vsync whose events are apart (word 0x{word:x}, vsyncs {v_lo}-{v_hi}): {v_}: '
+                         f'PCSX2 only {", ".join(only_a) or "nothing"}, the port only {", ".join(only_b) or "nothing"}'
+                         + (f'; its writes PCSX2 {"; ".join(wa) or "none"}, the port {"; ".join(wb) or "none"}' if wa or wb else '')
+                         + f' ({tdir}/timing.txt)')
+            return
+    wv = [(f, x) for f, t, x in p_ev if t == 'write']
+    wq = [(f, x) for f, t, x in q_ev if t == 'write']
+    lines.append(f'TIMING: the same events vsync by vsync for word 0x{word:x}, vsyncs {v_lo}-{v_hi} ({len(p_ev)} and '
+                 f'{len(q_ev)})' + (f'; its last writes PCSX2 {wv[-1][1]} at {wv[-1][0]}, the port {wq[-1][1]} at {wq[-1][0]}'
+                                   if wv and wq else '') + f' ({tdir}/timing.txt)')
 
 
 def follow_all(args, game, lines):
