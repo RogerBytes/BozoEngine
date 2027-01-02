@@ -99,6 +99,9 @@ def main():
                         help='an environment variable for the port\'s passes (port.py --env)')
     parser.add_argument('--no-cache', action='store_true',
                         help='the port\'s passes made again, not taken from runs/<game>/port_cache.json')
+    parser.add_argument('--pcsx2-determinism', type=int, default=0, metavar='VSYNC',
+                        help="(02/01/2027, rule 4) PCSX2's EE memory at VSYNC from the reference's state before it, the "
+                             "one before that and the boot, compared word by word")
     parser.add_argument('--disk', action='store_true',
                         help="(02/01/2027) the disk's free space and the biggest runs folders (disk.py), nothing else; NAME ignored")
     parser.add_argument('--no-window-cache', action='store_true',
@@ -454,6 +457,9 @@ def main():
             known_causes(args, game, ref_lines)
         elif getattr(args, 'follow_records', False):
             follow_all(args, game, ref_lines)
+        elif getattr(args, 'pcsx2_determinism', 0):
+            from replay_pcsx2 import pcsx2_determinism
+            pcsx2_determinism(args, game, ref_lines)
         elif getattr(args, 'port_follow', False):
             port_follow(args, game, ref_lines)
         else:

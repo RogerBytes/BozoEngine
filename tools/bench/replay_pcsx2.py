@@ -459,12 +459,14 @@ def _pcsx2_reference(args, game, lines, window=None):
             # the state loaded while PCSX2 runs (an order run on its CPU thread never comes while it is held: A736),
             # far enough before the window for the hold to come in time
             start = max((h for h in have if h <= window['from'] - 50), default=None)
+            if 'start' in window:  # (02/01/2027, the determinism check) a start asked: a state's vsync, or None (the boot)
+                start = window['start']
             if start is not None:
                 pine.load_state_file(os.path.join(states_dir, f'vsync_{start}.p2s'))
             t_load = time.monotonic()
             # (02/01/2027, M5) the states every DENSE_STATE_EVERY vsyncs on the way to the window and in it, saved where
             # the reference has none: the next windows near here start close to their first vsync
-            zone = dense_zone(reference_out, lines)
+            zone = None if window.get('no_dense') else dense_zone(reference_out, lines)
             frames_ref = reference_frames(reference_out)
             dense_at = [] if zone is None else \
                 [v for v in range(((start or 0) // DENSE_STATE_EVERY + 1) * DENSE_STATE_EVERY, window['from'] - 3,
@@ -905,3 +907,53 @@ def _stall_watchdog():
                 dumped = True
 
     threading.Thread(target=watch, daemon=True).start()
+
+
+def pcsx2_determinism(args, game, lines):
+    """(02/01/2027, rule 4; B125-B128: from the same vsync, passes started from different states read the screen word
+    0x6 or 0xc at the hold of vsync 18500, the reference's log 7) --pcsx2-determinism V: PCSX2's EE memory at vsync V
+    dumped three times, from the reference's state just before V, from the one before that, and from the boot (PCSX2
+    free up to a few vsyncs before V, then held once and let through to V); the three compared word by word"""
+    import struct as _st
+    args.no_window_cache = True  # each dump made now, never a kept one
+    commit = pcsx2_commit()
+    ref = os.path.join(game['runs'], 'reference', args.name, commit)
+    states = os.path.join(ref, 'states')
+    v = int(args.pcsx2_determinism)
+    have = sorted(int(f[6:-4]) for f in os.listdir(states) if f.startswith('vsync_') and f.endswith('.p2s')
+                  and int(f[6:-4]) % REFERENCE_STATE_EVERY == 0) if os.path.isdir(states) else []
+    near = [h for h in have if h <= v - 50]
+    starts = ([near[-1]] if near else []) + ([near[-2]] if len(near) > 1 else []) + [None]
+    out = os.path.join(game['runs'], f'determinism_{v}')
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
+    dumps = {}
+    for st in starts:
+        name = 'boot' if st is None else str(st)
+        wdir = os.path.join(out, name)
+        window = {'dir': wdir, 'from': v, 'to': v, 'names': {v: f'ee_{v}.bin'}, 'start': st, 'no_dense': True}
+        pcsx2_reference(args, game, lines, window=window)
+        path = os.path.join(wdir, f'ee_{v}.bin')
+        if os.path.isfile(path):
+            dumps[name] = open(path, 'rb').read()
+        else:
+            lines.append(f'DETERMINISM: no dump from {name} ({path})')
+    names = list(dumps)
+    lines.append(f'DETERMINISM at PCSX2 vsync {v}: EE memory dumped from ' + ', '.join(
+        ('the boot' if n == 'boot' else f'the state at {n}') for n in names))
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            a, b = dumps[names[i]], dumps[names[j]]
+            n = min(len(a), len(b)) // 4
+            wa, wb = _st.unpack_from(f'<{n}I', a), _st.unpack_from(f'<{n}I', b)
+            apart = [k for k in range(n) if wa[k] != wb[k]]
+            ranges = []
+            for k in apart:
+                if ranges and k == ranges[-1][1] + 1:
+                    ranges[-1][1] = k
+                else:
+                    ranges.append([k, k])
+            lines.append(f'  {names[i]} / {names[j]}: {len(apart)} word(s) apart in {len(ranges)} range(s)'
+                         + ('; ' + ', '.join(f'0x{r[0] * 4:x}-0x{r[1] * 4 + 4:x} ({wa[r[0]]:08x}/{wb[r[0]]:08x})'
+                                             for r in ranges[:8]) if ranges else ' (the same)'))
+    shutil.rmtree(out, ignore_errors=True)  # (rule 19) 32 MB a dump, said above
