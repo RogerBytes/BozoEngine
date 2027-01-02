@@ -222,11 +222,21 @@ def dense_zone(reference_out, lines):
     except (OSError, ValueError):
         zones = []
 
-    def drop(z):
+    def drop(z):  # noqa: E306
         for v in z.get('states', []):
             f = os.path.join(states_dir, f'vsync_{v}.p2s')
             if os.path.isfile(f):
                 os.remove(f)
+    # (B130) the zones made before the rule of the stretch (states from another stretch's run) all dropped, and the
+    # screen words seen with them
+    if any(z.get('rule') != 'stretch' for z in zones):
+        for z in zones:
+            drop(z)
+        zones = []
+        words_ = os.path.join(states_dir, 'dense_words.json')
+        if os.path.isfile(words_):
+            os.remove(words_)
+        lines.append('DENSE STATES: the close states made before the rule of the stretch dropped (B130)')
     while len(zones) >= DENSE_ZONES_KEPT or (zones and shutil.disk_usage(states_dir).free < DENSE_MIN_FREE_GB * 2 ** 30):
         drop(zones.pop(0))
     if shutil.disk_usage(states_dir).free < DENSE_MIN_FREE_GB * 2 ** 30:
@@ -234,7 +244,7 @@ def dense_zone(reference_out, lines):
         json.dump(zones, open(path, 'w', encoding='utf-8'))
         return None
     zone = {'states': [], 'path': path, 'all': zones, 'bad': [], 'apart': [], 'said': 0}
-    zones.append({'states': zone['states']})  # this test's zone, filled as its windows go
+    zones.append({'states': zone['states'], 'rule': 'stretch'})  # this test's zone, filled as its windows go
     _DENSE_ZONE[reference_out] = zone
     return zone
 
@@ -468,8 +478,12 @@ def _pcsx2_reference(args, game, lines, window=None):
             # the reference has none: the next windows near here start close to their first vsync
             zone = None if window.get('no_dense') else dense_zone(reference_out, lines)
             frames_ref = reference_frames(reference_out)
-            dense_at = [] if zone is None else \
-                [v for v in range(((start or 0) // DENSE_STATE_EVERY + 1) * DENSE_STATE_EVERY, window['from'] - 3,
+            # (B130: from vsync 18500, PCSX2 from the reference's state at 18000 and from the one at 16000 not the same,
+            # 917 words apart) a close state only in the start's own stretch of the reference (up to its next state):
+            # what a window started from the reference's nearest state sees, never another stretch's run
+            seg_end = ((start or 0) // REFERENCE_STATE_EVERY + 1) * REFERENCE_STATE_EVERY if start is not None else 0
+            dense_at = [] if zone is None or start is None else \
+                [v for v in range((start // DENSE_STATE_EVERY + 1) * DENSE_STATE_EVERY, min(window['from'] - 3, seg_end),
                                   DENSE_STATE_EVERY) if v not in have]
             for v_ in dense_at:
                 while pine.frame_count() < v_ - 4:
@@ -516,7 +530,8 @@ def _pcsx2_reference(args, game, lines, window=None):
                         except (RuntimeError, OSError) as e_:
                             lines.append(f'STATE: PCSX2\'s IOP registers not dumped ({e_}): a PCSX2 without them')
                             window['no_hw'] = True
-                if zone is not None and at % DENSE_STATE_EVERY == 0 and at not in have and \
+                if zone is not None and start is not None and at < seg_end and at % DENSE_STATE_EVERY == 0 and \
+                        at not in have and \
                         not os.path.isfile(os.path.join(states_dir, f'vsync_{at}.p2s')):
                     save_dense(pine, states_dir, at, frame_word, scene_word, frames_ref, zone, lines)
                 before = at
