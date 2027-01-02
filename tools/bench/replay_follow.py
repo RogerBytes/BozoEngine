@@ -2274,6 +2274,25 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                 lines.append(f'FRAME END: INTC {c} {t}: PCSX2\'s game {n_p} time(s) in vsyncs {v_lo}-{v_hi}, the port\'s {n_q}')
         if not said:
             lines.append(f'FRAME END: the game\'s interrupt switches the same on both sides in vsyncs {v_lo}-{v_hi}')
+        # (02/01/2027, B157, rule 4: a window from a close state counted 40 switches a vsync more than a window of
+        # the earlier PCSX2) the same switches in the first pass's own log over the same vsyncs: a window must count
+        # what the first pass counted
+        try:
+            import subprocess as _sp
+            ref_ev = os.path.join(getattr(args, '_reference_out', ''), 'pcsx2_events.txt')
+            pat = r'^frame (' + '|'.join(str(v) for v in range(v_lo, v_hi + 1)) + r') syscall 0x1[0-9ab] '
+            out_ = _sp.run(['grep', '-E', pat, ref_ev], capture_output=True, text=True).stdout.splitlines()
+            rk = _co.Counter()
+            for l in out_:
+                m = _re_match(r'frame (\d+) syscall 0x([0-9a-f]+) ra 0x[0-9a-f]+ a0 0x([0-9a-f]+) ', l)
+                if m and int(m.group(2), 16) in names:
+                    rk[(names[int(m.group(2), 16)], int(m.group(3), 16))] += 1
+            apart_ = [k for k in sorted(set(rk) | set(pk)) if rk.get(k, 0) != pk.get(k, 0)]
+            lines.append(f'FRAME END: PCSX2\'s window and its first pass in vsyncs {v_lo}-{v_hi}: '
+                         + ('the same switches' if not apart_ else 'apart: CHECK ' + ', '.join(
+                             f'INTC {c} {t} window {pk.get((t, c), 0)} first pass {rk.get((t, c), 0)}' for t, c in apart_)))
+        except (OSError, ValueError) as e:
+            lines.append(f'FRAME END: PCSX2\'s first pass not compared ({e})')
     except Exception as e:  # noqa: BLE001
         lines.append(f'FRAME END: not compared ({e})')
     # (30/12, A877) the steps from the boot: the follow's own log when this pass started from a state
