@@ -966,6 +966,12 @@ def compare_disc_files(events, port_log, upto_vsync, offset, namer, late=30):
                    + (f'; also {", ".join(f"{x} ({z:+d})" for y, x, z in later[1:6])}' if len(later) > 1 else ''))
     out.append(f'disc files: {len(first_a)} read by PCSX2, {len(first_b)} by the port up to vsync {upto_vsync}; '
                + ', '.join(f'{n_} {count_a[n_]}/{count_b.get(n_, 0)}' for v, n_ in sorted((v, n_) for n_, v in first_a.items())[:12]))
+    # (02/01/2027, A5) every file read a different number of times, with its first and last read on each side (the
+    # summary above names the first twelve only)
+    apart = sorted((first_a[n_], n_) for n_ in first_a if count_a[n_] != count_b.get(n_, 0))
+    for v, n_ in apart[:8]:
+        out.append(f'  disc file read apart: {n_} PCSX2 {count_a[n_]} reads (vsyncs {first_a[n_]}-{last_a[n_]}), the port '
+                   f'{count_b.get(n_, 0)}' + (f' (vsyncs {first_b[n_]}-{last_b[n_]})' if n_ in first_b else ''))
     return out
 
 
