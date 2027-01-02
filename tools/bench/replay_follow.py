@@ -560,6 +560,12 @@ def port_follow(args, game, lines, extra_env=(), tag='', sheets=True, port_env=N
             # entry k: the port's values at its vblank K, once its field K-1 ran; PCSX2's line v, once its frame v ran)
             fieldmap = {'d': v - (port_vblanks[k] - 1), 'frame_hi': port_frames[k] + 1, 'gap_vsync': v,
                         'boot_vsync': boot_lengths[0] if boot_lengths else 0, 'follow_log': log}
+            # (02/01/2027, B088: the port's frames and fields apart, the memories paired by frames at a wrong moment)
+            # each port frame's first vblank: its memory paired with PCSX2's at that field (the memories by fields)
+            frame_vblank = {}
+            for f_, vb_ in zip(port_frames, port_vblanks):
+                frame_vblank.setdefault(f_, vb_)
+            fieldmap['frame_vblank'] = frame_vblank
             follow_trace(args, game, script_path, folder, v, port_frames[k], lines, first_frame=boot_end,
                          fieldmap=fieldmap)
         follow_sheets(args, game, out, command, ref, port, port_frames, v if difference else None, folder, lines,
@@ -1655,23 +1661,34 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
     first frame where one is, is given to the automatic tracing of its cause (trace_cause, the same as --cause)."""
     off = gap_vsync - gap_frame
     w = args.cause_window
+    lo, hi = max(1, first_frame, gap_frame - 2 * w), gap_frame + 1
+    vsync_of = None
     if fieldmap:
         # (29/12, A756: frame 3 of the port against PCSX2's vsync 157, a load's frame spanning fields) the memories
-        # paired frame to vsync only where the port's frames are its fields; else straight to the timing, said
-        lines.append('TRACE: the port\'s frames and fields apart around the difference: the memories not paired; '
-                     'the timing traced') if fieldmap['d'] != off else None
+        # paired frame to vsync only where the port's frames are its fields; (02/01/2027, B088) else by fields: the
+        # port's frame f (its memory once frame f-1 ran) against PCSX2's at the field frame f began on (its first
+        # vblank less one, plus d); the timing traced when the follow's log does not give every frame's field
+        fv_ = fieldmap.get('frame_vblank') or {}
         if fieldmap['d'] != off and not getattr(args, 'trace_memory', False):
-            follow_timing(args, game, script_path, folder, game['anchors']['frame'], lines, fieldmap)
-            return
-    lo, hi = max(1, first_frame, gap_frame - 2 * w), gap_frame + 1
+            if all(f in fv_ for f in range(lo, hi + 1)):
+                vsync_of = {f: fv_[f] - 1 + fieldmap['d'] for f in range(lo, hi + 1)}
+                lines.append(f'TRACE: the port\'s frames and fields apart around the difference: the memories paired by '
+                             f'fields (the port\'s frames {lo}-{hi}, PCSX2\'s vsyncs {vsync_of[lo]}-{vsync_of[hi]})')
+            else:
+                lines.append('TRACE: the port\'s frames and fields apart around the difference: the memories not paired; '
+                             'the timing traced')
+                follow_timing(args, game, script_path, folder, game['anchors']['frame'], lines, fieldmap)
+                return
+    if vsync_of is None:
+        vsync_of = {f: f + off for f in range(lo, hi + 1)}
     trace_dir = os.path.join(folder, 'trace')
     shutil.rmtree(trace_dir, ignore_errors=True)  # the last tracing's memories (about 2 GB) not kept
     pcsx2_run = os.path.join(trace_dir, 'pcsx2')
     os.makedirs(os.path.join(pcsx2_run, 'ram'))
-    names = {f + off: os.path.join('ram', f'pcsx2_at_{f}.bin') for f in range(lo, hi + 1)}
+    names = {vsync_of[f]: os.path.join('ram', f'pcsx2_at_{f}.bin') for f in range(lo, hi + 1)}
     try:
         ref_out = os.path.join(game['runs'], 'reference', args.name, pcsx2_commit())
-        pcsx2_reference(args, game, lines, window={'dir': pcsx2_run, 'from': lo + off, 'to': hi + off, 'names': names,
+        pcsx2_reference(args, game, lines, window={'dir': pcsx2_run, 'from': vsync_of[lo], 'to': vsync_of[hi], 'names': names,
                                                    'trace': follow_pcsx2_trace(args),
                                                    'snap_at': gap_vsync,
                                                    'snap': os.path.join(ref_out, 'snapshots', f'vsync_{gap_vsync}.png')})
@@ -1731,7 +1748,7 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
         follow_timing(args, game, script_path, folder, game['anchors']['frame'], lines, fieldmap)
         return
     lines.append(f'TRACE: the first word apart: 0x{first[0]:x} at the start of the port\'s frame {first[1]} '
-                 f'(PCSX2 vsync {first[1] + off})' + (' (a timer of state.txt)' if first[0] in timer_words else '')
+                 f'(PCSX2 vsync {vsync_of.get(first[1], first[1] + off)})' + (' (a timer of state.txt)' if first[0] in timer_words else '')
                  + '; its cause traced')
     args.cause = f'{first[0]:x}@{first[1]}'
     if '--chain-origin' not in sys.argv:  # (02/01/2027) the steps it queues are a chain's, not a --cause given by hand
