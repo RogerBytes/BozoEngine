@@ -40,6 +40,15 @@ def lines(total):
             top[name] = (t + sec, c + 1)
     out = [f'STEP TIME: {name} {t:.0f} s' + (f' ({c} times)' if c > 1 else '')
            for name, (t, c) in sorted(top.items(), key=lambda kv: -kv[1][0])]
+    # (B154: follow_trace 182 s, its parts unknown) the steps inside a long one (10 s or more), one level down
+    inner = {}
+    for depth, name, sec in TIMES:
+        if depth == 1:
+            t, c = inner.get(name, (0.0, 0))
+            inner[name] = (t + sec, c + 1)
+    if any(t >= 10 for t, _ in top.values()):
+        out += [f'STEP TIME:   inside: {name} {t:.0f} s' + (f' ({c} times)' if c > 1 else '')
+                for name, (t, c) in sorted(inner.items(), key=lambda kv: -kv[1][0]) if t >= 1]
     covered = sum(t for t, _ in top.values())
     out.append(f'STEP TIME: the rest (no timed step) {max(0.0, total - covered):.0f} s; the test {total:.0f} s')
     return out

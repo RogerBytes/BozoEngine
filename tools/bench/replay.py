@@ -483,7 +483,10 @@ def main():
                 'trace_seed_time', 'compare_random_states', 'compare_activity', 'compare_disc_files',
                 'compare_disc_reads', 'compare_disc_sectors', 'compare_extra_words', 'compare_journal',
                 'compare_rpc_calls', 'compare_sif_packets', 'compare_sound', 'compare_sound_presence',
-                'learn_from_follow', 'picture_apart', 'port_state_check', 'measured_file', 'iop_timing_env'])
+                'learn_from_follow', 'picture_apart', 'port_state_check', 'measured_file', 'iop_timing_env',
+                'follow_steps', 'follow_moments', 'compare_state_dumps', 'window_beyond_first'])
+            import replay_cause
+            replay_steps.install(replay_cause, ['port_replay_run', 'pcsx2_reference'])
             port_follow(args, game, ref_lines)
             ref_lines.extend(replay_steps.lines(time.monotonic() - t_follow))
         else:
