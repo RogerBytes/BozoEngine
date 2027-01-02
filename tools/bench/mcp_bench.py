@@ -32,6 +32,7 @@ QUEUE = os.path.join(HERE, 'queue')
 RUNS = os.path.join(HERE, 'runs')
 NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$')
 PROTOCOL = '2025-06-18'
+PROTOCOLS = ('2024-11-05', '2025-03-26', '2025-06-18')  # the versions whose tools messages are these
 TOOLS = [
     {'name': 'bench_status', 'description': "The queue's status: the test running, those waiting, the last done.",
      'inputSchema': {'type': 'object', 'properties': {}}},
@@ -201,8 +202,10 @@ def call(name, args):
 def answer(msg):
     method, mid = msg.get('method'), msg.get('id')
     if method == 'initialize':
-        asked = (msg.get('params') or {}).get('protocolVersion') or PROTOCOL
-        return {'protocolVersion': asked, 'capabilities': {'tools': {}},
+        # (02/01/2027) the version asked when it is one this server speaks, else its own (MCP's rule: the client then
+        # decides whether it goes on)
+        asked = (msg.get('params') or {}).get('protocolVersion')
+        return {'protocolVersion': asked if asked in PROTOCOLS else PROTOCOL, 'capabilities': {'tools': {}},
                 'serverInfo': {'name': 'bozo-bench', 'version': '1'}}
     if method == 'ping':
         return {}
