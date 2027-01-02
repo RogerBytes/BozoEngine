@@ -2219,8 +2219,9 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                         # (02/01/2027, B104, rule 5: PCSX2 never made the call in the window; the function holding it,
                         # called once a frame by a screen's loop, not entered there either: the port already in the
                         # next screen's loop) the vsyncs widened by 60 on each side, so the report says from which
-                        # vsync each side makes the call
-                        w_lo, w_hi = max(0, v_lo - 60), v_hi + 60
+                        # vsync each side makes the call; (B106: PCSX2 made it at none of 19289-19417, the port at
+                        # every one: the window widened back to PCSX2's state before it and 240 vsyncs after)
+                        w_lo, w_hi = max(0, v_lo - 1300), v_hi + 240
                         pcsx2_reference(args, game, lines, window={'dir': fe_dir, 'from': w_lo - 2, 'to': w_hi,
                                                                    'names': {}, 'trace': (lo_t, hi_t, w_lo, w_hi)})
                         reach, ctrl_seen = {}, set()
