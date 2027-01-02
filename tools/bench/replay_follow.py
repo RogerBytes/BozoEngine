@@ -2197,6 +2197,36 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                           if (t_, c_) == key and r_ == r and v_lo <= f <= v_hi and fl in q_vs]
                     if at:
                         parts.append(f'0x{r:x} at {min(at)}-{max(at)}')
+                # (02/01/2027, B3) the candidate away from the vblank's handler (made more than 10 000 cycles after the
+                # vblank): PCSX2's own moment there, from a trace of its code around the call (the call is 8 bytes
+                # before the return address), against its vblank (its interrupt taken)
+                late_ = [r for r in extra if any(cy - q_vs[fl] > 10000 for f, t_, c_, r_, cy, fl in q_sw
+                                                 if (t_, c_) == key and r_ == r and fl in q_vs)]
+                if late_ and not getattr(args, '_frame_end_traced', False):
+                    args._frame_end_traced = True
+                    r_ = late_[0]
+                    try:
+                        fe_dir = os.path.join(tdir, 'frame_end')
+                        os.makedirs(fe_dir, exist_ok=True)
+                        pcsx2_reference(args, game, lines, window={'dir': fe_dir, 'from': v_lo - 2, 'to': v_hi,
+                                                                   'names': {}, 'trace': (r_ - 8, r_, v_lo, v_hi)})
+                        reach = {}
+                        for l in open(os.path.join(fe_dir, 'pcsx2_trace.txt'), errors='replace'):
+                            m = _re_match(r'f (\d+) pc ([0-9a-f]+) .* cyc (\d+)', l)
+                            if m and int(m.group(2), 16) == r_ - 8:
+                                reach.setdefault(int(m.group(1)), int(m.group(3)))
+                        taken = {}
+                        for f, t_, x in p_ev:
+                            mm = _re_search(r' ee (\d+)', x) if t_ == 'intc taken' else None
+                            if mm:
+                                taken.setdefault(f, int(mm.group(1)))
+                        rel = sorted((f, cy - taken[f]) for f, cy in reach.items() if f in taken)
+                        lines.append(f'FRAME END: PCSX2 at the call before 0x{r_:x}: '
+                                     + (', '.join(f'vsync {f} +{d_}' for f, d_ in rel[:9]) + ' EE cycles after its vblank'
+                                        if rel else f'never reached in vsyncs {v_lo}-{v_hi}')
+                                     + f' ({fe_dir}/pcsx2_trace.txt)')
+                    except (OSError, SystemExit) as e:
+                        lines.append(f'FRAME END: PCSX2\'s moment not traced ({e})')
                 lines.append(f'FRAME END: INTC {c} {t}: the port\'s game {n_q} time(s) in vsyncs {v_lo}-{v_hi}, PCSX2\'s {n_p}'
                              + (f'; the port\'s extra ones from one of: {", ".join(parts)} EE cycles after its vblank '
                                 f'(a field {spans[0] if spans else "?"} cycles)' if parts else '')
