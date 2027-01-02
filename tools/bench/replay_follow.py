@@ -2216,8 +2216,13 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                                      for mm in [_re_search(r'pc ([0-9a-f]+)', x)] if mm), None)
                         lo_t = min(r_ - 8, ctrl) if ctrl and abs(ctrl - r_) < 0x4000 else r_ - 8
                         hi_t = max(r_, ctrl) if ctrl and abs(ctrl - r_) < 0x4000 else r_
-                        pcsx2_reference(args, game, lines, window={'dir': fe_dir, 'from': v_lo - 2, 'to': v_hi,
-                                                                   'names': {}, 'trace': (lo_t, hi_t, v_lo, v_hi)})
+                        # (02/01/2027, B104, rule 5: PCSX2 never made the call in the window; the function holding it,
+                        # called once a frame by a screen's loop, not entered there either: the port already in the
+                        # next screen's loop) the vsyncs widened by 60 on each side, so the report says from which
+                        # vsync each side makes the call
+                        w_lo, w_hi = max(0, v_lo - 60), v_hi + 60
+                        pcsx2_reference(args, game, lines, window={'dir': fe_dir, 'from': w_lo - 2, 'to': w_hi,
+                                                                   'names': {}, 'trace': (lo_t, hi_t, w_lo, w_hi)})
                         reach, ctrl_seen = {}, set()
                         for l in open(os.path.join(fe_dir, 'pcsx2_trace.txt'), errors='replace'):
                             m = _re_match(r'f (\d+) pc ([0-9a-f]+) .* cyc (\d+)', l)
@@ -2227,7 +2232,7 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                                 ctrl_seen.add(int(m.group(1)))
                         if ctrl and lo_t <= ctrl <= hi_t:
                             lines.append(f'FRAME END: the control (the word\'s writer 0x{ctrl:x}) in PCSX2\'s trace at '
-                                         f'{len(ctrl_seen)} vsync(s) of {v_hi - v_lo + 1}')
+                                         f'{len(ctrl_seen)} vsync(s) of {w_hi - w_lo + 1}')
                         taken = {}
                         for f, t_, x in p_ev:
                             mm = _re_search(r' ee (\d+)', x) if t_ == 'intc taken' else None
@@ -2236,10 +2241,21 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                         # (B100: the events' "ee" is the cycle's low 32 bits, the trace's the whole cycle) the moment
                         # after the vblank taken modulo 2^32; the port's at the same return address, vsync by vsync
                         rel = {f: (cy - taken[f]) % (1 << 32) for f, cy in reach.items() if f in taken}
-                        port_rel = {}
+                        port_all = {}
                         for f, t_, c_, rr, cy, fl in q_sw:
-                            if (t_, c_) == key and rr == r_ and fl in q_vs and v_lo <= f <= v_hi:
-                                port_rel.setdefault(f, cy - q_vs[fl])
+                            if (t_, c_) == key and rr == r_ and fl in q_vs:
+                                port_all.setdefault(f, cy - q_vs[fl])
+                        port_rel = {f: x for f, x in port_all.items() if v_lo <= f <= v_hi}
+                        p_first = min(reach) if reach else None
+                        q_first = min((f for f in port_all if f >= w_lo), default=None)
+                        lines.append(f'FRAME END: the call before 0x{r_:x} first made in vsyncs {w_lo}-{w_hi}: PCSX2 at '
+                                     f'{p_first if p_first is not None else "none"}, the port at '
+                                     f'{q_first if q_first is not None else "none"}'
+                                     + (f' ({q_first - p_first:+d} vsyncs the port)' if p_first is not None
+                                        and q_first is not None else '')
+                                     + f'; PCSX2 made it at {len(reach)} vsync(s), the port at '
+                                       f'{sum(1 for f in port_all if w_lo <= f <= w_hi)} (the port\'s log from its pass only)')
+                        rel = {f: x for f, x in rel.items() if v_lo <= f <= v_hi}
                         both_ = sorted(set(rel) | set(port_rel))
                         lines.append(f'FRAME END: the call before 0x{r_:x}, EE cycles after each side\'s vblank (PCSX2 / the '
                                      f'port): ' + (', '.join(f'{f} {rel.get(f, "-")}/{port_rel.get(f, "-")}' for f in both_[:9])
