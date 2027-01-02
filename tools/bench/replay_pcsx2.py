@@ -398,7 +398,7 @@ def _pcsx2_reference(args, game, lines, window=None):
         end_bench_pcsx2()
     compositor = headless.Compositor()
     environment = compositor.environment(dict(os.environ))
-    if not window:  # (30/12) PCSX2's final mix, compared with the port's (compare_sound)
+    if not window or window.get('obs'):  # (30/12) PCSX2's final mix, compared with the port's (compare_sound); (B130) a window with the first pass's observations too
         if 'sound' not in off:
             environment['BENCH_SOUND_FILE'] = os.path.join(out, 'sound.raw')
         if 'kernel' not in off:
@@ -459,6 +459,10 @@ def _pcsx2_reference(args, game, lines, window=None):
                 pine.events(os.path.join(out, 'pcsx2_events.txt'))  # the window's disc reads and IOP requests
             except RuntimeError:
                 pass
+            if window.get('obs'):
+                # (02/01/2027, the determinism check) the first pass's watched words in this window's pass too
+                for w_ in [frame_word, scene_word] + extra_words:
+                    pine.watch(w_, 4, os.path.join(out, 'pcsx2_watch_obs.txt'))
             for w_addr in window.get('watch', ()):
                 pine.watch(w_addr, 4, os.path.join(out, 'pcsx2_watch_window.txt'))
             if window.get('trace'):
@@ -939,14 +943,24 @@ def pcsx2_determinism(args, game, lines):
                   and int(f[6:-4]) % REFERENCE_STATE_EVERY == 0) if os.path.isdir(states) else []
     near = [h for h in have if h <= v - 50]
     starts = ([near[-1]] if near else []) + ([near[-2]] if len(near) > 1 else []) + [None]
+    # (B130) --determinism-starts: the starts asked, comma-separated: a state's vsync, boot, or boot+obs (the boot with
+    # the first pass's observations: the watched words, the seed's trace, the sound and kernel logs); a start may be
+    # named twice (the same start run twice)
+    spec = getattr(args, 'determinism_starts', '') or ''
+    if spec:
+        starts = [None if t in ('boot', 'boot+obs') else int(t) for t in spec.split(',') if t]
+        obs_ = [t == 'boot+obs' for t in spec.split(',') if t]
+    else:
+        obs_ = [False] * len(starts)
     out = os.path.join(game['runs'], f'determinism_{v}')
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
     dumps = {}
-    for st in starts:
-        name = 'boot' if st is None else str(st)
-        wdir = os.path.join(out, name)
-        window = {'dir': wdir, 'from': v, 'to': v, 'names': {v: f'ee_{v}.bin'}, 'start': st, 'no_dense': True}
+    for k_, st in enumerate(starts):
+        name = ('boot' if st is None else str(st)) + ('+obs' if obs_[k_] else '') + f'#{k_ + 1}'
+        wdir = os.path.join(out, name.replace('#', '_').replace('+', '_'))
+        window = {'dir': wdir, 'from': v, 'to': v, 'names': {v: f'ee_{v}.bin'}, 'start': st, 'no_dense': True,
+                  'obs': obs_[k_]}
         pcsx2_reference(args, game, lines, window=window)
         path = os.path.join(wdir, f'ee_{v}.bin')
         if os.path.isfile(path):
