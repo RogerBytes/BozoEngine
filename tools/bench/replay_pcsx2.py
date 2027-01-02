@@ -1053,6 +1053,9 @@ def pcsx2_determinism(args, game, lines):
         obs_ = [t.endswith('+obs') for t in toks]  # (B136) S+obs too: a state's start with the observations
     else:
         obs_ = [False] * len(starts)
+    # (B163: a new PCSX2, no reference yet, the first state's load refused) the reference made first when it is missing
+    # (kept otherwise: this call only checks it)
+    pcsx2_reference(args, game, lines)
     out = os.path.join(game['runs'], f'determinism_{v}')
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
