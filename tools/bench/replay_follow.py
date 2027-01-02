@@ -2066,7 +2066,8 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
     try:
         for l in open(os.path.join(tdir, 'pcsx2_watch_window.txt'), errors='replace'):
             m = _re_match(r'frame (\d+) store 0x([0-9a-f]+) ra 0x([0-9a-f]+) .*value 0x([0-9a-f]+)', l)
-            if m:
+            # (B155) the log holds the first pass's watched words too: only this word's writes
+            if m and f'watch 0x{word:08x}' in l:
                 p_ev.append((int(m.group(1)), 'write', f'pc {m.group(2)} ra {m.group(3)} value {m.group(4)}'))
         # (29/12, A757: 0x15 is DisableIntc, 0x16 EnableDmac: INTC_MASK before and after) the kernel's numbers
         names = {0x10: 'add', 0x11: 'remove', 0x14: 'on', 0x15: 'off', 0x1a: 'on', 0x1b: 'off'}

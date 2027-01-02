@@ -462,12 +462,15 @@ def _pcsx2_reference(args, game, lines, window=None):
                 pine.events(os.path.join(out, 'pcsx2_events.txt'))  # the window's disc reads and IOP requests
             except RuntimeError:
                 pass
-            if window.get('obs', True):
-                # (02/01/2027, the determinism check) the first pass's watched words in this window's pass too
-                for w_ in [frame_word, scene_word] + extra_words:
-                    pine.watch(w_, 4, os.path.join(out, 'pcsx2_watch_obs.txt'))
+            # (B152-B155: the first pass's words watched first, PCSX2 wrote every watch to their file and the window's own
+            # log was never made; PCSX2 keeps one log, opened by the first watch) one log, the window's: its own words
+            # and (02/01/2027, the determinism check) the first pass's watched words, each line naming its word
             for w_addr in window.get('watch', ()):
                 pine.watch(w_addr, 4, os.path.join(out, 'pcsx2_watch_window.txt'))
+            if window.get('obs', True):
+                for w_ in [frame_word, scene_word] + extra_words:
+                    if w_ not in window.get('watch', ()):
+                        pine.watch(w_, 4, os.path.join(out, 'pcsx2_watch_window.txt'))
             if window.get('trace'):
                 # --follow-pcsx2-trace LO-HI@F0-F1 (hexadecimal range, PCSX2's vsyncs): each instruction run there, with
                 # its EE cycle (the order and the moment of the game's code around a difference)
