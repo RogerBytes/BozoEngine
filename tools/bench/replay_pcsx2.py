@@ -459,6 +459,9 @@ def _pcsx2_reference(args, game, lines, window=None):
                 time.sleep(0.5)
         if window:
             states_dir = os.path.join(reference_out, 'states')
+            # (B131: the old zones dropped after the start was chosen, a window loaded a state then deleted) the zone made
+            # first, the states there are read after it
+            zone = None if window.get('no_dense') else dense_zone(reference_out, lines)
             have = sorted(int(f[6:-4]) for f in os.listdir(states_dir) if f.startswith('vsync_') and f.endswith('.p2s')) \
                 if os.path.isdir(states_dir) else []
             try:
@@ -489,7 +492,6 @@ def _pcsx2_reference(args, game, lines, window=None):
             t_load = time.monotonic()
             # (02/01/2027, M5) the states every DENSE_STATE_EVERY vsyncs on the way to the window and in it, saved where
             # the reference has none: the next windows near here start close to their first vsync
-            zone = None if window.get('no_dense') else dense_zone(reference_out, lines)
             frames_ref = reference_frames(reference_out)
             # (B130: from vsync 18500, PCSX2 from the reference's state at 18000 and from the one at 16000 not the same,
             # 917 words apart) a close state only in the start's own stretch of the reference (up to its next state):
