@@ -489,6 +489,15 @@ def _pcsx2_reference(args, game, lines, window=None):
             dense_at = [] if zone is None or start is None else \
                 [v for v in range((start // DENSE_STATE_EVERY + 1) * DENSE_STATE_EVERY, min(window['from'] - 3, seg_end),
                                   DENSE_STATE_EVERY) if v not in have]
+            # (B132, the determinism check) holds asked on the way (window['holds']): PCSX2 held at each, let go at once
+            for h_ in sorted(window.get('holds', ())):
+                while pine.frame_count() < h_ - 4:
+                    if pcsx2.poll() is not None:
+                        raise SystemExit('PCSX2 ended before the window')
+                    time.sleep(0.005)
+                pine.lockstep(True)
+                held_at_exact(pine, h_)
+                pine.lockstep(False)
             for v_ in dense_at:
                 while pine.frame_count() < v_ - 4:
                     if pcsx2.poll() is not None:
@@ -947,9 +956,15 @@ def pcsx2_determinism(args, game, lines):
     # the first pass's observations: the watched words, the seed's trace, the sound and kernel logs); a start may be
     # named twice (the same start run twice)
     spec = getattr(args, 'determinism_starts', '') or ''
+    holds_ = [[] for _ in starts]
     if spec:
-        starts = [None if t in ('boot', 'boot+obs') else int(t) for t in spec.split(',') if t]
-        obs_ = [t == 'boot+obs' for t in spec.split(',') if t]
+        # (B132) START@H1/H2: that start with PCSX2 held once at each vsync H (as the first pass holds it for its
+        # pictures and states)
+        toks = [t for t in spec.split(',') if t]
+        holds_ = [[int(h) for h in t.split('@', 1)[1].split('/') if h] if '@' in t else [] for t in toks]
+        toks = [t.split('@', 1)[0] for t in toks]
+        starts = [None if t in ('boot', 'boot+obs') else int(t) for t in toks]
+        obs_ = [t == 'boot+obs' for t in toks]
     else:
         obs_ = [False] * len(starts)
     out = os.path.join(game['runs'], f'determinism_{v}')
@@ -957,10 +972,11 @@ def pcsx2_determinism(args, game, lines):
     os.makedirs(out)
     dumps = {}
     for k_, st in enumerate(starts):
-        name = ('boot' if st is None else str(st)) + ('+obs' if obs_[k_] else '') + f'#{k_ + 1}'
-        wdir = os.path.join(out, name.replace('#', '_').replace('+', '_'))
+        name = ('boot' if st is None else str(st)) + ('+obs' if obs_[k_] else '') + \
+            (('@' + '/'.join(map(str, holds_[k_]))) if holds_[k_] else '') + f'#{k_ + 1}'
+        wdir = os.path.join(out, name.replace('#', '_').replace('+', '_').replace('@', '_').replace('/', '_'))
         window = {'dir': wdir, 'from': v, 'to': v, 'names': {v: f'ee_{v}.bin'}, 'start': st, 'no_dense': True,
-                  'obs': obs_[k_]}
+                  'obs': obs_[k_], 'holds': holds_[k_]}
         pcsx2_reference(args, game, lines, window=window)
         path = os.path.join(wdir, f'ee_{v}.bin')
         if os.path.isfile(path):
