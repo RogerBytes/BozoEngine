@@ -2289,25 +2289,25 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                     rk[(names[int(m.group(2), 16)], int(m.group(3), 16))] += 1
             apart_ = [k for k in sorted(set(rk) | set(pk)) if rk.get(k, 0) != pk.get(k, 0)]
             # (B158: 360 in the window, 165 in the first pass) vsync by vsync over the window's whole log: the
-            # switches (all kinds) and the DMA events, where the window first leaves the first pass
+            # switches (all kinds) and the interrupts taken (the reduced log keeps no DMA), where the window first leaves the first pass
             if apart_:
                 w_sw, w_dma = _co.Counter(), _co.Counter()
                 for l in cached_lines(os.path.join(tdir, 'pcsx2_events.txt')):
-                    m = _re_match(r'frame (\d+) (syscall 0x1[0-9ab] |dma )', l)
+                    m = _re_match(r'frame (\d+) (syscall 0x1[0-9ab] |intc taken )', l)
                     if m:
-                        (w_dma if m.group(2) == 'dma ' else w_sw)[int(m.group(1))] += 1
+                        (w_dma if m.group(2) == 'intc taken ' else w_sw)[int(m.group(1))] += 1
                 if w_sw or w_dma:
                     f_lo, f_hi = min(list(w_sw) + list(w_dma)), max(list(w_sw) + list(w_dma))
-                    pat2 = r'^frame (' + '|'.join(str(v) for v in range(f_lo, f_hi + 1)) + r') (syscall 0x1[0-9ab] |dma )'
+                    pat2 = r'^frame (' + '|'.join(str(v) for v in range(f_lo, f_hi + 1)) + r') (syscall 0x1[0-9ab] |intc taken )'
                     r_sw, r_dma = _co.Counter(), _co.Counter()
                     for l in _sp.run(['grep', '-E', pat2, ref_ev], capture_output=True, text=True).stdout.splitlines():
-                        m = _re_match(r'frame (\d+) (syscall|dma)', l)
+                        m = _re_match(r'frame (\d+) (syscall|intc)', l)
                         if m:
-                            (r_dma if m.group(2) == 'dma' else r_sw)[int(m.group(1))] += 1
+                            (r_dma if m.group(2) == 'intc' else r_sw)[int(m.group(1))] += 1
                     rows_ = [f'{v} {w_sw[v]}/{r_sw[v]} {w_dma[v]}/{r_dma[v]}' for v in range(f_lo, f_hi + 1)
                              if (w_sw[v], w_dma[v]) != (r_sw[v], r_dma[v])]
                     lines.append(f'FRAME END: PCSX2\'s window log vsyncs {f_lo}-{f_hi} against its first pass (vsync '
-                                 f'switches window/first pass, DMA events window/first pass), the vsyncs apart: '
+                                 f'switches window/first pass, interrupts taken window/first pass), the vsyncs apart: '
                                  + (', '.join(rows_[:12]) if rows_ else 'none')
                                  + (f' ({len(rows_)} vsyncs apart)' if rows_ else ''))
             lines.append(f'FRAME END: PCSX2\'s window and its first pass in vsyncs {v_lo}-{v_hi}: '
