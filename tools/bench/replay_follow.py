@@ -2175,22 +2175,32 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
     # port makes them (cycles after its vblank, a field's length beside it)
     try:
         import collections as _co
-        pk = _co.Counter((t, c, r) for f, t, c, r, _ in p_sw if v_lo <= f <= v_hi)
-        qk = _co.Counter((t, c, r) for f, t, c, r, _, _ in q_sw if v_lo <= f <= v_hi)
-        for key in sorted(set(qk) - set(pk)) + sorted(set(pk) - set(qk)):
-            t, c, r = key
-            if key in qk:
+        # (B096: PCSX2's syscall lines carry the library's return address, the port's the game's: the switches paired
+        # by (switch, cause) and counted; a side making more, its return addresses named by the port's)
+        pk = _co.Counter((t, c) for f, t, c, r, _ in p_sw if v_lo <= f <= v_hi)
+        qk = _co.Counter((t, c) for f, t, c, r, _, _ in q_sw if v_lo <= f <= v_hi)
+        qr = _co.Counter((t, c, r) for f, t, c, r, _, _ in q_sw if v_lo <= f <= v_hi)
+        spans = [q_vs[k + 1] - q_vs[k] for k in sorted(q_vs) if k + 1 in q_vs]
+        said = False
+        for key in sorted(set(pk) | set(qk)):
+            n_p, n_q = pk.get(key, 0), qk.get(key, 0)
+            if n_p == n_q:
+                continue
+            said = True
+            t, c = key
+            if n_q > n_p:
+                extra = [r for (t_, c_, r), n in qr.items() if (t_, c_) == key and n == n_q - n_p]
+                r = extra[0] if extra else None
                 at = [cy - q_vs[fl] for f, t_, c_, r_, cy, fl in q_sw
-                      if (t_, c_, r_) == key and v_lo <= f <= v_hi and fl in q_vs]
-                spans = [q_vs[k + 1] - q_vs[k] for k in sorted(q_vs) if k + 1 in q_vs]
-                lines.append(f'FRAME END: the port\'s game switches INTC {c} {t} from 0x{r:x} {qk[key]} time(s) in vsyncs '
-                             f'{v_lo}-{v_hi}, PCSX2\'s never' + (f'; the port there {min(at)}-{max(at)} EE cycles after its '
-                                                                  f'vblank (a field {spans[0] if spans else "?"} cycles)'
-                                                                  if at else '')
-                             + ' (the game waiting for the next vblank on one side only: the other side\'s frame longer)')
+                      if (t_, c_) == key and r_ == r and v_lo <= f <= v_hi and fl in q_vs] if r else []
+                lines.append(f'FRAME END: INTC {c} {t}: the port\'s game {n_q} time(s) in vsyncs {v_lo}-{v_hi}, PCSX2\'s {n_p}'
+                             + (f'; the port\'s extra one from 0x{r:x}, {min(at)}-{max(at)} EE cycles after its vblank '
+                                f'(a field {spans[0] if spans else "?"} cycles)' if at else '')
+                             + ' (a wait for the next vblank made by one side only: the other side\'s frame longer)')
             else:
-                lines.append(f'FRAME END: PCSX2\'s game switches INTC {c} {t} from 0x{r:x} {pk[key]} time(s) in vsyncs '
-                             f'{v_lo}-{v_hi}, the port\'s never')
+                lines.append(f'FRAME END: INTC {c} {t}: PCSX2\'s game {n_p} time(s) in vsyncs {v_lo}-{v_hi}, the port\'s {n_q}')
+        if not said:
+            lines.append(f'FRAME END: the game\'s interrupt switches the same on both sides in vsyncs {v_lo}-{v_hi}')
     except Exception as e:  # noqa: BLE001
         lines.append(f'FRAME END: not compared ({e})')
     # (30/12, A877) the steps from the boot: the follow's own log when this pass started from a state
