@@ -373,6 +373,9 @@ namespace bozo::ee
         // game finds it is the lines since
         uint64_t bootT3Lines() const { return bootT3Lines_; }
         // (31/12, the bench's seam) the kernel's bench part (kernel_bench.cpp, BOZO_BENCH builds only)
+        // (02/01/2027, bench) the game's return address at its Enable/DisableIntc call, for the bench's log of the
+        // causes switched (PS2X_CYCLE_LOG): who switched it (0: not a game's call)
+        uint32_t benchCallerRa = 0;
 #if BOZO_BENCH
         uint64_t vblankLength() const; // a vblank's cycles (PS2X_VBLANK_PCSX2: PCSX2's per mode)
         void benchBootRules();

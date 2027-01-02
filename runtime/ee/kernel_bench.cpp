@@ -108,8 +108,8 @@ namespace bozo::ee
             // INTC causes turned on and off, with the cycle
             static const bool cycleLog = bench::env("PS2X_CYCLE_LOG") != nullptr;
             if (cycleLog && !dmac)
-                std::fprintf(stderr, "[bench] intc %u %s cycle %llu\n", cause, on ? "on" : "off",
-                             static_cast<unsigned long long>(lastCycle_));
+                std::fprintf(stderr, "[bench] intc %u %s cycle %llu ra 0x%x\n", cause, on ? "on" : "off",
+                             static_cast<unsigned long long>(lastCycle_), benchCallerRa);
     }
 
     void Kernel::benchLogVsync()

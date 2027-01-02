@@ -1325,9 +1325,9 @@ namespace bozo::ee
         case KernelCall::RemoveIntcHandler: ret(ctx, k.removeHandler(false, arg(ctx, 0), static_cast<int32_t>(arg(ctx, 1)))); return false;
         case KernelCall::RemoveDmacHandler: ret(ctx, k.removeHandler(true, arg(ctx, 0), static_cast<int32_t>(arg(ctx, 1)))); return false;
         case KernelCall::EnableIntc:
-        case KernelCall::iEnableIntc: ret(ctx, k.causeEnable(false, arg(ctx, 0), true)); return false;
+        case KernelCall::iEnableIntc: k.benchCallerRa = ctx->r[31].uw[0]; ret(ctx, k.causeEnable(false, arg(ctx, 0), true)); k.benchCallerRa = 0; return false;
         case KernelCall::DisableIntc:
-        case KernelCall::iDisableIntc: ret(ctx, k.causeEnable(false, arg(ctx, 0), false)); return false;
+        case KernelCall::iDisableIntc: k.benchCallerRa = ctx->r[31].uw[0]; ret(ctx, k.causeEnable(false, arg(ctx, 0), false)); k.benchCallerRa = 0; return false;
         case KernelCall::EnableDmac:
         case KernelCall::iEnableDmac: ret(ctx, k.causeEnable(true, arg(ctx, 0), true)); return false;
         case KernelCall::DisableDmac:
