@@ -190,6 +190,16 @@ def _pcsx2_reference(args, game, lines, window=None):
     source = os.path.join(os.path.dirname(probe.BENCH_APPIMAGE), 'source.txt')
     commit = (open(source).read().split()[-1][:12] if os.path.isfile(source) else 'unknown')
     out = os.path.join(game['runs'], 'reference', args.name, commit)
+    # (02/01/2027, the first pass's speed) --reference-trial KINDS: a reference made with some of its work left out
+    # (events, sound, kernel, seedtrace, watch, snaps, states, gs-null), in its own folder, never kept nor read by the
+    # comparisons: its time said, to find what the first pass spends its time on
+    trial = sorted(k for k in (getattr(args, 'reference_trial', '') or '').split(',') if k) if not window else []
+    known_ = {'none', 'events', 'sound', 'kernel', 'seedtrace', 'watch', 'snaps', 'states', 'gs-null'}
+    if set(trial) - known_:
+        raise SystemExit(f'--reference-trial: unknown {", ".join(sorted(set(trial) - known_))} (known: {", ".join(sorted(known_))})')
+    off = set(trial) - {'none'}
+    if trial:
+        out = os.path.join(game['runs'], 'reference_trial', args.name, f'{commit}-{"-".join(trial)}')
     stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2 kernel3 iop cdsector cddma cdready act states-exact'  # (29/12) watched words, PCSX2's states and pictures
     # (30/12, A840) the game's other watched words ([anchors] extra: a film player's state...) in the reference too
     extra_words = [int(w) for w in game['anchors'].get('extra', [])]
@@ -207,13 +217,13 @@ def _pcsx2_reference(args, game, lines, window=None):
     elif os.path.isfile(done) and open(done).read().split('\n')[0] == stamp and \
             int(open(done).read().split('\n')[1] or 0) >= until:
         pass
-    if not window and os.path.isfile(done) and open(done).read().split('\n')[0] != stamp:
+    if not window and not trial and os.path.isfile(done) and open(done).read().split('\n')[0] != stamp:
         # (30/12) a reference made again for new words keeps the length the last one had (no long pass lost)
         try:
             until = max(until, int(open(done).read().split('\n')[1] or 0))
         except ValueError:
             pass
-    if window:
+    if window or trial:
         pass
     elif os.path.isfile(done) and open(done).read().split('\n')[0] == stamp and \
             int(open(done).read().split('\n')[1] or 0) >= until:
@@ -230,6 +240,8 @@ def _pcsx2_reference(args, game, lines, window=None):
     settings['SPU2/Output'] = {'OutputMuted': 'true', 'OutputVolume': '100', 'Backend': 'Null'}
     settings['EmuCore/GS'] = dict(settings.get('EmuCore/GS', {}), FrameLimitEnable='false', VsyncEnable='false')  # as fast as the PC goes
     settings.setdefault('Folders', {})['Logs'] = out
+    if 'gs-null' in off:
+        settings['EmuCore/GS']['Renderer'] = '11'  # (trial) PCSX2's null renderer: nothing drawn
     # the card as the recording started with it (made again from the bench's card: the recording's own card was
     # written by the game while it was played) and the skips' patch, both in the reference's folder
     memcard = bench_game.memcard()
@@ -264,12 +276,14 @@ def _pcsx2_reference(args, game, lines, window=None):
     compositor = headless.Compositor()
     environment = compositor.environment(dict(os.environ))
     if not window:  # (30/12) PCSX2's final mix, compared with the port's (compare_sound)
-        environment['BENCH_SOUND_FILE'] = os.path.join(out, 'sound.raw')
-        environment['BENCH_KERNEL_TIMES'] = '1'  # (31/12) each kernel call's time (measure_kernel_times)
+        if 'sound' not in off:
+            environment['BENCH_SOUND_FILE'] = os.path.join(out, 'sound.raw')
+        if 'kernel' not in off:
+            environment['BENCH_KERNEL_TIMES'] = '1'  # (31/12) each kernel call's time (measure_kernel_times)
         # (30/12, A917: the random state apart from the first state) the instructions making the game's seed traced at
         # the boot (state.txt's seed lines: their instruction and the 0x28 bytes before it), set beside the port's
         seeds_ = load_seeds(state_file(game))
-        if seeds_:
+        if seeds_ and 'seedtrace' not in off:
             ins_ = seeds_[0][0]
             extra_ = ''
             for l_ in open(state_file(game), encoding='utf-8'):
@@ -293,7 +307,8 @@ def _pcsx2_reference(args, game, lines, window=None):
             try:
                 if step == 0:
                     # (29/12, A767) always: the disc's reads and the IOP's requests the IOP rules are measured from
-                    pine.events(os.path.join(out, 'pcsx2_events.txt'))
+                    if 'events' not in off:
+                        pine.events(os.path.join(out, 'pcsx2_events.txt'))
                     step = 1
                 if step == 1:
                     # (29/12, A736: the lockstep set first, PCSX2's CPU thread held at a vsync never ran the play's
@@ -404,14 +419,15 @@ def _pcsx2_reference(args, game, lines, window=None):
         # the screen's words watched (each store logged with its vsync); frames.txt made from them at the end: each
         # vsync's line the words' values once that vsync's frame ran (the last store logged at or before it)
         watch_log = os.path.join(out, 'pcsx2_watch.txt')
-        for word in [frame_word, scene_word] + extra_words:
+        for word in ([] if 'watch' in off else [frame_word, scene_word] + extra_words):
             pine.watch(word, 4, watch_log)
+        open(watch_log, 'a').close()
         last = -1
         # (29/12, the tests' speed) a state of PCSX2 every REFERENCE_STATE_EVERY vsyncs (states/vsync_N.p2s): a tracing
         # starts from the one before its difference instead of the boot; held at a vsync for it, nothing else changed
         states = os.path.join(out, 'states')
         os.makedirs(states, exist_ok=True)
-        next_state = REFERENCE_STATE_EVERY
+        next_state = REFERENCE_STATE_EVERY if 'states' not in off else 1 << 40
         # (29/12, the verdicts shown in pictures) PCSX2's picture at each new screen (snapshots/vsync_N.png: held at
         # vsync N, the picture of frame N, frames.txt's line N), the screen word read as PCSX2 runs
         snaps = os.path.join(out, 'snapshots')
@@ -436,6 +452,8 @@ def _pcsx2_reference(args, game, lines, window=None):
                 until = v
                 break
             sc = pine.read32(scene_word)
+            if sc != screen_now and off & {'snaps', 'gs-null'}:
+                screen_now = sc
             if sc != screen_now:
                 screen_now = sc
                 pine.lockstep(True)
@@ -511,7 +529,8 @@ def _pcsx2_reference(args, game, lines, window=None):
             pass
         # (29/12, A770: the reference's event log 3.5 GB, the disk's rule) only the lines the bench reads kept: the
         # vsyncs, the disc's reads, the ADX blocks, the SIF's RPC calls, the INTC syscalls and their taking
-        reduce_events(os.path.join(out, 'pcsx2_events.txt'), lines)
+        if not trial:
+            reduce_events(os.path.join(out, 'pcsx2_events.txt'), lines)
         with open(done, 'w', encoding='utf-8') as fh:
             fh.write(f'{stamp}\n{max(until, asked) if not window else until}\n')
     finally:
@@ -529,7 +548,20 @@ def _pcsx2_reference(args, game, lines, window=None):
             for k, v in kv.items():
                 if v is None:
                     probe.unset_ini(probe.INI, sec, k)
-    lines.append(f'the reference of {args.name}: {until} vsyncs in {time.monotonic() - started:.0f} s ({out})')
+    took_ = time.monotonic() - started
+    if trial:
+        sizes_ = {}
+        for base_, _, names_ in os.walk(out):
+            for n_ in names_:
+                key_ = 'states' if base_.endswith('states') else 'snapshots' if base_.endswith('snapshots') else n_
+                sizes_[key_] = sizes_.get(key_, 0) + os.path.getsize(os.path.join(base_, n_))
+        big_ = ', '.join(f'{k} {v / 1e6:.0f} MB' for k, v in sorted(sizes_.items(), key=lambda kv: -kv[1])[:5])
+        lines.append(f'REFERENCE TRIAL ({"-".join(trial)} left out): {until} vsyncs in {took_:.0f} s '
+                     f'({until / max(took_, 1e-9):.1f} vsyncs/s); written: {big_} ({out})')
+        print(lines[-1], flush=True)
+        shutil.rmtree(out, ignore_errors=True)  # (the disk's rule) a trial's files never kept
+        return out
+    lines.append(f'the reference of {args.name}: {until} vsyncs in {took_:.0f} s ({out})')
     print(lines[-1], flush=True)
     return out
 

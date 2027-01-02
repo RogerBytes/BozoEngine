@@ -66,6 +66,10 @@ def main():
                         help="(29/12) NAME's recording made in PCSX2 played by the bench's PCSX2 as the reference "
                              "(frames.txt: each vsync's game frame and screen; --events; --until VSYNCS), kept in "
                              "runs/<game>/reference/NAME/<PCSX2's commit>/")
+    parser.add_argument('--reference-trial', default='', metavar='KINDS',
+                        help="(02/01/2027) with --pcsx2-reference: a reference made with some of its work left out "
+                             "(none, events, sound, kernel, seedtrace, watch, snaps, states, gs-null; comma-separated), "
+                             "its time said and its files deleted: what the first pass spends its time on")
     parser.add_argument('--pcsx2-record-pad', type=int, default=0,
                         help="with --pcsx2-record: the player's pad, by its SDL index (0: the first pad SDL sees)")
     parser.add_argument('--pcsx2-record-seconds', type=float,
