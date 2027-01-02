@@ -194,7 +194,7 @@ def _pcsx2_reference(args, game, lines, window=None):
     # (events, sound, kernel, seedtrace, watch, snaps, states, gs-null), in its own folder, never kept nor read by the
     # comparisons: its time said, to find what the first pass spends its time on
     trial = sorted(k for k in (getattr(args, 'reference_trial', '') or '').split(',') if k) if not window else []
-    known_ = {'none', 'events', 'sound', 'kernel', 'seedtrace', 'watch', 'snaps', 'states', 'gs-null', 'poll', 'limiter'}
+    known_ = {'none', 'events', 'sound', 'kernel', 'seedtrace', 'watch', 'snaps', 'states', 'gs-null', 'poll', 'limiter', 'mtvu-off'}
     if set(trial) - known_:
         raise SystemExit(f'--reference-trial: unknown {", ".join(sorted(set(trial) - known_))} (known: {", ".join(sorted(known_))})')
     off = set(trial) - {'none'}
@@ -240,6 +240,9 @@ def _pcsx2_reference(args, game, lines, window=None):
     settings['SPU2/Output'] = {'OutputMuted': 'true', 'OutputVolume': '100', 'Backend': 'Null'}
     settings['EmuCore/GS'] = dict(settings.get('EmuCore/GS', {}), FrameLimitEnable='false', VsyncEnable='false')  # as fast as the PC goes
     settings.setdefault('Folders', {})['Logs'] = out
+    if 'mtvu-off' in off:
+        # (trial) PCSX2's VU1 on its own thread (MTVU): the recording's setting (off) left out, its speed measured
+        settings.setdefault('EmuCore/Speedhacks', {})['vuThread'] = 'true'
     if 'limiter' in off:
         # (trial) PCSX2 2.x's speed limit: the nominal speed set to 0 (unlimited), beside FrameLimitEnable (1.x)
         settings.setdefault('Framerate', {})['NominalScalar'] = '0'
