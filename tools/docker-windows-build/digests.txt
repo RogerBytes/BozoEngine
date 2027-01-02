@@ -1,3 +1,5 @@
 # The published images' digests, by tag: docker_windows_build.py pulls an image by its digest when its tag has a line
 # here. Lines: TAG DIGEST (the publishing workflow, windows-build-image.yml, writes each one in its run's summary; a
 # maintainer adds it here after checking the run).
+toolchain-bb8408020803 sha256:f3dc16be8b9231a881b1f797267742ca36a8b859e6883392530036e183e531a3
+650a07c59b21 sha256:14768813844d20d4125f7538a072e79031662fa008a687bfde13dac8dc3b6494

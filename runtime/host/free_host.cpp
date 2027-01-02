@@ -238,6 +238,9 @@ namespace bozo::host
                     if (!vu0ByPair_[e.address / 8u])
                         vu0ByPair_[e.address / 8u] = e.function;
                 }
+            d.runtime().vu0Programs = vu0ByPair_.data();
+            d.runtime().vu0ProgramCount = static_cast<uint32_t>(vu0ByPair_.size());
+            d.runtime().vu0CallCount = &stats_.vu0Calls;
             vu0Code_ = registry->vu0CodeMemory();
             transfersAlwaysDone_ = registry->transfersAreAlwaysDone();
             d.setSyncVAtVblank(registry->syncVCallbackIsAtVblank());
