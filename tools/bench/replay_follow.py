@@ -1734,6 +1734,9 @@ def follow_trace(args, game, script_path, folder, gap_vsync, gap_frame, lines, f
                  f'(PCSX2 vsync {first[1] + off})' + (' (a timer of state.txt)' if first[0] in timer_words else '')
                  + '; its cause traced')
     args.cause = f'{first[0]:x}@{first[1]}'
+    if '--chain-origin' not in sys.argv:  # (02/01/2027) the steps it queues are a chain's, not a --cause given by hand
+        args.chain_origin = args.cause
+        sys.argv += ['--chain-origin', args.cause]
     before = len(lines)
     try:
         trace_cause(args, game, script_path, lines, pcsx2_run, port_run, timers)

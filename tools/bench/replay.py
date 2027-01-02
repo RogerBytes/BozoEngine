@@ -303,6 +303,7 @@ def main():
     if getattr(args, 'cause', None) and not getattr(args, 'chain_origin', None):
         # (21/12) the word a chain started from, carried by every step it queues (sys.argv is their base)
         args.chain_origin = args.cause
+        args._cause_by_hand = True  # a chain's first step (its later steps carry --chain-origin)
         sys.argv += ['--chain-origin', args.cause]
     if getattr(args, 'pcsx2_trace', None) and '@' in args.pcsx2_trace:
         # (21/12, 0-cause-trace-102fd0-1376-again: armed at the moment of 1343 for 1376, PCSX2's frames counted ahead
@@ -397,6 +398,11 @@ def main():
     # port's memories of the frames asked with --dumps are never deleted
     KEEP_RAM.update(g for d in args.dump_frames for g in (d - 2, d - 1, d))
     args._user_dumps = list(args.dump_frames)  # (19/12) the port's passes take these only, not --cause's window
+    if args.cause and getattr(args, 'port_follow', False) and getattr(args, '_cause_by_hand', False):
+        # (02/01/2027, B087: --cause with --port-follow only cut the follow before the difference, nothing traced) the
+        # follow traces its own first difference (follow_trace): --cause is for the old circuit's passes
+        raise SystemExit('--cause is not taken with --port-follow: the follow traces its first difference by itself '
+                         '(--trace-memory to trace it by the memories where the frames and fields are apart)')
     if args.cause:
         # --cause ADDR@FRAME: the window's frames dumped on both sides, the run up to FRAME
         c_frame = int(args.cause.partition('@')[2])
