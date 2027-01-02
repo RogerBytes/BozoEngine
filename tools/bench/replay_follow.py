@@ -2210,13 +2210,24 @@ def follow_timing(args, game, script_path, folder, word, lines, fieldmap):
                     try:
                         fe_dir = os.path.join(tdir, f'frame_end_{r_:x}')
                         os.makedirs(fe_dir, exist_ok=True)
+                        # (B099: an empty trace, "never reached", not told from a trace that did not work) the
+                        # word's own writer in the same trace, a control reached at every vsync
+                        ctrl = next((int(mm.group(1), 16) for f, t_, x in p_ev if t_ == 'write'
+                                     for mm in [_re_search(r'pc ([0-9a-f]+)', x)] if mm), None)
+                        lo_t = min(r_ - 8, ctrl) if ctrl and abs(ctrl - r_) < 0x4000 else r_ - 8
+                        hi_t = max(r_, ctrl) if ctrl and abs(ctrl - r_) < 0x4000 else r_
                         pcsx2_reference(args, game, lines, window={'dir': fe_dir, 'from': v_lo - 2, 'to': v_hi,
-                                                                   'names': {}, 'trace': (r_ - 8, r_, v_lo, v_hi)})
-                        reach = {}
+                                                                   'names': {}, 'trace': (lo_t, hi_t, v_lo, v_hi)})
+                        reach, ctrl_seen = {}, set()
                         for l in open(os.path.join(fe_dir, 'pcsx2_trace.txt'), errors='replace'):
                             m = _re_match(r'f (\d+) pc ([0-9a-f]+) .* cyc (\d+)', l)
                             if m and int(m.group(2), 16) == r_ - 8:
                                 reach.setdefault(int(m.group(1)), int(m.group(3)))
+                            if m and ctrl and int(m.group(2), 16) == ctrl:
+                                ctrl_seen.add(int(m.group(1)))
+                        if ctrl and lo_t <= ctrl <= hi_t:
+                            lines.append(f'FRAME END: the control (the word\'s writer 0x{ctrl:x}) in PCSX2\'s trace at '
+                                         f'{len(ctrl_seen)} vsync(s) of {v_hi - v_lo + 1}')
                         taken = {}
                         for f, t_, x in p_ev:
                             mm = _re_search(r' ee (\d+)', x) if t_ == 'intc taken' else None
