@@ -1003,7 +1003,9 @@ def events_vs_first_pass(ev_path, ref_dir, name, lines):
     # (B161: a run from the state at 18000 apart from the first pass from vsync 18481) the first vsync apart's own
     # events on both sides, the kept kinds, side by side (the reduced log's kinds, "ee" and "iop" cycles dropped)
     if rows:
-        v0 = int(rows[0].split()[0])
+        # (B160-B161: a lone vsync with one interrupt taken less, here and there) the first vsync whose switches differ
+        sw_apart = [x for x in range(f_lo, f_hi + 1) if w_sw[x] != r_sw[x]]
+        v0 = sw_apart[0] if sw_apart else int(rows[0].split()[0])
         kinds = re.compile(r'frame \d+ (vsync |cdread|cdseek |adma |intc |syscall 0x1[0-9a-b] |padcmd |keyo|act )')
         strip = lambda l: re.sub(r' (ee|iop|cyc) \d+', '', l.strip())  # noqa: E731
         lo_ = v0 - 1
