@@ -226,19 +226,32 @@ def dense_zone(reference_out, lines):
         lines.append(f'DENSE STATES: none saved (under {DENSE_MIN_FREE_GB} GB free on the disk)')
         json.dump(zones, open(path, 'w', encoding='utf-8'))
         return None
-    zone = {'states': [], 'path': path, 'all': zones, 'bad': []}
+    zone = {'states': [], 'path': path, 'all': zones, 'bad': [], 'apart': []}
     return zone
 
 
 def save_dense(pine, states_dir, at, frame_word, scene_word, frames_ref, zone, lines):
-    """(02/01/2027, M5) a close state saved at the vsync PCSX2 is held at, checked first against the reference (rule 4:
-    the game's frame counter and screen word there the same as frames.txt's line for the vsync before, the words as
-    that vsync's frame left them); a state not the same as the reference is never saved"""
+    """(02/01/2027, M5) a close state saved at the vsync PCSX2 is held at, checked first (rule 4): the game's frame
+    counter there the same as the reference's (frames.txt's line for the vsync before: the counter as that vsync's frame
+    left it); (B125: the screen word at the hold is not frames.txt's value, the watch logs not every write to it; two
+    passes read 6 and c at vsync 18500, the reference's log 7) the screen word checked against every other pass held at
+    that vsync (states/dense_words.json): two passes not the same there is said (PASSES APART), its state not saved"""
     words = (pine.read32(frame_word), pine.read32(scene_word))
     want = frames_ref.get(at - 1)
-    if want is not None and words != want:
+    if want is not None and words[0] != want[0]:
         zone['bad'].append((at, words, want))
         return
+    seen_path = os.path.join(states_dir, 'dense_words.json')
+    try:
+        seen = json.load(open(seen_path, encoding='utf-8')) if os.path.isfile(seen_path) else {}
+    except (OSError, ValueError):
+        seen = {}
+    before = seen.get(str(at))
+    if before is not None and tuple(before) != words:
+        zone['apart'].append((at, words, tuple(before)))
+        return
+    seen[str(at)] = list(words)
+    json.dump(seen, open(seen_path, 'w', encoding='utf-8'))
     pine.save_state_file(os.path.join(states_dir, f'vsync_{at}.p2s'))
     zone['states'].append(at)
 
@@ -248,13 +261,17 @@ def dense_done(zone, lines):
     if zone['states']:
         zone['all'].append({'states': zone['states']})
     json.dump(zone['all'], open(zone['path'], 'w', encoding='utf-8'))
-    if zone['states'] or zone['bad']:
+    if zone['states'] or zone['bad'] or zone['apart']:
         lines.append(f'DENSE STATES: {len(zone["states"])} saved every {DENSE_STATE_EVERY} vsyncs '
-                     f'({zone["states"][0] if zone["states"] else "-"}-{zone["states"][-1] if zone["states"] else "-"}), '
-                     f'checked against the reference; {len(zone["bad"])} not the same, not saved'
-                     + (f' (first at vsync {zone["bad"][0][0]}: PCSX2 frame {zone["bad"][0][1][0]} screen '
-                        f'{zone["bad"][0][1][1]:x}, the reference {zone["bad"][0][2][0]} {zone["bad"][0][2][1]:x}: CHECK)'
-                        if zone['bad'] else ''))
+                     f'({zone["states"][0] if zone["states"] else "-"}-{zone["states"][-1] if zone["states"] else "-"}); '
+                     f'{len(zone["bad"])} with the game\'s frame counter not the reference\'s, not saved'
+                     + (f' (first at vsync {zone["bad"][0][0]}: PCSX2 {zone["bad"][0][1][0]}, the reference '
+                        f'{zone["bad"][0][2][0]}: CHECK)' if zone['bad'] else ''))
+    if zone['apart']:
+        a_ = zone['apart'][0]
+        lines.append(f'DENSE STATES: PASSES APART (rule 4) at {len(zone["apart"])} vsync(s): the screen word at the hold of '
+                     f'vsync {a_[0]} 0x{a_[1][1]:x} in this pass, 0x{a_[2][1]:x} in an earlier one (the frame counter '
+                     f'{a_[1][0]} / {a_[2][0]}): CHECK')
 
 
 def _pcsx2_reference(args, game, lines, window=None):
