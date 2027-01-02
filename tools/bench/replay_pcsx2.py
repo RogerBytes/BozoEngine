@@ -317,7 +317,7 @@ def _pcsx2_reference(args, game, lines, window=None):
     off = set(trial) - {'none'}
     if trial:
         out = os.path.join(game['runs'], 'reference_trial', args.name, f'{commit}-{"-".join(trial)}')
-    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2 kernel3 iop cdsector cddma cdready act states-exact'  # (29/12) watched words, PCSX2's states and pictures
+    stamp = f'{os.path.getsize(rec)} {int(os.path.getmtime(rec))} watch states snapshots events seeks rpc sound seed trace2 kernel3 iop cdsector cddma cdready act states-exact clear50'  # (29/12) watched words, PCSX2's states and pictures
     # (30/12, A840) the game's other watched words ([anchors] extra: a film player's state...) in the reference too
     extra_words = [int(w) for w in game['anchors'].get('extra', [])]
     if extra_words:
@@ -398,6 +398,9 @@ def _pcsx2_reference(args, game, lines, window=None):
         end_bench_pcsx2()
     compositor = headless.Compositor()
     environment = compositor.environment(dict(os.environ))
+    # (02/01/2027, B148) every PCSX2 run throws its compiled code away at the same vsyncs (the close states' spacing):
+    # a run from a state then resumes as the run that saved it (a PCSX2 without it ignores the variable)
+    environment['BENCH_CLEAR_EVERY'] = str(DENSE_STATE_EVERY)
     if not window or window.get('obs', True):  # (30/12) PCSX2's final mix, compared with the port's (compare_sound); (B130) a window with the first pass's observations too
         if 'sound' not in off:
             environment['BENCH_SOUND_FILE'] = os.path.join(out, 'sound.raw')
