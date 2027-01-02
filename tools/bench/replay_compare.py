@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import re
+import struct
 import sys
 import time
 import replay_common  # noqa: E402
@@ -690,7 +691,7 @@ def disc_namer(game):
     if key in _DISC_NAMES:
         return _DISC_NAMES[key]
     import ps2_disc
-    files, leaves, archive = [], [], None
+    files, leaves, archive, iso = [], [], None, ''
     try:
         iso = os.path.expanduser(game.get('pcsx2', {}).get('iso', ''))
         files = ps2_disc.walk(iso)
@@ -713,6 +714,23 @@ def disc_namer(game):
         except Exception:  # noqa: BLE001
             leaves = []
     leaves.sort()
+    # (02/01/2027, A5, rule 5: the arena menu's preview film missing in the port, seen only on the sheets, its reads
+    # counted with every other film's in MOVIE.AFS) an AFS archive (CRI's: "AFS\0", its count, then each entry's
+    # offset and size) named by entry, MOVIE.AFS/12: a film or a sound never read, read late or stopped is its own
+    afs = {}
+    try:
+        with open(iso, 'rb') as fh_:
+            for fname, l, n in files:
+                fh_.seek(l * 2048)
+                head = fh_.read(8)
+                if len(head) == 8 and head[:4] == b'AFS\0':
+                    count = struct.unpack('<I', head[4:])[0]
+                    if 0 < count < 65536:
+                        table = fh_.read(8 * count)
+                        afs[l] = sorted((o, sz, f'/{i}') for i, (o, sz) in enumerate(struct.iter_unpack('<II', table))
+                                        if sz)
+    except Exception:  # noqa: BLE001
+        afs = {}
 
     def name(lsn):
         for fname, l, n in files:
@@ -720,6 +738,11 @@ def disc_namer(game):
                 if archive and l == archive[0]:
                     off = (lsn - l) * 2048
                     hit = next((lf for o, sz, lf in leaves if o <= off < o + sz), None)
+                    if hit:
+                        return f'{fname}{hit}'
+                if l in afs:
+                    off = (lsn - l) * 2048
+                    hit = next((e for o, sz, e in afs[l] if o <= off < o + sz), None)
                     if hit:
                         return f'{fname}{hit}'
                 return fname
